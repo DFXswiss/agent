@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.monitoring import capacity
-from agent_hub.monitoring.rollup import roll_up
+from agent_hub.monitoring.rollup import NEVER, backfill_coarse, roll_up
 from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.monitoring.support import Watch, insert_sample
@@ -335,6 +335,77 @@ def test_runner_usage_with_nothing_measured(watch: Watch) -> None:
         [],
         {"people": 0, "core_seconds": None, "measured_seconds": 0, "sessions": 0, "workvms": 0, "mean_cores": None},
     )
+
+
+# --- the two-hour rollups give exactly what the 5-minute rollups give ---
+
+
+def fill_history(watch: Watch, entities: list[tuple[str, str]], days: int) -> None:
+    """5-minute rollups every 5 minutes for `days` days up to the hub clock, with uneven values: CPU averages that are
+    no round numbers, sample counts from 1 to 25 (above 20 the bucket covers only 300 s) and some gaps."""
+    now = watch.now()
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        for index, (kind, entity) in enumerate(entities):
+            connection.execute(
+                "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, cpu_ratio_avg,"
+                " mem_used_bytes_avg, mem_limit_bytes_avg, reachable, state)"
+                " SELECT %s, %s, to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 300) * 300 - g * 300), %s,"
+                " 1 + (g + %s) %% 25,"
+                " CASE WHEN g %% 11 = 3 THEN NULL ELSE ((g * 0.137 + %s::numeric) %% 7.3)::real END,"
+                " CASE WHEN g %% 13 = 5 THEN NULL ELSE 1000 + (g %% 97) * 13 END, 4000 + g %% 5, true, 'running'"
+                " FROM generate_series(1, %s) g",
+                (kind, entity, now, watch.own.id, index, index * 0.29, days * 288),
+            )
+
+
+def back_fill(watch: Watch) -> int:
+    """Run the back-fill until it is done; its steps."""
+    steps = 0
+    with watch.hub.pool.connection() as connection:
+        while capacity.progress(connection)[1] != NEVER:
+            with connection.transaction():
+                backfill_coarse(connection, watch.now())
+            steps += 1
+    return steps
+
+
+def test_the_two_hour_rollups_give_exactly_the_figures_of_the_5_minute_rollups(watch: Watch) -> None:
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 4)
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    watch.desk.execute(
+        "UPDATE hub.session SET created_at = %s WHERE id = %s", watch.now() - timedelta(days=91), session
+    )
+    now = watch.now()
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        # the work VM's totals were folded for the session (its raw samples are pruned)
+        connection.execute(
+            "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"
+            " cpu_seconds, mem_seconds, first_at, last_at) SELECT 'workvm', 'wvm-0f0f0f0f', id, task_id, 1, 15, 15, 15,"
+            " %s, %s FROM hub.session WHERE id = %s",
+            (now - timedelta(days=90), now, session),
+        )
+        # the rollup pass reached the bucket before the clock's
+        connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", (now,))
+    fill_history(
+        watch,
+        [("device", watch.own.id), ("device", watch.shared.id), ("session", session), ("workvm", "wvm-0f0f0f0f")],
+        91,
+    )
+    ranges = (
+        ("capacity", "30d"),
+        ("capacity", "90d"),
+        *(("runner-usage", name) for name in ("24h", "7d", "30d", "90d")),
+    )
+    fine = {key: answer(watch.admin, f"/v1/monitoring/{key[0]}", watch.mine.id, key[1]) for key in ranges}
+    assert back_fill(watch) >= 45
+    with watch.hub.pool.connection() as connection:
+        assert capacity.device_plan(window(watch, "90d"), capacity.progress(connection)[1]).coarse is not None
+    coarse = {key: answer(watch.admin, f"/v1/monitoring/{key[0]}", watch.mine.id, key[1]) for key in ranges}
+    assert coarse == fine
+    # the figures are there: steps with a value, and both kinds of the runner usage
+    assert sum(1 for _, value in fine[("capacity", "90d")]["points"] if value is not None) > 200
+    assert [(person["sessions"], person["workvms"]) for person in fine[("runner-usage", "90d")]["people"]] == [(1, 1)]
 
 
 # --- errors, rights and the switch ---

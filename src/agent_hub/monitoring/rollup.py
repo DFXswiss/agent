@@ -34,6 +34,18 @@ per bucket keeps the totals of a task after the rollups are gone (90 days). The 
 those buckets - the increase of the `net_tx_bytes` counter - to `reservation_counter` at the egress price of each
 bucket's start (`EGRESS_FOLD`, ADR-477 section 7), and the same bytes to `hub.cost_hour` at the UTC hour of each
 bucket's start (`EGRESS_HOURS`, ADR-1010 section 4).
+
+The two-hour rollups of devices, sessions and work VMs (`metric_rollup_2h`, migration
+`20261214200254_metric_rollup_2h`, read by `agent_hub.monitoring.capacity`): in the same transaction, right after the
+5-minute rollups and before the cursor moves, the pass recomputes every two-hour bucket that a sample received since
+the cursor touches, from the 5-minute rollups of the bucket (`COARSE_FILL`). A row holds sums of the per-row terms of
+`COARSE_TERMS` - per gauge the samples that measured it and its average times its samples, the CPU seconds and
+core-seconds of ADR-477 section 2 - in `numeric`, so a window summed from these rows equals the same window summed
+from the 5-minute rows exactly. The history before the table is back-filled by the same pass, `COARSE_BACKFILL` per
+pass backwards from the end of the two-hour bucket of its first run (`backfill_coarse`,
+`metric_rollup_cursor.coarse_before`: the start of the oldest bucket done, the epoch once nothing older is left); it
+is restartable, because the bound moves in the transaction of the rows it covers. Readers use the two-hour rows only
+from that bound on (`agent_hub.monitoring.capacity.progress`). No job deletes a two-hour row.
 """
 
 from __future__ import annotations
@@ -290,15 +302,93 @@ EGRESS_FOLD = (
 entity and the price in force at each bucket's start, in bytes. Runs before `FOLD`, which moves `net_tx_last`."""
 NEVER = datetime(1970, 1, 1, tzinfo=UTC)
 
+COARSE_SECONDS = 7200
+"""The two-hour bucket of `metric_rollup_2h`: a divisor of the steps of the long ranges of the capacity charts (2 h and
+6 h), so a step is a whole number of buckets."""
+COARSE_KINDS = ("device", "session", "workvm")
+"""The entities of `metric_rollup_2h`: the devices of the capacity chart, the sessions and work VMs of the runner
+usage."""
+COARSE_BACKFILL = timedelta(days=2)
+"""The span of 5-minute rollups one pass back-fills into `metric_rollup_2h`."""
+COARSE_TERMS = (
+    ("samples", "r.samples"),
+    ("cpu_samples", "CASE WHEN r.cpu_ratio_avg IS NULL THEN 0 ELSE r.samples END"),
+    ("cpu_sum", "(r.cpu_ratio_avg::float8 * r.samples)::numeric"),
+    ("mem_used_samples", "CASE WHEN r.mem_used_bytes_avg IS NULL THEN 0 ELSE r.samples END"),
+    ("mem_used_sum", "r.mem_used_bytes_avg::numeric * r.samples"),
+    ("mem_limit_samples", "CASE WHEN r.mem_limit_bytes_avg IS NULL THEN 0 ELSE r.samples END"),
+    ("mem_limit_sum", "r.mem_limit_bytes_avg::numeric * r.samples"),
+    ("cpu_seconds", f"CASE WHEN r.cpu_ratio_avg IS NULL THEN 0 ELSE {_COVERED} END"),
+    ("cpu_core_seconds", f"(r.cpu_ratio_avg::float8 * {_COVERED})::numeric"),
+)
+"""The terms of one 5-minute rollup row `r` that `metric_rollup_2h` sums per bucket (a sum of nulls is null): what a
+reader adds up the same way from either table (`agent_hub.monitoring.capacity`)."""
+COARSE_NAMES = tuple(name for name, _ in COARSE_TERMS)
+_COARSE_COLUMNS = ("device_id", *COARSE_NAMES)
+_COARSE_VALUES = ", ".join(("(array_agg(r.device_id ORDER BY r.ts DESC))[1]", *(f"sum({t})" for _, t in COARSE_TERMS)))
+_COARSE_BUCKET = f"to_timestamp(floor(extract(epoch FROM {{ts}}) / {COARSE_SECONDS}) * {COARSE_SECONDS})"
+_COARSE_UPSERT = (
+    " ON CONFLICT (entity_kind, entity_id, ts) DO UPDATE SET"
+    f" {', '.join(f'{name} = EXCLUDED.{name}' for name in _COARSE_COLUMNS)}"
+)
+_COARSE_INSERT = f"INSERT INTO hub.metric_rollup_2h (entity_kind, entity_id, ts, {', '.join(_COARSE_COLUMNS)})"
+COARSE_FILL = (
+    "WITH touched AS (SELECT DISTINCT entity_kind, entity_id, "
+    + _COARSE_BUCKET.format(ts="ts")
+    + " AS bucket FROM hub.metric_sample WHERE entity_kind = ANY(%(kinds)s) AND received_at >"
+    " (SELECT received_through FROM hub.metric_rollup_cursor WHERE id = 1) - make_interval(secs => %(late)s))"
+    f" {_COARSE_INSERT} SELECT r.entity_kind, r.entity_id, t.bucket, {_COARSE_VALUES}"
+    " FROM touched t JOIN hub.metric_rollup r ON r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id"
+    f" AND r.ts >= t.bucket AND r.ts < t.bucket + make_interval(secs => {COARSE_SECONDS})"
+    f" GROUP BY r.entity_kind, r.entity_id, t.bucket{_COARSE_UPSERT}"
+)
+"""Recompute the two-hour buckets touched by the samples received since the cursor (the rule of `ROLLUP`)."""
+COARSE_RANGE = (
+    f"{_COARSE_INSERT} SELECT r.entity_kind, r.entity_id, {_COARSE_BUCKET.format(ts='r.ts')}, {_COARSE_VALUES}"
+    " FROM hub.metric_rollup r WHERE r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(since)s AND r.ts < %(before)s"
+    f" GROUP BY r.entity_kind, r.entity_id, 3{_COARSE_UPSERT}"
+)
+"""Recompute the two-hour buckets of `[since, before)` (both bucket starts) from the 5-minute rollups: the back-fill."""
+
+
+def coarse_start(moment: datetime) -> datetime:
+    """The start of the two-hour bucket that holds `moment` (UTC)."""
+    seconds = int(moment.timestamp() // COARSE_SECONDS) * COARSE_SECONDS
+    return datetime.fromtimestamp(seconds, UTC)
+
+
+def backfill_coarse(connection: Connection, now: datetime) -> int:
+    """One back-fill step of `metric_rollup_2h` (module docstring; the caller holds the cursor row): the two-hour
+    buckets of `COARSE_BACKFILL` before `coarse_before` (at first the end of the bucket holding `now`), down to the
+    oldest 5-minute rollup; how many rows it wrote."""
+    found = connection.execute("SELECT coarse_before FROM hub.metric_rollup_cursor WHERE id = 1").fetchone()
+    before = cast(tuple[datetime | None], found)[0] or coarse_start(now) + timedelta(seconds=COARSE_SECONDS)
+    if before <= NEVER:
+        return 0
+    kinds = list(COARSE_KINDS)
+    oldest = connection.execute(
+        "SELECT min(ts) FROM hub.metric_rollup WHERE entity_kind = ANY(%s) AND ts < %s", (kinds, before)
+    ).fetchone()
+    written = 0
+    since = NEVER
+    if cast(tuple[datetime | None], oldest)[0] is not None:
+        since = max(before - COARSE_BACKFILL, coarse_start(cast(tuple[datetime], oldest)[0]))
+        written = connection.execute(COARSE_RANGE, {"kinds": kinds, "since": since, "before": before}).rowcount
+    connection.execute("UPDATE hub.metric_rollup_cursor SET coarse_before = %s WHERE id = 1", (since,))
+    return int(written)
+
 
 @dataclass(frozen=True)
 class RollupPass:
-    """What one pass did: rollup rows written, raw rows and rollups pruned, entities folded into the totals."""
+    """What one pass did: rollup rows written, raw rows and rollups pruned, entities folded into the totals, two-hour
+    rows recomputed and back-filled."""
 
     rolled_up: int
     samples_pruned: int
     rollups_pruned: int
     folded: int = 0
+    coarse: int = 0
+    backfilled: int = 0
 
 
 def fold(connection: Connection, through: datetime) -> int:
@@ -349,6 +439,8 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         assert started is not None  # the row exists: inserted above or by migration 0005
         complete = now - RAW_RETENTION
         rolled = connection.execute(ROLLUP, {"late": LATE_COMMIT_SECONDS, "complete": complete}).rowcount
+        coarse = connection.execute(COARSE_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(COARSE_KINDS)}).rowcount
+        backfilled = backfill_coarse(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which
         # name a work VM's session
@@ -356,4 +448,11 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         folded = fold(connection, final)
         samples = prune_samples(connection, final, PRUNE_BATCH)
         rollups = connection.execute("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - ROLLUP_RETENTION,)).rowcount
-    return RollupPass(rolled_up=rolled, samples_pruned=samples, rollups_pruned=rollups, folded=folded)
+    return RollupPass(
+        rolled_up=rolled,
+        samples_pruned=samples,
+        rollups_pruned=rollups,
+        folded=folded,
+        coarse=int(coarse),
+        backfilled=backfilled,
+    )

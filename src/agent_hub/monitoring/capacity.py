@@ -4,29 +4,35 @@ capacity (`GET /v1/monitoring/runner-usage`), behind the feature `device_capacit
 
 **Window.** `range` is one of `RANGES` (length and step in seconds, the chart steps of "My subscriptions"); the hub
 answers the window of that length that ends with the step holding its clock, `[to - length, to)`, by the rule of
-`GET /v1/monitoring/series` (`agent_hub.monitoring.read.range_window`). A window that starts within the raw retention
-(`1h`, `5h`) is read from the raw samples, every longer one from the 5-minute rollups
-(`agent_hub.monitoring.read.rolled_up`). Every step is a multiple of the rollup bucket, so a bucket lies in one step.
+`GET /v1/monitoring/series` (`agent_hub.monitoring.read.range_window`); `rollup` of the answer says that the window
+starts before the raw retention (`agent_hub.monitoring.read.rolled_up`: `24h` and longer). Every step is a multiple of
+the 5-minute bucket, so a bucket lies in one step, and the steps of `30d` and `90d` are whole two-hour buckets of
+`metric_rollup_2h` (`agent_hub.monitoring.rollup`). Where a part of a window is read from is a `Plan`: the two-hour
+rollups only from the bound their back-fill reached (`progress`), the 5-minute rollups elsewhere.
 
 **Free device capacity.** The devices are those of the monitoring overview: the org's device list without the retired
 ones (`agent_hub.workgroups.read.org_devices`, at most its cap, `devices_truncated`). Per device and step the hub
-averages the device's own samples - `cpu_ratio`, `mem_used_bytes` and `mem_limit_bytes` - as the series does
-(`agent_hub.monitoring.read.aggregate`, the rollups weighted by their sample count). A device that has a sample (a
-rollup) in a step is available in it. The owner's formula is `device_free` and `total_free`: the CPU utilisation is
-the averaged `cpu_ratio` over the device's `cpus`, the RAM utilisation the averaged used over the averaged present
-memory, each by the one rule `agent_hub.monitoring.read.share`; a device is free by the product of its free CPU and
-free RAM share, and the organization by the product over its available devices, in percent. A step without an
-available device is null, and so is a step in which an available device has no figure: the product without it would
-claim it free.
+averages the device's own samples - `cpu_ratio`, `mem_used_bytes` and `mem_limit_bytes` (`device_plan`): `1h` and
+`5h` the raw samples as the series does (`agent_hub.monitoring.read.aggregate`); `24h` and `7d` the 5-minute rollups,
+`30d` and `90d` the two-hour rollups, both weighted by their sample count by summing the terms of
+`agent_hub.monitoring.rollup.COARSE_TERMS` in `numeric`, so a step gives exactly the same figure from either table.
+A device that has a sample (a rollup) in a step is available in it. The owner's formula is `device_free` and
+`total_free`: the CPU utilisation is the averaged `cpu_ratio` over the device's `cpus`, the RAM utilisation the
+averaged used over the averaged present memory, each by the one rule `agent_hub.monitoring.read.share`; a device is
+free by the product of its free CPU and free RAM share, and the organization by the product over its available
+devices, in percent. A step without an available device is null, and so is a step in which an available device has
+no figure: the product without it would claim it free.
 
 **Runner capacity per person.** The measured CPU core-seconds of the sessions and work VMs of the organization's
 workgroups the caller reads (`wg:read`), integrated by the rule of a task's consumption (ADR-477 section 2): a raw
 sample covers `SAMPLE_SECONDS`, a rollup bucket its samples' seconds up to the bucket (`agent_hub.monitoring.rollup.
 FIGURES`); the samples of a work VM that did not run are left out (`agent_hub.monitoring.rollup.ran`, and the rollups
-hold none). A session counts for its owner, a work VM for the owner of its session
-(`agent_hub.monitoring.rollup.owners`). The sessions are those whose lifetime meets the window; the work VMs are
-found by their raw samples that name a session of those workgroups and, from the rollups, by the totals folded for
-such a session (`hub.metric_total`), and then attributed by `owners`. `people_of` sums per person.
+hold none). Every range is read by `usage_plan`: the raw samples after the bucket the rollup pass reached, before it
+the two-hour rollups where complete and the 5-minute rollups at the edges, summed in `numeric`. A session counts
+for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`). The sessions are those
+whose lifetime meets the window; the work VMs are found by their raw samples that name a session of those
+workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed
+by `owners`. `people_of` sums per person.
 """
 
 from __future__ import annotations
@@ -41,7 +47,16 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring import read
-from agent_hub.monitoring.rollup import FIGURES, SAMPLE_SECONDS, owners, ran
+from agent_hub.monitoring.rollup import (
+    COARSE_SECONDS,
+    COARSE_TERMS,
+    NEVER,
+    SAMPLE_SECONDS,
+    bucket_start,
+    coarse_start,
+    owners,
+    ran,
+)
 from agent_hub.workgroups.read import device_window, org_devices
 
 Connection = read.Connection
@@ -54,17 +69,88 @@ RANGES: Mapping[str, tuple[int, int]] = {
     "90d": (7_776_000, 21_600),
 }
 """The ranges of both charts: id -> (length, step) in seconds."""
-_FIGURES = dict(FIGURES)
-_CORE = {
-    False: f"sum(r.cpu_ratio::float8 * {SAMPLE_SECONDS})",
-    True: _FIGURES["cpu_core_seconds"],
-}
-"""The core-seconds of an entity's raw samples or rollups `r` (null without a measured CPU value)."""
-_MEASURED = {
-    False: f"{SAMPLE_SECONDS} * count(r.cpu_ratio)",
-    True: _FIGURES["cpu_seconds"],
-}
-"""The seconds covered by an entity's raw samples or rollups `r` that measured the CPU."""
+_TERMS = dict(COARSE_TERMS)
+_GAUGES = (("cpu_sum", "cpu_samples"), ("mem_used_sum", "mem_used_samples"), ("mem_limit_sum", "mem_limit_samples"))
+"""The averaged gauges of a step: the sum of the averages times their samples over the samples that measured it."""
+_DEVICE_UNITS = tuple(name for pair in _GAUGES for name in pair)
+_RAW_CORE = f"(r.cpu_ratio::float8 * {SAMPLE_SECONDS})::numeric"
+_RAW_SECONDS = f"CASE WHEN r.cpu_ratio IS NULL THEN 0 ELSE {SAMPLE_SECONDS} END"
+Span = tuple[datetime, datetime]
+
+
+@dataclass(frozen=True)
+class Plan:
+    """Where a window is read from: the two-hour rollups (`coarse`), the 5-minute rollups (`fine`) and the raw samples
+    (`raw`), each a half-open span of the window; together they cover it once."""
+
+    coarse: Span | None
+    fine: tuple[Span, ...]
+    raw: Span | None
+
+
+def progress(connection: Connection) -> tuple[datetime | None, datetime | None]:
+    """`(rolled, coarse)`: up to where the 5-minute rollups are written - the start of the bucket holding the rollup
+    cursor, None before the first pass - and from where `metric_rollup_2h` is complete (None before its back-fill's
+    first step, the epoch once it is done)."""
+    found = connection.execute(
+        "SELECT received_through, coarse_before FROM hub.metric_rollup_cursor WHERE id = 1"
+    ).fetchone()
+    if found is None:
+        return None, None
+    rolled = None if found[0] <= NEVER else bucket_start(found[0])
+    return rolled, found[1]
+
+
+def _coarse_ceil(moment: datetime) -> datetime:
+    start = coarse_start(moment)
+    return start if start == moment else start + timedelta(seconds=COARSE_SECONDS)
+
+
+def _spans(*spans: Span) -> tuple[Span, ...]:
+    return tuple(span for span in spans if span[0] < span[1])
+
+
+def _coarse(start: datetime, end: datetime, complete: datetime | None) -> Span | None:
+    """The whole two-hour buckets of `[start, end)` from the bound `complete` on (None: none)."""
+    if complete is None:
+        return None
+    low = max(_coarse_ceil(start), complete)
+    high = coarse_start(end)
+    return (low, high) if low < high else None
+
+
+def device_plan(window: Window, complete: datetime | None) -> Plan:
+    """The free capacity reads a raw window from the raw samples; a rolled-up one from the two-hour rollups where they
+    are complete and the window's steps are whole buckets (`30d`, `90d`), else from the 5-minute rollups."""
+    if not window.rollup:
+        return Plan(None, (), (window.start, window.end))
+    coarse = _coarse(window.start, window.end, complete) if window.step % COARSE_SECONDS == 0 else None
+    if coarse is None:
+        return Plan(None, ((window.start, window.end),), None)
+    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], window.end)), None)
+
+
+def usage_plan(window: Window, rolled: datetime | None, complete: datetime | None) -> Plan:
+    """The runner usage of every range: the raw samples after the bucket the rollup pass reached (`rolled`), before it
+    the two-hour rollups where they are complete and the 5-minute rollups for the rest."""
+    edge = min(max(rolled or window.start, window.start), window.end)
+    raw = (edge, window.end) if edge < window.end else None
+    coarse = _coarse(window.start, edge, complete)
+    if coarse is None:
+        return Plan(None, _spans((window.start, edge)), raw)
+    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], edge)), raw)
+
+
+def _parts(plan: Plan) -> tuple[list[tuple[str, str]], dict[str, Any]]:
+    """The parts of a plan: `(source, condition on r.ts)` - source `coarse`, `fine` or `raw` - and their bounds."""
+    params: dict[str, Any] = {}
+    parts = []
+    named = [("coarse", plan.coarse), *(("fine", span) for span in plan.fine), ("raw", plan.raw)]
+    for index, (source, span) in enumerate(named):
+        if span is not None:
+            params.update({f"from_{index}": span[0], f"to_{index}": span[1]})
+            parts.append((source, f"r.ts >= %(from_{index})s AND r.ts < %(to_{index})s"))
+    return parts, params
 
 
 @dataclass(frozen=True)
@@ -141,21 +227,38 @@ def _percent(value: float | None) -> float | None:
     return None if value is None else 100 * value
 
 
-def device_steps(connection: Connection, ids: Sequence[str], window: Window) -> dict[tuple[str, int], tuple[Any, ...]]:
+_TABLES = {"coarse": "hub.metric_rollup_2h", "fine": "hub.metric_rollup", "raw": "hub.metric_sample"}
+_STEP = "floor(extract(epoch FROM ts - %(start)s) / %(step)s)::bigint"
+
+
+def device_steps(
+    connection: Connection, ids: Sequence[str], window: Window, plan: Plan
+) -> dict[tuple[str, int], tuple[Any, ...]]:
     """`(device, step index) -> (cpu_ratio, mem_used_bytes, mem_limit_bytes)`, averaged over the step, for every step in
-    which the device sent a sample."""
+    which the device sent a sample: a raw plan averages the raw samples (`read.aggregate`); a rolled-up one sums the
+    terms of `COARSE_TERMS` from the two-hour and the 5-minute rollups alike, so both give the same figures."""
     if not ids:
         return {}
-    table = "hub.metric_rollup" if window.rollup else "hub.metric_sample"
-    values = ", ".join(
-        read.aggregate(name, window.rollup) for name in ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes")
-    )
-    rows = connection.execute(
-        f"SELECT entity_id, floor(extract(epoch FROM ts - %(start)s) / %(step)s)::bigint AS bucket, {values}"
-        f" FROM {table} WHERE entity_kind = 'device' AND entity_id = ANY(%(ids)s::text[])"
-        " AND ts >= %(start)s AND ts < %(end)s GROUP BY entity_id, bucket",
-        {"ids": list(ids), "start": window.start, "end": window.end, "step": window.step},
-    ).fetchall()
+    params: dict[str, Any] = {"ids": list(ids), "start": window.start, "end": window.end, "step": window.step}
+    if plan.raw is not None:
+        values = ", ".join(read.aggregate(name, False) for name in ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes"))
+        query = (
+            f"SELECT entity_id, {_STEP} AS bucket, {values} FROM hub.metric_sample WHERE entity_kind = 'device'"
+            " AND entity_id = ANY(%(ids)s::text[]) AND ts >= %(start)s AND ts < %(end)s GROUP BY entity_id, bucket"
+        )
+    else:
+        parts, bounds = _parts(plan)
+        params.update(bounds)
+        units = " UNION ALL ".join(
+            "SELECT r.entity_id, r.ts, "
+            + ", ".join(f"{f'r.{name}' if source == 'coarse' else _TERMS[name]} AS {name}" for name in _DEVICE_UNITS)
+            + f" FROM {_TABLES[source]} r WHERE r.entity_kind = 'device' AND r.entity_id = ANY(%(ids)s::text[])"
+            f" AND {condition}"
+            for source, condition in parts
+        )
+        values = ", ".join(f"(sum({total}) / NULLIF(sum({count}), 0))::float8" for total, count in _GAUGES)
+        query = f"SELECT entity_id, {_STEP} AS bucket, {values} FROM ({units}) u GROUP BY entity_id, bucket"
+    rows = connection.execute(query, params).fetchall()
     return {(str(row[0]), int(row[1])): tuple(row[2:]) for row in rows}
 
 
@@ -163,10 +266,13 @@ def capacity(
     connection: Connection, org: UUID, user: UUID, window: Window, *, now: datetime, online_seconds: int
 ) -> dict[str, Any]:
     """`GET /v1/monitoring/capacity` (module docstring); `404 not_found` for a caller who is no member of `org`."""
-    read.readable_wgs(connection, org, user)
-    listed = org_devices(connection, org, now, online_seconds, user=user, window=device_window(None, None))
-    devices = [device for device in listed["devices"] if device["retired"] is None]
-    found = device_steps(connection, [device["device_id"] for device in devices], window)
+    with connection.transaction():
+        _no_jit(connection)
+        read.readable_wgs(connection, org, user)
+        listed = org_devices(connection, org, now, online_seconds, user=user, window=device_window(None, None))
+        devices = [device for device in listed["devices"] if device["retired"] is None]
+        plan = device_plan(window, progress(connection)[1])
+        found = device_steps(connection, [device["device_id"] for device in devices], window, plan)
     moments = window.moments()
     shown = []
     free: list[list[float | None]] = [[] for _ in moments]
@@ -246,11 +352,29 @@ def people_of(entities: Iterable[Measured], seconds: int) -> dict[str, Any]:
     }
 
 
-def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Window) -> list[Measured]:
+_USAGE = {
+    "coarse": ("r.cpu_core_seconds", "r.cpu_seconds", ""),
+    "fine": (_TERMS["cpu_core_seconds"], _TERMS["cpu_seconds"], ""),
+    "raw": (_RAW_CORE, _RAW_SECONDS, f" AND {ran('r')}"),
+}
+"""Per source the core-seconds and CPU seconds of a row `r`, and the filter of the samples that count."""
+
+
+def _no_jit(connection: Connection) -> None:
+    """No JIT compilation for the reads of this transaction: compiling costs more than these short queries take, and
+    it would break their bound of 50 ms (CONTRIBUTING.md, "Every page within 100 ms")."""
+    connection.execute("SET LOCAL jit = off")
+
+
+def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Window, plan: Plan) -> list[Measured]:
     """The sessions and work VMs of the workgroups `wgs` of `org` that measured CPU in the window, each with the owner
-    of its session (module docstring)."""
-    table = "hub.metric_rollup" if window.rollup else "hub.metric_sample"
-    only_ran = "" if window.rollup else f" AND {ran('r')}"
+    of its session (module docstring), summed over the parts of `plan` (`usage_plan`)."""
+    parts, bounds = _parts(plan)
+    units = " UNION ALL ".join(
+        f"SELECT {_USAGE[source][0]} AS core, {_USAGE[source][1]} AS secs FROM {_TABLES[source]} r"
+        f" WHERE r.entity_kind = e.entity_kind AND r.entity_id = e.entity_id AND {condition}{_USAGE[source][2]}"
+        for source, condition in parts
+    )
     # the work VMs: those whose raw samples name a session of the workgroups and, for the rollups, those whose totals
     # were folded for one; `owners` then gives each its session (the newest raw sample's, else the folded one's)
     folded = (
@@ -272,15 +396,17 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
         f" UNION ALL SELECT o.entity_kind, o.entity_id, g.owner_id FROM ({owners(candidates)}) o"
         " JOIN wg_sessions g ON g.id = o.session_id)"
         " SELECT e.owner_id, e.entity_kind, f.core, f.measured FROM e CROSS JOIN LATERAL"
-        f" (SELECT {_CORE[window.rollup]} AS core, {_MEASURED[window.rollup]} AS measured FROM {table} r"
-        " WHERE r.entity_kind = e.entity_kind AND r.entity_id = e.entity_id AND r.ts >= %(start)s AND r.ts < %(end)s"
-        f"{only_ran}) f WHERE f.core IS NOT NULL",
-        {"org": org, "wgs": list(wgs), "start": window.start, "end": window.end},
+        f" (SELECT sum(u.core) AS core, sum(u.secs) AS measured FROM ({units}) u) f WHERE f.core IS NOT NULL",
+        {"org": org, "wgs": list(wgs), "start": window.start, "end": window.end, **bounds},
     ).fetchall()
     return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3])) for row in rows]
 
 
 def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window) -> dict[str, Any]:
     """`GET /v1/monitoring/runner-usage` (module docstring); `404 not_found` for a caller who is no member of `org`."""
-    wgs = read.readable_wgs(connection, org, user)
-    return {**window.json(), **people_of(measured(connection, org, wgs, window), window.seconds)}
+    with connection.transaction():
+        _no_jit(connection)
+        wgs = read.readable_wgs(connection, org, user)
+        plan = usage_plan(window, *progress(connection))
+        found = measured(connection, org, wgs, window, plan)
+    return {**window.json(), **people_of(found, window.seconds)}
