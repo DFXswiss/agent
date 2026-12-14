@@ -788,9 +788,10 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   in the hub's order in the open, so the action is not hunted for, the next ten of them behind its own closed line "Show
   the other waiting ones (n)" (`?waiting=1`) and, when more ask, "Show all {n}" beside that line; a further subscription that holds no token yet is in the closed list,
   with its "Log in now".
-  While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), one line below the figures names how many tasks the urgency rule holds now, per organization of the user that holds any, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
-  For example: "Tasks paused by their urgency now: DFX: 3 · Labs: 1 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
-  "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
+  While the switch `urgency_quota_pause` is on, one line below the figures names how many tasks the urgency rule holds now in the workgroups the user reads, per organization that holds any there, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
+  The count matches the tile "Paused" it links to: a task of a workgroup the user does not read is in neither.
+  For example: "Tasks paused by their urgency now, in the workgroups you read: DFX: 3 · Labs: 1 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
+  "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
   Without an organization that holds a task the count reads "none" / "keine".
   The organizations stand in the hub's order, the most held first.
   The line names at most ten organizations (C3 of §12.3c); with more, the disclosure "{n} more – show" / "{n} weitere – anzeigen" below it (`calm/Disclosure.tsx`, `{n}` the number of the rest) opens the organizations after the first ten in place, in the same form.

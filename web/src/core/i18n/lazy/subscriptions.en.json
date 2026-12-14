@@ -1,6 +1,6 @@
 {
   "title": "My subscriptions",
-  "urgency.held": "Tasks paused by their urgency now:",
+  "urgency.held": "Tasks paused by their urgency now, in the workgroups you read:",
   "urgency.org": "{org}: {n}",
   "urgency.none": "none",
   "urgency.more": "{count} more – show",

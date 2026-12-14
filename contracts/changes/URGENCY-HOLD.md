@@ -17,7 +17,7 @@ Producer: the hub; consumers: the web client and the agent tool.
 - `api/objects.json#/$defs/urgency_percent` (new): a percentage from 0 to 100.
 - `api/task-get.response.json`: optional `urgency_hold`, the open hold of the task's main session or null.
 - `api/subscriptions-summary.response.json`: optional `urgency_holds` = `{thresholds: {low, normal, high}, orgs: [{org_id, held, general, fable}]}`.
-  `orgs` names only the organizations of the caller that hold at least one task now, the most held first, then by ID; `held` counts the tasks the rule holds now in that organization; `general` and `fable` are the organization's net free figure of each variant, null without one.
+  `orgs` names only the organizations of the caller that hold at least one task now in the workgroups the caller reads, the most held first, then by ID; `held` counts the tasks the rule holds now in those workgroups of that organization; `general` and `fable` are the organization's net free figure of each variant, null without one.
 - `enums/attention.json`: the reason `urgency_hold` of the category `blocked` (appended).
   Its state word is `paused`, its "since" kind `paused`, its situation `paused` (overview `no_agent`) and its record carries no `wait_until`.
 - `api/objects.json#/$defs/attention_row`: the next action `urgency` (appended), raise the task's urgency.

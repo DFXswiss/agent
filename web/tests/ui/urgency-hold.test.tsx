@@ -208,7 +208,8 @@ describe('the line of "My subscriptions"', () => {
     mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={holds} /> }], '/s');
     const line = screen.getByTestId('subscriptions.urgency');
     expect(line).toHaveTextContent(
-      "Tasks paused by their urgency now: Acme: 2 · Organization: 1 – A task pauses while its organization's free " +
+      'Tasks paused by their urgency now, in the workgroups you read: Acme: 2 · Organization: 1 – A task pauses while ' +
+        "its organization's free " +
         'subscription quota is below 10% (urgency low), 6% (normal) or 3% (high); urgent tasks never pause.',
     );
     const links = screen.getAllByTestId('subscriptions.urgency.org');
@@ -304,7 +305,8 @@ describe('the line of "My subscriptions"', () => {
       'de',
     );
     expect(screen.getByTestId('subscriptions.urgency')).toHaveTextContent(
-      'Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben: keine – Eine Aufgabe pausiert, solange das freie ' +
+      'Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: keine – Eine Aufgabe ' +
+        'pausiert, solange das freie ' +
         'Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; ' +
         'dringende Aufgaben pausieren nie.',
     );
@@ -329,7 +331,7 @@ describe('the line of "My subscriptions"', () => {
     t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [] }));
     t.client.on(SUMMARY, () => ({ ...answer(now, variant(now, [])), urgency_holds: servedHolds() }));
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/now: Organization: 2 – /);
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/read: Organization: 2 – /);
   });
 
   it('takes the holds of the other variant read when the shown read names none (SUB-VARIANT)', async () => {
@@ -344,7 +346,7 @@ describe('the line of "My subscriptions"', () => {
       return target.includes('variant=fable') ? { ...body, urgency_holds: servedHolds() } : body;
     });
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
-    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/now: Organization: 2 – /);
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/read: Organization: 2 – /);
     expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=general'))).toBe(true);
   });
 });

@@ -254,21 +254,29 @@ def task_hold(
 
 ORG_HELD = (
     "SELECT count(DISTINCT h.task_id) FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
-    " WHERE h.org_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s)"
+    " JOIN hub.task t ON t.id = h.task_id"
+    " WHERE h.org_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s) AND t.wg_id = ANY(%s)"
 )
+"""The held tasks of an organization in the given workgroups (live sessions with an open hold)."""
 
 
 def summary_holds(
     connection: Connection, user: UUID | str, now: datetime, platform: PlatformState | None
 ) -> dict[str, Any]:
     """The holds of "My subscriptions" (`urgency_holds` of `GET /v1/me/subscriptions/summary`, section 7 point 3):
-    the thresholds and, per organization the user is an active member of (by ID) that holds at least one task now, how
-    many of its tasks are held (`held`) and its figure of each variant (`general`, `fable`: percent, null without
-    one); the most held first, then by ID. An organization that holds none is left out, so the line stays short (calm
-    pages) and no figure of it is read."""
+    the thresholds and, per organization the user is an active member of (by ID) that holds at least one task now in
+    the workgroups the user reads, how many of those tasks are held (`held`) and its figure of each variant
+    (`general`, `fable`: percent, null without one); the most held first, then by ID. The workgroups are those of
+    every task count of the start page (`agent_hub.attention.read.readable_workgroups`, the rule of `wg:read`; an
+    organization admin reads only the workgroups granted to them), so the count matches the list it links to and names
+    nothing of a workgroup the user cannot read. An organization without such a held task is left out, so the line
+    stays short (calm pages) and no figure of it is read."""
+    from agent_hub.attention.read import readable_workgroups  # noqa: PLC0415 - the attention area reads the holds
+
     counted: list[tuple[UUID, int]] = []
     for org in member_orgs(connection, user):
-        held = connection.execute(ORG_HELD, (org.id, list(ENDED_STATES))).fetchone()
+        readable = readable_workgroups(connection, org.id, UUID(str(user)))
+        held = connection.execute(ORG_HELD, (org.id, list(ENDED_STATES), readable)).fetchone()
         assert held is not None  # a count always answers
         if held[0] > 0:
             counted.append((org.id, int(held[0])))

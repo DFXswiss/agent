@@ -1,5 +1,6 @@
 """The urgency hold in the agent tool (ADR-1148 section 7): `task show` names the open hold of the task's main session
-and `subscriptions summary` how many tasks the rule holds now per organization, with the thresholds.
+and `subscriptions summary` how many tasks the rule holds now per organization in the workgroups the caller reads,
+with the thresholds.
 
 The hub holds a task's main session while the net free figure of the subscriptions its organization's sessions may
 use is below the threshold of the task's urgency, and releases it by itself; raising the urgency lifts the hold at once
@@ -108,7 +109,8 @@ def _org(entry: object, thresholds: dict[str, Any]) -> dict[str, Any] | None:
     below = ", ".join(f"{name} below {percent(thresholds[name])}" for name in HELD)
     line = (
         f"Paused by urgency in organization {entry['org_id']}: {held} task{'' if held == 1 else 's'} held now"
-        f" (pauses {below}, urgent never); net free {_short(general)}, for Fable {_short(fable)}"
+        f" in the workgroups you read (pauses {below}, urgent never); net free {_short(general)}, for Fable"
+        f" {_short(fable)}"
     )
     return {"org_id": entry["org_id"], "held": held, "general": general, "fable": fable, "line": line}
 

@@ -155,7 +155,8 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
                 "held": 2,
                 "general": 5.5,
                 "fable": 12,
-                "line": f"Paused by urgency in organization {ORG_A}: 2 tasks held now ({below}); net free 5.5%, for"
+                "line": f"Paused by urgency in organization {ORG_A}: 2 tasks held now"
+                f" in the workgroups you read ({below}); net free 5.5%, for"
                 " Fable 12%",
             },
             {
@@ -163,7 +164,8 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
                 "held": 1,
                 "general": None,
                 "fable": None,
-                "line": f"Paused by urgency in organization {ORG_Z}: 1 task held now ({below}); net free no figure,"
+                "line": f"Paused by urgency in organization {ORG_Z}: 1 task held now"
+                f" in the workgroups you read ({below}); net free no figure,"
                 " for Fable no figure",
             },
             {
@@ -171,7 +173,8 @@ def test_the_summary_names_the_holds_per_organization(tool: Tool, hub: HubFake, 
                 "held": 1,
                 "general": None,
                 "fable": 0,
-                "line": f"Paused by urgency in organization {ORG_B}: 1 task held now ({below}); net free no figure,"
+                "line": f"Paused by urgency in organization {ORG_B}: 1 task held now"
+                f" in the workgroups you read ({below}); net free no figure,"
                 " for Fable 0%",
             },
         ],

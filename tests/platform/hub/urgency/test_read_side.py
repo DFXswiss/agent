@@ -224,6 +224,47 @@ def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:
     assert _summary(keys)["urgency_holds"]["orgs"][0]["held"] == 1
 
 
+def test_my_subscriptions_count_only_the_held_tasks_in_the_workgroups_the_caller_reads(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Section 7 point 3: `held` counts only the tasks of the workgroups the caller reads (the rule of every task count
+    of the start page, `readable_workgroups`), so it names nothing of a workgroup the caller cannot read and matches
+    the list it links to; an organization without such a held task is left out, and its figure is not read."""
+    _further(keys, keys.bill.scene.writer.id, 95.0)
+    readable, _session = _held(keys)
+    hidden, _other = _held(keys)
+    writer = keys.bill.scene.writer.id
+    closed = str(uuid7())
+    keys.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", closed, keys.org)
+    keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", closed, hidden)
+    asked: list[Any] = []
+    figures = rule.org_figures
+
+    def counted(*args: Any) -> Any:
+        asked.append(args[1])
+        return figures(*args)
+
+    monkeypatch.setattr(rule, "org_figures", counted)
+    # one held task in a workgroup the writer reads, one in a workgroup the writer does not read
+    [org] = _summary(keys)["urgency_holds"]["orgs"]
+    assert (org["org_id"], org["held"]) == (keys.org, 1)
+    # both in the closed workgroup: the organization is left out and its figure is not read
+    keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", closed, readable)
+    asked.clear()
+    assert _summary(keys)["urgency_holds"]["orgs"] == []
+    assert asked == []
+    # a member who reads every workgroup of the organization sees both
+    keys.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 0)", closed, writer
+    )
+    [org] = _summary(keys)["urgency_holds"]["orgs"]
+    assert org["held"] == 2
+    assert [str(found) for found in asked] == [keys.org]
+    # a revoked access reads nothing again
+    keys.execute("UPDATE hub.wg_access SET revoked_seq = 1 WHERE wg_id = %s AND user_id = %s", closed, writer)
+    assert _summary(keys)["urgency_holds"]["orgs"] == []
+
+
 def test_the_metric_lines(keys: Keys, tmp_path: Path) -> None:
     """Section 8 point 3: the gauge counts the open holds of live sessions, the counter every hold so far, per
     urgency; the file names them in the form of the other hub metrics."""

@@ -2542,7 +2542,7 @@ Raising the urgency lifts the pause at once when the figure reaches the new thre
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
 `task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general` or `fable`, `held_since`, the `figure` now with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
-`subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now, the most held first, how many tasks the rule holds (`held`), the figure of each variant and its `line`.
+`subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
 Without these fields the rule holds nothing and the tool prints nothing of it.
 The figures are the hub's: quote them, never compute them yourself.
 
