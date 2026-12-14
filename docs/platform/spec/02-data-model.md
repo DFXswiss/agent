@@ -888,6 +888,16 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6), the newest one the responsible task; append-only (`hub.refuse_change()`, E-66).
+    Index (`task_id`, `at` DESC) for the pull requests of a task (TASK-GLANCE, migration `20261214173809_core_pull_stages`); `core_pull` has an index (`org_id`, `left(title, 11)`) for the title rule and (`repo_id`, `merged_at`) WHERE `state` = `merged`.
+- Table: `core_pull_stage` **(new, TASK-GLANCE)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `branch`, `state` (`reached`, `outstanding`, `unknown`), `via` NULL (`ancestor`, `release_pull`; set exactly for `reached`), `reached_at` NULL (set exactly for `reached`),
+    `reason` NULL (`compare_failed`, `merge_commit_unknown`, `history_rewritten`, `carrier_unknown`, `not_installed`, `forbidden`; set exactly for `unknown`), `release_number` NULL (set for `release_pull`), `merge_sha` NULL, `carrier_sha` NULL (set exactly for `reached`), `branch_sha` NULL, `checked_at`
+  - Keys: UNIQUE (`repo_id`, `number`, `branch`), index (`checked_at`) WHERE `state` <> `reached`
+  - Notes: whether the change of a merged core pull request is contained in a later branch of its repository's release flow, as the job `glance.stages` checked it at GitHub (contracts/changes/TASK-GLANCE.md); every overwrite is kept by `hub.keep_row()` (bump columns `checked_at`, `branch_sha`).
+- Table: `core_pull_revert` [AO] **(new, TASK-GLANCE)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `by_number` (not `number`), `found_at`
+  - Keys: UNIQUE (`repo_id`, `number`, `by_number`), index (`repo_id`, `by_number`)
+  - Notes: a merged core pull request and the merged pull request whose title is GitHub's revert title of it (`Revert "<title>"`), merged after it into the same base; append-only (`hub.refuse_change()`, E-66).
 - Table: `telegram_bot_use`
   - Columns: `id` PK (the row's own ID), `credential_id` (the record's ID, no foreign key; UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_credential_id_key`), `owner_id` (UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_owner_id_key`), `bot_id` bigint (UNIQUE among the claimed rows without `removed_at`:
     partial index `telegram_bot_use_bot_id_key`), `state` CHECK in (`unchecked`,`ok`,`token_revoked`,`conflict`,`unreachable`,`mismatch`), `refused`, `blocked` (counters), `state_at`, `device_id` NULL, `claimed`, `removed_at` NULL (CHECK `telegram_bot_use_removed_unclaimed`: a removed row is never claimed); the writer holds no DELETE right

@@ -748,6 +748,40 @@ def combination_of(row: dict[str, Any]) -> dict[str, Any]:
     return {"combination": found} if isinstance(found, dict) else {}
 
 
+GLANCE_KEYS = (
+    "state",
+    "state_since",
+    "last_step",
+    "waiting",
+    "model_id",
+    "subagents",
+    "pulls",
+    "pulls_total",
+)
+"""The fields of the hub's glance `task show` passes on (contracts/changes/TASK-GLANCE.md); the task row, its attention
+record and usage are in `task show` already."""
+
+
+def glance_of(account: Account, task: str) -> dict[str, Any] | None:
+    """`glance` of `task show`: the task at a glance as the hub answers `GET /v1/tasks/{task}/glance` - the state word
+    with since when, the last step, what it waits for, the model, the subagents and the task's pull requests of the core
+    repositories with their state, reviews on the head, CI, merge state, revert and stages - passed on as answered.
+    None from a hub whose feature `task_glance` is off (the route answers `404 not_found` for a task the caller reads);
+    an answer without its fields is `hub_refused` `response_invalid`."""
+    try:
+        answer = account.call("GET", f"/v1/tasks/{segment(_id(task))}/glance")
+    except PlatformError as error:
+        if error.code == "hub_refused" and error.fields.get("hub_error") == "not_found":
+            return None
+        raise
+    found = answer.get("glance")
+    if not isinstance(found, dict) or any(key not in found for key in GLANCE_KEYS):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    if not isinstance(found["pulls"], list):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    return {key: found[key] for key in GLANCE_KEYS}
+
+
 def task_show(account: Account, task: str, limit: int | None = None, before: int | None = None) -> dict[str, Any]:
     """The task row and its chat - the newest `limit` (default `SHOW_DEFAULT`) chat events below the position
     `before` (default: the newest), opened and verified, with `next_before` for the older ones - and where its main
@@ -799,6 +833,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "waiting_action": row.get("waiting_action"),
         "pr_links": row.get("pr_links"),
         "pr_open": row.get("pr_open"),
+        "glance": glance_of(account, task),
         "next": task_next(row),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,
