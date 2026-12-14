@@ -504,7 +504,12 @@ describe('subjectOf and factsOf', () => {
     expect(subjectOf('github.checkout', { repo: 'a/b' })).toBe('a/b');
     expect(subjectOf('github.create_branch', { repo: 'a/b', branch: 'x', from: 'main' })).toBe('a/b x');
     expect(subjectOf('github.get_pull_request', { repo: 'a/b', number: 2 })).toBe('a/b#2');
-    expect(subjectOf('workvm.request', {})).toBe('standard');
+    // VM packages (owner rule of 2026-12-14): a request names its cores; no default size
+    expect(subjectOf('workvm.request', {})).toBeNull();
+    expect(subjectOf('workvm.request', { cpus: 6 })).toBe('6 CPU');
+    expect(subjectOf('workvm.request', { cpus: 13 })).toBeNull();
+    expect(subjectOf('workvm.request', { cpus: 2, command: 'bash ci.sh' })).toBe('2 CPU: bash ci.sh');
+    // an older request's size name is history
     expect(subjectOf('workvm.request', { size: 'large' })).toBe('large');
     // ADR-390: the script decides the size of a request for a command
     expect(subjectOf('workvm.request', { command: 'bash ci.sh', size: 'standard' })).toBe('bash ci.sh');

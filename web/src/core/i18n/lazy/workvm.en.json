@@ -50,5 +50,8 @@
   "resources.declared": "Declared in {sources} ({need}) – {size}",
   "resources.enlarged": "Declared in {sources} ({need}) – enlarged to {size}",
   "resources.need": "{cpus} CPU, {memory} GiB RAM",
-  "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB disk"
+  "resources.need.disk": "{cpus} CPU, {memory} GiB RAM, {disk} GiB disk",
+  "state.size.cores": "{cpus} × package",
+  "package": "Package: 1 CPU core and 2 GiB RAM",
+  "resources.requested": "Requested – {size}"
 }

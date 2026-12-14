@@ -78,6 +78,16 @@ describe('workvm_resources', () => {
     };
     expect(parseTestRun({ ...body, resources: valid })).not.toBeNull();
     expect(parseTestRun({ ...body, resources: null })).toBeNull();
+    // VM packages (owner rule of 2026-12-14): a run written since names its cores, memory and disk, no size name
+    const { size: _size, ...plain } = body;
+    for (const cpus of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+      expect(parseTestRun({ ...plain, cpus, memory_mib: 2048 * cpus, disk_gib: 50 })).not.toBeNull();
+    expect(parseTestRun(plain)).toBeNull();
+    expect(parseTestRun({ ...plain, cpus: 13, memory_mib: 26624, disk_gib: 200 })).toBeNull();
+    expect(parseTestRun({ ...plain, cpus: 0, memory_mib: 0, disk_gib: 50 })).toBeNull();
+    expect(parseTestRun({ ...plain, cpus: 4 })).toBeNull();
+    expect(parseTestRun({ ...body, cpus: 4, memory_mib: 8192, disk_gib: 50 })).toBeNull();
+    expect(parseTestRun({ ...body, size: 'session' })).toBeNull();
   });
 
   it('knows the reason resized of a deleted VM', () => {
@@ -96,6 +106,10 @@ describe('workvm_resources', () => {
       runtime_ms: 60_000,
     };
     expect(parseWorkvmState(state)).not.toBeNull();
+    // a state of the VM packages names no size; an old size name stays readable as history
+    const { size: _size, ...packaged } = state;
+    expect(parseWorkvmState({ ...packaged, cpus: 12, memory_mib: 24576, disk_gib: 200 })).not.toBeNull();
+    expect(parseWorkvmState({ ...state, size: 'session' })).toBeNull();
   });
 });
 
@@ -103,7 +117,17 @@ describe('resourcesText', () => {
   it('names the size without a declaration', () => {
     expect(resourcesText({ ...valid, declared: null, size: 'standard', reason: 'not_declared' } as never)).toEqual({
       key: 'workvm.resources.not_declared',
-      size: 'standard',
+      size: { key: 'workvm.state.size.standard', values: {} },
+      need: null,
+    });
+  });
+
+  it('names the cores of the VM packages and the cores a request named', () => {
+    const packaged = { declared: null, cpus: 6, memory_mib: 12288, disk_gib: 100, reason: 'requested', message: 'x' };
+    expect(resources(packaged)).toBe(true);
+    expect(resourcesText(packaged as never)).toEqual({
+      key: 'workvm.resources.requested',
+      size: { key: 'workvm.state.size.cores', values: { cpus: 6 } },
       need: null,
     });
   });
@@ -111,7 +135,7 @@ describe('resourcesText', () => {
   it('names the declaration, also of a VM that was enlarged', () => {
     expect(resourcesText(valid as never)).toEqual({
       key: 'workvm.resources.declared',
-      size: 'large',
+      size: { key: 'workvm.state.size.large', values: {} },
       need: { sources: 'ci.sh:2', cpus: 8, memory_mib: 16384, disk: null },
     });
     const enlarged = {
@@ -122,7 +146,7 @@ describe('resourcesText', () => {
     };
     expect(resourcesText(enlarged as never)).toEqual({
       key: 'workvm.resources.enlarged',
-      size: 'xlarge',
+      size: { key: 'workvm.state.size.xlarge', values: {} },
       need: { sources: 'a:1, b:2', cpus: 2, memory_mib: 1536, disk: 150 },
     });
   });

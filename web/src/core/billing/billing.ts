@@ -50,6 +50,10 @@ export interface OrgBilling {
   readonly active: boolean;
   readonly version: number | null;
   readonly tokenPrices: readonly PriceRow[];
+  /** USD per package of 1 CPU core and 2 GiB RAM and hour (price list key `runtime.per_package_hour`, owner rule of
+   *  2026-12-14); null for a price list without it. */
+  readonly packageUsdPerHour: number | null;
+  /** The other hourly prices the hub names: the dedicated Mac, and an older list's per-size prices (history). */
   readonly hourly: readonly { readonly size: string; readonly usd: number }[];
   readonly credits: readonly CreditEntry[];
   readonly days: readonly (Consumption & { readonly day: string })[];
@@ -104,8 +108,9 @@ export function people(value: unknown): PersonConsumption[] | null {
 }
 
 /** The customer prices the hub computed for the price list in force (`price_list.customer`): per million tokens, per
- * VM hour; malformed rows are left out. */
-export function customerPrices(customer: unknown): Pick<OrgBilling, 'tokenPrices' | 'hourly'> {
+ * package (1 CPU core, 2 GiB RAM) and hour (`per_package_hour`), and the other hourly rows (the Mac; an older list's
+ * per-size prices, history); malformed rows are left out. */
+export function customerPrices(customer: unknown): Pick<OrgBilling, 'tokenPrices' | 'packageUsdPerHour' | 'hourly'> {
   const found = isRecord(customer) ? customer : {};
   const tokenPrices = rows(found.tokens, (row) => {
     const input = num(row.input_usd_per_million);
@@ -119,7 +124,8 @@ export function customerPrices(customer: unknown): Pick<OrgBilling, 'tokenPrices
       ? { size: row.size, usd: num(row.usd_per_hour) }
       : null,
   );
-  return { tokenPrices, hourly };
+  const perPackage = num(found.per_package_hour);
+  return { tokenPrices, packageUsdPerHour: Number.isFinite(perPackage) ? perPackage : null, hourly };
 }
 
 /** The answer of `GET /v1/orgs/{org}/billing`, or null when it is malformed. */

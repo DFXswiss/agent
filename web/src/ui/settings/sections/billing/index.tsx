@@ -82,6 +82,11 @@ function Details({ billing, org }: { readonly billing: OrgBilling; readonly org:
                 })}
               </li>
             ))}
+            {billing.packageUsdPerHour !== null && (
+              <li data-testid="billing.prices.package">
+                {t('billing.prices.package', { amount: formatUsd(billing.packageUsdPerHour * 1_000_000, locale) })}
+              </li>
+            )}
             {billing.hourly.map((price) => (
               <li key={price.size}>
                 {t('billing.prices.hour', { size: price.size, amount: formatUsd(price.usd * 1_000_000, locale) })}

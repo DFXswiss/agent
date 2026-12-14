@@ -1,7 +1,8 @@
 // The work VM panel of a session (13-work-vm.md section 10, KONZEPT ideas 27, 28 and 46, ADR-080): the state of the
 // session's work VM – none, starting (countdown to the 10 s target while its `workvm.request` operation is open or
 // an implicit start wrote `starting`), running, stopped (paused session; it starts again on the next use) or deleted
-// with the reason –, its size and the runtime of this VM (ticking every second while it runs). The runs and test runs
+// with the reason –, its size (its cores, in packages of 1 CPU core and 2 GiB RAM; the old size name of a VM of
+// before the packages) and the runtime of this VM (ticking every second while it runs). The runs and test runs
 // of the session are the `workvm.run` and `test.run` items of its chat, their one place on the page (rule E-61,
 // ADR-642: until then this panel listed them a second time).
 // The panel has no "release" button: only the session can request operations (decision UI-1 of KOR-29); the VM is
@@ -11,6 +12,7 @@ import {
   formatRuntime,
   selectWorkvmRequests,
   selectWorkvmStates,
+  sizeText,
   START_TARGET_MS,
   workvmPanel,
   workvmRuntime,
@@ -32,7 +34,7 @@ function Facts({ vm, now }: { readonly vm: WorkvmState; readonly now: number }) 
     <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
       <span data-testid="workvm.panel.resources">
         {t('workvm.state.resources', {
-          size: t(`workvm.state.size.${vm.size}`),
+          size: t(sizeText(vm).key, sizeText(vm).values),
           cpus: vm.cpus,
           memory,
           disk: vm.disk_gib,
