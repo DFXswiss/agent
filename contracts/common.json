@@ -53,6 +53,21 @@
         "open"
       ]
     },
+    "github_owner": {
+      "type": "string",
+      "description": "ADR-1137 section 7: the owner of a core repository in a path, as GitHub allows it (compared in lower case)",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}$"
+    },
+    "github_repo_name": {
+      "type": "string",
+      "description": "ADR-1137 section 7: the name of a core repository in a path, as GitHub allows it (compared in lower case)",
+      "pattern": "^[A-Za-z0-9._-]{1,100}$"
+    },
+    "pull_number": {
+      "type": "string",
+      "description": "ADR-1137 section 7: the number of a pull request in a path, 1 to 2147483647",
+      "pattern": "^[1-9][0-9]{0,9}$"
+    },
     "uuid": {
       "type": "string",
       "description": "UUIDv7, lower-case text with dashes (04-crypto.md section 1)",

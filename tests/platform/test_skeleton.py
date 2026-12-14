@@ -70,6 +70,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "monitoring",
         "monitorops",
         "notifications",
+        "offers",
         "operations",
         "orgs",
         "outbox",
@@ -78,6 +79,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "platformjoin",
         "platformkey",
         "profiles",
+        "pulls",
         "push",
         "repos",
         "requests",
@@ -103,6 +105,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "workflows",
         "workgroups",
         "workitems",
+        "worklogs",
         "wraps",
     ],
     agent_runner: [

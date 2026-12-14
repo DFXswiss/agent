@@ -253,6 +253,10 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 - Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `replay`; hub textfile, ADR-798 addendum 1) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
+- Metric: `agent_hub_github_handoff_failures_total` (stored GitHub webhook deliveries whose hand-off to the pull reader failed and was rolled back alone, by event; a line per event the hand-off takes, 0 without a failure;
+  `hub.github_delivery_count` outcome `handoff_failed`, hub migration `20261214184152_handoff_failed_count`; hub textfile, ADR-1137 section 3; Grafana rule `agent-hub-github-handoff-failed`)
+  - Type: counter
+  - Labels: `event`
 - Metric: `agent_hub_device_start_failures` (sessions whose start failed on a device in the last 30 minutes, each once: sessions that ended `failed` with a start cause before they ever worked (one the runner reports, `delivery_failed` in the start chain included, or `stalled` when the hub's watchdog ended a start that hung),
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, which `agent-runner-vm-start-failed` reports); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
@@ -570,6 +574,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 - Rule: `agent-hub-database-per-task` (HOT-37, ADR-111 §4)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`)
   - For: 30m
+- Rule: `agent-hub-pulls-read-slow` (ADR-1137 §7)
+  - Expression (sketch): `histogram_quantile(0.95, sum by (server, route, le) (rate(agent_hub_pulls_read_seconds_bucket[10m]))) > 0.1` - the reads of the core pull requests, in `agent_hub.prom`
+  - For: 10m
 - Rule: `agent-hub-database-growth` (warning, task 01a2699c)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
   - For: 60m
@@ -590,6 +597,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - For: 0m
 - Rule: `agent-hub-github-hook-silent` (warning, ADR-1051)
   - Expression (sketch): `max by (server, owner) (agent_hub_github_hook_silent_seconds) > 1800` - an owner's active hooks had no delivery for 30 minutes while it has open pull requests (log line `runner.alert github_webhook_silent`)
+  - For: 0m
+- Rule: `agent-hub-github-handoff-failed` (warning, ADR-1137)
+  - Expression (sketch): `sum by (server, event) (increase(agent_hub_github_handoff_failures_total[15m])) > 0` - the hand-off of a stored webhook delivery to the pull reader failed and was rolled back alone; the reconciliation corrects the core pull requests within 60 seconds (hub log line `pulls.handoff event= seq= failed` names the delivery and the error's type)
   - For: 0m
 - Rule: `agent-hub-github-budget-person-held` (critical, ADR-1051)
   - Expression (sketch): `max by (server, identity, resource) (agent_hub_github_budget_held{lane=~"read|write"}) > 0` - a step a person waits for was held for GitHub's quota in the last 15 minutes (the executor's log line and audit row `runner.alert github_person_held` name the identity and the longest hold)

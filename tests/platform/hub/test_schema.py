@@ -797,6 +797,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("at", TS),
         ("received_at", TS),
         ("retry_after", INT),  # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait
+        ("record_version", INT),  # ADR-818 section 6 amendment 2026-12-14, 20261214165218_observation_record_version
     ],
     "access_limit": [
         ("id", U),
@@ -1740,6 +1741,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ended_at", TS),
         ("ended_by", U),
         ("minimum_charged", BOOL),
+        ("duration_minutes", INT),  # 20261214170512_mac_booking_duration
     ],
     "mac_booking_holder": [
         ("id", U),
@@ -3107,11 +3109,12 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour and those of VMs no
             # session held, which an update only adds to (ADR-1010 section 4, ADR-1085 D15), the combination of a
             # task (its trigger refuses a change), the default of a workgroup, overwritten by an admin (ADR-1027), the
-            # laptop bridge's switch, releases and requests (ADR-904 stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
-            # only added up (ADR-1051, 20261212160512_github_budgets), the direct messages, whose read time is set
-            # once (ADR-1050), the purchased and other credit of an org, which every settle updates, a referrer's
-            # day rows, which only add until they are booked (ADR-1104), and the bookings of a dedicated Mac with
-            # their holders, ended once (ADR-1106): never removed
+            # laptop bridge's switch, releases and requests (ADR-904 stage S4a), the GitHub budgets and webhook words
+            # the executors report, replaced by the next report or only added up (ADR-1051,
+            # 20261212160512_github_budgets), the direct messages, whose read time is set once (ADR-1050), the purchased
+            # and other credit of an org, which every settle updates, a referrer's day rows, which only add until they
+            # are booked (ADR-1104), and the bookings of a dedicated Mac with their holders, ended once (ADR-1106):
+            # never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

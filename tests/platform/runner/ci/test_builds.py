@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.ci.area import TARGET
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
@@ -57,7 +58,7 @@ class BuildLink(FakeLink):
         self.next_check += 1
         check_id = f"ck-{self.next_check:012x}"
         self.results[check_id] = {"state": "running"}
-        return {"check_id": check_id}
+        return {"check_id": check_id, "cpus": self.cores(body["build"])}
 
 
 class BuildGitHub(FakeGitHub):
@@ -78,6 +79,8 @@ class Setup:
         self.images.mkdir(exist_ok=True)
         data = config_data(spool=str(self.spool), task_url=TASK_URL, images=str(self.images))
         data["repositories"][0].update(builds=rules if rules is not None else RULES[:1], build_cpus=8)
+        if "build_size" in changes:  # an older configuration names the former size instead
+            del data["repositories"][0]["build_cpus"]
         data["repositories"][0].update(changes)
         data["registries"] = {REGISTRY: {"credential_file": str(tmp_path / "registry.json")}}
         self.config = parse(data)
@@ -218,6 +221,34 @@ def test_a_new_head_is_built_published_and_its_channel_tag_moved(tmp_path: Path)
     lines = text.splitlines()
     assert any(line.startswith("agent_ci_build_seconds_sum 0") for line in lines)
     assert any(line.startswith("agent_ci_builds_waiting 0") for line in lines)
+
+
+def test_a_former_build_size_goes_to_the_runner_as_its_name(tmp_path: Path) -> None:
+    """Review 1 of #1085 (ADR-1085 D4): the CI device of this repository is of class M5, where `xlarge` is 16 cores;
+    the controller reads `build_size` by the class sold as 12, so it sends the name - to `capacity` and `build` - and
+    the runner reads it by its own class; the audit rows record the 16 cores the runner reported."""
+    setup = Setup(tmp_path, build_size="xlarge")
+    control, link = setup.control, setup.link
+    link.vm_class = vm_size.M5
+    assert (setup.rule.repository.build_cpus, setup.rule.repository.build_size) == (12, "xlarge")
+
+    async def main() -> None:
+        await control.poll()
+        await control.advance()
+        await settle(control)
+        await control.advance()
+        assert setup.rule.active is not None
+        assert setup.rule.active.phase == "running"
+        link.finish("ck-000000000001", image=setup.archive())
+        await tick(control)
+        await control.advance()
+
+    asyncio.run(main())
+    assert link.ops("capacity") == [{"size": "xlarge"}]
+    (body,) = link.ops("build")
+    assert (body["build"].get("size"), "cpus" in body["build"]) == ("xlarge", False)
+    ended = [audit["detail"] for audit in link.audits if audit["detail"]["stage"] == "ended"]
+    assert [detail["cpus"] for detail in ended] == [16]
 
 
 def test_a_poll_serves_pull_requests_and_build_rules_together(tmp_path: Path) -> None:

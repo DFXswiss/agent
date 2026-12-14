@@ -19,6 +19,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_deliveries_total` | counter | `event` (GitHub webhook deliveries stored, ADR-798 A1) |
 | `agent_hub_github_deliveries_refused_total` | counter | `reason` (`headers`, `signature`, `body`, `owner`, `replay`) |
 | `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` | gauge | - (payload time to receipt, last hour) |
+| `agent_hub_github_handoff_failures_total` | counter | `event` (failed hand-offs to the pull reader, ADR-1137) |
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
@@ -28,8 +29,12 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_budget_held_longest_seconds` | gauge | `identity`, `resource`, `lane` |
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
+| `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
 | `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
+
+The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
+for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
 
 The two lines of the urgency rule (ADR-1148 section 8 point 3) are written only while its switch `urgency_quota_pause`
 is on (`urgency_holds`; switched off the rule is not asked). No alert: a hold is the intended behaviour.
@@ -38,7 +43,10 @@ The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a Git
 minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
 waits for - was held for the quota in the last 15 minutes (ADR-1051 section 5); `agent-hub-github-app-events-missing`
 (critical) while a GitHub App does not send an event the hub routes, `agent-hub-github-hook-silent` while an owner's
-active hook has been silent for 30 minutes and the owner has open pull requests.
+active hook has been silent for 30 minutes and the owner has open pull requests; `agent-hub-github-handoff-failed`
+while the hand-off of a stored delivery to the pull reader failed within 15 minutes (`agent_hub.pulls.handoff`; the
+log line `pulls.handoff event= seq= failed` names the delivery). Every handed-off event has its line from the start, so
+the first failure is an increase of the counter.
 
 The alert rule `agent-hub-device-start-failing` fires while a device has `health.FAILING_THRESHOLD` (3) or more start
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
@@ -71,6 +79,8 @@ import psycopg
 
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.github_budgets import view
+from agent_hub.pulls import metrics as pull_metrics
+from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import health
 from agent_hub.storage.sizes import Sizes, measure
 from agent_hub.webhooks.store import Measure
@@ -150,7 +160,18 @@ def _webhooks(found: Measure | None) -> list[str]:
         "# HELP agent_hub_github_delivery_lag_seconds_count Deliveries of the last hour that name their time.",
         "# TYPE agent_hub_github_delivery_lag_seconds_count gauge",
         f"agent_hub_github_delivery_lag_seconds_count {found.lag_count}",
+        "# HELP agent_hub_github_handoff_failures_total Stored GitHub webhook deliveries whose hand-off to the pull"
+        " reader failed, by event.",
+        "# TYPE agent_hub_github_handoff_failures_total counter",
+        *(f'agent_hub_github_handoff_failures_total{{event="{event}"}} {count}' for event, count in _failed(found)),
     ]
+
+
+def _failed(found: Measure) -> list[tuple[str, int]]:
+    """The failed hand-offs by event: a line for every event the hand-off takes (0 without a failure), so the first
+    failure raises a counter that exists, and one for any other event counted."""
+    counted = dict(found.handoff_failed)
+    return sorted({**dict.fromkeys(HANDLERS, 0), **counted}.items())
 
 
 def _start_failures(found: Mapping[str, int]) -> list[str]:
@@ -273,6 +294,7 @@ def render(
     budgets: Sequence[view.View] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
     owners: Sequence[tuple[str, int, int]] = (),
+    pulls_reads: Sequence[str] = (),
     holds: Holds | None = None,
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
@@ -298,6 +320,7 @@ def render(
         *_start_failures(start_failures or {}),
         *_budgets(budgets),
         *_webhook_alarms(apps, owners),
+        *pulls_reads,
         *_holds(holds),
     ]
     return "\n".join(lines) + "\n"
@@ -337,6 +360,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             budgets=budget_store.views(connection, now),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
+            pulls_reads=pull_metrics.READ_SECONDS.lines(),
             holds=urgency_holds(connection),
         ),
     )
