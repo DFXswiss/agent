@@ -320,8 +320,11 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   After a reading or an answered request ended its block the record is on probation until an answered request on it made after that end, at most for 24 hours after the end.
   The request that ended the block does not end the probation; a record that really works leaves it with the next answer of the session placed on it.
   While it is on probation the decision places one session at a time on it: a further session finds it deferred until 600 s after the newest order that placed a session on it since the end.
-  A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed: only a new version ends it.
-  So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it; the next block of that version is confirmed.
+  A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed when the refused session ran on an order the hub made since that end: only a new version ends it.
+  A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
+  So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
+  The next block of that version by a session placed since the end is confirmed.
+  A healthy record pays for this with the wait of its sessions for the one session on probation, and with a block until its next version when that session is refused for another reason of the same version within 24 hours.
   The untrusted guest can forge an answered request only for a record its session's order named at that time and cannot end a confirmed block, so forged answers cost at most that bound.
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up

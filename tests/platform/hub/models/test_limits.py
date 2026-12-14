@@ -705,6 +705,58 @@ def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys
     assert _state(keys, record) is None
 
 
+def test_a_stale_token_of_an_older_order_does_not_confirm_a_block(keys: Keys) -> None:
+    """Review 1 of #1206: a renewal writes a new version; a session that still holds the revoked token is refused
+    after the grace (the first block), and a reading ends that block. A second session that runs on an order made
+    before that end may still hold the revoked token: its refusal is no fact about the current version, so it makes an
+    ordinary block that the next reading ends - only a session placed on the record since the end confirms a block."""
+    writer = keys.bill.scene.writer.id
+    record, other = _further(keys, writer, 10), _further(keys, writer, 60)
+    first, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    second, order = _placed(keys, keys.issuer)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 120)
+    keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", _now(keys), record)
+    _wait(keys, 70)
+    assert _observe(keys, first, "401") == ("ok", None)
+    # both sessions move to the other record by orders made before the end
+    assert [_current(keys, session)[3] for session in (first, second)] == [other, other]
+    ended = _wait(keys, 60)
+    _record_reading(keys, record, ended)
+    assert _ended_by(keys, record) == ["reading"]
+    # ten minutes later the second session's request with the revoked token is refused under its former order
+    _wait(keys, 600)
+    assert _observe(keys, second, "401", seq=1, device=keys.issuer) == ("ok", None)
+    assert _held(keys, record)[-1] == ("blocked", None, None)
+    # it is no confirmed block: the next reading ends it
+    fetched = _wait(keys, 60)
+    _record_reading(keys, record, fetched)
+    assert _ended_by(keys, record) == ["reading", "reading"]
+    assert _state(keys, record) is None
+
+
+def test_a_later_block_of_an_older_version_does_not_end_a_probation(keys: Keys) -> None:
+    """Review 1 of #1206: the probation of the record's current version is about that version alone. A block of an
+    older version that a late report makes after the end does not end it; a later block of the current version holds
+    the record `blocked` while it holds, and its own end starts the probation anew."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session, _order = _placed(keys, device)
+    at = _wait(keys, 120)
+    assert _observe(keys, session, "401", device=device, at=format_time(at)) == ("ok", None)
+    ended = _wait(keys, 30)
+    _record_reading(keys, record, ended)
+    with keys.hub.pool.connection() as connection:
+        assert limits.probation(connection, [record], _now(keys)) == {record: ended}
+    # a late block of the former version, made after the end
+    _limit(keys, record, "blocked", session, at=_wait(keys, 10), identity="0")
+    with keys.hub.pool.connection() as connection:
+        assert limits.probation(connection, [record], _now(keys)) == {record: ended}
+
+
 def test_forged_answers_cost_a_bounded_number_of_sessions_per_version(keys: Keys) -> None:
     """Review 1 of #1206: an answered request is the untrusted guest's word. A forged answer that ends a real block
     puts the record on probation as an end by a reading does: one session tries it, and its refusal makes a block that

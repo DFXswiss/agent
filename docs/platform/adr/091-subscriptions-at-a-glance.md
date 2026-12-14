@@ -405,7 +405,7 @@ subscriptions of the operator, records measured by the central executor, and end
        ADR-818 §6, or a token file in the state `blocked`: a new login or reading is needed) or not usable without any
        known end that a reset or a release would bring (a limit without an end, a state that names none) – counts at now
        as on the list and is left out of the line just after now (1 ms, so the point at now stays the list's figure).
-       (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: the `blocked` limit of a record ends at a reading or an answered request on it after the block, when it is of the record's current version and not confirmed by an earlier end within 24 hours.)
+       (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: the `blocked` limit of a record ends at a reading or an answered request on it after the block, when it is of the record's current version and the block is not confirmed (ADR-818 §6).)
        The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count); the page
        says it in one sentence below the chart, never folded, and the (i) explains it; the agent tool prints it.
        Each item of `held` also names its subscriptions by their keys, in the order of the list.
