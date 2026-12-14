@@ -8,20 +8,69 @@ The number of cores is the only input of a size; RAM and disk follow (`catalogue
 any more: it is read only from stored history and from an older device configuration (`from_old_name`).
 
 Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid`), whose message starts with
-`SENTENCE` and ends with one short reason (`CORES_MISSING`, `out_of_range`, `not_twice`, `name_gone`).
+`SENTENCE` and ends with one short reason (`CORES_MISSING`, `out_of_range`, `not_twice`, `name_gone`,
+`disk_not_per_core`).
+
+**Device classes** (owner decision of 2026-12-14, `classes` of the catalogue): the RAM and disk of a core depend on the
+class of the device the VM runs on - `M6`, sold to every organization, 2 GiB RAM and 15 GiB disk per core; `M5`, an
+operator's own workspace device, never sold and never charged, 6 GiB RAM and 24 GiB disk per core. The class is a
+property of the device that the hub keeps and delivers (`vm_class` of the device state); the runner never chooses it.
+A request still names only cores, and the declarations of ADR-390 keep the package's figures (`memory_of`, `disk_of`:
+twice the cores in GiB, 15 GiB per core - the public rule); the VM gets the RAM and disk of its device's class
+(`memory_mib(cpus, vm_class)`, `disk_gib(cpus, vm_class)`, `catalogue(vm_class)`). Without a class - an older hub, or
+before the first device state - every value is the one of `M6` (`DEFAULT_CLASS`), the packages as they were sold
+before the classes. The names the CI area uses (`VmSizeInvalid`, `cpus`, `name_gone`, `CODE`, `message`,
+`catalogue()`, `CATALOGUE`) keep their meaning: without a class they are the `M6` figures.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import MappingProxyType
 
 MIN_CPUS = 1
 MAX_CPUS = 12
 MIB_PER_CPU = 2048
-"""The RAM of one package."""
+"""The RAM of one package (class `M6`)."""
 GIB_PER_CPU = 15
-"""The disk of one package (ADR-1085 D3)."""
+"""The disk of one package (class `M6`, ADR-1085 D3)."""
+
+
+@dataclass(frozen=True)
+class VmClass:
+    """A device class of the catalogue (`classes.<name>` of `contracts/vm/packages.json`)."""
+
+    name: str
+    memory_mib_per_core: int
+    disk_gib_per_core: int
+    sold: bool
+
+
+M6 = "M6"
+M5 = "M5"
+CLASSES: Mapping[str, VmClass] = MappingProxyType(
+    {
+        M6: VmClass(M6, MIB_PER_CPU, GIB_PER_CPU, sold=True),
+        # 6 GiB: the largest whole number with 18 x 6 <= 124 GiB and 36 x 6 <= 232 GiB for VMs; 24 GiB: the largest
+        # that fits the smallest M5 Ultra SSD (1 TB, 931 GiB) with the host reserve (owner decision of 2026-12-14)
+        M5: VmClass(M5, 6144, 24, sold=False),
+    }
+)
+DEFAULT_CLASS = M6
+"""The class of a device whose hub names none (an older hub) and before the first device state (module docstring)."""
+
+
+def vm_class(value: object) -> str:
+    """`value` as a device class: None (not named) is `DEFAULT_CLASS`, a name of `CLASSES` itself; `ValueError` for any
+    other value (the hub's answer is then malformed)."""
+    if value is None:
+        return DEFAULT_CLASS
+    if not isinstance(value, str) or value not in CLASSES:
+        raise ValueError("vm_class")
+    return value
+
+
 CODE = "vm_size_invalid"
 SENTENCE = (
     "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12,"
@@ -69,20 +118,26 @@ def name_gone(name: object) -> str:
     return f"size names are gone: {_shown(name)}"
 
 
-def memory_mib(cpus: int) -> int:
-    """The RAM of a VM of `cpus` cores in MiB."""
-    return MIB_PER_CPU * cpus
+def disk_not_per_core(value: object) -> str:
+    return f"disk {_shown(value)} is not {GIB_PER_CPU} GiB per core"
 
 
-def disk_gib(cpus: int) -> int:
-    """The disk of a VM of `cpus` cores in GiB: 15 per core, free with every core and never chosen on its own
-    (ADR-1085 D3)."""
-    return GIB_PER_CPU * cpus
+def memory_mib(cpus: int, vm_class: str = DEFAULT_CLASS) -> int:
+    """The RAM of a VM of `cpus` cores in MiB on a device of the class."""
+    return CLASSES[vm_class].memory_mib_per_core * cpus
 
 
-def catalogue() -> Mapping[int, tuple[int, int, int]]:
-    """The 12 sizes: cores -> `(cores, memory_mib, disk_gib)`."""
-    return MappingProxyType({n: (n, memory_mib(n), disk_gib(n)) for n in range(MIN_CPUS, MAX_CPUS + 1)})
+def disk_gib(cpus: int, vm_class: str = DEFAULT_CLASS) -> int:
+    """The disk of a VM of `cpus` cores in GiB on a device of the class: free with every core and never chosen on its
+    own (ADR-1085 D3)."""
+    return CLASSES[vm_class].disk_gib_per_core * cpus
+
+
+def catalogue(vm_class: str = DEFAULT_CLASS) -> Mapping[int, tuple[int, int, int]]:
+    """The 12 sizes of the class: cores -> `(cores, memory_mib, disk_gib)`."""
+    return MappingProxyType(
+        {n: (n, memory_mib(n, vm_class), disk_gib(n, vm_class)) for n in range(MIN_CPUS, MAX_CPUS + 1)}
+    )
 
 
 CATALOGUE = catalogue()
@@ -103,6 +158,14 @@ def memory_of(cores: int, mib: int, shown: str | None = None) -> int:
     if mib != memory_mib(cores):
         raise VmSizeInvalid(not_twice(shown or f"{mib}MiB"))
     return mib
+
+
+def disk_of(cores: int, gib: int, shown: str | None = None) -> int:
+    """`gib` checked as the disk of a VM of `cores` cores: exactly `15 * cores` GiB; `VmSizeInvalid` otherwise, naming
+    the disk as `shown` (as it was written) or in GiB (ADR-1085 D3: the disk follows the cores)."""
+    if gib != disk_gib(cores):
+        raise VmSizeInvalid(disk_not_per_core(shown or f"{gib}GiB"))
+    return gib
 
 
 def requested(params: Mapping[str, object], key: str = "cpus") -> int | None:

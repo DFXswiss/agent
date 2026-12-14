@@ -43,22 +43,30 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import admission, spawner
+from agent_runner import admission, spawner, vm_size
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
+from agent_runner.metrics.device import lima_home
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
 from agent_runner.sync.http import HubClient, HubTransportError
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.capacity import Usage, compute, measured_used_mib, physical_memory_mib
+from agent_runner.vm.capacity import (
+    Usage,
+    compute,
+    disk_room_gib,
+    disk_total_gib,
+    measured_used_mib,
+    physical_memory_mib,
+)
 from agent_runner.workvm import accounts, firewall, image, records, volume
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import POOL_CPUS, VOLUME_POLL, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Spool, Store, TestRuns, read_output
@@ -696,6 +704,17 @@ def workvms_for(context: Any) -> WorkVms | None:
         )
         return found.balance_mib - device_admission.pending()
 
+    home = str(lima_home(context.host.env))
+
+    async def device_disk_room_gib() -> int | None:
+        """The disk a new VM may still be promised (ADR-1085 D3, `vm.capacity.disk_room_gib`): the volume of the
+        workgroup VMs (its APFS container, which the volume of the slot homes shares) less the host reserve, less the
+        disks of every workgroup VM, work VM and pool entry that is not deleted, also of a stopped one."""
+        total = await asyncio.to_thread(disk_total_gib, home)
+        pool_disk = vm_size.disk_gib(POOL_CPUS, config.vm_class)
+        promised = await vm_records.disk_promised(db) + await records.disk_in_use(db, pool_disk)
+        return disk_room_gib(total, promised)
+
     def shell_for(vm: WorkVm) -> VmShell:
         return VmShell(command, vm.slot, vm.lima_name)
 
@@ -709,6 +728,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         pool_size=config.workvm_pool_size,
         disk_quota_gib=config.workvm_disk_quota_gib,
         keep_stopped_seconds=config.workvm_keep_stopped_seconds,
+        vm_class=config.vm_class,
         retired=frozenset()
         if config.workvm_slots_self
         else retired_slots(config.vm_prefix, count, config.workvm_ssh_port_base),
@@ -767,6 +787,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         boundary_ok=boundary,
         boundary_holds=boundary.holds,
         free_memory_mib=free_memory_mib,
+        disk_room_gib=device_disk_room_gib,
         admission=device_admission,
         log=_logger(context),
         emit=emit,

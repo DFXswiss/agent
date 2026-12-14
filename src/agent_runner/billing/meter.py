@@ -9,15 +9,16 @@ and the interval is attributed:
 - the **session VM** of a workgroup (`runner.vm`, state `running`) is shared by the sessions that hold it: the
   interval is split evenly, with the largest remainder, between the sessions on it in a holding state (`HOLDING`:
   from `agent_starting` through `idle`, `resuming`, `stopping`; never `suspended`) - so the shares add up to the
-  interval and a shared VM is never charged twice. A VM no session holds (warm pool, idle before the idle stop) is not
-  charged.
+  interval and a shared VM is never charged twice. A VM no session holds (idle before the idle stop) is borne by its
+  workgroup towards a hub of `state.bearers`, else not recorded; a warm pool VM is not handed out and not recorded.
 - other VMs come from the extension point `<area>/billing_vms.py:VMS`, a callable `VMS(context, conn)` returning
   `MeteredVm`s (the temporary work VMs of KOR-29: `vm_kind` `work`, their size and the requesting session, which
   bears the whole interval, with the person whose turn requested it, `workvm.triggered_by`).
 
 Towards a hub of `billing.api >= 2` every item of a VM with a known capacity carries it (`cpus`, `memory_mib`,
-`disk_gib`; `MeteredVm.capacity`): the workgroup VM's row with 15 GiB disk per core (`vm_size.disk_gib`, ADR-1085
-D3), a work VM's row; a Mac has none.
+`disk_gib`; `MeteredVm.capacity`): the workgroup VM's row (its cores, and the RAM and disk of those cores on the
+device's class, ADR-1085 D3; a row from before the packages with its former 20 GiB disk), a work VM's row; a Mac has
+none.
 A VM sized in cores (`agent_runner.vm_size`: every workgroup VM and every new work VM) names no size in its items and
 always carries its capacity, whose `cpus` are its packages; only a Mac (`mac`) and a work VM of a stored former size
 name (`standard`, `large`, `xlarge`) name a `size`.
@@ -27,6 +28,13 @@ Towards a hub whose device state has the section `prompt_queue` (ADR-083 section
 the tick (`credentials.acting.stamp`: the turn's acting user of a main session, the acting user of the
 `subagent.request` of a child), for another VM the person its source names (`MeteredVm.triggered_by`); null when
 unknown.
+
+Towards a hub that takes items without a session (`state.bearers`, `billing.api >= 4`; owner rule of 2026-12-14:
+whenever capacity is consumed it is recorded with its USD equivalent, on every device and for every class, also an own
+device never charged) every item names its bearer (`bearer_kind`: `session`, or for a VM no session bears `workgroup`
+with `wg_id` and `org_id` - a workgroup VM no session holds, idle before its idle stop - or `device` - a login VM, the
+device's own work) and the device's class (`vm_class`, `vm.device_class`; not for a Mac, whose box is no VM of the
+device).
 
 One `runtime` item per session and interval (at most `MAX_ITEM_MS`; a longer gap is sent in pieces) and the new
 `measured_through` are written in one transaction: a crash measures nothing twice and loses nothing. A VM seen for
@@ -52,12 +60,18 @@ from agent_runner.credentials import acting
 from agent_runner.model.gateways import running_service
 from agent_runner.prompts import hub_queue
 from agent_runner.sessions.records import time_text
+from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB
 
 TICK_S = 5.0
 MAX_ITEM_MS = 3_600_000
 HOLDING = frozenset({"agent_starting", "prompt_delivering", "working", "idle", "resuming", "stopping"})
 SESSION_KIND = "session"
 """The `vm_kind` of a workgroup VM; its items name no size (the sizes in cores, `agent_runner.vm_size`)."""
+SESSION_BEARER = "session"
+WORKGROUP_BEARER = "workgroup"
+DEVICE_BEARER = "device"
+NO_CLASS_KINDS = frozenset({"mac"})
+"""Kinds that are no Lima VM of the device: their items name no device class."""
 
 
 @dataclass(frozen=True)
@@ -74,7 +88,13 @@ class MeteredVm:
     sessions: tuple[str, ...]
     triggered_by: tuple[str | None, ...] = ()
     capacity: tuple[int, int, int | None] | None = None
-    """The VM's cpus, memory in MiB and disk in GiB (None: unknown, a Mac; the disk alone may be unknown)."""
+    """The VM's cpus, memory in MiB and disk in GiB (a Mac: the hardware of its box; None: unknown; the disk alone may
+    be unknown)."""
+    bearer_kind: str = "session"
+    """Who bears the runtime when no session does (`sessions` empty, only towards a hub of `state.bearers`):
+    `workgroup` - a workgroup VM no session holds (`wg_id`, `org_id`), `device` - the device's own work (a login VM)."""
+    wg_id: str | None = None
+    org_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -108,23 +128,29 @@ async def session_vms(context: Any, conn: AsyncConnection[Any]) -> list[MeteredV
     """The running workgroup VMs with the sessions that hold them, their acting users at this moment and the VM's
     capacity."""
     cursor = await conn.execute(
-        "SELECT v.id, s.id::text, s.depth, v.cpus, v.memory_mib FROM runner.vm v"
+        "SELECT v.id, s.id::text, s.depth, v.cpus, v.memory_mib, coalesce(v.disk_gib, %s), v.wg_id::text,"
+        " v.org_id::text FROM runner.vm v"
         " LEFT JOIN runner.session s ON s.vm_id = v.id AND s.state = ANY(%s)"
         " WHERE v.state = 'running' ORDER BY v.id, s.id",
-        (sorted(HOLDING),),
+        (LEGACY_VM_DISK_GIB, sorted(HOLDING)),
     )
     held: dict[str, list[_Holder]] = {}
     sizes: dict[str, tuple[int, int, int | None]] = {}
-    for vm, session_id, depth, cpus, memory in await cursor.fetchall():
+    owners: dict[str, tuple[str | None, str | None]] = {}
+    for vm, session_id, depth, cpus, memory, disk, wg_id, org_id in await cursor.fetchall():
         holders = held.setdefault(str(vm), [])
-        sizes[str(vm)] = (int(cpus), int(memory), vm_size.disk_gib(int(cpus)))  # 15 GiB per core (ADR-1085 D3)
+        # the VM's own RAM and disk (its cores on the device's class, ADR-1085 D3; a row from before: 20 GiB)
+        sizes[str(vm)] = (int(cpus), int(memory), int(disk))
+        owners[str(vm)] = (wg_id, org_id)
         if session_id is not None:
             holders.append(_Holder(str(session_id), int(depth)))
     found = []
     for vm, holders in held.items():
         stamps = tuple([await acting.stamp(conn, holder) for holder in holders])
         sessions = tuple(holder.id for holder in holders)
-        found.append(MeteredVm(vm, SESSION_KIND, None, sessions, stamps, sizes[vm]))
+        wg_id, org_id = owners[vm]
+        # a VM no session holds is borne by its workgroup (towards a hub of `state.bearers`)
+        found.append(MeteredVm(vm, SESSION_KIND, None, sessions, stamps, sizes[vm], WORKGROUP_BEARER, wg_id, org_id))
     return found
 
 
@@ -141,6 +167,57 @@ def _capacity(vm: MeteredVm) -> dict[str, int]:
     return {"cpus": cpus, "memory_mib": memory} | ({} if disk is None else {"disk_gib": disk})
 
 
+@dataclass(frozen=True)
+class _Fields:
+    """What the items of one pass carry beyond the interval (`measure`)."""
+
+    triggered: bool
+    capacity: bool
+    vm_class: str | None
+    """The device's class, towards a hub of `state.bearers` (None: no bearer fields and no item without a session)."""
+
+
+def _items(vm: MeteredVm, begin: datetime, end: datetime, fields: _Fields) -> list[dict[str, Any]]:
+    """The `runtime` items of `vm` for `[begin, end]`: one per session that holds it (split evenly), or - towards a hub
+    of `state.bearers` - one of its bearer when no session does (a workgroup VM no session holds, a login VM)."""
+    total = int((end - begin) / timedelta(milliseconds=1))
+    if vm.sessions:
+        stamps = vm.triggered_by or (None,) * len(vm.sessions)
+        shares = zip(vm.sessions, split(total, len(vm.sessions)), stamps, strict=True)
+        bearers: list[tuple[dict[str, Any], int, str | None]] = [
+            ({"session_id": session_id}, share, stamp) for session_id, share, stamp in shares
+        ]
+    elif fields.vm_class is not None and vm.bearer_kind == WORKGROUP_BEARER and vm.wg_id and vm.org_id:
+        bearers = [({"wg_id": vm.wg_id, "org_id": vm.org_id}, total, None)]
+    elif fields.vm_class is not None and vm.bearer_kind == DEVICE_BEARER:
+        bearers = [({}, total, None)]
+    else:
+        return []
+    found = []
+    for bearer, share, stamp in bearers:
+        if share <= 0:
+            continue
+        item: dict[str, Any] = bearer | {
+            "vm_id": vm.vm_id,
+            "vm_kind": vm.vm_kind,
+            "from": time_text(begin.timestamp()),
+            "to": time_text(end.timestamp()),
+            "runtime_ms": share,
+        }
+        if vm.size is not None:
+            item["size"] = vm.size
+        if fields.triggered:
+            item["triggered_by"] = stamp
+        if fields.capacity or vm.size is None:  # a VM sized in cores is known by its capacity alone
+            item |= _capacity(vm)
+        if fields.vm_class is not None:
+            item["bearer_kind"] = SESSION_BEARER if vm.sessions else vm.bearer_kind
+            if vm.vm_kind not in NO_CLASS_KINDS:
+                item["vm_class"] = fields.vm_class
+        found.append(item)
+    return found
+
+
 async def measure(
     context: Any,
     conn: AsyncConnection[Any],
@@ -149,9 +226,12 @@ async def measure(
     *,
     triggered: bool = False,
     capacity: bool = False,
+    vm_class: str | None = None,
 ) -> int:
     """One pass in the caller's transaction (module docstring); the number of `runtime` items written (with
-    `triggered_by` when `triggered`, with the VM's capacity when `capacity`)."""
+    `triggered_by` when `triggered`, with the VM's capacity when `capacity`, with the bearer and the device's class
+    `vm_class` - and for a VM no session bears - when it is given)."""
+    fields = _Fields(triggered, capacity, vm_class)
     vms: list[MeteredVm] = []
     for source in sources():
         vms.extend(await source(context, conn))
@@ -170,28 +250,10 @@ async def measure(
             " GREATEST(runner.billing_meter.measured_through, EXCLUDED.measured_through)",
             (vm.vm_id, now),
         )
-        if start is None or start >= now or not vm.sessions:
+        if start is None or start >= now:
             continue
         for begin, end in pieces(start, now):
-            total = int((end - begin) / timedelta(milliseconds=1))
-            stamps = vm.triggered_by or (None,) * len(vm.sessions)
-            for session_id, share, stamp in zip(vm.sessions, split(total, len(vm.sessions)), stamps, strict=True):
-                if share <= 0:
-                    continue
-                item: dict[str, Any] = {
-                    "session_id": session_id,
-                    "vm_id": vm.vm_id,
-                    "vm_kind": vm.vm_kind,
-                    "from": time_text(begin.timestamp()),
-                    "to": time_text(end.timestamp()),
-                    "runtime_ms": share,
-                }
-                if vm.size is not None:
-                    item["size"] = vm.size
-                if triggered:
-                    item["triggered_by"] = stamp
-                if capacity or vm.size is None:  # a VM sized in cores is known by its capacity alone
-                    item |= _capacity(vm)
+            for item in _items(vm, begin, end, fields):
                 await outbox.enqueue(conn, "runtime", item)
                 written += 1
     return written
@@ -226,7 +288,13 @@ async def tick(context: Any, service: Any) -> int:
             now,
             triggered=hub_queue.api(env.desired),
             capacity=state.reservations(env.desired),
+            vm_class=_device_class(context) if state.bearers(env.desired) else None,
         )
+
+
+def _device_class(context: Any) -> str:
+    """The class of the device (`Config.vm_class`, `vm.device_class`); `M6` for a context without a config."""
+    return str(getattr(getattr(context, "config", None), "vm_class", vm_size.DEFAULT_CLASS))
 
 
 def _line(context: Any, text: str) -> None:

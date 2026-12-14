@@ -135,7 +135,8 @@ document differ, this document wins; §4.6 lists the spike defects that MUST NOT
   restart the daemon (HOT-59), with one exception: the watchdog of the task `metrics` (08-monitoring.md section 2)
   asks the same check for a restart (reasons `metrics_stuck`: a sampling round that did not end 10 s after its cancel;
   `metrics_stalled`: three rounds in a row cut after 60 s, whose worker threads may still hold the shared executor),
-  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes); it
+  because only a new process clears such a hang (2026-12-11: textfile and device report stopped for 79 minutes), and
+  so does the task `vm-class` (reason `vm_class`: the hub named another class of the device, §1.3 `VM_POOL_CPUS`); it
   takes the same log line, record, counter and bound of three an hour (a held one writes `self_restart_held` once
   per reason; the watchdog then pauses its rounds, `runner.alert metrics_paused`, and asks again every 15 s).
   The restart counts once it is stored; one whose record failed (`runner.selfcheck
@@ -231,7 +232,10 @@ CPU and disk.
   - Notes: b64u Ed25519 public key
 - Name: `VM_POOL_CPUS`
   - Default: 4
-  - Notes: the cores of the session-VM warm pool and of the golden image, 1-12, RAM twice the cores in GiB (the sizes in cores, `agent_runner.vm_size`).
+  - Notes: the cores of the session-VM warm pool and of the golden image, 1-12, with the RAM and disk per core of the device's class (the sizes in cores, `agent_runner.vm_size`).
+    The class is no setting: the hub keeps it per device and names it in the device state (`vm_class`: `M6` 2 GiB RAM and 15 GiB disk per core, `M5` 6 GiB and 24 GiB; absent from an older hub, which means `M6`).
+    The runner keeps the named class in the file `vm_class` of its home, reads it at the start (`Config.vm_class`, `vm.device_class`) and sizes every VM it creates with it; when the hub names another class, the task `vm-class` writes it and the daemon restarts itself (`runner.vm_class changed`, self-restart reason `vm_class`, bounded like every self-restart).
+    VMs that exist keep their size; the warm pools replace their VMs of the other class.
     The size of a new workgroup VM is the hub's `vm_cpus` of its placement (the workgroup's `session_vm_cpus`, §3.3.2); a placement of another size than the pool's clones a fresh VM.
     It replaces the former `VM_CPUS` / `VM_MEMORY_MIB`: set in an older device configuration, they are taken as `VM_POOL_CPUS` with the warning `runner.config_translated` when the RAM is exactly twice the cores in GiB and the cores are 1-12, else the runner refuses to start with `config_invalid` `VM_CPUS:vm_size_invalid`.
 - Name: `WORKVM_MAX_CPUS`
@@ -1151,6 +1155,13 @@ high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
 `vm_memory_used_mib` the real use, `vm_slots_total`/`vm_slots_free` the VMs of the default size the budget holds and
 the room takes now (derived from the bytes; the free slots follow the RAM only, the CPU never sets them to zero, ADR-819 §8).
+**Disk (ADR-1085 D3, not overbooked):** the disks of every VM of the device that is not deleted plus the disk of a new VM stay within the size of the VM volume less `HOST_DISK_RESERVE_GIB` = 40 GiB (`vm.capacity.disk_room_gib`).
+Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stopped, work, test, browser, login and CI VMs and work VM pool entries, each with 15 GiB per core; a workgroup VM row from before the packages counts with its former 20 GiB (`LEGACY_VM_DISK_GIB`).
+Clones and pool VMs in flight count until their row exists.
+The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
+The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
+With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB for 36 cores of 24 GiB (864 GiB).
+A clone that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_gib= need_gib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
 A session needing a
 new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
 it, they give way (`RECLAIM`, §3.7); else a pool VM is given up, idle work VMs are stopped, or the least recently used

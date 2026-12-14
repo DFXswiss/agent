@@ -379,10 +379,9 @@ class TestRuns:
         """The run's cores (ADR-390), as `execute` chooses them."""
         return await self._choice(exported, params, requested_cpus(params))
 
-    @staticmethod
-    def memory_mib(cpus: int) -> int:
-        """The RAM of a run VM of `cpus` cores."""
-        return vm_size.memory_mib(cpus)
+    def memory_mib(self, cpus: int) -> int:
+        """The RAM of a run VM of `cpus` cores on this device (its class)."""
+        return self.workvms.deps.settings.sizes[cpus][1]
 
     async def _execute(self, ctx: OperationContext, exported: Path, *, exported_already: bool) -> dict[str, Any]:
         session, params = ctx.session, ctx.params

@@ -75,7 +75,7 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.vm import records
-from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute, vm_footprint_mib
+from agent_runner.vm.capacity import NO_USAGE, Capacity, Usage, compute, disk_room_gib, vm_footprint_mib
 from agent_runner.vm.lima import Instance, Lima, LimaError, memory_gib
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
 from agent_runner.vm.room import Room
@@ -207,6 +207,9 @@ class VmSettings:
     operator_root: bool = False
     """`Config.guest_operator_root`: the value of `OPERATOR_ROOT_PARAM` at every start (`guest_params`); off unless
     the device says on (ADR-465 addendum)."""
+    vm_class: str = vm_size.DEFAULT_CLASS
+    """`Config.vm_class`: the class of the device (`vm.device_class`), the RAM and disk per core of every workgroup VM
+    and pool VM it creates (`memory_of`, `disk_of`)."""
 
     @classmethod
     def from_config(cls, config: Config) -> VmSettings:
@@ -218,18 +221,27 @@ class VmSettings:
             memory_reserve_mib=config.memory_reserve_mib,
             vm_idle_seconds=config.vm_idle_seconds,
             operator_root=config.guest_operator_root,
+            vm_class=config.vm_class,
         )
+
+    def memory_of(self, cpus: int) -> int:
+        """The RAM of a new VM of `cpus` cores on this device (its class)."""
+        return vm_size.memory_mib(cpus, self.vm_class)
+
+    def disk_of(self, cpus: int) -> int:
+        """The disk of a new VM of `cpus` cores on this device (its class, ADR-1085 D3)."""
+        return vm_size.disk_gib(cpus, self.vm_class)
 
     def current_size(self, row: VmRow) -> bool:
         """True when the VM has the pool's size (`VM_POOL_CPUS`; HOT-32: a pool VM of an older size is replaced)."""
-        return has_size(row, self.cpus)
+        return has_size(row, self.cpus, self.vm_class)
 
 
-def has_size(row: VmRow, cpus: int) -> bool:
-    """True when the VM has `cpus` cores and the RAM of that many packages (`agent_runner.vm_size`): the size a new
-    workgroup VM of a placement with `vm_cpus` = `cpus` gets (HOT-32: a VM of another size keeps its sessions and takes
-    no new task)."""
-    return (row.cpus, row.memory_mib) == (cpus, vm_size.memory_mib(cpus))
+def has_size(row: VmRow, cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> bool:
+    """True when the VM has `cpus` cores and the RAM of that many cores on a device of the class
+    (`agent_runner.vm_size`): the size a new workgroup VM of a placement with `vm_cpus` = `cpus` gets (HOT-32: a VM of
+    another size - also one of another class - keeps its sessions and takes no new task)."""
+    return (row.cpus, row.memory_mib) == (cpus, vm_size.memory_mib(cpus, vm_class))
 
 
 @dataclass
@@ -279,6 +291,9 @@ class VmEnv:
     # Host facts of the capacity report (None: unknown, the counter is left out).
     cpus: Callable[[], int | None] = _unknown
     disk_free_mib: Callable[[], int | None] = _unknown
+    disk_total_gib: Callable[[], int | None] = _unknown
+    """The size of the VM volume in GiB (`capacity.disk_total_gib`; its APFS container): the bound of the disks the
+    device hands out (`Pool.disk_room_gib`); None: unknown, no bound."""
     measured_used_mib: Callable[[], int | None] = _unknown
     """The memory the host really uses now (`capacity.measured_used_mib`, `vm_stat`); None: unknown, the promise counts
     (ADR-364)."""
@@ -613,11 +628,12 @@ class Provisioner:
 
             return run
 
-        # cores, RAM and disk of the package size (ADR-1085 D3): the golden has the disk of one package, grown here
+        # cores, RAM and disk of the cores on this device's class (ADR-1085 D3): the golden has the disk of one package,
+        # grown here
         sets = [
             f".cpus = {cpus}",
-            f'.memory = "{memory_gib(vm_size.memory_mib(cpus))}GiB"',
-            f'.disk = "{vm_size.disk_gib(cpus)}GiB"',
+            f'.memory = "{memory_gib(env.settings.memory_of(cpus))}GiB"',
+            f'.disk = "{env.settings.disk_of(cpus)}GiB"',
         ]
         if pool:
             sets.append(SELFTEST_SET)
@@ -670,6 +686,22 @@ class Pool:
         # check awaits the store, so without it two claimants could both take the last free slot. It is the device's
         # one transaction (`Admission.lock`), so the work VMs never claim the same RAM meanwhile.
         self.slot_lock = env.admission.lock
+        self.disk_reserved = 0
+        """GiB of the clones checked under `slot_lock` whose row does not exist yet (`VmManager._slot`): counted in
+        `disk_room_gib` until the row holds the disk."""
+
+    async def disk_room_gib(self) -> int | None:
+        """The disk a new workgroup VM may still be promised (`capacity.disk_room_gib`, ADR-1085 D3): the VM volume less
+        the host reserve less the disks of every VM of the device that is not deleted - the workgroup VMs' rows, the
+        other areas' VMs (`Usage.disk_gib`) - and of those in flight without a row (the clones of `disk_reserved`, the
+        pool VMs being filled). None: the volume's size is unknown. Call it under `slot_lock`."""
+        total = self.env.disk_total_gib()
+        if total is None:
+            return None
+        rows = await records.disk_promised(self.env.db)
+        other = (await self.env.other_usage()).disk_gib
+        in_flight = self.disk_reserved + self.filling * self.env.settings.disk_gib
+        return disk_room_gib(total, rows + other + in_flight)
 
     async def missing(self, golden: GoldenRef | None) -> int:
         """Clones to start now: up to POOL_SIZE, at most 2 in flight, only into free slots."""
@@ -686,7 +718,11 @@ class Pool:
         # and the waiting requests of the device's admission keep what they need (05-runner.md section 3.8)
         waiting = sum(ticket.memory_mib for ticket in self.env.admission.reserving())
         room = capacity.slots_free_now - -(-waiting // vm_footprint_mib(self.env.settings.memory_mib))
-        return max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
+        found = max(min(wanted, MAX_PARALLEL_FILLS - self.filling, room), 0)
+        disk = await self.disk_room_gib() if found else None
+        if disk is not None:  # a warm VM's disk is promised like any other (ADR-1085 D3): no clone the disk cannot hold
+            found = min(found, max(disk, 0) // self.env.settings.disk_gib)
+        return found
 
     async def purge(self, golden: GoldenRef | None) -> int:
         """Delete pool VMs of another golden, of another size than a new VM or booted with another operator-root value
@@ -758,6 +794,7 @@ class Pool:
                     token_sha256=records.token_hash(token),
                     cpus=env.settings.cpus,
                     memory_mib=env.settings.memory_mib,
+                    disk_gib=env.settings.disk_gib,
                     created_at=env.now(),
                 )
             except BaseException:

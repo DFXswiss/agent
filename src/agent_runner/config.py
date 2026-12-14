@@ -383,6 +383,10 @@ class Config:
     organisation devices and before enrollment; the guest falls back to the restricted rule for anything but `on`."""
     guest_operator_root_set: bool = False
     """True when `GUEST_OPERATOR_ROOT` was set explicitly (otherwise the default follows the device kind)."""
+    vm_class: str = vm_size.DEFAULT_CLASS
+    """The class of this device as the hub last named it (`vm.device_class`, the file `VM_CLASS_FILE` in the home, read
+    at the start; `M6` before the hub named one): the RAM and disk per core of every VM the runner creates
+    (`agent_runner.vm_size`). No setting: the hub keeps it (owner decision of 2026-12-14, rule E-76)."""
 
     @property
     def pool_size(self) -> int:
@@ -391,13 +395,15 @@ class Config:
 
     @property
     def vm_pool_memory_mib(self) -> int:
-        """The RAM of a session-VM pool VM: twice its cores in GiB (`agent_runner.vm_size`)."""
-        return vm_size.memory_mib(self.vm_pool_cpus)
+        """The RAM of a session-VM pool VM: its cores with the RAM per core of the device's class
+        (`agent_runner.vm_size`)."""
+        return vm_size.memory_mib(self.vm_pool_cpus, self.vm_class)
 
     @property
     def vm_disk_gib(self) -> int:
-        """The disk of a session-VM pool VM: 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3)."""
-        return vm_size.disk_gib(self.vm_pool_cpus)
+        """The disk of a session-VM pool VM: its cores with the disk per core of the device's class
+        (`agent_runner.vm_size`, ADR-1085 D3)."""
+        return vm_size.disk_gib(self.vm_pool_cpus, self.vm_class)
 
     @property
     def contexts_dir(self) -> Path:

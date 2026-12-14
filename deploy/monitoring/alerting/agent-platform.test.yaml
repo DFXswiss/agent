@@ -314,6 +314,25 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: watchdog-device }
 
+  # 2026-12-14: a restart for a new class of the device (reason vm_class, the hub named another class) is planned
+  # and raises no alert; a restart of another reason on the same device still does.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_self_check_failures_total{server="class-device",reason="threads"}'
+        values: '0x158'
+      - series: 'agent_runner_device_self_restarts_total{server="class-device",reason="threads"}'
+        values: '0x60 1x98'
+      - series: 'agent_runner_device_self_restarts_total{server="class-device",reason="vm_class"}'
+        values: '0x20 1x138'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: class-device }
+
   # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
   - interval: 15s
     input_series:

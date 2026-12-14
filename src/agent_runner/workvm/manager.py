@@ -418,6 +418,14 @@ class Settings:
     retired: frozenset[int] = frozenset()
     """Slots beyond `slots` that `workvm install` retired (HOT-57: their processes ended, the anchor blocks their
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
+    vm_class: str = vm_size.DEFAULT_CLASS
+    """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
+    every pool entry gets the RAM and disk per core of it (`sizes`)."""
+
+    @property
+    def sizes(self) -> Mapping[int, tuple[int, int, int]]:
+        """The 12 sizes of a VM of this device: cores -> `(cores, memory_mib, disk_gib)` of its class."""
+        return vm_size.catalogue(self.vm_class)
 
 
 _OPERATION: ContextVar[str | None] = ContextVar("workvm_operation", default=None)
@@ -635,6 +643,9 @@ class Deps:
     device_name: Callable[[str], Awaitable[str | None]] = field(default_factory=lambda: _no_name)
     """The name of this device in an organization (its ID): the label of its `device.profile`, as `list_members`
     shows the device (`service.DeviceName`); None while it has none."""
+    disk_room_gib: Callable[[], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_room)
+    """The disk a new VM of any kind may still be promised on this device (`vm.capacity.disk_room_gib`: the VM volume
+    less its host reserve less the disks of every VM that is not deleted); None: unknown, no bound."""
     spawn: Callable[[WorkVm, Sequence[str]], Awaitable[Any]] = field(default_factory=lambda: _no_spawn)
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
@@ -846,6 +857,10 @@ async def _no_slow_start(_target: str, _seconds: int, _held_back: str) -> None:
 
 
 async def _no_name(_org_id: str) -> str | None:
+    return None
+
+
+async def _no_disk_room() -> int | None:
     return None
 
 
@@ -1263,7 +1278,8 @@ class WorkVms:
         any; more than the device gives is `limit_exceeded` with the sentence of a size above the limit
         (`SIZE_LIMIT`) and what was asked for."""
         try:
-            return resources.choose(need, requested, max_cpus=self.deps.settings.max_cpus)
+            settings = self.deps.settings
+            return resources.choose(need, requested, max_cpus=settings.max_cpus, vm_class=settings.vm_class)
         except resources.TooLarge as error:
             raise OperationFailed("limit_exceeded", message=_ascii(f"{SIZE_LIMIT} {error}")) from None
 
@@ -1489,7 +1505,7 @@ class WorkVms:
                 triggered_by=triggered_by,
             )
 
-        _cpus, memory_mib, disk_gib = SIZES[_cores(cpus)]
+        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus)]
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
@@ -1514,7 +1530,7 @@ class WorkVms:
                     fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
                     disk = await self._disk_fits(disk_gib)
                     if fits and not disk and waiter.admit is not None:
-                        waiter.admit.reason = DISK  # the admission let it through; the disk quota holds it back
+                        waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
                     if slot is not None and fits and disk:
                         row = build(slot)
                         waiter.workvm_id = row.id
@@ -1914,7 +1930,7 @@ class WorkVms:
     async def can_start(self, cpus: int, *, kind: str = WORK) -> bool:
         """Whether a new VM of `cpus` cores would start now as `kind` (a ready image and boundary, a free slot, the
         device's admission, the disk quota) - a look, no reservation; the CI controller acquires a job only then."""
-        _cpus, memory_mib, disk_gib = SIZES[_cores(cpus)]
+        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus)]
         if await self.available() is None:
             return False
         async with self.slot_lock:
@@ -1959,7 +1975,7 @@ class WorkVms:
             len(self.queue),
             memory_free_mib=max(0, await self.deps.free_memory_mib()),
             cpu_load=await self.deps.admission.cpu_load(),
-            disk_used_gib=await records.disk_in_use(self.deps.db, SIZES[POOL_CPUS][2]),
+            disk_used_gib=await records.disk_in_use(self.deps.db, self.deps.settings.sizes[POOL_CPUS][2]),
             kinds=await self.deps.admission.summary(),
             unresponsive=self.unresponsive(),
             cpu_idle_cores=None if self.deps.admission.sample is None else self.deps.admission.sample.idle_cores,
@@ -1985,7 +2001,7 @@ class WorkVms:
     ) -> WorkVm:
         """The row of a new VM of `cpus` cores: RAM and disk follow (`vm_size`); it names no size name (migration
         `20261214120000_vm_size_cores`)."""
-        cpus, memory_mib, disk_gib = SIZES[_cores(cpus)]
+        cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus)]
         now = self.deps.now()
         return WorkVm(
             id=workvm_id or new_workvm_id(),
@@ -2090,7 +2106,7 @@ class WorkVms:
             )
 
         try:
-            vm = await records.pool_assign(self.deps.db, image, SIZES[cpus][1], build)
+            vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], build)
         except RunnerError:
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
         if vm is None:
@@ -2114,7 +2130,7 @@ class WorkVms:
 
     def _probe(self, entry: Pooled) -> WorkVm:
         """A row-shaped handle of a pool entry for Lima and the shell (no row exists before it is assigned)."""
-        cpus, memory_mib, disk_gib = SIZES[POOL_CPUS]
+        cpus, memory_mib, disk_gib = self.deps.settings.sizes[POOL_CPUS]
         return WorkVm(
             id=POOL_PROBE_ID,
             lima_name=entry.lima_name,
@@ -2150,10 +2166,11 @@ class WorkVms:
         if settings.pool_size == 0 or await self.volume_away():
             return 0
         image = await self.available()
+        memory_mib = settings.sizes[POOL_CPUS][1]
         for entry in await records.pool(self.deps.db):
-            if entry.image != image:
+            # an entry of another image, or of another class of the device (its RAM), is never handed out
+            if entry.image != image or entry.memory_mib != memory_mib:
                 await self._step("pool_pass", "pool_entry", self._drop(entry))
-        memory_mib = SIZES[POOL_CPUS][1]
         if image is None or self.queue:
             return 0
         async with self.slot_lock:
@@ -2162,7 +2179,7 @@ class WorkVms:
                 len(await records.pool(self.deps.db)) >= settings.pool_size
                 or slot is None
                 or not (await self._fits(2 * memory_mib))[0]
-                or not await self._disk_fits(2 * SIZES[POOL_CPUS][2])
+                or not await self._disk_fits(2 * self.deps.settings.sizes[POOL_CPUS][2])
             ):
                 return 0
             lima_name = self.deps.lima_for(slot).name(_lima_suffix())
@@ -2205,11 +2222,16 @@ class WorkVms:
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
 
     async def _disk_fits(self, disk_gib: int) -> bool:
-        """The disk of a new VM fits the volume quota (always when no quota is configured)."""
+        """The disk of a new VM fits the device (the disks of every VM that is not deleted, of every kind, stay within
+        the VM volume less its host reserve: `Deps.disk_room_gib`, ADR-1085 D3) and the work VMs' own quota
+        (`WORKVM_DISK_QUOTA_GIB`, when configured)."""
+        room = await self.deps.disk_room_gib()
+        if room is not None and room < disk_gib:
+            return False
         quota = self.deps.settings.disk_quota_gib
         if quota == 0:
             return True
-        return await records.disk_in_use(self.deps.db, SIZES[POOL_CPUS][2]) + disk_gib <= quota
+        return await records.disk_in_use(self.deps.db, self.deps.settings.sizes[POOL_CPUS][2]) + disk_gib <= quota
 
     async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
         """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running

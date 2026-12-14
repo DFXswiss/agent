@@ -16,8 +16,10 @@ names its former size (`standard`, `large`, `xlarge`). Who bears the interval:
 Each VM names its capacity (cpus, memory, disk of its row) for the USD equivalent (ADR-477 section 7).
 
 A stopped VM (paused session) is not running and costs nothing. A login VM (KOR-73, ADR-100 section 3) is the device's
-own work for a Claude login and is not billed. The meter runs on platform devices, and on every device towards a hub
-that records the reserved capacity (`agent_runner.billing.meter`).
+own work for a Claude login: no session bears it, so it is borne by the device (`bearer_kind` `device`) and recorded
+only towards a hub that takes such items (`billing.state.bearers`; owner rule of 2026-12-14: every consumed capacity
+is recorded). The meter runs on platform devices, and on every device towards a hub that records the reserved capacity
+(`agent_runner.billing.meter`).
 """
 
 from __future__ import annotations
@@ -26,11 +28,12 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from agent_runner.billing.meter import HOLDING, MeteredVm
+from agent_runner.billing.meter import DEVICE_BEARER, HOLDING, MeteredVm
 
 VM_KIND = "work"
 CI_KIND = "ci"
 CI_SCOPE = "ci"
+LOGIN_SCOPE = "login"
 
 
 async def work_vms(_context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]:
@@ -40,15 +43,19 @@ async def work_vms(_context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]
         " array_remove(array_agg(s.id::text ORDER BY s.id), NULL), w.cpus, w.memory_mib, w.disk_gib"
         " FROM runner.workvm w"
         " LEFT JOIN runner.session s ON w.scope = 'task' AND s.task_id = w.task_id AND s.state = ANY(%s)"
-        " WHERE w.state = 'running' AND w.scope <> 'login' GROUP BY w.id ORDER BY w.id",
+        " WHERE w.state = 'running' GROUP BY w.id ORDER BY w.id",
         (sorted(HOLDING),),
     )
     found: list[MeteredVm] = []
     for vm_id, size, scope, own, holders, cpus, memory, disk in await cursor.fetchall():
-        sessions = tuple(holders) if scope == "task" and holders else (str(own),)
         kind = CI_KIND if scope == CI_SCOPE else VM_KIND
         capacity = (int(cpus), int(memory), int(disk))
-        found.append(MeteredVm(str(vm_id), kind, None if size is None else str(size), sessions, capacity=capacity))
+        name = None if size is None else str(size)
+        if scope == LOGIN_SCOPE:  # the device's own work: no session bears it
+            found.append(MeteredVm(str(vm_id), kind, name, (), capacity=capacity, bearer_kind=DEVICE_BEARER))
+            continue
+        sessions = tuple(holders) if scope == "task" and holders else (str(own),)
+        found.append(MeteredVm(str(vm_id), kind, name, sessions, capacity=capacity))
     return found
 
 

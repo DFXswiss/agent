@@ -13,6 +13,7 @@ runner itself; secrets, tokens and decrypted content are never part of a fact.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import re
 from collections.abc import Callable, Sequence
@@ -26,6 +27,7 @@ from agent_runner.host import Host
 from agent_runner.identity import Identity, load_identity
 from agent_runner.login import profile as login_profile
 from agent_runner.profiling import install as profiling_install
+from agent_runner.vm import device_class
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -100,7 +102,9 @@ class CommandContext:
                 raise
             identity = None
         kind = identity.device.kind if identity is not None else None
-        return load_config(self.host.env, platform=self.host.platform, device_kind=kind, require=require)
+        config = load_config(self.host.env, platform=self.host.platform, device_kind=kind, require=require)
+        # the device's class as the hub last named it (`vm.device_class`): every VM is sized with it
+        return dataclasses.replace(config, vm_class=device_class.read(config.home))
 
     def identity(self, config: Config) -> Identity | None:
         return load_identity(config.home)

@@ -65,6 +65,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 
 - Sizes (rule E-83, ADR-1085, `agent_runner.vm_size`, the catalogue `contracts/vm/packages.json`): a VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 <= N <= 12, so exactly 12 sizes, 1 CPU / 2048 MiB / 15 GiB up to 12 CPU / 24576 MiB / 180 GiB.
   The number of cores N is the only size input; RAM is `2048 * N` MiB and the disk `15 * N` GiB, never chosen on its own.
+  These are the figures of the device class `M6`, sold to every organization; on a device of the class `M5` (an operator's own workspace device, never sold and never charged) every VM gets `6144 * N` MiB RAM and `24 * N` GiB disk for the same N (`classes` of the catalogue, owner decision of 2026-12-14).
+  The class is the device's, as the hub names it (05-runner.md §1.3, `VM_POOL_CPUS`); a request names only cores, and a declaration (§2.1) keeps the package's figures on every device.
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
   Every invalid or missing size is `vm_size_invalid`, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing`, `cores out of range: <v>`, `RAM <v> is not twice the cores`, `size names are gone: <name>`).
   More cores than `AGENT_RUNNER_WORKVM_MAX_CPUS` (1-12, default 8) is `limit_exceeded`.
@@ -136,7 +138,7 @@ that **before** it chooses or obtains the VM (`agent_runner.workvm.resources`).
 **Format** – one line, the same in every language:
 
 ```text
-agent-resources: cpus=8 memory=16GiB disk=100GiB
+agent-resources: cpus=8 memory=16GiB disk=120GiB
 ```
 
 - Where: a script file (shell, Python, JS/TS, Ruby, …; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`)
@@ -170,9 +172,9 @@ import pytest
 ```
 
 ```makefile
-# agent-resources: cpus=16 memory=32GiB
+# agent-resources: cpus=12 memory=24GiB
 test-all:
-	pytest -n 16
+	pytest -n 12
 ```
 
 ```json
@@ -214,7 +216,7 @@ A file that exists only in the VM has no declaration.
 > Until then this section describes today's state.
 
 **Format of the size** – `cpus` (1-12) is required; `memory` is optional and, when given, exactly twice the cores in GiB (`memory=16GiB` with `cpus=8`); `disk` is optional and, when given, exactly 15 GiB per core (`disk=120GiB` with `cpus=8`).
-Cores outside 1-12, a declaration without `cpus` and a RAM that is not twice the cores are `vm_size_invalid` of the operations naming the file and line; every other format error, and every refused size of a tool call (whose closed error list has no `vm_size_invalid`), is `params_invalid` with the same sentence.
+Cores outside 1-12, a declaration without `cpus`, a RAM that is not twice the cores and a disk that is not 15 GiB per core are `vm_size_invalid` of the operations naming the file and line; every other format error, and every refused size of a tool call (whose closed error list has no `vm_size_invalid`), is `params_invalid` with the same sentence.
 
 **Choice** – the larger of the declared cores and the cores the request or the call names (`cpus`), recorded `declared` when the declaration chose them (also when both name the same) and `requested` when the request's cores did; `not_declared` is history only.
 Neither is `vm_size_invalid` when a VM must start: there is no default size.
@@ -1003,8 +1005,10 @@ machine-id at first boot (cloud-init new instance-id).
   (`credit_exhausted`).
   The tool waits within its `wait_seconds`; a queued request answers `unavailable` with "capacity
   queue" text and keeps the place.
-- Disk (built): with `WORKVM_DISK_QUOTA_GIB` set (to the `--quota-gib` of the installation; 0 = not checked), the
-  allocated disk of all live work VMs plus 50 GiB per pool entry plus the request must stay within it; a request
+- Disk of the device (built, ADR-1085 D3): the disks of every VM of the device that is not deleted - workgroup VMs, work, test, browser, login and CI VMs and the entries of both warm pools, stopped ones included - plus the request stay within the VM volume less `HOST_DISK_RESERVE_GIB` (40 GiB, 05-runner.md §3.4, `vm.capacity.disk_room_gib`, `Deps.disk_room_gib`).
+  A request that does not fit waits like RAM, and a ready pool entry or the oldest stopped work VM gives its disk back first.
+- Disk quota (built): with `WORKVM_DISK_QUOTA_GIB` set (to the `--quota-gib` of the installation; 0 = not checked), the
+  allocated disk of all live work VMs plus the disk of a pool entry (60 GiB) per pool entry plus the request must stay within it as well; a request
   that does not fit waits like RAM, and a ready pool entry gives its disk back first; the pool starts an entry only
   when two disks of a pool entry still fit.
 - The organization RAM share is not built (decisions #31): one FIFO queue per device; the per-task, -organization

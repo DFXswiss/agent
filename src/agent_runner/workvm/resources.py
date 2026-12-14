@@ -6,7 +6,7 @@ script a job runs may state its N itself - for the implicit start of `workvm_exe
 
 **Declaration** - one line, the same in every language:
 
-    agent-resources: cpus=8 memory=16GiB disk=100GiB
+    agent-resources: cpus=8 memory=16GiB disk=120GiB
 
 - in a script file (shell, Python, JS/TS, Ruby, ...; also `pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg`): a
   comment line within the first `HEADER_LINES` lines. The line starts with a comment marker (`#`, `//`, `--`, `;`, `%`,
@@ -197,7 +197,7 @@ class Need:
         )
 
     def text(self) -> str:
-        """The declaration as it is read (`cpus=8 memory=16GiB disk=100GiB`)."""
+        """The declaration as it is read (`cpus=8 memory=16GiB disk=120GiB`)."""
         disk = "" if self.disk_gib is None else f" disk={self.disk_gib}GiB"
         return f"cpus={self.cpus} memory={self.memory_mib // 1024}GiB{disk}"
 
@@ -253,7 +253,7 @@ def printable(text: str) -> str:
 
 
 def parse(text: str, path: str, line: int) -> Need:
-    """The declaration text after `agent-resources:` (`cpus=8 [memory=16GiB] [disk=100GiB]`), strictly (module
+    """The declaration text after `agent-resources:` (`cpus=8 [memory=16GiB] [disk=120GiB]`), strictly (module
     docstring)."""
     values: dict[str, tuple[int, str]] = {}
     items = text.split()
@@ -262,7 +262,7 @@ def parse(text: str, path: str, line: int) -> Need:
     for item in items:
         match = _ITEM.fullmatch(item)
         if match is None:
-            raise DeclarationError(path, line, f"'{item}' is not key=value (cpus=8, memory=16GiB, disk=100GiB)")
+            raise DeclarationError(path, line, f"'{item}' is not key=value (cpus=8, memory=16GiB, disk=120GiB)")
         key, digits, unit = match.group(1), match.group(2), match.group(3)
         if key not in ("cpus", "memory", "disk"):
             raise DeclarationError(path, line, f"unknown key {key} (allowed: cpus, memory, disk)")
@@ -302,11 +302,13 @@ def _memory(cpus: int, number: int, unit: str, path: str, line: int) -> None:
 
 def _disk(cpus: int, number: int, unit: str, path: str, line: int) -> int:
     """A declared disk in GiB: exactly the disk of a VM of `cpus` cores, 15 GiB per core (ADR-1085 D1 and D3: the
-    disk follows the cores and is never chosen on its own)."""
-    disk = vm_size.disk_gib(cpus)
-    if unit != "GiB" or number != disk:
-        raise DeclarationError(path, line, f"disk is 15GiB per core, disk={disk}GiB for {cpus} cores")
-    return number
+    disk follows the cores and is never chosen on its own), else `vm_size_invalid`."""
+    if unit != "GiB":
+        raise DeclarationError(path, line, "disk needs the unit GiB (disk=120GiB)")
+    try:
+        return vm_size.disk_of(cpus, number, f"{number}{unit}")
+    except vm_size.VmSizeInvalid as error:
+        raise DeclarationError(path, line, error.reason, code=vm_size.CODE) from None
 
 
 def _declaration(raw: str) -> str | None:
@@ -943,21 +945,24 @@ async def declared(command: str, cwd: str, read: Read) -> Need | None:
 # -- the size --------------------------------------------------------------------------------------------------------
 
 
-def choose(need: Need | None, requested: int | None, *, max_cpus: int) -> Choice | None:
+def choose(
+    need: Need | None, requested: int | None, *, max_cpus: int, vm_class: str = vm_size.DEFAULT_CLASS
+) -> Choice | None:
     """The cores for `need` and the cores a request names (`requested`, already checked 1-12): the larger of both,
     `declared` when the declaration chose them (also when both name the same), else `requested`; None when neither
-    names any. `TooLarge` above `max_cpus`, the largest work VM of the device."""
+    names any. The VM's RAM is the one of those cores on the device's class (`vm_class`). `TooLarge` above `max_cpus`,
+    the largest work VM of the device."""
     if need is None and requested is None:
         return None
     cpus = max(need.cpus if need is not None else 0, requested or 0)
     if cpus > max_cpus:
         asked = f"The resource declaration {', '.join(need.sources)} ({need.text()})" if need is not None else "It"
         raise TooLarge(
-            f"{asked} needs {vm_size.label(cpus)}, more than the largest work VM of the device,"
-            f" {vm_size.label(max_cpus)}."
+            f"{asked} needs {vm_size.label(cpus, vm_size.memory_mib(cpus, vm_class))}, more than the largest work VM"
+            f" of the device, {vm_size.label(max_cpus, vm_size.memory_mib(max_cpus, vm_class))}."
         )
     reason = DECLARED if need is not None and need.cpus == cpus else REQUESTED
-    return Choice(cpus, reason, need, vm_size.memory_mib(cpus))
+    return Choice(cpus, reason, need, vm_size.memory_mib(cpus, vm_class))
 
 
 def on_vm(need: Need | None, cpus: int, memory_mib: int) -> Choice:

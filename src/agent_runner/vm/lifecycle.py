@@ -704,7 +704,7 @@ class VmManager:
         for row in sorted((row for row in live if row.state == "running"), key=lambda row: row.id):
             if not self._open(row, placement):
                 continue
-            if not has_size(row, placement.cpus):
+            if not has_size(row, placement.cpus, env.settings.vm_class):
                 placement.check(env, row.id, "size")
                 continue
             if golden is not None and row.golden_version != golden.version:
@@ -772,7 +772,7 @@ class VmManager:
         env = self.env
         stopped = [row for row in live if row.state in STOPPED_STATES and self._open(row, placement)]
         for row in list(stopped):
-            if has_size(row, placement.cpus):
+            if has_size(row, placement.cpus, env.settings.vm_class):
                 if golden is not None and row.golden_version != golden.version and not await self._movable(row):
                     placement.check(env, row.id, "golden")
                     stopped.remove(row)
@@ -907,7 +907,7 @@ class VmManager:
         every other session: their preferences go to their VM regardless of its size and golden."""
         if bond is None or not bond.new_child:
             return None
-        if not has_size(row, cpus):
+        if not has_size(row, cpus, self.env.settings.vm_class):
             return "size"
         golden = await records.ready_golden(self.env.db)
         if golden is not None and row.golden_version != golden.version:
@@ -1118,9 +1118,11 @@ class VmManager:
         return await self._stop(row, still=still)
 
     async def _clone(self, golden: GoldenRef, org_id: str, wg_id: str, *, cpus: int, evict: bool = True) -> VmRow:
-        """Clone a VM of `cpus` cores and `2048 * cpus` MiB RAM (`agent_runner.vm_size`) on the hot path."""
+        """Clone a VM of `cpus` cores with the RAM and disk per core of the device's class (`VmSettings.memory_of`,
+        `disk_of`, `agent_runner.vm_size`) on the hot path; its disk must fit the device's disk room (`_take_slot`)."""
         env = self.env
-        async with self._slot(wg_id, evict=evict) as release:
+        disk_gib = env.settings.disk_of(cpus)
+        async with self._slot(wg_id, evict=evict, disk_gib=disk_gib) as release:
             vm_id, name = env.new_ids()
             token = env.random_token()
             row = await records.insert(
@@ -1131,7 +1133,8 @@ class VmManager:
                 state="assigning",
                 token_sha256=records.token_hash(token),
                 cpus=cpus,
-                memory_mib=vm_size.memory_mib(cpus),
+                memory_mib=env.settings.memory_of(cpus),
+                disk_gib=disk_gib,
                 created_at=env.now(),
                 org_id=org_id,
                 wg_id=wg_id,
@@ -1259,13 +1262,17 @@ class VmManager:
         return health.state == "assigned" and health.wg_id == row.wg_id
 
     @contextlib.asynccontextmanager
-    async def _slot(self, wg_id: str | None, *, evict: bool = True) -> AsyncIterator[Callable[[], None]]:
+    async def _slot(
+        self, wg_id: str | None, *, evict: bool = True, disk_gib: int = 0
+    ) -> AsyncIterator[Callable[[], None]]:
         """Claim one slot for a restart or clone while it runs (section 3.4), or raise `capacity_exhausted`; without
-        `evict` no other workgroup's VM is stopped for it (a pool VM may still be given up).
+        `evict` no other workgroup's VM is stopped for it (a pool VM may still be given up). `disk_gib` is the disk of
+        a clone (ADR-1085 D3: it must fit the device's disk room, `_take_slot`); a restart's VM holds its disk already.
 
         Yields `release`: a clone calls it once its `assigning` row exists, because from then on the row occupies the
-        slot (`capacity.SLOT_STATES`); counting both would take two slots per clone (PFM-01, PERF-05). A restart keeps
-        its reservation to the end (a `stopping` row it restarts counts twice meanwhile, on the safe side).
+        slot (`capacity.SLOT_STATES`) and holds the disk (`records.disk_promised`); counting both would take two slots
+        per clone (PFM-01, PERF-05). A restart keeps its reservation to the end (a `stopping` row it restarts counts
+        twice meanwhile, on the safe side).
         """
         # Check and claim under the pool's slot lock (the check awaits the store): a concurrent clone, restart or
         # refill sees the slot as used. The lock is the device's one admission, shared with every work VM start: what
@@ -1279,8 +1286,9 @@ class VmManager:
         # the lock with the slot (`Admission.booting`): a start judged while this one still gives room back counts it
         # (review 2 of c789f2e0); a refusal or a cancellation gives the core back with the slot.
         async with self.pool.slot_lock:
-            short = await self._free_slot(wg_id)
+            short = await self._free_slot(wg_id, disk_gib)
             self.reserved += 1
+            self.pool.disk_reserved += disk_gib
             booked = self.env.admission.booting()
         try:
             if short is not None:
@@ -1291,6 +1299,7 @@ class VmManager:
             await self.env.admission.started(SESSION, booked=True)
         except BaseException:
             self.reserved -= 1
+            self.pool.disk_reserved -= disk_gib
             self.env.admission.unbook(booked)
             raise
         held = True
@@ -1300,18 +1309,19 @@ class VmManager:
             if held:
                 held = False
                 self.reserved -= 1
+                self.pool.disk_reserved -= disk_gib
 
         try:
             yield release
         finally:
             release()
 
-    async def _free_slot(self, wg_id: str | None) -> str | None:
+    async def _free_slot(self, wg_id: str | None, disk_gib: int = 0) -> str | None:
         """The device's one admission for a workgroup VM (kind `SESSION`, 05-runner.md section 3.8): a refusal keeps
         the session's place (its age) while the hub places its next attempt, here or on another device. None when the
         VM fits now; else what must give room first (`_take_slot`), done outside the lock by `_give_room`."""
         try:
-            return await self._take_slot(wg_id)
+            return await self._take_slot(wg_id, disk_gib)
         except RunnerError as exc:
             await self._refused(exc)
             raise
@@ -1344,15 +1354,21 @@ class VmManager:
         self.env.log("vm.slot_refused", fields)
         raise RunnerError("capacity_exhausted", reason)
 
-    async def _take_slot(self, wg_id: str | None) -> str | None:
+    async def _take_slot(self, wg_id: str | None, disk_gib: int = 0) -> str | None:
         """The checks under the device's lock (store reads and the host's measurement, never a Lima call): None when
-        the VM fits now, `yielding` when idle work VMs hold the room, `short` when room must be given back."""
+        the VM fits now, `yielding` when idle work VMs hold the room, `short` when room must be given back. A clone's
+        disk (`disk_gib`) must fit the device's disk room: the disks of every VM that is not deleted never add up to
+        more than the VM volume less its host reserve (`Pool.disk_room_gib`, ADR-1085 D3), else `disk`."""
         env = self.env
         need = vm_footprint_mib(env.settings.memory_mib)  # with its host share
         # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)
         disk = env.disk_free_mib()
         if disk is not None and disk < env.settings.disk_gib * 1024:
             self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=env.settings.disk_gib * 1024)
+        if disk_gib:
+            room = await self.pool.disk_room_gib()
+            if room is not None and room < disk_gib:
+                self._refuse(wg_id, "disk", disk_room_gib=room, need_gib=disk_gib)
         capacity = await self.capacity()
         numbers = self._numbers(capacity, need)
         # fewest active first: waiting requests of another kind that go first keep the RAM they need

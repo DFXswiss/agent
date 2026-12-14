@@ -4839,6 +4839,8 @@ covers that.
   - Items: EC-01, EC-02
 - Module: `src/agent_guest/transcript.py`
   - Items: AG-04, GU-26
+- Module: `src/agent_guest/vmsize.py`
+  - Items: none - checks the cores a tool call names against the package catalogue (rule E-83)
 - Module: `src/agent_guest/waiting.py`
   - Items: GU-23
 - Module: `src/agent_guest/wires.py`
@@ -6214,6 +6216,8 @@ covers that.
   - Items: VM-15
 - Module: `src/agent_runner/vm/demand.py`
   - Items: VM-31
+- Module: `src/agent_runner/vm/device_class.py`
+  - Items: none - keeps the class the hub names for the device and restarts the daemon to size every VM with it
 - Module: `src/agent_runner/vm/extensions.py`
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
@@ -6246,6 +6250,8 @@ covers that.
   - Items: VM-24, VM-25, VM-31, VM-37
 - Module: `src/agent_runner/vm/uninstall.py`
   - Items: none - operator removes instances
+- Module: `src/agent_runner/vm_size.py`
+  - Items: none - the copy of the package catalogue and its device classes (rule E-83)
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/vnc/requests.py`

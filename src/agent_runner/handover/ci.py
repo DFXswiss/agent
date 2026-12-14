@@ -12,8 +12,9 @@ forwards its `cancel` (`cancel`, `POST /v1/device/ci-handovers/{handover}/cancel
 `cancels` and sent again on every `reconcile` until the hub took it or lists the check ended, gone or not at all).
 Without a target, or when the hub refused the handover (a `4xx` refusal rolls the booking back), the check stays
 queued (the hub released the copy, kept). A handover whose answer was lost (a timeout, a transport error, a `5xx`: the
-hub may have booked it all the same) is kept per check key with the check's size (`pending`): the area backs off no size
-for it (`unanswered`), its capacity probe answers `fits` for that size whatever the hint (`waiting`), and the next
+hub may have booked it all the same) is kept per check key with the check's cores (`pending`, `spec["cpus"]`,
+`agent_runner.vm_size`): the area backs off no size for it (`unanswered`), its capacity probe answers `fits` for those
+cores whatever the hint (`waiting`), and the next
 `check` of the key sends the same body again (`repeat`, before the admission decides: the same handover ID and object
 ID, no new room request or upload), and the hub answers a repeated `handover_id` as the first one
 (`agent_hub.handover.checks`), so a booking it made is handed once and never booked a second time. Once the hub lists
@@ -58,7 +59,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent_runner import bulkio
+from agent_runner import bulkio, vm_size
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto.ids import uuid7
 from agent_runner.handover import objects
@@ -122,8 +123,9 @@ Report = Callable[[str, Mapping[str, Any]], Awaitable[None]]
 class Kept:
     """A handover whose answer was lost (`CiHandover.pending`)."""
 
-    size: str
-    """The check's size: the area's capacity probe answers `fits` for it (`CiHandover.waiting`)."""
+    cpus: int
+    """The check's cores (`agent_runner.vm_size`): the area's capacity probe answers `fits` for them
+    (`CiHandover.waiting`)."""
     body: dict[str, Any]
     """The body sent again as it was."""
     at: float = 0.0
@@ -177,7 +179,7 @@ class CiHandover:
         body = await self._fresh_body(owner, spec, archive, memory_mib)
         if body is None:
             return None
-        return await self._send(key, Kept(str(spec.get("size")), body))
+        return await self._send(key, Kept(vm_size.cpus(spec.get("cpus")), body))
 
     async def repeat(self, key: str) -> str | None:
         """The kept handover of `key` (module docstring): joined once the hub lists it, else sent again as it was -
@@ -236,10 +238,10 @@ class CiHandover:
         """A handover of the check's key lost its answer: the area backs off no size, the next `check` repeats it."""
         return key in self.pending
 
-    def waiting(self, size: str) -> bool:
-        """A handover of a check of `size` lost its answer: the area's capacity probe answers `fits` for that size
-        whatever the hint, so the controller sends the `check` that repeats it (`repeat`)."""
-        return any(kept.size == size for kept in self.pending.values())
+    def waiting(self, cpus: int) -> bool:
+        """A handover of a check of `cpus` cores lost its answer: the area's capacity probe answers `fits` for those
+        cores whatever the hint, so the controller sends the `check` that repeats it (`repeat`)."""
+        return any(kept.cpus == cpus for kept in self.pending.values())
 
     async def _abandon(self, handover: str) -> None:
         """Record a handover the hub may have booked as handed away and forward its cancel (`cancels` repeats it)."""

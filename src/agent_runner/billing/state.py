@@ -7,6 +7,8 @@
 - `reservations(desired)`: the hub records the reserved capacity of every device's runtime items for the USD
   equivalent (`billing.api >= 2`, ADR-477 section 7): the meter runs on every device kind, also while no price list is
   in force, and its items name the VM's capacity.
+- `bearers(desired)`: the hub takes `runtime` items of a bearer other than a session and with the device's class
+  (`billing.api >= 4`, `BEARER_API`): a workgroup VM no session holds, a login VM, the device's class on every item.
 - `exhausted(desired, org_id)`: the organization's credit is used up (only while active; an org the hub does not list
   is not exhausted).
 - `origin(conn, session)`: whose model access a session uses (AUD-04 W10): `platform` (the platform key; also a
@@ -31,6 +33,9 @@ def section(desired: Mapping[str, Any] | None) -> Mapping[str, Any]:
 
 
 RESERVATIONS_API = 2
+BEARER_API = 4
+"""From this level the hub takes a `runtime` item with a bearer other than a session (`bearer_kind` `workgroup`,
+`device`, `mac`) and the device's class (`vm_class`), owner rule of 2026-12-14: every consumed capacity is recorded."""
 
 
 def level(desired: Mapping[str, Any] | None) -> int:
@@ -45,6 +50,11 @@ def api(desired: Mapping[str, Any] | None) -> bool:
 
 def reservations(desired: Mapping[str, Any] | None) -> bool:
     return level(desired) >= RESERVATIONS_API
+
+
+def bearers(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `runtime` items without a session (`BEARER_API`)."""
+    return level(desired) >= BEARER_API
 
 
 def active(desired: Mapping[str, Any] | None) -> bool:

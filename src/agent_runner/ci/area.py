@@ -318,9 +318,10 @@ def cpus_in(value: Mapping[str, Any]) -> int:
     return cpus
 
 
-def memory_mib(cpus: int) -> int:
-    """The RAM in MiB of a CI VM of `cpus` cores, as the package catalogue of `vm_size` gives it."""
-    return vm_size.catalogue()[cpus][1]
+def memory_mib(cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> int:
+    """The RAM in MiB of a CI VM of `cpus` cores on a device of the class, as the catalogue of `vm_size` gives it (the
+    area asks with the class of its device, `WorkVms.deps.settings.vm_class`)."""
+    return vm_size.catalogue(vm_class)[cpus][1]
 
 
 @dataclass(frozen=True)
@@ -800,7 +801,7 @@ class Area:
                     # the head goes with the check (`take` gives its command `AGENT_CI_*`); none: an older controller
                     asdict(found.spec) | ({} if found.head is None else {"head": found.head}),
                     found.archive,
-                    memory_mib(cpus),
+                    memory_mib(cpus, self.workvms.deps.settings.vm_class),  # the RAM of the device's class
                     key=found.key,
                 ),
             )
