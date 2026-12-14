@@ -4863,6 +4863,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, its attention record is `done/idle`,
     no question or approval came after the newest prompt and no task it captured with `person.request` is open and no pull request it created lacks its link (only a report of the turn that just ended counts; `attention.recheck` books a waiting report once nothing is open)
+  - Changed by ADR-076 addendum 2026-12-14: the newest input of a person ends a question here as in the attention record, the newer of the newest prompt and the newest turn a person typed into the pane of a main session (`agent_hub.attention.store.person_input`).
 - Type: `task.mode`
   - Params: `{mode,on,quote?}`
   - Formal checks (runner): `mode` a mode name; `on: true` needs `quote` (3–1000 chars), a part of the acting person's verified instruction of the turn (white space and case folded; a turn of typed text has none, ADR-636) – else `mode_not_instructed` (pre-check, KOR-75, ADR-098 §3; 18-working-modes.md §3)

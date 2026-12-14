@@ -67,6 +67,9 @@ turn is no reliable bound), the time of the task's newest `prompt` event (the la
 the task, whether its workgroup has an active assigned device, and its sessions.
 "Last turn" = operations of the main
 session created after the end of its previous turn and decided after the last human input.
+Changed by the addendum of 2026-12-14 (section 10): rule 3a reads the questions of every main session of the task, not only of the newest one.
+For rule 3a the last input of a person is the newer of the task's newest `prompt` event and the newest turn a person typed into the pane of one of its main sessions (a `working` transition with the reason `typed_prompt`).
+A turn the platform starts itself (`platform_prompt`) is no input of a person.
 
 1. Task `closed` → `done/closed`.
 2. Task `failed` → by the main session's reason: `budget_exceeded`, `credit_exhausted` (KOR-31) → `needs_decision/credit_empty`; `unassigned` →
@@ -87,7 +90,7 @@ session created after the end of its previous turn and decided after the last hu
       the operation).
       Other error codes (`params_invalid`, `no_changes`, `non_fast_forward`, `timeout`, …) are the
       agent's own business and do not matter.
-   An open question of a. comes before b. and before every `blocked` record of rule 2 and of a quota wait (ADR-081 §5).
+   An open question of a. comes before the record of every other rule except rule 1 and the `needs_decision` reasons `credit_empty`, `device_missing` and `quota_choice` of any rule (section 10).
    An agent that carries on after asking (a subagent's finish wakes it) keeps its question open until a person answers it (addendum of 2026-12-14, section 10).
 4. Task `scheduling` → by its waiting reason (03-api.md §4.6.2, KOR-41): `no_device`, `platform_access_required` →
    `needs_decision/device_missing`; `device_offline`, `placement_offline` → `blocked/device_unreachable`;
@@ -106,6 +109,7 @@ session created after the end of its previous turn and decided after the last hu
 
 A follow-up prompt is a new human input: everything before it no longer counts, so answering a question moves the
 task out of `needs_decision` in the same transaction that stores the prompt.
+A turn a person typed into the pane of a main session is a human input of rule 3a as well (addendum of 2026-12-14, section 10).
 
 ### 3. The agent reports by itself – and the platform notices without it
 - Two operation types (03-api.md §9): `human.question` and `human.approval`, params `{question}` (1–4000 characters).
@@ -166,6 +170,7 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   already notified as `task.failed` and gets no second notification, and a failed task whose record needs a decision
   (empty balance, no computer) gets `task.attention` instead of `task.failed`; `task.idle` is not sent for a task whose record
   is `needs_decision` or `blocked`.
+  Changed by the addendum of 2026-12-14 (section 10): a failed task whose record shows an open question or approval gets `task.failed` as well.
   Repeated derivations of the same occasion never notify twice.
 
 ### 6. Who sees what
@@ -218,7 +223,8 @@ Contract note:
 
 ### 10. Addendum (2026-12-14): a question stays open until a person answers it
 Decided on 2026-12-14 by the orchestrating session on the owner's order ("make sure this does not happen again"), for the owner to correct.
-Decision: a question to a person (`human.question`, `human.approval`) stays open and visible - `task show`, `task wait`, the task list, the notification channel - until that person answers or the session withdraws it, whatever turns the session takes meanwhile.
+Decision: a question to a person (`human.question`, `human.approval`) stays open and visible - `task show`, `task wait`, the task list, the notification channel - until that person answers or withdraws it, whatever turns the session takes meanwhile.
+No way to withdraw a question exists today, so the person's answer is its only end.
 It replaces the sentence of rule 3 that an agent which carries on after asking starts a new turn, so that its earlier question no longer counts.
 
 The case: in task `01a27503-b883-7c71-9a7f-93cae1718a58` the main session asked `human.question` at 14:55:49 UTC and went idle at 14:56:02.
@@ -231,12 +237,18 @@ The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
 - The record shows the newest open question of any main session of the task, also of an earlier main session that failed or stopped, until a person answered.
 - While the main session works in the turn in which it asked, the record shows `working` as before; once that turn ended the question shows and stays through every later turn of the platform, so the record does not change on such a turn and nobody is notified again (section 5: one notice per question).
 - A second question asked in a later turn shows once that turn ended, as a new occasion with its own notice.
-- An open question comes before every `blocked` record of a failed task and of a quota wait: the person's answer is a prompt, and a prompt to a failed task starts its next main session.
-  A failure or a quota wait that needs another decision of a person first (`credit_empty`, `device_missing`, `quota_choice`) still comes first.
+- An open question comes before the record of every other rule except rule 1 (`done/closed`): before every `blocked` record (a failed task, a quota wait, a refused operation, a conflict), before a scheduling task that waits quietly, before `needs_decision/connection_missing` of a refused operation and before `needs_decision/merge` and `assigned`.
+- The `needs_decision` reasons that need another decision of a person before the answer can run come before the question, whichever rule gives them (`derive.BEFORE_ANSWER`): `credit_empty` (rules 2, 3b, 4 and 6), `device_missing` (rules 2 and 4) and `quota_choice` (rule 2a).
 - A report of the task as done (`task.complete`) does not end the question: the task is not booked while it waits for an answer (`agent_hub.tasks.completion`), and a closed task is `done/closed` as before.
-- No operation withdraws a question today; until one exists, the person's answer is the only end.
+- The record and the booking of a report read one definition of a person's input (`agent_hub.attention.store.person_input`): the newer of the task's newest prompt and the newest turn typed into the pane of one of its main sessions; so after a typed answer the record is `done/idle` and a later `task.complete` books the task.
+- A failed task whose record shows an open question gets `task.failed` as well (section 5): the question was notified as `task.attention` when it opened, and the owner must still learn that the session failed.
+- Cut-off: the rule takes no question asked before the instant the migration `20261214195512_open_questions` stored for every task that had a record then (`hub.task_attention.asked_since`), except the question the record still shows.
+  So the deploy re-opens no question that the earlier rule had already closed, sends no new `task.attention` for it and turns no failed task from `blocked` to a question; a task created later has no cut-off.
+- Cost: the open question is read through the partial index `operation_task_asked` (the succeeded questions and approvals of a task), and the typed turns through the partial index `session_transition_typed`, so a refresh reads only a task's questions and typed turns, never all of its operations or transitions.
 
-`task wait` of the agent tool names `agent_state` and `next_action` as `task show` does, and a task whose record waits for a person's answer (`next_action` `answer` or `approve`) has settled for it at once, in any state and without the grace it waits for the final message of a turn.
+`task wait` of the agent tool names `agent_state` and `next_action` as `task show` does.
+A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`) has settled at once, without the grace it waits for the final message of a turn.
+While the task still works with an open question (its agent works on in a turn the platform started), `task wait` waits as for every task, so a caller's loop never spins, and names the two fields once the task settled.
 The web's task list and task page read the same record and need no change.
 
 ## Consequences

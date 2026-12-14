@@ -170,6 +170,43 @@ def test_a_turn_a_person_typed_into_the_pane_answers_the_question(situation: Sit
     assert situation.kind(task) == ("done", "idle")
 
 
+def test_a_report_after_a_typed_answer_books_the_task(situation: Situation) -> None:
+    """Review 1 of #1229: the record and the booking of a report read one definition of a person's input
+    (`store.person_input`), so a report of the turn a person typed into the pane books the task once it ends."""
+    task, session = situation.working()
+    situation.ask(session)
+    situation.step(session, "idle")
+    situation.step(session, "working", prompts.TYPED_TURN)
+    situation.succeeded(session, "task.complete")
+    situation.step(session, "idle")
+    assert situation.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
+    assert situation.kind(task) == ("done", "closed")
+
+
+def test_a_question_before_the_cut_off_counts_only_while_the_record_shows_it(
+    situation: Situation, occasions: list[dict[str, Any]]
+) -> None:
+    """Review 1 of #1229: the migration 20261214195512_open_questions stored `asked_since` for every task with a record,
+    so the deploy re-opens no question the earlier rule had closed and notifies nothing again; a question the record
+    shows at the deploy stays until a person answers it."""
+    task, session = situation.working()
+    shown = situation.ask(session)
+    situation.step(session, "idle")
+    asked = situation.record(task)
+    assert asked is not None
+    other, other_session = situation.working()
+    situation.ask(other_session)  # asked in the turn that works now: the record shows `working`
+    situation.hub.clock.advance(1)
+    situation.desk.execute("UPDATE hub.task_attention SET asked_since = %s", situation.hub.clock())
+    situation.step(session, "working", prompts.PLATFORM_TURN)
+    situation.step(session, "idle")
+    assert situation.record(task) == asked
+    assert asked.ref_id == shown
+    situation.step(other_session, "idle")
+    assert situation.kind(other) == ("done", "idle")
+    assert [item["task_id"] for item in occasions] == [task]
+
+
 def test_the_question_of_a_failed_main_session_stays_open_for_the_next_one(
     situation: Situation, occasions: list[dict[str, Any]]
 ) -> None:

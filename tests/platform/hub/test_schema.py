@@ -544,6 +544,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("subagents_active", INT),
         ("updated_at", TS),
         ("wait_until", TS),  # KOR-50, migration 0025 (ADR-081)
+        ("asked_since", TS),  # ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions
     ],
     "session": [
         ("id", U),
@@ -2642,6 +2643,16 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
         ("task_attention", "(owner_id, category, wg_id)"),
+        # the open question of a task and the typed turns (ADR-076 addendum 2026-12-14, 20261214195512_open_questions)
+        (
+            "operation",
+            "(task_id, created_at DESC, id DESC) WHERE ((state = 'succeeded'::text)"
+            " AND (type = ANY (ARRAY['human.approval'::text, 'human.question'::text])))",
+        ),
+        (
+            "session_transition",
+            "(session_id, received_at) WHERE ((state = 'working'::text) AND (reason = 'typed_prompt'::text))",
+        ),
         ("task_mode", "(chosen_by) WHERE (state = 'on'::text)"),
         ("event", "(task_id, received_at DESC) WHERE (kind = 'prompt'::text)"),
         ("credential", "(owner_id, kind) WHERE is_primary"),
