@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../../src/core/config/check';
+import { AUDIT_ACTIONS } from '../../../src/core/monitoring/audit';
 import { OTHER_KINDS } from '../../../src/core/store/focus';
 import { MILESTONES, WORK_MANAGEMENT } from '../../../src/core/work/features';
 import {
@@ -27,6 +28,14 @@ function sources(directory: string): string[] {
     if (entry.isDirectory()) return sources(path);
     return /\.tsx?$/.test(entry.name) ? [path] : [];
   });
+}
+
+/**
+ * `text` without the closed list of audit actions (`AUDIT_ACTIONS` of `core/monitoring/audit.ts`): an action is no
+ * event kind, even where the hub gives both the same name (`task.worklog`, WM-16b); the rest of the module is read.
+ */
+function withoutAuditActions(text: string): string {
+  return text.replace(/export const AUDIT_ACTIONS: readonly string\[\] = \[[^\]]*\];/, '');
 }
 
 describe('the event kinds of a feature (ADR-906 section 11)', () => {
@@ -97,10 +106,22 @@ describe('the event kinds of a feature (ADR-906 section 11)', () => {
     expect(files.length).toBeGreaterThan(200);
     const naming = files
       .filter((path) => {
-        const text = readFileSync(path, 'utf8');
+        const text = withoutAuditActions(readFileSync(path, 'utf8'));
         return Object.keys(KIND_FEATURES).some((kind) => text.includes(`'${kind}'`) || text.includes(`"${kind}"`));
       })
       .map((path) => relative(SRC, path).split('\\').join('/'));
     expect(new Set(naming)).toEqual(allowed);
+  });
+
+  it('reads an audit action named like a kind as the action it is, and nothing else of its module', () => {
+    // `task.worklog` (WM-16b) is a sealed event kind and also the hub's audit action of a work log: the closed list of
+    // audit actions (`AUDIT_ACTIONS`, a copy of `contracts/enums/audit-actions.json`) names it as an action, never in a
+    // read of kinds; a kind named anywhere else in that module still counts
+    const audit = readFileSync(join(SRC, 'core/monitoring/audit.ts'), 'utf8');
+    const homonyms = Object.keys(KIND_FEATURES).filter((kind) => AUDIT_ACTIONS.includes(kind));
+    expect(homonyms).toEqual(['task.worklog']);
+    expect(audit.includes(`'task.worklog'`)).toBe(true);
+    expect(withoutAuditActions(audit).includes(`'task.worklog'`)).toBe(false);
+    expect(withoutAuditActions(`${audit}\nconst read = ['task.worklog'];`).includes(`'task.worklog'`)).toBe(true);
   });
 });
