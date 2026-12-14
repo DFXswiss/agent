@@ -5,7 +5,9 @@ pages of work management – a topic with its views, dashboards and the configur
 entered by the package that builds it, and the third mode of the view switch "List | Table | Board" of §6 gets a
 label of its own; the package that changes a statement of this ADR names it in its own pull request; amended on
 2026-12-12 (pull request #1005): from `md` to `lg` the main navigation of §2 is an icon rail at the left instead of a
-row under the header, which wrapped into two lines (06-web.md §12.1)
+row under the header, which wrapped into two lines (06-web.md §12.1); extended by
+[ADR-1164](1164-ai-value-overview.md) (pull request #1164): §6 keeps the API value of the AI value overview beside the
+token costs of the cost monitoring
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -307,6 +309,17 @@ also opens that page of the chosen one.
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.
+- (Added by [ADR-1164](1164-ai-value-overview.md), pull request #1164.)
+  The AI value overview and the cost monitoring ([ADR-1010](1010-cost-monitoring.md)): the API value headline of `/o/:org/costs/value` (`ValueHeadline`) shows the computed token costs of `/o/:org/costs` once more, and the API value per model of `/o/:org/costs/value/models` (`ValueModelsScreen`) shows the per-model token value of `/o/:org/costs/models` once more.
+  The order is the owner's order of 2026-12-14 for the AI value overview, which asks for exactly this content:
+  "A switch between two views: subscription value ("Abo-Gegenwert") and API value ("API-Gegenwert").
+  Every figure, the chart and the ranking follow the switch."
+  – "the view switch subscription value / API value, applied to every figure, the chart and the ranking"
+  – "headline figures, comparison sentence, chart of the value over time, ranking of tasks; breakdown by person and by model if the data is there"
+  – "API value = the token value at list prices the platform already records per task (`value_micro_usd`), without work-VM compute."
+  The API value is by definition the token value the cost monitoring computes, and the order asks for it under one view switch with the subscription value, applied to every figure, the chart, the ranking and the breakdown by model.
+  The AI value pages must also work while the feature `cost_monitoring` is off, when the cost pages do not exist, so a link alone cannot replace the figures.
+  While `cost_monitoring` is on, the overview links below its headline to `/o/:org/costs` and the models page to `/o/:org/costs/models`, each with the period kept.
 
 ### 7. The check
 

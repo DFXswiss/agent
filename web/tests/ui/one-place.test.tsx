@@ -299,21 +299,23 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       "composer (no task exists yet) and the card of an existing task's waiting or failed session in the head of its " +
       'page - the chat names that failure by its title only',
   },
-  // the AI value overview (ADR-1164, 06-web.md section 9.3a): its API value is the token value of the cost monitoring
+  // the AI value overview (ADR-1164, 06-web.md section 9.3a): its API value is the token value of the cost monitoring,
+  // kept by ADR-642 section 6 with the owner's order of 2026-12-14 for the overview as its reason
   ValueHeadline: {
     modules: ['src/ui/screens/costs/value/ValueScreen.tsx'],
     reason:
-      'the headline API value of `/o/:org/costs/value` repeats the computed token costs of `/o/:org/costs`: the AI ' +
-      'value pages keep both figures, because their job is the comparison of the two values under one view switch ' +
-      'and they must work while `cost_monitoring` is off; while it is on, the page links to `/o/:org/costs`',
+      'ADR-642 section 6 (added by ADR-1164): the headline API value of `/o/:org/costs/value` repeats the computed ' +
+      "token costs of `/o/:org/costs`; the owner's order of 2026-12-14 for the AI value overview asks for the API " +
+      'value under one view switch with the subscription value, applied to every figure, and the page must work ' +
+      'while `cost_monitoring` is off; while it is on, the page links to `/o/:org/costs`',
   },
   ValueModelsScreen: {
     modules: ['src/ui/screens/costs/routes.tsx'],
     reason:
-      '`/o/:org/costs/value/models` in the API view shows the per-model token value and tokens of ' +
-      '`/o/:org/costs/models` (the overview\'s "By model" its first five): the AI value pages keep both figures, ' +
-      'because their job is the comparison of the two values under one view switch and they must work while ' +
-      '`cost_monitoring` is off; while it is on, the page links to `/o/:org/costs/models`',
+      'ADR-642 section 6 (added by ADR-1164): `/o/:org/costs/value/models` in the API view repeats the per-model ' +
+      "token value and tokens of `/o/:org/costs/models`; the owner's order of 2026-12-14 for the AI value overview " +
+      'asks for the breakdown by model under the same view switch, and the page must work while `cost_monitoring` ' +
+      'is off; while it is on, the page links to `/o/:org/costs/models`',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
   Subscription: {

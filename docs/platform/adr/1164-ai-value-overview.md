@@ -1,9 +1,8 @@
 # ADR-1164: AI value overview - the token consumption as subscription value and as API value
 
-Status: Proposed (2026-12-14)
+Status: Proposed (2026-12-14); extends [ADR-1010](1010-cost-monitoring.md) (cost monitoring)
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-50](../KONZEPT.md#e-50)
-- Extends: [ADR-1010](1010-cost-monitoring.md) (cost monitoring)
 - Deviates from DESIGN.md: no
 - Summary: The cost monitoring of an organization gets a second answer, the AI value overview: the tokens of a period valued twice, as the API value (the list-price value the platform already records per hour) and as the subscription value (what the organization's subscriptions cost in the period, spread over every token of the period).
   Nothing is charged; both are comparison values.
@@ -157,6 +156,7 @@ The settings tables are not behind the switch in the database (the migration alw
 - Web: an "AI value" view of the cost monitoring (`/o/:org/costs/value`, the full lists on their own sub-pages, calm pages E-70) with the view switch "API value" / "Subscription value".
   It shows the headline figures of the chosen view, the comparison of both prices per million tokens and the factor, the course per bucket, the top tasks, people and models, the tiers with their prices and active days and the assumptions as translated sentences.
   For an admin it also offers the editor of the prices and of the tier of each subscription.
+  Its API value headline and its API value per model show the computed token costs of the cost monitoring once more: a kept overlap, recorded with the owner's order of 2026-12-14 as its reason in [ADR-642](642-every-view-in-one-place.md) §6; while `cost_monitoring` is on, the pages link to the cost pages.
 - Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer as it is; `agent-platform costs value-settings --org <org> [--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...` writes the settings.
 
 ## Consequences

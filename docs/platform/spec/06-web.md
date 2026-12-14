@@ -4362,8 +4362,9 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   A member is told that only an admin sees the single subscriptions.
 - **Overlap with the cost monitoring.**
   The headline API value repeats the computed token costs of `/o/:org/costs`, and `/o/:org/costs/value/models` in the API view shows the per-model token value and tokens of `/o/:org/costs/models`.
-  The AI value pages keep both figures, because their job is the comparison of the two values under one view switch and they must work while `cost_monitoring` is off.
-  While the hub has `cost_monitoring` on, the overview links below its headline to `/o/:org/costs` and the models page to `/o/:org/costs/models`, each with the period kept; the overlap is recorded with this reason in `KEPT` of `web/tests/ui/one-place.test.tsx` (`ValueHeadline`, `ValueModelsScreen`).
+  The AI value pages keep both figures: the owner's order of 2026-12-14 for this overview asks for the API value under one view switch with the subscription value, applied to every figure, the chart, the ranking and the breakdown by model, and the pages must work while `cost_monitoring` is off.
+  The overlap is a kept one of [ADR-642](../adr/642-every-view-in-one-place.md) §6 ("Kept, with the reason"), which quotes the order; `KEPT` of `web/tests/ui/one-place.test.tsx` points there (`ValueHeadline`, `ValueModelsScreen`).
+  While the hub has `cost_monitoring` on, the overview links below its headline to `/o/:org/costs` and the models page to `/o/:org/costs/models`, each with the period kept.
 - **Who sees it.**
   Every active member of the organization; for anyone else, and while the feature is off, the hub answers `404 not_found` and the page shows "not found" like any unknown address.
 - **Empty, loading, failure.**
