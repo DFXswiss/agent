@@ -27,6 +27,7 @@ from tests.platform.hub.boards.support import capture, fields, move, rank_many, 
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.worklogs import support as worklogs
 
 WAIT = 10.0
 
@@ -226,6 +227,102 @@ def _exhausted(desk: Desk, owner: psycopg.Connection[Any]) -> None:
 
 def test_no_rank_left_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any]) -> None:
     _exhausted(desk, owner)
+
+
+# ------------------------------------------------------------------------- a deadlock is a conflict, never a failure
+
+
+def _deadlocked_create(desk: Desk, topic_id: str | None) -> httpx.Response:
+    """A real deadlock the database chooses the create for: a third connection holds the row of the organization's
+    task counter; the create holds its workgroup's `scope_head` row (`append_events`) and waits for the counter at its
+    insert; only then does the third connection ask for that `scope_head` row. The create waited first, so its deadlock
+    check runs first and ends its own transaction; the third connection goes on."""
+    capture(desk)  # the organization's task counter exists
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL statement_timeout = '20s'")
+        connection.execute("SELECT 1 FROM hub.task_counter WHERE org_id = %s FOR UPDATE", (desk.org,))
+        create = _Run(_create(desk, topic_id))
+        deadline = time.monotonic() + WAIT
+        while _waiting(desk) == 0:
+            assert time.monotonic() < deadline, "the create never waited for the task counter"
+            time.sleep(0.02)
+        time.sleep(0.2)
+        connection.execute("SELECT 1 FROM hub.scope_head WHERE scope_id = %s FOR UPDATE", (desk.wg,))
+    created = create.done()
+    assert isinstance(created, httpx.Response), created
+    return created
+
+
+def _create_deadlock_is_a_conflict(desk: Desk, with_topic: bool) -> None:
+    before = desk.rows("SELECT count(*) FROM hub.task")
+    created = _deadlocked_create(desk, topic(desk) if with_topic else None)
+    assert refusal(created) == (409, "conflict", {"reason": "hierarchy"})
+    assert desk.rows("SELECT count(*) FROM hub.task") == [(before[0][0] + 1,)]  # the counter's task only
+
+
+@pytest.mark.parametrize("with_topic", [False, True])
+def test_a_deadlock_of_a_create_is_a_conflict(desk: Desk, with_topic: bool) -> None:
+    _create_deadlock_is_a_conflict(desk, with_topic)
+
+
+@switched_off
+@pytest.mark.parametrize("with_topic", [False, True])
+def test_switched_off_a_deadlock_of_a_create_is_a_conflict(desk: Desk, with_topic: bool) -> None:
+    _create_deadlock_is_a_conflict(desk, with_topic)
+
+
+@pytest.mark.parametrize("error", [psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure])
+def test_a_deadlock_of_a_move_of_many_after_its_rows_is_a_conflict(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    """The audit rows of `POST /v1/tasks/rank` come after its lock and its rows: a deadlock there (with a writer that
+    holds the audit lock and waits for a moved row, as the previous hub code may) is `409 conflict` (`rank`), and
+    nothing moves."""
+    first, second = capture(desk), capture(desk)
+    ranks_before = (rank_of(desk, first), rank_of(desk, second))
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        raise error("detected")
+
+    monkeypatch.setattr(ranks, "audit", broken)
+    assert refusal(rank_many(desk, [first], after=second)) == (409, "conflict", {"reason": "rank"})
+    assert (rank_of(desk, first), rank_of(desk, second)) == ranks_before
+
+
+# --------------------------------------------------------------------- the write routes of work logs (WM-16b)
+
+
+def _worklogs_beside_a_held_rank_lock(desk: Desk) -> None:
+    """A move holds `RANK_LOCK`; a work log and its void on a task of the organization go through without waiting."""
+    task = capture(desk)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        ranks.lock_ranks(connection, desk.org)  # type: ignore[arg-type]
+        started = time.monotonic()
+        logged = _Run(lambda: worklogs.logged(desk.scene.writer, task)).done()
+        assert logged.status_code == 200, logged.text
+        worklog = logged.json()["worklog"]["worklog_id"]
+        voided = _Run(
+            lambda: desk.scene.writer.browser.post(f"/v1/tasks/{task}/worklogs/{worklog}/void", json={})
+        ).done()
+        assert voided.status_code == 200, voided.text
+        assert time.monotonic() - started < WAIT
+        assert _waiting(desk) == 0
+
+
+def test_the_write_routes_of_work_logs_wait_for_no_lock_of_the_ranks(desk: Desk) -> None:
+    _worklogs_beside_a_held_rank_lock(desk)
+
+
+def test_the_write_routes_of_work_logs_take_no_lock_of_the_ranks(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = capture(desk)
+    order = _recorded(monkeypatch)
+    logged = worklogs.logged(desk.scene.writer, task)
+    assert logged.status_code == 200, logged.text
+    worklog = logged.json()["worklog"]["worklog_id"]
+    voided = desk.scene.writer.browser.post(f"/v1/tasks/{task}/worklogs/{worklog}/void", json={})
+    assert voided.status_code == 200, voided.text
+    assert "ranks" not in order
+    assert {"tree", "keys"}.isdisjoint(order)
 
 
 def test_another_refusal_of_an_insert_stays_what_it_is() -> None:

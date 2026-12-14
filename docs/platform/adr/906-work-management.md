@@ -692,11 +692,21 @@ the contract changes `contracts/changes/WM-05.md`).
   order `agent_hub.workitems.store.LOCK_ORDER`: after the tree and keys locks, before the base's order and the audit
   lock.
   Only a move takes it: the fields route for a request that names `rank`, the route of many before its rows.
-  No insert takes it, so a create and a person request wait for no move, and a write of other fields takes it not.
-  A deadlock of a move is `409 conflict` (`rank`), of a request that also names a field of the hierarchy or the keys
-  `409 conflict` (`hierarchy`).
-  The tests force each race deterministically (`tests/platform/hub/boards/test_concurrency.py`,
-  `test_lock_order.py`).
+  No insert takes it, so a create and a person request wait for no move, and a write of other fields - also the write
+  routes of work logs - takes it not.
+  Creates of one organization still follow each other on the row of its task counter from their insert to their
+  commit, as before this package.
+  The advisory locks never close a circle, rows of tasks still can (a spread locks neighbours after the moved row, and
+  the previous hub code takes its locks after its audit row): no path relies on the order alone.
+  A deadlock or a serialization failure of a move is `409 conflict` (`rank`); of a move that also names a field of the
+  hierarchy or the keys, of every create of a task (with or without a topic) and of the registration of a person
+  request after its one retry `409 conflict` (`hierarchy`) - never a failure.
+  The tests hold a lock in an open transaction and start the second writer only then, seen waiting (or seen not
+  waiting) in `pg_stat_activity`, so every wait and every absence of a wait is shown deterministically; a create is
+  driven into a real deadlock the same way, and the deadlocks of the other paths, which no two writers of this release
+  reach, are raised by a stand-in at the statement where the database would raise them
+  (`tests/platform/hub/boards/test_concurrency.py`, `test_lock_order.py`,
+  `tests/platform/hub/operations/test_person_request.py`).
 - **Boards.**
   `hub.board` (topic, mode, swimlane, position, version), `hub.board_column` (position, `wip_max`) and
   `hub.board_column_status` (a default status by its category, any other by its ID; a status in at most one live

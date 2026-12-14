@@ -104,14 +104,17 @@ of this release they hold already (advisory locks are re-entrant), so the trigge
 trigger `task_rank_assign` takes no lock. A write that names none of these fields, and an insert without a topic (a
 captured task of a person request, a task created without one), takes none of the three locks. The writes of types,
 topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the rows of their own objects and the audit
-lock, never 1, 2 or 2b. So no two writers of this release wait for each other in a circle (`test_lock_order.py` records
-the order of every path). The previous hub code, during a rollout or after a rollback, takes `TREE_LOCK` and
-`KEY_LOCK` in the triggers after its own audit row or its task's row: a deadlock beside it is answered `409 conflict`
-(`hierarchy`) by a path of this release that names a field of the hierarchy or the keys or creates a task with a topic
-(`concurrent`), and by the previous code as that code answers it. It never meets `RANK_LOCK`, which only moves take.
-A spread of ranks (`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row; a write that
-holds such a row and waits for the moved one meets the database's deadlock detection, and the move is answered `409
-conflict` (`rank`, `agent_hub.boards.ranks.concurrent`)."""
+lock, never 1, 2 or 2b. So the advisory locks of this order never close a circle between two writers of this release
+(`test_lock_order.py` records the order of every path); rows of tasks still can: a spread of ranks
+(`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row, and a write that holds such a row
+and waits for the moved one meets the database's deadlock detection. The previous hub code, during a rollout or after
+a rollback, takes `TREE_LOCK` and `KEY_LOCK` in the triggers after its own audit row or its task's row. No path
+relies on the order alone: a deadlock or a serialization failure is `409 conflict`, never a failure - `rank` for a
+move (`agent_hub.boards.ranks.concurrent`: the fields route for a request that names `rank` and no field of the
+hierarchy or the keys, and the route of many), `hierarchy` for every other path of this release that takes a lock of
+this order or inserts a task (`concurrent`: the fields route, a start of keys, `POST /v1/tasks` with or without a
+topic and the registration of a `person.request`), and the previous code answers it as that code does. The previous
+code never meets `RANK_LOCK`, which only moves take."""
 _TYPE = "id, level, icon, color, created_by, created_at, archived_at"
 
 
@@ -470,7 +473,8 @@ def concurrent() -> Iterator[None]:
     `409 conflict` with `detail.reason` `hierarchy`; the refusal of the trigger `task_key_assign` for a topic whose key
     counter reached `KEY_NUMBER_MAX` is `409 conflict` with `detail.reason` `keys_exhausted`. The transaction is rolled
     back, and the request may be sent again (after a topic change, for an exhausted topic). Used by the fields route,
-    the create of a task with a topic and a start of keys - every path whose insert or update can enter a topic."""
+    a start of keys and every inserter of a task - `POST /v1/tasks`, with or without a topic, and the registration of a
+    `person.request` after its one retry of a deadlock (`agent_hub.operations.routes`)."""
     try:
         yield
     except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):

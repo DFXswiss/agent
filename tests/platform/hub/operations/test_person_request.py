@@ -20,6 +20,7 @@ from agent_hub.boards import rank
 from agent_hub.notifications import pings, signals
 from agent_hub.stream import publish
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks import requests as task_requests
 from tests.platform.hub.conftest import HubHarness, switched_off
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
@@ -363,6 +364,55 @@ def test_a_registration_with_no_rank_left_is_a_conflict(ops: Ops, bound: None, o
     answer = ops.register(body)
     assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "rank"}})
     assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+
+
+def _registration_beside_a_deadlock(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, errors: list[type[Exception]]
+) -> tuple[Any, str]:
+    """The registration that captures a task, whose insert the database ends with each of `errors` in turn (a stand-in
+    raises them where the insert runs) and then lets through: the answer."""
+    original = task_requests.create
+    left = list(errors)
+
+    def create(*args: Any, **kwargs: Any) -> Any:
+        if left:
+            raise left.pop(0)("detected")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(task_requests, "create", create)
+    _asking, session = ops.session()
+    body, task = _body(ops, session, ops.scene.admin.id)
+    return ops.register(body), task
+
+
+def _registration_deadlocks(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-906 section 3 (WM-05): one deadlock is run again, as for every registration; a second one, or a
+    serialization failure, is `409 conflict` (`hierarchy`) and captures nothing - never a failure."""
+    answer, task = _registration_beside_a_deadlock(ops, monkeypatch, [psycopg.errors.DeadlockDetected])
+    assert answer.status_code == 200, answer.text
+    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(1,)]
+    cases: list[list[type[Exception]]] = [
+        [psycopg.errors.DeadlockDetected, psycopg.errors.DeadlockDetected],
+        [psycopg.errors.SerializationFailure],
+        [psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure],
+    ]
+    for errors in cases:
+        answer, task = _registration_beside_a_deadlock(ops, monkeypatch, errors)
+        assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "hierarchy"}})
+        assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
+
+
+def test_a_deadlock_of_a_registration_that_captures_a_task_is_a_conflict(
+    ops: Ops, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registration_deadlocks(ops, monkeypatch)
+
+
+@switched_off
+def test_switched_off_a_deadlock_of_a_registration_that_captures_a_task_is_a_conflict(
+    ops: Ops, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _registration_deadlocks(ops, monkeypatch)
 
 
 @switched_off

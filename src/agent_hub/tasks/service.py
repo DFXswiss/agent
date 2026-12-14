@@ -61,7 +61,7 @@ live session `stopping` (the device gets `session.control {action:"stop"}`), a s
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -516,7 +516,7 @@ def create_task(
         handling, captured=captured, special=orchestrator or analysis is not None, switches=switches
     )
     with (
-        _concurrent(fields_given.topic_id),
+        _concurrent(),
         context.pool.connection() as connection,
         connection.transaction(),
     ):
@@ -666,15 +666,18 @@ def create_task(
 
 
 @contextmanager
-def _concurrent(topic_id: UUID | None) -> Iterator[None]:
-    """The answer of a create with a topic that a concurrent writer of the hierarchy or the keys made impossible
-    (`agent_hub.workitems.store.concurrent`); a task without a topic takes no lock and needs none. The rank of every
-    new task comes from a sequence without a lock; once it has no rank left, the create is `409 conflict` (`rank`,
-    `agent_hub.boards.ranks.inserting`)."""
+def _concurrent() -> Iterator[None]:
+    """The answer of a create that a concurrent writer made impossible, never a failure
+    (`agent_hub.workitems.store.concurrent`): a deadlock or a serialization failure the database chose this transaction
+    for is `409 conflict` (`hierarchy`), with or without a topic. A create with a topic takes `KEY_LOCK` and meets the
+    previous hub code's triggers; one without a topic takes no advisory lock of `LOCK_ORDER`, but still the rows of
+    `append_events`, the organization's task counter and the audit lock, so it is answered the same way. The rank of
+    every new task comes from a sequence without a lock; once it has no rank left, the create is `409 conflict`
+    (`rank`, `agent_hub.boards.ranks.inserting`)."""
     from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
-    with ranks.inserting(), trees.concurrent() if topic_id is not None else nullcontext():
+    with ranks.inserting(), trees.concurrent():
         yield
 
 

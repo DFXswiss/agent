@@ -2026,8 +2026,9 @@ them - and no two writers of this release wait for each other in a circle.
 Where the database still ends a transaction
 for a deadlock or a serialization failure (only beside the previous hub code during a rollout or after a rollback,
 which takes the triggers' locks after its audit row or its task's row), and where the trigger refuses what the route's
-check missed, the fields route, the create of a task with a topic and the start of keys answer `409 conflict` with
-`detail.reason` `hierarchy`, never a failure; the request may be sent again.
+check missed, the fields route, the start of keys and every inserter of a task - the create of a task with or without
+a topic, and the registration of a `person.request` after its one retry of a deadlock (§4.6.11) - answer `409
+conflict` with `detail.reason` `hierarchy`, never a failure; the request may be sent again.
 What serializes: hierarchy requests of
 one workgroup among themselves; requests with `topic_id` or `parent_id`, creates with a topic and starts of keys of
 one organization among themselves - in both switch states (switched off only `topic_id` of the fields route and of a
@@ -2212,9 +2213,15 @@ lock, before the task's row) and `POST /v1/tasks/rank` before the rows it moves.
 So every gap is read as the previous move left it and no two moves take one rank.
 No insert takes it: the trigger `task_rank_assign` gives a new task the next value of a sequence, which no other
 insert takes, and a move never takes a rank of that form and never goes beyond the rank the next new task takes.
-A create of a task and the registration of a `person.request` therefore wait for no move and for no other create,
-in either state of the switch, and meet no writer that takes the audit lock first - the previous hub code included.
-A write of other fields takes no rank lock and waits for none.
+A create of a task and the registration of a `person.request` therefore wait for no move, in either state of the
+switch, and close no circle with a writer that takes the audit lock first - the previous hub code included; creates of
+one organization still follow each other from their insert to their commit on the row of its task counter, as before
+this release.
+Should the database still end one of them for a deadlock or a serialization failure (the registration after its one
+retry), the answer is `409 conflict` with `detail.reason` `hierarchy` (§4.6.9), never a failure; `POST /v1/tasks/rank`
+answers one with `rank`.
+A write of other fields takes no rank lock and waits for none; the write routes of work logs (§4.6.10) take none
+either.
 Every write of a board, and the change of a board with a status that goes, takes the organization's lock of its
 configuration first (the lock of §4.6.7), so a board is judged against the topic's workflow as the last change of
 either left them.
