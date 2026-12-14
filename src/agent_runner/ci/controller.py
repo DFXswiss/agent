@@ -955,7 +955,12 @@ class Metrics:
             ),
             counter("agent_ci_check_failures_total", "Checks not started, by stage.", "stage", self.failures),
             counter("agent_ci_github_errors_total", "Calls at GitHub that failed, by call.", "call", self.github),
-            gauge("agent_ci_checks_running", "Checks running in a CI VM.", sum(run.state == "running" for run in runs)),
+            gauge(
+                "agent_ci_checks_running",
+                "Checks running in a CI VM.",
+                # a check whose `error` end is held for the hub's schedule (`Run.unjudged`) has no VM any more
+                sum(run.state == "running" and run.unjudged is None for run in runs),
+            ),
             gauge("agent_ci_checks_waiting", "Checks queued for capacity.", len(waiting)),
             gauge("agent_ci_oldest_waiting_seconds", "Age of the oldest queued check.", round(oldest, 3)),
             gauge(
@@ -1827,17 +1832,25 @@ class Controller:
         ended gets its final aggregate when GitHub had not taken it yet; one whose checks all passed but whose light
         checks never ran (`unstarted`) had no final aggregate - it is `pending` - so it gets `error` with `note` as
         well, while a `failure` or `error` of its ended checks stays its final word. Each of these statuses carries the
-        head's digest (`definition.stamped`)."""
+        head's digest (`definition.stamped`). A check whose `error` end was held for the hub's schedule (`Run.unjudged`)
+        had ended in the runner already: it is not cancelled but audited and counted once as it ended."""
         repository = head.repository
         superseded = reason == "superseded" and (not head.done or head.summary()[0] == "pending")
         last = ("error", note) if superseded else head.summary()
         for run in head.runs:
-            if run.state in FINAL:
+            held, run.unjudged, run.unjudged_since = run.unjudged, None, None
+            if held is not None:
+                # its check already ended in the runner, only its `error` end was held for the hub's schedule (Review 1
+                # round 10 of #1061): that end is audited and counted once as it ended - nothing to cancel, and the
+                # schedule no longer applies to a head that is not checked any more
+                await self._take_end(head, run, held)
+            elif run.state in FINAL:
                 continue
-            if run.check_id is not None:
-                await self._cancel(run.check_id, reason)  # sent again until the runner takes it (`cancels`)
-            run.state, run.reason = "cancelled", reason
-            self.metrics.ended["cancelled"] += 1
+            else:
+                if run.check_id is not None:
+                    await self._cancel(run.check_id, reason)  # sent again until the runner takes it (`cancels`)
+                run.state, run.reason = "cancelled", reason
+                self.metrics.ended["cancelled"] += 1
             if superseded and posts_check(repository, run):
                 with contextlib.suppress(GitHubUnavailable):
                     await self.github.status(
@@ -1848,7 +1861,7 @@ class Controller:
                         description=stamped(head.version, note),
                         target_url=self.target(head),
                     )
-            await self._audit_end(head, run, duration_ms=None, workvm_id=None)
+            await self._audit_end(head, run, duration_ms=None, workvm_id=None)  # once: a held end is audited already
         if reason == "superseded" and repository.aggregated and head.runs and last != head.summary_posted:
             # the last aggregate GitHub took may still be pending (its final post was refused): post the head's
             # last word, again on later ticks until GitHub takes it (`_flush`)

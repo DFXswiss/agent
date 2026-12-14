@@ -747,7 +747,10 @@ Once the runner has its device state the end is judged by the hub's schedule; af
 (`UNJUDGED_KEEP_S`, log `ci.check_unjudged_ended number=<n> check=<name>`) it is judged as without a schedule and ends
 `error` - a runner that has no device state that long is not reaching the hub (check its log and the hub), and a new
 command runs the check again. A new command that names the check while its end is still held does not wait: the held
-end is audited as it ended and the check runs again under its next key (`ci.check_ordered_again`).
+end is audited as it ended and the check runs again under its next key (`ci.check_ordered_again`). A newer head, a
+closed pull request or a draft without `ci` while the end is held cancels nothing (the check had ended): the held end is
+audited once as it ended. A restart of the controller keeps such a check open in the ledger with its check ID and
+reads its end from the runner again.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

@@ -20,7 +20,7 @@ from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA
-from .test_controller import HEAVY_DEFINITION, VERSION, FakeGitHub, FakeLink, _controller, _statuses, _tick
+from .test_controller import HEAVY_DEFINITION, NEW, VERSION, FakeGitHub, FakeLink, _controller, _statuses, _tick
 
 HEAVY_VERSION = hashlib.sha256(HEAVY_DEFINITION).hexdigest()[:12]
 """The digest of the heavy definition in the keys of its checks (`definition.version_of`)."""
@@ -716,6 +716,65 @@ def test_a_held_error_end_of_a_check_paused_on_a_draft_is_audited_as_it_ended(tm
     later = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
     assert [detail["reason"] for detail in later if detail["reason"] in {"vm_lost", "stopped"}] == ["vm_lost"]
     assert held.ops("check") == []  # paused: it waits for the label or ready for review
+
+
+def _held(tmp_path: Path) -> tuple[Controller, LateLink, FakeGitHub, list[float], list[str]]:
+    """`unit` ended `error` `vm_lost` while the runner has no device state (its end held, `Run.unjudged`); `lint`
+    passed."""
+    control, link, github, clock, logs = _scene(tmp_path)
+    _started(control, link, github, clock)
+    held = LateLink(SCHEDULE, late=1_000)
+    held.results, held.next_check, held.audits = link.results, link.next_check, link.audits
+    control.link = held
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None, workvm_id="wvm-0000000a")
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "ended (vm_lost), waiting for the retry schedule")
+    return control, held, github, clock, logs
+
+
+@pytest.mark.parametrize("ending", ["newer_head", "closed"])
+def test_a_held_error_end_of_a_head_that_ends_is_audited_as_it_ended(tmp_path: Path, ending: str) -> None:
+    """Review 1 round 10 of #1061: a head whose `unit` has its `error` end held is superseded by a newer head, or its
+    pull request closes (`_end_head`). The check had already ended in the runner: its end is audited and counted once
+    as `error` `vm_lost` with its VM - never cancelled, never audited or counted `cancelled`. The metrics count no
+    held check as running in a CI VM."""
+    control, held, github, clock, _logs = _held(tmp_path)
+    assert "agent_ci_checks_running 0" in control.metrics.render(list(control.heads.values()), clock[0])
+    github.open = [Pull(7, NEW, "develop")] if ending == "newer_head" else []
+    clock[0] += 10.0
+    _tick(control)
+    ended = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
+    assert [(detail["result"], detail["reason"]) for detail in ended if detail["reason"] is not None] == [
+        ("error", "vm_lost")
+    ]
+    assert next(detail for detail in ended if detail["reason"] == "vm_lost")["workvm_id"] == "wvm-0000000a"
+    assert [body for body in held.ops("cancel") if body["check_id"] == "ck-000000000001"] == []
+    assert control.metrics.ended["cancelled"] == 0
+    assert control.metrics.ended["error"] == 1
+    if ending == "newer_head":
+        # the old head's `agent/unit` still gets the superseded error (the new head's checks post theirs after it)
+        assert ("error", "superseded by a newer head") in _statuses(github, "agent/unit")
+
+
+def test_a_held_error_end_survives_a_restart_of_the_controller(tmp_path: Path) -> None:
+    """Sweep of Review 1 round 10 of #1061: the ledger keeps a run whose `error` end is held as open, with its check ID
+    (`_entry`); the restarted controller takes the check back (`_resume`), reads its end from the runner again and
+    judges it by the hub's schedule once it is known - the end is audited once and the check runs again."""
+    _control, held, github, clock, _logs = _held(tmp_path)
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2.results, link2.next_check = held.results, 10
+    github2.open = github.open
+    clock2[0] = clock[0]
+    _tick(restarted)
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
+    ended = [audit["detail"] for audit in link2.audits if audit["detail"]["stage"] == "ended"]
+    assert [(detail["result"], detail["reason"]) for detail in ended] == [("error", "vm_lost")]
+    clock2[0] += 61.0
+    _tick(restarted, poll=False)
+    unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
+    assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]
 
 
 @pytest.mark.parametrize("state", ["failed", "passed", "timed_out"])
