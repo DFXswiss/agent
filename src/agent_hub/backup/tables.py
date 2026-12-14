@@ -248,6 +248,11 @@ RULES: tuple[TableRule, ...] = (
     # numbers, so each topic's counter continues
     TableRule("topic_key_counter", ORG_ROWS),
     TableRule("task_key", ORG_ROWS),
+    # the boards of the org's topics (ADR-906 section 3): a column refers to its board, a status of a column to both and
+    # to the workflow's status
+    TableRule("board", ORG_ROWS),
+    TableRule("board_column", ORG_ROWS),
+    TableRule("board_column_status", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
     # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life

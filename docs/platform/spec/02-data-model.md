@@ -366,6 +366,38 @@ switch says (ADR-906 §12, invariants 6 and 10):
 The history triggers `issue_type_history`, `topic_type_history`, `task_key_history` and `task_history_tree` (watching
 `issue_type`, `type_id`, `parent_id`, `color`, `topic_id` of `task`) keep every overwritten value (§2.10).
 
+#### 2.4.8 The rank and the boards (WM-05, ADR-906 §3)
+
+Migration `20261214072649_boards` (`-- requires: 20261211180655_workflows`, `20261212172315_issue_types`). IDs, codes,
+numbers, times and the rank only; the names of a board and its columns and its quick filters are the sealed event
+`board.profile` of the organization. An organization, user or topic ID has no foreign key (as in §2.4.6). Nothing is
+deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on the three tables, and every overwritten value is kept
+(§2.10).
+
+| Table | Columns | Notes |
+|---|---|---|
+| `board` | `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `topic_id` uuid NOT NULL, `mode` text NOT NULL CHECK in (`scrum`,`kanban`), `swimlane` text NOT NULL CHECK in (`none`,`assignee`,`epic`,`urgency`), `position` integer NOT NULL CHECK ≥ 0, `version` integer NOT NULL DEFAULT 1 CHECK ≥ 1, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `updated_by` uuid NOT NULL, `updated_at` timestamptz NOT NULL, `archived_at` timestamptz NULL; index `board_topic` (`topic_id`, `position`, `id`), index `board_org` (`org_id`, `id`) | a stored board of a topic; `topic_id` never changes; at most 10 live and 50 stored per topic; a topic without a live board has the computed default board, which needs no row |
+| `board_column` | `id` uuid PK (UUIDv7 chosen by the client), `board_id` uuid NOT NULL FK `board`, `org_id` uuid NOT NULL, `position` integer NOT NULL CHECK ≥ 0, `wip_max` integer NULL CHECK 1 to 9999, `archived_at` timestamptz NULL; index `board_column_board` (`board_id`, `position`, `id`) | a column of a board in its order with its WIP limit (NULL: none); archiving is final; at most 10 live and 50 stored per board |
+| `board_column_status` | `id` uuid PK (the hub's), `board_id` uuid NOT NULL FK `board`, `column_id` uuid NOT NULL FK `board_column`, `org_id` uuid NOT NULL, `status_id` uuid NULL FK `workflow_status`, `category` text NULL CHECK in (`todo`,`inProgress`,`completed`), `added_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; CHECK `board_column_status_key` (exactly one of `status_id` and `category`); unique index `board_column_status_one` (`board_id`, COALESCE(`status_id`::text, `category`)) WHERE `ended_at` IS NULL; index `board_column_status_column` (`column_id`, `id`) WHERE `ended_at` IS NULL; index `board_column_status_status` (`status_id`) WHERE `ended_at` IS NULL | one status a column shows: a default status by its category, any other by its ID; a status stands in at most one live column of a board; a changed map ends the row and adds one |
+
+`task` gains `rank` text COLLATE "C" NOT NULL, CHECK `task_rank_form` (`^[0-9a-z]{0,39}[1-9a-z]$`: at most 40 base-36
+digits, never ending in `0`), the deferrable unique constraint `task_rank_unique` (`org_id`, `rank`) DEFERRABLE
+INITIALLY IMMEDIATE (checked at the end of every statement; a transaction that changes ranks in more than one statement
+defers it to its commit), and the indexes `task_topic_rank` (`topic_id`, `rank`) WHERE `topic_id` IS NOT NULL and
+`task_wg_rank` (`wg_id`, `rank`). The migration ranks every existing task of an organization by `created_at`, then `id`,
+with the heads `0000100i`, `0000200i`, ... (`hub.rank_head(n)`: seven base-36 digits and `i`); the column is added NULL,
+filled, then set NOT NULL. The functions `hub.rank_head(bigint)`, `hub.rank_after(text)` (the rank after an
+organization's last, the twin of `agent_hub.boards.rank.after`) and `hub.board_status_key(topic, status, category)`
+(the status a task stands in by the stored configuration, the twin of `agent_hub.workflows.store.final_status`, written
+as a board's map writes it) are EXECUTE for the writer.
+
+The trigger `task_rank_assign` (BEFORE INSERT) ranks every task inserted without a rank after the last of its
+organization, under the organization's advisory lock of its ranks (`agent_hub.boards.ranks.RANK_LOCK`, place 2b of
+`agent_hub.workitems.store.LOCK_ORDER`), whoever inserts it and whatever the feature switch says; the paths of this
+release hold that lock already. The history triggers `board_history`, `board_column_history`,
+`board_column_status_history` and `task_history_rank` (watching `rank` of `task`, created after the migration filled
+the column, so the migration writes no history row) keep every overwritten value (§2.10).
+
 ### 2.5 Operations
 
 | Table | Columns | Notes |

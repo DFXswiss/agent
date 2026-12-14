@@ -188,6 +188,13 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
     "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
     "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
+    # ADR-906 section 3 (WM-05), agent_hub.boards: the stored bound of boards per topic, archived ones included, one
+    # board with its stored columns, the view's ten columns of ten cards and ten lanes, and two paged lists
+    "/v1/orgs/{org}/topics/{topic}/boards": "capped:51",  # STORED_BOARDS (the query's LIMIT) and the computed board
+    "/v1/orgs/{org}/boards/{board}": "capped:50",  # STORED_COLUMNS: the columns of one board
+    "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
+    "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
+    "/v1/orgs/{org}/boards/{board}/lanes": "paged",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",

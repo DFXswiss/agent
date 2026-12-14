@@ -1239,6 +1239,70 @@ the reads append `read.org.issue_types`, `read.org.topic.types` and `read.org.to
 what a request's triggers changed on the task and its sub-tasks (`status`, `status_id`, `resolution_id`,
 `key_number`), are audited in `task.fields`.
 
+#### 4.6.10 The rank and the boards (WM-05, ADR-906 §3)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not
+exist (`404 not_found`, and `POST /v1/tasks/rank` is answered like any other path under `/v1/tasks/` the hub does not
+have), the task field `rank` is `400 request_invalid` at `/rank`, `order=rank` of the task list is `400` at `/order`,
+the event kind `board.profile` is refused like a kind the hub does not have, and a task row carries no `rank`. The
+rank itself is the hub's for every writer whatever the switch says. Reading needs org:member, configuring org:admin
+(ADR-906, open decision D-906-2), a move `task:write` on each moved task.
+
+| Endpoint | Right | Body / response |
+|---|---|---|
+| `GET /v1/orgs/{org}/topics/{topic}/boards` | org:member | `?archived=true` → `{boards:[board], live, archived}`: the topic's live boards by position (with `archived` the archived ones as well; at most 50, the stored bound), and the computed default board first while the topic has no live stored board; `live` and `archived` are the hub's numbers of its live and archived stored boards |
+| `GET /v1/orgs/{org}/boards/{board}` | org:member | → `{board}`. `{board}` is a board's ID or `default-<topic ID>`, the computed default board of a topic without a live stored board (`404` once it has one; any other text `404` too, judged by its length first). `board {board_id, topic_id, computed, mode, swimlane, position, version, created_by, created_at, updated_by, updated_at, archived_at, columns:[{column_id, statuses, wip_max, archived_at}], unmapped}`: every stored column in its order; `statuses` the status keys a column shows (a default status by its category, any other status by its ID) in the order of the topic's workflow; `unmapped` the live statuses no live column shows. The computed board: mode `kanban`, no swimlane, one column per live status of the topic's workflow, named by its status key, version 0 |
+| `PUT /v1/orgs/{org}/boards/{board}` | org:admin | `{expected_version, topic_id?, mode, swimlane, columns:[{column_id, statuses, wip_max?, archived?}]}` → `{board}`: the whole configuration under a client-chosen UUIDv7. `expected_version` 0 creates the board (`topic_id` required, a topic of the organization, else `400` at `/topic_id`; it never changes); otherwise the stored version (`409 version_conflict`, `detail.expected`). Every stored column is named in its order (`400` at `/columns`); a column is archived by `archived: true`, its statuses then stand in no column, and an archived column stays archived (`400` at its `archived`). A status key is a live status of the topic's workflow and stands in at most one live column (`400` at `/columns/<i>/statuses/<j>`); a default status named by its ID is stored as its category. At most 10 live columns (`413 quota_exceeded`, scope `board`), 50 stored (the body's bound), and 10 live, 50 stored boards per topic (`413`, scope `topic`). An archived board is restored first (`409 conflict`, `archived`). The same body again changes nothing |
+| `POST /v1/orgs/{org}/boards/{board}/archive`, `…/unarchive` | org:admin | `{}` → `{board}`: an archived board keeps its columns and map; a topic whose last live board is archived has the computed default board again; restoring needs room among the topic's live boards (`413`, scope `topic`) |
+| `GET /v1/orgs/{org}/boards/{board}/view` | org:member | `?lane=&query=&tz=` → `{board, columns:[{column_id, statuses, wip_max, count, over_limit, cards}], summary:{total, by_category}, readers, lanes?, lanes_total?}`: the board the hub computes over the tasks of its topic in the workgroups the caller reads - each live column by position with its first ten cards by rank (task rows), `count` (the hub's number of its cards) and `over_limit` (`count` above `wip_max`: a mark, never a refusal); `readers` the per-reader parts of every card (§4.6); `lanes` the first ten lanes of the board's swimlane and `lanes_total` the number of all (absent without a swimlane). `lane` filters to one lane (`400` at `/lane` for a value out of form or a board without swimlane); `query` and `tz` are the hub part of a query (§4.18) as the task list takes them, without an order (`400` at `/query/order`) |
+| `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards` | org:member | `?lane=&query=&tz=&cursor=&limit=` (1-200, default 50) → `{tasks, readers, next_cursor, total}`: one live column's cards by rank, a page after the cursor; `total` the column's count under the same filters; a column the board does not show `404` |
+| `GET /v1/orgs/{org}/boards/{board}/lanes` | org:member | `?query=&tz=&cursor=&limit=` → `{lanes:[{key, count}], next_cursor, total}`: every lane of the swimlane with its number of cards, largest first, then by key, the lane `none` (the cards without a value) last; `total` the number of all lanes; a board without swimlane answers none |
+| `POST /v1/tasks/rank` | task:write on each moved task | `{task_ids (1-100, in their new order), before_task_id \| after_task_id}` → `{ranks:[{task_id, rank}]}`: the tasks of one organization (`400` at `/task_ids` otherwise, and for a task named twice or the anchor among them) placed before or after the anchor in one transaction; a task the caller reads but may not write `403 forbidden`; a task or an anchor the caller cannot read `404 not_found` like an unknown one; nothing is moved then. Tasks already standing there in that order change nothing |
+
+**The rank.** `task_row.rank` (while the feature is on) is the task's position in the one order of its organization:
+base-36 digits compared byte by byte, at most 40 characters, never ending in `0`. Every task has one from its insert
+on (the trigger `task_rank_assign`, after the last of its organization); the existing tasks were ranked by creation.
+`PUT /v1/tasks/{task}/fields` takes the write-only `rank {before_task_id | after_task_id}`: the anchor is a task of the
+organization the caller reads, not the task itself (`400` at `/rank` otherwise, invariant 2); with `status_id` or
+`status` in the same request it is the drop of a card on a board, applied whole or not at all; the answer's row names
+the new rank and the audit row `task.fields` names it as `rank`. A task already in that place keeps its rank. When the
+midpoint of a gap would be longer than 40 characters the hub spreads the ranks of up to 1600 neighbours on each side
+evenly over a wider gap in the same transaction, keeping their order; each neighbour whose rank changes - also one the
+caller cannot read - gets an audit row `task.rank` (`cause` `spread`) and its frame, and the answer names none. A gap
+without room, and a deadlock with a writer of a neighbour's row, are `409 conflict` with `detail.reason` `rank`; nothing
+moves. A change of the rank tells no watcher (ADR-906 §9: the field is not `notifies`). The task list orders by it with
+`order=rank` (ascending; its cursor `next_before` names the rank of the page's last row); the children of a task by rank
+are the list with the query `parent = <task>` and `order=rank`.
+
+**Concurrent writes.** Every writer of a rank holds the organization's advisory lock of its ranks
+(`agent_hub.boards.ranks.RANK_LOCK`), place 2b of the one lock order (`agent_hub.workitems.store.LOCK_ORDER`, after the
+tree lock and the keys lock, before the base's order and the audit lock): the fields route for a request that names
+`rank` (after the right is checked without a lock, before the task's row), `POST /v1/tasks/rank` before the rows it
+moves, `POST /v1/tasks` before `append_events`, the registration of a `person.request` before its audit lock, and the
+trigger `task_rank_assign` for every insert (re-entrant for these paths). So every gap and the last rank are read as
+the previous writer left them and no two writers take one rank; a write of other fields takes no rank lock and waits
+for none. Every write of a board, and the change of a board with a status that goes, takes the organization's lock of
+its configuration first (the lock of §4.6.7), so a board is judged against the topic's workflow as the last change of
+either left them. What serializes: moves, creates and person requests of one organization among themselves (creates
+did so before on the task counter); the configuration writes of one organization among themselves, as before.
+
+**A status that goes.** When an admin archives a status (`PUT …/workflows/{workflow}`) or gives a topic another
+workflow (`PUT …/topics/{topic}/workflow`), the same transaction ends every row of a board's map that names a status
+that goes and maps the status that takes over its tasks to the same column where the board shows it in no column, with
+an audit row `board.remap` (`cause` `status_archived` or `workflow_change`, `ended`, `added`) on each changed board under
+the admin. A card stands in the column of the status its task's stored configuration gives it
+(`hub.board_status_key`), also while the task waits for the job `workflows.moves`.
+
+**Audit:** `board.put` (`topic_id`, `version`, `mode`, `swimlane`, `columns`, `created`), `board.archive`,
+`board.unarchive`, `board.remap` on the organization, target the board; `task.rank` (`rank`, `from_rank`, `cause`
+`moved` or `spread`) on the task; `task.fields` gains `rank`. The reads append `read.org.topic.boards`,
+`read.org.board`, `read.org.board.view`, `read.org.board.column.cards` and `read.org.board.lanes`.
+
+**The sealed names.** `board.profile` (org scope, an admin's, `ref` the board ID) holds `{name, columns: {<column ID>:
+name}, quick_filters: [{id, name, query, pinned}]}`: names of 1-60 characters on one line, at most 50 columns and 10
+quick filters of at most 2000 characters each (the largest body stays far below the event size limit, invariant 9). The
+hub never reads it; a quick filter is stored here (WM-05), edited by WM-19 and applied by WM-20.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation

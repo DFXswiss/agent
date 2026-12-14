@@ -466,6 +466,63 @@ and its drag and drop by WM-06): routes
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
+**Built by WM-05** (amendment of this section; the contract is 03-api.md §4.6.10, the tables 02-data-model.md §2.4.8,
+the contract changes `contracts/changes/WM-05.md`).
+
+- **The rank** is `task.rank`, a text of base-36 digits compared byte by byte, at most 40 characters and never ending
+  in `0`, so a rank between any two always exists (`agent_hub.boards.rank`). It is unique per organization (the
+  deferrable constraint `task_rank_unique`). The migration ranked the existing tasks of each organization by creation;
+  the trigger `task_rank_assign` ranks every new task after the last of its organization, for every writer and whatever
+  the switch says (invariants 6 and 10). A move takes the midpoint of the gap it goes into; the ends of the order take
+  the next head (`after`, `before`), so appending never grows a rank.
+- **Moves.** One task: the write-only `rank {before_task_id | after_task_id}` of `PUT /v1/tasks/{task}/fields`, alone
+  or with `status_id`/`status` - the drop on a board is one request. Several tasks of one organization:
+  `POST /v1/tasks/rank` (1-100, in their new order), a route of its own because the fields route sets values of one
+  task and cannot express the order of several relative to an anchor in one transaction. A moved task needs
+  `task:write`; the anchor `task:read` (an unreadable anchor is answered like an unknown one, invariant 2). A
+  repetition changes nothing. The task list orders by rank with `order=rank` (the children of a task by rank are that
+  list with the query `parent = <task>`).
+- **A spread.** A gap whose midpoint would pass 40 characters is widened: the moved tasks and up to 1600 neighbours on
+  each side get ranks spread evenly over the gap around them, in the same transaction, their order kept; each
+  neighbour whose rank changes gets an audit row `task.rank` (`cause` `spread`) and its frame (invariant 5). This
+  changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the
+  container rule of invariant 1, recorded here as such; the answer names none of them (invariant 2). No room, or a
+  deadlock with a writer of a neighbour's row, is `409 conflict` (`rank`) and moves nothing.
+- **Concurrent writes.** The organization's advisory lock of its ranks (`RANK_LOCK`) is place 2b of the one lock
+  order `agent_hub.workitems.store.LOCK_ORDER`: after the tree and keys locks, before the base's order and the audit
+  lock. The fields route takes it for a request that names `rank`, the route of many before its rows, the create of a
+  task (`lock_create`) and the registration of a `person.request` before their audit lock, the trigger for every
+  insert. A write of other fields takes it not. The tests force each race deterministically
+  (`tests/platform/hub/boards/test_concurrency.py`).
+- **Boards.** `hub.board` (topic, mode, swimlane, position, version), `hub.board_column` (position, `wip_max`) and
+  `hub.board_column_status` (a default status by its category, any other by its ID; a status in at most one live
+  column; a change ends the row). A topic without a live stored board has the computed default board, addressed
+  `default-<topic ID>`: kanban, no swimlane, one column per live status of its workflow. A board is written whole with
+  `expected_version`; its topic never changes; an archived column stays archived (a new column does what a restored one
+  would); bounds 10 live and 50 stored boards per topic, 10 live and 50 stored columns per board, a WIP limit 1-9999.
+  Rights by D-906-2's recommendation: admins configure, members read.
+- **The board the hub computes** (`GET …/boards/{board}/view`, `…/columns/{column}/cards`, `…/lanes`): over the tasks
+  of the topic in the workgroups the caller reads, each live column with its count, its WIP mark (`over_limit`, never a
+  refusal) and its first ten cards by rank, the summary by category, and the lanes of the swimlane (assignee, epic -
+  derived from the parents, as `epic_id` -, urgency) by their count. The count of a column is over the tasks the caller
+  reads, so the exception of a bound that invariant 2 names for a WIP limit is not needed. The hub part of a query
+  (`query`, `tz`) filters every figure; a board is ordered by rank, so a query's order is refused.
+- **A status that goes** (the extension of section 1's path for boards): the archive of a status and the change of a
+  topic's workflow end, in the same transaction, every row of a board's map naming a status that goes and map the
+  status that takes over to the same column where the board shows it nowhere (`board.remap`). A card stands in the
+  column of the status the stored configuration gives its task (`hub.board_status_key`, the twin of `final_status`),
+  also while the task waits for the job `workflows.moves`.
+- **Watchers:** a move tells no watcher (`notifies` false, WM-16a's rule): the order is no change of the task a person
+  is told of; a drop into a column tells them through its status.
+- **Sealed:** `board.profile` `{name, columns, quick_filters}` (org scope, admins). The quick filters are stored with
+  the board here, edited by WM-19 and applied by WM-20; the unit a board counts in is added to this configuration by
+  WM-07.
+- **Commands of the agent tool:** `board list|show|save|archive|unarchive|view`, `task rank`
+  (`agent_platform.boards`); `--before` and `--after` of `task rank` take a key.
+- **Not built here, with the package that owns it:** the board page and the label of the situation board (WM-20), the
+  configuration page with the quick filters (WM-19), the card and drag and drop (WM-06), sprints, the backlog, the unit
+  a board counts in and the refusal to archive a board with an active sprint (WM-07).
+
 ### 4. Sprints, the backlog and story points
 
 **Decision.**

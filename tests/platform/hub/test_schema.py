@@ -358,6 +358,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("type_id", U),
         ("parent_id", U),
         ("color", T),
+        # the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)
+        ("rank", T),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -463,6 +465,40 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("task_id", U),
         ("org_id", U),
         ("assigned_at", TS),
+        ("ended_at", TS),
+    ],
+    # the boards of a topic with their columns and status map (ADR-906 section 3, migration 20261214072649_boards):
+    # IDs, codes, numbers and times; the names of a board and its columns and its quick filters are sealed
+    "board": [
+        ("id", U),
+        ("org_id", U),
+        ("topic_id", U),
+        ("mode", T),
+        ("swimlane", T),
+        ("position", INT),
+        ("version", INT),
+        ("created_by", U),
+        ("created_at", TS),
+        ("updated_by", U),
+        ("updated_at", TS),
+        ("archived_at", TS),
+    ],
+    "board_column": [
+        ("id", U),
+        ("board_id", U),
+        ("org_id", U),
+        ("position", INT),
+        ("wip_max", INT),
+        ("archived_at", TS),
+    ],
+    "board_column_status": [
+        ("id", U),
+        ("board_id", U),
+        ("column_id", U),
+        ("org_id", U),
+        ("status_id", U),
+        ("category", T),
+        ("added_at", TS),
         ("ended_at", TS),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
@@ -2099,6 +2135,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
+            # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: a head, the rank after the
+            # last, the rank of every insert, the status a task stands in on a board)
+            ("rank_head",),
+            ("rank_after",),
+            ("task_rank_assign",),
+            ("board_status_key",),
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
@@ -2663,7 +2705,12 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "topic_type",
             "topic_key_counter",
             "task_key",
+            "board",
+            "board_column",
+            "board_column_status",
         ):
+            # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
+            # migration 20261214072649_boards);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
