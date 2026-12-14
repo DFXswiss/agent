@@ -847,9 +847,6 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `repo_change` **(new, ADR-1035)**
   - Columns: `id` PK, `org_id`, `watch_id` → `repo_watch`, `at`, `kind` (`opened`, `merged`, `closed`, `class`, `branch`), `tag` NULL, `item_id` NULL → `repo_item`, `ref` NULL (`develop`, `staging`, `main`; exactly for `branch`), `from_value`, `to_value`; index (`watch_id`, `at`, `id`)
   - Notes: every change of the overview the hub saw when it wrote a version; append-only (E-66); the answer of `?since=`
-- Table: `repo_ignore` **(new, ADR-1035 amendment 1)**
-  - Columns: `id` PK, `org_id`, `user_id`, `watch_id` → `repo_watch`, `tag` (the opaque tag of the pull request, ADR-1035 section 5), `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither); UNIQUE (`user_id`, `watch_id`, `tag`) WHERE active
-  - Notes: a pull request a person ignores in their own repository overview (hub migration `20261214093443_repo_ignore`): at most 500 active per person and organization; the overview leaves it out of that person's pull requests and counts; a removal is a mark (E-66)
 - Table: `core_repo` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `full_name` NULL (lower case, `owner/name`), `alias` NULL (at least one of both), `github_id` NULL, `private` NULL, `default_branch` NULL, `listed_at`, `unlisted_at` NULL, `read_at` NULL,
     `read_error` NULL (`alias_unmapped` exactly while `full_name` is NULL, `not_installed`, `forbidden`), `open_issues` NULL, `reader` (`ok`, `throttled`, `not_configured`; default `not_configured`),
@@ -890,6 +887,10 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6), the newest one the responsible task; append-only (`hub.refuse_change()`, E-66).
+- Table: `core_pull_ignore` **(new, ADR-1035 amendment 1 as ADR-1137 re-keys it)**
+  - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
+  - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL
+  - Notes: a core pull request a person ignores in their own reads (hub migration `20261214222314_core_pull_ignore`): at most 500 active per person and organization; the reads of ADR-1137 section 7 leave it out of that person's counts, list and feed; a removal is a mark (E-66).
 - Table: `telegram_bot_use`
   - Columns: `id` PK (the row's own ID), `credential_id` (the record's ID, no foreign key; UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_credential_id_key`), `owner_id` (UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_owner_id_key`), `bot_id` bigint (UNIQUE among the claimed rows without `removed_at`:
     partial index `telegram_bot_use_bot_id_key`), `state` CHECK in (`unchecked`,`ok`,`token_revoked`,`conflict`,`unreachable`,`mismatch`), `refused`, `blocked` (counters), `state_at`, `device_id` NULL, `claimed`, `removed_at` NULL (CHECK `telegram_bot_use_removed_unclaimed`: a removed row is never claimed); the writer holds no DELETE right

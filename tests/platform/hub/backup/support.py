@@ -244,7 +244,7 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
-        repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
+        repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         milestone, mac_booking = new_id(), new_id()
@@ -399,12 +399,6 @@ class Estate:
                 (new_id(), org, repo_watch, now, "B" * 42 + "Q", repo_item),
             ),
             (
-                # a pull request a member ignores in the overview (ADR-1035 amendment)
-                "INSERT INTO hub.repo_ignore (id, org_id, user_id, watch_id, tag, created_at)"
-                " VALUES (%s, %s, %s, %s, %s, %s)",
-                (new_id(), org, writer.id, repo_watch, "B" * 42 + "Q", now),
-            ),
-            (
                 # a core repository of the org with a branch, a pull request, its check, review comment, change and
                 # task link, in the clear (ADR-1137 sections 4 and 8)
                 "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues)"
@@ -422,7 +416,13 @@ class Estate:
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
                 " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
                 " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
-                (new_id(), org, core_repo, "b" * 40, now, now, "b" * 40, now),
+                (core_pull, org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                # the writer ignores that pull request in their own reads (ADR-1035 amendment 1)
+                "INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, core_pull, now),
             ),
             (
                 "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"

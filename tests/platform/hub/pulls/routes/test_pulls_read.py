@@ -320,6 +320,7 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
             "source": "operation",
             "role": "created",
         },
+        "ignored": False,
     }
     red = next(item for item in agent if item["number"] == 4)
     assert red["task"] == {
@@ -700,7 +701,12 @@ def test_a_stranger_reads_nothing_and_a_member_of_another_org_reads_its_empty_ro
     other = desk.world.public_org(desk.scene.stranger)
     empty = desk.scene.stranger.browser.get(f"/v1/orgs/{other.id}/pulls/summary")
     assert empty.status_code == 200, empty.text
-    assert empty.json() == {"repos": [], "totals": dict.fromkeys(empty.json()["totals"], 0), "blocked": 0}
+    assert empty.json() == {
+        "repos": [],
+        "totals": dict.fromkeys(empty.json()["totals"], 0),
+        "blocked": 0,
+        "ignored": 0,
+    }
 
 
 def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:

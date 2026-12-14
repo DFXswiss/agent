@@ -261,7 +261,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
         "repo_item": ("record", "one per changed version of a pull request of a watched repository (ADR-1035)"),
         "repo_change": ("record", "one per change of the repository overview, append-only (E-66, ADR-1035)"),
-        "repo_ignore": ("entity", "one per pull request a person ignores in the overview, an ended one kept (E-66)"),
         # the pull requests of the core repositories (ADR-1137 section 4): bound by the list of docs/a38.md and by
         # what GitHub holds; an unlisted repository or branch is kept (E-66)
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
@@ -271,6 +270,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",

@@ -2382,6 +2382,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["stored", "ignored"],
     },
+    "pr.assignee": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "assignee_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["epoch", "assignee_id"],
+    },
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2521,19 +2531,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "role"],
     },
-    "pr.assignee": {
-        "properties": {
-            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "assignee_id": [
-                {
-                    "type": "string",
-                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-                },
-                {"type": "null"},
-            ],
-        },
-        "required": ["epoch", "assignee_id"],
-    },
     "pr.linked": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
@@ -2556,6 +2553,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"state": [{"type": "string", "enum": ["withdrawn", "withdrawing"]}]},
         "required": ["state"],
     },
+    "pull_ignore.add": {"properties": {}, "required": []},
+    "pull_ignore.remove": {"properties": {}, "required": []},
     "read.agent.handover": {"properties": {}, "required": []},
     "read.agent.me": {"properties": {}, "required": []},
     "read.community": {"properties": {}, "required": []},
@@ -2654,10 +2653,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
+    "read.org.pull_ignores": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
-    "read.org.repo_ignores": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
     "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
@@ -2967,8 +2966,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["subscription", "base_version", "executors"],
     },
-    "repo_ignore.add": {"properties": {}, "required": []},
-    "repo_ignore.remove": {"properties": {}, "required": []},
     "repo_watch.add": {"properties": {}, "required": []},
     "repo_watch.remove": {"properties": {}, "required": []},
     "request.refused": {
@@ -3824,8 +3821,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
                 }
             ],

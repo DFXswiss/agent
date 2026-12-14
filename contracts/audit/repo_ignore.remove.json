@@ -1,7 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent.dfx.swiss/contracts/audit/repo_ignore.remove.json",
-  "title": "audit detail repo_ignore.remove",
-  "description": "detail of audit rows with action repo_ignore.remove: a member (actor_id) no longer ignores a pull request (target, their row of the ignore list) with POST /v1/orgs/{org}/repo-ignores/{id}/remove (ADR-1035 amendment 1). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
-  "$ref": "../common.json#/$defs/empty"
-}

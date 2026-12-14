@@ -19,6 +19,7 @@ from tests.platform.hub.conftest import FIXED_NOW
 REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
 ORG = UUID("01a2742e-0000-7000-8000-0000000000aa")
+USER = UUID("01a2742e-0000-7000-8000-0000000000bb")
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 CLASSES = "ARRAY['waiting','draft','conflict','red','merge_ready','superseded','release']"
 SEED = f"""
@@ -63,20 +64,31 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(owner: psycopg.Con
         if statement.strip():
             owner.execute(statement, {"org": ORG, "now": FIXED_NOW} if "%(" in statement else None)
     owner.execute("SET search_path = pg_catalog, hub, pg_temp")
+    # the reader ignores one pull request of every repository (ADR-1035 amendment 1): each read filters by it
+    owner.execute(
+        f"INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)"
+        f" SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p"
+        " WHERE p.org_id = %(org)s AND p.number = 1",
+        {"org": ORG, "user": USER, "now": FIXED_NOW},
+    )
+    owner.execute("ANALYZE hub.core_pull_ignore")
     reads: dict[str, Callable[[psycopg.Connection[Any]], object]] = {
-        "summary": lambda c: read.summary(c, ORG),
-        "pulls": lambda c: read.pulls(c, ORG, read.Filter()),
+        "summary": lambda c: read.summary(c, ORG, USER),
+        "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter()),
         "pulls of one repository and class": lambda c: read.pulls(
-            c, ORG, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict")
+            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict")
         ),
-        "pull": lambda c: read.pull(c, ORG, "dfxswiss/repo-25", 500),
-        "changes": lambda c: read.changes(c, ORG),
+        "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True)),
+        "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500),
+        "changes": lambda c: read.changes(c, ORG, USER),
     }
-    summary = read.summary(owner, ORG)
+    summary = read.summary(owner, ORG, USER)
     assert len(summary["repos"]) == REPOS
-    assert summary["totals"]["open"] == REPOS * sum(1 for n in range(1, PULLS + 1) if n % 7 != 6)
-    assert len(read.pulls(owner, ORG, read.Filter())["pulls"]) == read.PULLS_MAX
-    assert len(read.pull(owner, ORG, "dfxswiss/repo-25", 500)["checks"]) == 20
+    assert summary["totals"]["open"] == REPOS * (sum(1 for n in range(1, PULLS + 1) if n % 7 != 6) - 1)
+    assert summary["ignored"] == REPOS
+    assert len(read.pulls(owner, ORG, USER, read.Filter())["pulls"]) == read.PULLS_MAX
+    assert len(read.pulls(owner, ORG, USER, read.Filter(ignored=True))["pulls"]) == REPOS
+    assert len(read.pull(owner, ORG, USER, "dfxswiss/repo-25", 500)["checks"]) == 20
     measured = {name: p95(owner, read_once) for name, read_once in reads.items()}
     print("p95 seconds:", {name: round(value, 4) for name, value in measured.items()})
     assert all(value < P95_SECONDS for value in measured.values()), measured

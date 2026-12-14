@@ -9,13 +9,11 @@ import { epochKey, WG } from '../../../src/core/log/state';
 import {
   addWatch,
   filterPulls,
-  ignorePull,
   loadOverview,
   loadWatches,
   OverviewError,
   removeWatch,
   type RepoPull,
-  unignorePull,
 } from '../../../src/core/repos/overview';
 import { countChange, frames } from '../../../src/core/store/slices/repos';
 import { sealPull } from './seal';
@@ -208,56 +206,6 @@ describe('the watched list', () => {
     for (const answer of [null, { watches: ['x'] }]) {
       t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => answer);
       await expect(loadWatches(t.context, t.org)).rejects.toBeInstanceOf(OverviewError);
-    }
-  });
-});
-
-describe('the ignore list (ADR-1035 amendment 1)', () => {
-  it('reads only the ignored pull requests and the count the hub left out', async () => {
-    const t = await taskWorld();
-    const row = {
-      ...(await watchRow(t)),
-      private: false,
-      blocked: false,
-      branches: { develop: 'success', staging: null, main: null },
-      counts: COUNTS,
-    };
-    const ignored = await pullItem(t, 842, { ignored: true });
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, (_body, target) => ({
-      repos: [{ ...row, ignored: 1, pulls: target.includes('ignored=1') ? [ignored] : [] }],
-      totals: COUNTS,
-      blocked: 0,
-    }));
-    const found = await loadOverview(t.context, t.org, { watch: WATCH, ignored: true });
-    expect(t.client.calls.at(-1)?.target).toContain('ignored=1');
-    expect(found.repos[0]!.ignored).toBe(1);
-    expect(found.repos[0]!.pulls!.map((item) => [item.number, item.ignored])).toEqual([[842, true]]);
-    // a hub without the list names no count: none was left out
-    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({ repos: [row], totals: COUNTS, blocked: 0 }));
-    expect((await loadOverview(t.context, t.org)).repos[0]!.ignored).toBe(0);
-  });
-
-  it('ignores by the tag and ends only the row of that pull request', async () => {
-    const t = await taskWorld();
-    const ROW = '0190f000-0000-7000-8000-00000000c001';
-    t.client.on(`POST /v1/orgs/${t.org}/repo-ignores`, () => ({ id: ROW, added: true }));
-    await ignorePull(t.context, t.org, WATCH, 'T'.repeat(43));
-    expect(t.client.of(`POST /v1/orgs/${t.org}/repo-ignores`)[0]!.body).toEqual({
-      watch_id: WATCH,
-      tag: 'T'.repeat(43),
-    });
-    const rows = [
-      { id: ROW, watch_id: WATCH, tag: 'T'.repeat(43), created_at: AT },
-      { id: TASK, watch_id: WATCH, tag: 'U'.repeat(43), created_at: AT },
-    ];
-    t.client.on(`GET /v1/orgs/${t.org}/repo-ignores`, () => ({ ignores: rows, max: 500 }));
-    t.client.on(`POST /v1/orgs/${t.org}/repo-ignores/${ROW}/remove`, () => ({ id: ROW, removed: true }));
-    await unignorePull(t.context, t.org, WATCH, 'T'.repeat(43));
-    expect(t.client.of(`POST /v1/orgs/${t.org}/repo-ignores/${ROW}/remove`)).toHaveLength(1);
-    expect(t.client.of(`POST /v1/orgs/${t.org}/repo-ignores/${TASK}/remove`)).toHaveLength(0);
-    for (const answer of [null, { ignores: ['x'] }, { ignores: [{ id: 'nope' }] }]) {
-      t.client.on(`GET /v1/orgs/${t.org}/repo-ignores`, () => answer);
-      await expect(unignorePull(t.context, t.org, WATCH, 'T'.repeat(43))).rejects.toBeInstanceOf(OverviewError);
     }
   });
 });

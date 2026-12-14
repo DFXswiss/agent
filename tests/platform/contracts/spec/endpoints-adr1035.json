@@ -44,30 +44,6 @@
     },
     {
       "method": "GET",
-      "path": "/v1/orgs/{org}/repo-ignores",
-      "rights": [
-        "org:member"
-      ],
-      "section": "4.19"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/orgs/{org}/repo-ignores",
-      "rights": [
-        "org:member"
-      ],
-      "section": "4.19"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/orgs/{org}/repo-ignores/{id}/remove",
-      "rights": [
-        "org:member"
-      ],
-      "section": "4.19"
-    },
-    {
-      "method": "GET",
       "path": "/v1/device/repo-overview",
       "rights": [
         "device"

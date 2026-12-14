@@ -71,7 +71,6 @@ BOUNDS: dict[str, str] = {
     # (one repository's with `pulls=1`, at most 500 per report) or at most 1000 changes (`CHANGES_MAX`, `more`)
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
-    "/v1/orgs/{org}/repo-ignores": "capped:500",  # ADR-1035 amendment 1: `repos.store.IGNORE_MAX` per person and org
     "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
     # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
     # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
@@ -80,6 +79,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/pulls": "capped:1000",
     "/v1/orgs/{org}/pulls/changes": "capped:1000",
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
+    # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
+    "/v1/orgs/{org}/pulls/ignores": "capped:500",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup

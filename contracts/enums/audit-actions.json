@@ -1678,18 +1678,6 @@
       "group": "read"
     },
     {
-      "action": "repo_ignore.add",
-      "group": "repo_ignore"
-    },
-    {
-      "action": "repo_ignore.remove",
-      "group": "repo_ignore"
-    },
-    {
-      "action": "read.org.repo_ignores",
-      "group": "read"
-    },
-    {
       "action": "read.org.pulls_summary",
       "group": "read"
     },
@@ -1704,6 +1692,18 @@
     {
       "action": "read.org.pull",
       "group": "read"
+    },
+    {
+      "action": "read.org.pull_ignores",
+      "group": "read"
+    },
+    {
+      "action": "pull_ignore.add",
+      "group": "pull_ignore"
+    },
+    {
+      "action": "pull_ignore.remove",
+      "group": "pull_ignore"
     },
     {
       "action": "host.use",

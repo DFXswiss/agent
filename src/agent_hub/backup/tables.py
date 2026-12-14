@@ -286,7 +286,6 @@ RULES: tuple[TableRule, ...] = (
     TableRule("repo_snapshot", ORG_ROWS),
     TableRule("repo_item", ORG_ROWS),
     TableRule("repo_change", ORG_ROWS, append_only=True),
-    TableRule("repo_ignore", ORG_ROWS),
     # the pull requests of the core repositories the hub reads itself (ADR-1137 section 4): the repository first, its
     # branches, pull requests, checks, review comments, changes and task links after it (foreign keys)
     TableRule("core_repo", ORG_ROWS),
@@ -296,6 +295,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_review", ORG_ROWS),
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
+    # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
+    TableRule("core_pull_ignore", ORG_ROWS),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),

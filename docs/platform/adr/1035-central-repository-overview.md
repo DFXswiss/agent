@@ -264,20 +264,18 @@ that file in its own pull request.
 ## Amendment 1: a personal ignore list (2026-12-14)
 
 The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of their own repository overview, in the agent tool and on the web, and later out of their own notices.
+[ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) ("Coordination with open pull requests") re-keys the list from the tags the client computed and sealed onto the hub's own row of the pull request, `hub.core_pull`, and lets the hub filter the ignored ones out of the reader's answer; this amendment is written as re-keyed.
 
-- `hub.repo_ignore` (migration `20261214093443_repo_ignore`) keeps one row per person, watched entry and opaque tag of a pull request (section 5), never its number.
-- The tag stays the same for the entry's life, so a row keeps naming its pull request across key rotations.
+- `hub.core_pull_ignore` (migration `20261214222314_core_pull_ignore`) keeps one row per person and pull request of a core repository, on its row of `hub.core_pull`.
 - Removing a row sets `removed_at` (rule [E-66](../KONZEPT.md#e-66)); ignoring the pull request again adds a new row.
-- `GET /v1/orgs/{org}/repo-ignores`, `POST /v1/orgs/{org}/repo-ignores {watch_id, tag}` and `POST /v1/orgs/{org}/repo-ignores/{id}/remove` (feature `repo_overview`) are open to every member, each only for their own rows and only for an entry they read (at most 500 active rows per person and organization).
-- They are audited as `repo_ignore.add` and `repo_ignore.remove`, and a change sends the live frame `repo_overview` only to that person's browsers.
-- `GET /v1/orgs/{org}/repo-overview` leaves the caller's ignored pull requests out of `pulls` and out of the counts and totals, and names per repository how many open ones it left out (`ignored`).
-- The counts are thereby per person; the hub still counts them (rule [E-58](../KONZEPT.md#e-58)), with one indexed read of the person's rows joined to the current versions.
-- `ignored=1` lists only the ignored pull requests, release or not.
-- The changes after a time (`since`) leave the caller's ignored pull requests out in the query itself, so a page, its cursor and `more` count only what the caller gets; changes of a branch have no pull request and stay.
-- `agent-platform repo ignore add|remove|list --org <org> <owner/name>#<n>` computes the tag with `k_rt` of the entry's epoch; `repo overview --ignored` lists the ignored ones.
-- The page `/o/:org/repos/:watch` offers "Ignore" and "Unignore" per pull request and the switch "Show ignored".
-- The repository overview sends no notices today, so there is no notice to filter yet.
-- The notices of the overview come in a separate pull request of the same task, and they leave a person's ignored pull requests out from their first version: no existing function is deferred.
+- `GET /v1/orgs/{org}/pulls/ignores`, `POST /v1/orgs/{org}/pulls/ignores {repo, number}` (`owner/name` or the alias) and `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` are open to every member of the organization, each only for their own rows (at most 500 active rows per person and organization; a row of a repository no longer listed is kept, not listed and not counted).
+- They are audited as `pull_ignore.add` and `pull_ignore.remove`; the list is the read `read.org.pull_ignores`.
+- The reads of ADR-1137 section 7 are the caller's: `GET /v1/orgs/{org}/pulls/summary` leaves the caller's ignored open pull requests out of the counts and totals and names per repository and in total how many it left out (`ignored`); the counts are thereby per person, and the hub still counts them (rule [E-58](../KONZEPT.md#e-58)) in its one statement.
+- `GET /v1/orgs/{org}/pulls` and `GET /v1/orgs/{org}/pulls/changes` leave them out with `ignored=0`, the default, and list only them with `ignored=1` (the list: release or not, unless `release` or `class` says otherwise), in the statement itself, so a page, `more` and `next` count only what the caller gets.
+- `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers an ignored pull request as well; every pull request says whether the caller ignores it (`ignored`).
+- `agent-platform repo ignore add|remove|list --org <org> <owner/name>#<n>` names a pull request by its repository and number.
+- The page `/o/:org/repos` offers "Ignore", "Unignore" and "Show ignored" once it reads the routes of ADR-1137 section 7; until then the agent tool is the only client (`agent-parity.md`, action `pull-ignores`).
+- The overview sends no notices today, so there is no notice to filter yet; notices of the core pull requests leave a person's ignored ones out from their first version.
 
 ## Rejected alternatives
 

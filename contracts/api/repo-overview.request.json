@@ -27,13 +27,6 @@
     },
     "after": {
       "$ref": "../common.json#/$defs/uuid"
-    },
-    "ignored": {
-      "type": "string",
-      "enum": [
-        "0",
-        "1"
-      ]
     }
   },
   "required": [],
