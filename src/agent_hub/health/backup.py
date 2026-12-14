@@ -5,22 +5,27 @@ per line with `# HELP`/`# TYPE` lines) atomically after every run into a directo
 hub container (`AGENT_HUB_BACKUP_STATUS_DIR`). The hub reads that file and nothing else: no database, no command, no
 other file. An outside HTTP monitor watches the route and alerts; the hub sends nothing itself.
 
-`parse_gauges` turns the text into gauges (strict: a line out of form or a gauge named twice makes the whole file
-unparsable); `backup_state` is the pure rule from the gauges and the time to the state; `read_status` is the one
-bounded, non-blocking read of the file. The rule (contracts/changes/HEALTH-BACKUP.md):
+`parse_gauges` turns the text into gauges (strict: a line out of form, a value that is no whole number from 0 to
+`MAX_FIGURE` or a gauge named twice makes the whole file unparsable); `backup_state` is the pure rule from the gauges
+and the time to the state; `read_status` is the one bounded, non-blocking read of the file. The rule
+(contracts/changes/HEALTH-BACKUP.md):
 
-- `unknown`: no file, an unreadable, oversized, unparsable or non-regular file (`status_unreadable`), no gauges of a
-  full run (`no_run_recorded`: `last_run_success` or `last_run_timestamp_seconds` absent), or a timestamp more than
-  `CLOCK_SKEW_SECONDS` ahead of the hub's time (`clock_skew`);
+- `unknown`: no file, an unreadable, oversized, unparsable or non-regular file or a value out of range
+  (`status_unreadable`), no gauges of a full run (`no_run_recorded`: `last_run_success` or
+  `last_run_timestamp_seconds` absent), or a timestamp more than `CLOCK_SKEW_SECONDS` ahead of the hub's time, also
+  one beyond the calendar (`clock_skew`);
 - `failed`: the last full run was not successful (`last_run_failed`), or the free space plus what the next run may
   prune, less the reserve, does not hold the next dump (`no_space_for_dump`);
 - `stale`: the last complete backup is older than `STALE_AFTER_SECONDS` (`last_success_too_old`) or there is none
   (`no_success_recorded`: absent or 0);
-- `degraded`: fewer than `MIN_GENERATIONS` further full backups fit (`space_low`);
-- `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space, prunable space or
-  reserve there is no space verdict at all, without the estimate of the next full run no generations and without that
-  of the next dump no dump verdict; each such case lists `space_unknown` once, without changing the state. The script
-  leaves the prunable space out when it cannot size a folder, so an absent figure is not known, never 0.
+- `degraded`: fewer than `MIN_GENERATIONS` further full backups fit (`space_low`), or the prunable space is absent and
+  the space without it is not certainly enough (`space_unknown`);
+- `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space or reserve there is
+  no space verdict at all, without the estimate of the next full run no generations and without that of the next dump
+  no dump verdict; each such case lists `space_unknown` once, without changing the state. The script leaves the
+  prunable space out when it cannot size a folder, so an absent prunable figure is not known, never 0: the space is
+  then judged with 0 only to find it certainly enough (`ok`, no space reason); otherwise the answer is `degraded` with
+  `space_unknown`, never `failed` (`_space`).
 """
 
 from __future__ import annotations
@@ -49,6 +54,12 @@ MIN_GENERATIONS = 2
 """Fewer further full backups than this that fit into the free space is `degraded`."""
 CACHE_SECONDS = 30
 """The answer is computed at most once in this many seconds per hub process and may be cached as long."""
+LOCK_TIMEOUT_SECONDS = 5.0
+"""A request waits at most this long for a computation of another one (a read that hangs on a stalled volume); then it
+answers the last state or `unknown`, so waiting requests never pile up threads of the pool."""
+MAX_FIGURE = 2**53
+"""The largest value of a gauge: every figure of the script (seconds, bytes, 0/1) is a whole number up to it, exact as
+a float, so no computation of the rule can overflow."""
 PREFIX = "agent_hub_backup_"
 
 LAST_RUN_SUCCESS = PREFIX + "last_run_success"
@@ -95,7 +106,8 @@ REASON_STATE: Mapping[str, str] = {
 """Every reason and the state it stands for."""
 
 _NAME_RE = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:]*")
-_VALUE_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+_VALUE_RE = re.compile(r"[0-9]{1,16}")
+"""A whole number as the script writes it (`printf %d`); 16 digits hold `MAX_FIGURE`, the bound is checked after."""
 _OPEN_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY
 """Opening never waits (a FIFO without a writer, a device) and never takes a terminal; `read_status` then reads only a
 regular file."""
@@ -105,11 +117,16 @@ class StatusUnparsable(ValueError):
     """The status file is not the script's text format; the message names the line number only."""
 
 
-def parse_gauges(text: str) -> dict[str, float]:
-    """The gauges of a status file: one `<name> <value>` per line, a finite number of at least 0; comment lines
-    (`# HELP`, `# TYPE`) and empty lines are skipped. A label, a timestamp, any other line or a name given twice
-    raises `StatusUnparsable`."""
-    gauges: dict[str, float] = {}
+def is_figure(value: float) -> bool:
+    """`value` is a whole number from 0 to `MAX_FIGURE`: the only values of a gauge the rule takes."""
+    return 0 <= value <= MAX_FIGURE and float(value).is_integer()
+
+
+def parse_gauges(text: str) -> dict[str, int]:
+    """The gauges of a status file: one `<name> <value>` per line, the value a whole number from 0 to `MAX_FIGURE`
+    in decimal digits; comment lines (`# HELP`, `# TYPE`) and empty lines are skipped. A label, a timestamp, a sign, a
+    fraction, an exponent, a larger number, any other line or a name given twice raises `StatusUnparsable`."""
+    gauges: dict[str, int] = {}
     for number, line in enumerate(text.splitlines(), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -117,9 +134,9 @@ def parse_gauges(text: str) -> dict[str, float]:
         parts = stripped.split()
         if len(parts) != 2 or _NAME_RE.fullmatch(parts[0]) is None or _VALUE_RE.fullmatch(parts[1]) is None:
             raise StatusUnparsable(f"line {number} is no gauge")
-        value = float(parts[1])
-        if not math.isfinite(value):
-            raise StatusUnparsable(f"line {number} is no finite number")
+        value = int(parts[1])
+        if value > MAX_FIGURE:
+            raise StatusUnparsable(f"line {number} is out of range")
         if parts[0] in gauges:
             raise StatusUnparsable(f"line {number} names a gauge twice")
         gauges[parts[0]] = value
@@ -151,7 +168,7 @@ def _read_regular(path: Path) -> bytes | None:
         os.close(descriptor)
 
 
-def read_status(directory: Path) -> dict[str, float] | None:
+def read_status(directory: Path) -> dict[str, int] | None:
     """The gauges of `<directory>/agent_hub_backup.prom`; None for a missing, unreadable, non-regular, oversized (more
     than `MAX_STATUS_BYTES`), non-UTF-8 or unparsable file."""
     raw = _read_regular(directory / STATUS_FILE)
@@ -195,7 +212,8 @@ def _time_text(moment: datetime | None) -> str | None:
 
 
 def _instant(gauges: Mapping[str, float], name: str) -> datetime | None:
-    """A timestamp gauge as a time; None when absent, 0 (the script's "none yet") or beyond the calendar."""
+    """A timestamp gauge as a time; None when absent, 0 (the script's "none yet") or beyond the calendar (which
+    `_ahead` reports as `clock_skew`)."""
     seconds = gauges.get(name)
     if seconds is None or seconds <= 0:
         return None
@@ -205,41 +223,58 @@ def _instant(gauges: Mapping[str, float], name: str) -> datetime | None:
         return None
 
 
-def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None]:
-    """The space reasons and the number of further full backups that fit (one decimal, rounded down, at least 0).
+def _fit(headroom: float, next_full: float) -> float:
+    """The further full backups that fit into `headroom`: one decimal, rounded down, at least 0."""
+    return max(0.0, math.floor(headroom * 10 / next_full) / 10)
 
-    The headroom is the free space plus what the next run may prune less the reserve. Without one of these three
-    figures there is no verdict at all; without the estimate of the next full run (or one of 0) no generations,
-    without that of the next dump no dump verdict; each case lists `space_unknown` once."""
+
+def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None, str]:
+    """The space reasons, the number of further full backups that fit and the state the space alone stands for.
+
+    The headroom is the free space plus what the next run may prune less the reserve. Without the free space or the
+    reserve there is no verdict at all; without the estimate of the next full run (or one of 0) no generations,
+    without that of the next dump no dump verdict; each case lists `space_unknown` once and stays `ok`. Without the
+    prunable space (the script could not size a folder) the headroom without it is a lower bound: when it holds
+    `MIN_GENERATIONS` full runs and the next dump, the space is certainly enough (`ok`, generations of that bound);
+    otherwise the answer cannot say how much is missing, so it is `degraded` with `space_unknown` and no generations,
+    never `failed` from an absent figure."""
     free, prunable, reserve = gauges.get(FREE_BYTES), gauges.get(PRUNABLE_BYTES), gauges.get(RESERVE_BYTES)
     next_full, next_dump = gauges.get(NEXT_FULL_BYTES), gauges.get(NEXT_DUMP_BYTES)
+    if free is None or reserve is None or (prunable is None and not next_full):
+        return [SPACE_UNKNOWN], None, OK
+    if prunable is None:
+        assert next_full  # the case without it returned above
+        bound = free - reserve
+        if bound >= MIN_GENERATIONS * next_full and (next_dump is None or bound >= next_dump):
+            return ([] if next_dump is not None else [SPACE_UNKNOWN]), _fit(bound, next_full), OK
+        return [SPACE_UNKNOWN], None, DEGRADED
     reasons: list[str] = []
-    if free is None or prunable is None or reserve is None or not next_full or next_dump is None:
+    if not next_full or next_dump is None:
         reasons.append(SPACE_UNKNOWN)
-    if free is None or prunable is None or reserve is None:
-        return reasons, None
     headroom = free + prunable - reserve
     fit: float | None = None
     if next_full:
-        fit = max(0.0, math.floor(headroom * 10 / next_full) / 10)
+        fit = _fit(headroom, next_full)
         if headroom < MIN_GENERATIONS * next_full:
             reasons.append(SPACE_LOW)
     if next_dump is not None and headroom < next_dump:
         reasons.append(NO_SPACE_FOR_DUMP)
-    return reasons, fit
+    return reasons, fit, OK
 
 
 def _ahead(gauges: Mapping[str, float], now: datetime) -> bool:
-    """A timestamp of the file lies more than `CLOCK_SKEW_SECONDS` after `now`."""
+    """A timestamp of the file lies more than `CLOCK_SKEW_SECONDS` after `now`, also one beyond the calendar: the
+    seconds are compared as numbers, never dropped."""
+    reference = now.timestamp()
     return any(
-        moment is not None and (moment - now).total_seconds() > CLOCK_SKEW_SECONDS
-        for moment in (_instant(gauges, name) for name in TIMESTAMPS)
+        (seconds := gauges.get(name)) is not None and seconds - reference > CLOCK_SKEW_SECONDS for name in TIMESTAMPS
     )
 
 
 def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupState:
-    """The state of the backup from the gauges of its status file (None: no readable file) at `now` (module rule)."""
-    if gauges is None:
+    """The state of the backup from the gauges of its status file (None: no readable file) at `now` (module rule).
+    A value that is no figure (`is_figure`, which `parse_gauges` guarantees) counts as no readable file."""
+    if gauges is None or not all(is_figure(value) for value in gauges.values()):
         return BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
     reasons: list[str] = []
     if LAST_RUN_SUCCESS not in gauges or LAST_RUN_TIMESTAMP not in gauges:
@@ -253,29 +288,41 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
         reasons.append(NO_SUCCESS_RECORDED)
     elif (now - last_success).total_seconds() > STALE_AFTER_SECONDS:
         reasons.append(LAST_SUCCESS_TOO_OLD)
-    space_reasons, fit = _space(gauges)
+    space_reasons, fit, space_state = _space(gauges)
     reasons.extend(space_reasons)
-    status = max((REASON_STATE[reason] for reason in reasons), key=SEVERITY.index, default=OK)
+    status = max((space_state, *(REASON_STATE[reason] for reason in reasons)), key=SEVERITY.index)
     return BackupState(status, tuple(reasons), last_success, _instant(gauges, LAST_DUMP_TIMESTAMP), fit)
+
+
+UNREADABLE = BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
+"""The state without a readable file, also the answer of a request that waited `LOCK_TIMEOUT_SECONDS` in vain."""
 
 
 class StateCache:
     """The state per status directory, computed at most once in `CACHE_SECONDS` (per hub process): an outside check
     that calls often reads the file no more often than that. One computation runs at a time (`_lock`: the route
-    computes in the thread pool, so two requests could otherwise read the file at once). A clock that went back
+    computes in the thread pool, so two requests could otherwise read the file at once). A request waits for the lock
+    at most `lock_timeout` seconds, then answers the last state of the directory (of any age) or `UNREADABLE`, so a
+    read that hangs on a stalled volume holds one thread of the pool, never one per request. A clock that went back
     computes anew."""
 
-    def __init__(self) -> None:
+    def __init__(self, lock_timeout: float = LOCK_TIMEOUT_SECONDS) -> None:
         self._entries: dict[Path, tuple[datetime, BackupState]] = {}
         self._lock = threading.Lock()
+        self._lock_timeout = lock_timeout
 
     def state(self, directory: Path, now: datetime) -> BackupState:
         """The state of the status file in `directory` at `now`, from the cache while it is younger than
         `CACHE_SECONDS`."""
-        with self._lock:
+        if not self._lock.acquire(timeout=self._lock_timeout):
+            entry = self._entries.get(directory)
+            return UNREADABLE if entry is None else entry[1]
+        try:
             entry = self._entries.get(directory)
             if entry is not None and 0 <= (now - entry[0]).total_seconds() < CACHE_SECONDS:
                 return entry[1]
             state = backup_state(read_status(directory), now)
             self._entries[directory] = (now, state)
             return state
+        finally:
+            self._lock.release()

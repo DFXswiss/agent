@@ -3,8 +3,10 @@ status file, the bounded read, the pure rule from gauges and time to the state, 
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import os
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,6 +19,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.config import BACKUP_STATUS_DIR, ConfigError, HubConfig, load_config
 from agent_hub.health import backup
+from agent_hub.health import routes as health_routes
 from agent_hub.health.backup import (
     FREE_BYTES,
     LAST_DUMP_TIMESTAMP,
@@ -179,10 +182,48 @@ def test_clock_skew_with_a_failed_run_is_failed() -> None:
     assert (state.status, state.reasons) == ("failed", ("last_run_failed", "clock_skew"))
 
 
-def test_timestamp_beyond_the_calendar_counts_as_none() -> None:
-    state = backup_state(gauges(success_at=1e20, dump_at=1e20), NOW)
-    assert (state.status, state.reasons) == ("stale", ("no_success_recorded",))
-    assert state.last_dump_at is None
+BEYOND_THE_CALENDAR = 10**12
+"""Seconds after the year 9999 (about the year 33658), yet a figure (below 2**53): `datetime` cannot hold it."""
+
+
+@pytest.mark.parametrize("name", ["run_at", "success_at", "dump_at"])
+def test_timestamp_beyond_the_calendar_is_clock_skew(name: str) -> None:
+    """A time the calendar cannot hold is far in the future: `clock_skew`, never dropped into a `200`."""
+    state = backup_state(gauges(**{name: BEYOND_THE_CALENDAR}), NOW)
+    assert state.status == "unknown"
+    assert "clock_skew" in state.reasons
+    assert not state.healthy
+    assert parse_gauges(status_text(gauges(**{name: BEYOND_THE_CALENDAR}))) == gauges(**{name: BEYOND_THE_CALENDAR})
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"run_at": 1e20},
+        {"dump_at": 1e20},
+        {"success_at": 1e20},
+        {"free": 1e308},
+        {"next_full": 1e-300},
+        {"next_dump": 0.5},
+        {"reserve": float("inf")},
+        {"prunable": float("nan")},
+        {"free": -1},
+        {"free": 2**53 + 1},
+    ],
+)
+def test_a_value_that_is_no_figure_is_unreadable(changes: dict[str, float]) -> None:
+    """The pure rule takes only whole numbers from 0 to 2**53 (what `parse_gauges` lets through): anything else is
+    `unknown` with `status_unreadable`, never an `OverflowError` and never a figure dropped into `ok`."""
+    state = backup_state(gauges(**changes), NOW)
+    assert state == BackupState("unknown", ("status_unreadable",), None, None, None)
+
+
+def test_the_largest_figures_compute() -> None:
+    """2**53 is a figure, and no combination of figures overflows."""
+    huge = backup_state(gauges(free=2**53, reserve=0, next_full=1, next_dump=1), NOW)
+    assert (huge.status, huge.generations_fit) == ("ok", float(2**53))
+    tiny = backup_state(gauges(free=0, reserve=2**53, next_full=1, next_dump=2**53), NOW)
+    assert (tiny.status, tiny.generations_fit) == ("failed", 0.0)
 
 
 def test_no_dump_yet() -> None:
@@ -208,13 +249,48 @@ def test_prunable_counts() -> None:
 
 
 def test_absent_prunable_is_not_known() -> None:
-    """The script leaves the prunable space out when it cannot size a folder: no space verdict, never 0 (with 0 the
-    same figures are a failed dump check)."""
+    """The script leaves the prunable space out when it cannot size a folder: never 0 (with 0 the same figures are a
+    failed dump check), so a tight space without it is `degraded` with `space_unknown`, never `failed`."""
     absent = backup_state(gauges(free=13 * GIB, prunable=None), NOW)
-    assert (absent.status, absent.reasons, absent.generations_fit) == ("ok", ("space_unknown",), None)
+    assert (absent.status, absent.reasons, absent.generations_fit) == ("degraded", ("space_unknown",), None)
     assert absent.healthy
     zero = backup_state(gauges(free=13 * GIB, prunable=0), NOW)
     assert (zero.status, zero.reasons) == ("failed", ("space_low", "no_space_for_dump"))
+
+
+def test_absent_prunable_with_little_space_is_degraded() -> None:
+    """1 GiB free, 10 GiB reserve, prunable space absent: the monitor warns (a `200` without `"status":"ok"`)."""
+    state = backup_state(gauges(free=1 * GIB, reserve=10 * GIB, prunable=None), NOW)
+    assert state == BackupState(
+        "degraded", ("space_unknown",), NOW - timedelta(hours=1), NOW - timedelta(hours=1), None
+    )
+    assert state.healthy
+
+
+def test_absent_prunable_with_plenty_of_space_is_ok() -> None:
+    """Without the prunable space the headroom is a lower bound: when it holds two full runs and the next dump, the
+    space is certainly enough - `ok` without a space reason, the generations of that bound."""
+    state = backup_state(gauges(prunable=None), NOW)
+    assert (state.status, state.reasons, state.generations_fit) == ("ok", (), 11.2)
+    # exactly two full runs: still certainly enough; one byte less is not
+    exact = backup_state(gauges(free=26 * GIB, prunable=None), NOW)
+    assert (exact.status, exact.reasons, exact.generations_fit) == ("ok", (), 2.0)
+    short = backup_state(gauges(free=26 * GIB - 1, prunable=None), NOW)
+    assert (short.status, short.reasons, short.generations_fit) == ("degraded", ("space_unknown",), None)
+    # two full runs fit, the next dump not: not certain either
+    dump = backup_state(gauges(free=30 * GIB, next_dump=21 * GIB, prunable=None), NOW)
+    assert (dump.status, dump.reasons) == ("degraded", ("space_unknown",))
+    # without the dump estimate it is not judged, as with every figure
+    no_dump = backup_state(gauges(prunable=None, next_dump=None), NOW)
+    assert (no_dump.status, no_dump.reasons, no_dump.generations_fit) == ("ok", ("space_unknown",), 11.2)
+
+
+@pytest.mark.parametrize("next_full", [None, 0])
+def test_absent_prunable_without_the_full_estimate_stays_ok(next_full: float | None) -> None:
+    """Without the full estimate there is nothing to judge: `ok` with `space_unknown` (a script without the gauges
+    must not warn for ever)."""
+    state = backup_state(gauges(free=1 * GIB, prunable=None, next_full=next_full), NOW)
+    assert (state.status, state.reasons, state.generations_fit) == ("ok", ("space_unknown",), None)
 
 
 def test_reserve_counts() -> None:
@@ -240,12 +316,14 @@ def test_below_the_reserve_fits_nothing() -> None:
     assert (state.status, state.generations_fit) == ("failed", 0.0)
 
 
-@pytest.mark.parametrize("missing", ["free", "prunable", "reserve"])
-def test_no_space_verdict_without_free_prunable_or_reserve(missing: str) -> None:
+@pytest.mark.parametrize("missing", ["free", "reserve"])
+def test_no_space_verdict_without_free_or_reserve(missing: str) -> None:
     state = backup_state(gauges(**{missing: None}), NOW)
     assert (state.status, state.reasons, state.generations_fit) == ("ok", ("space_unknown",), None)
-    # even with too little space by every other figure: no verdict
-    tight = backup_state(gauges(**{missing: None, "next_full": 1000 * GIB, "next_dump": 1000 * GIB}), NOW)
+    # even with too little space by every other figure, and without the prunable space: no verdict
+    tight = backup_state(
+        gauges(**{missing: None, "prunable": None, "next_full": 1000 * GIB, "next_dump": 1000 * GIB}), NOW
+    )
     assert (tight.status, tight.reasons) == ("ok", ("space_unknown",))
 
 
@@ -321,7 +399,8 @@ def test_the_script_file_of_the_base_branch() -> None:
 
 def test_parse_simple_lines() -> None:
     assert parse_gauges("") == {}
-    assert parse_gauges("a 1.5\nb 2e3\n") == {"a": 1.5, "b": 2000.0}
+    assert parse_gauges("a 15\nb 2000\nc 0\n") == {"a": 15, "b": 2000, "c": 0}
+    assert parse_gauges(f"a {2**53}\n") == {"a": 2**53}
 
 
 @pytest.mark.parametrize(
@@ -337,7 +416,16 @@ def test_parse_simple_lines() -> None:
         ("a +Inf\n", "line 1 is no gauge"),
         ("a 1_000\n", "line 1 is no gauge"),
         ("a\n", "line 1 is no gauge"),
-        ("a 1e999\n", "line 1 is no finite number"),
+        ("a 1e999\n", "line 1 is no gauge"),
+        ("a 1.5\n", "line 1 is no gauge"),  # a fraction
+        ("a 123.0\n", "line 1 is no gauge"),  # the script writes whole numbers only
+        ("a 1e-300\n", "line 1 is no gauge"),
+        ("a 1e20\n", "line 1 is no gauge"),  # an exponent, however large
+        ("a 2e3\n", "line 1 is no gauge"),
+        ("a 1e308\n", "line 1 is no gauge"),
+        (f"a {2**53 + 1}\n", "line 1 is out of range"),
+        ("a 9999999999999999\n", "line 1 is out of range"),
+        ("a 100000000000000000000\n", "line 1 is no gauge"),  # 1e20 written out: 21 digits
         ("a 1\n# TYPE a gauge\na 2\n", "line 3 names a gauge twice"),
     ],
 )
@@ -431,6 +519,91 @@ def test_cache(tmp_path: Path) -> None:
     other = tmp_path / "other"
     other.mkdir()
     assert cache.state(other, NOW).status == "unknown"  # one entry per directory
+
+
+def test_cache_computes_one_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two requests at once read the file once, one after the other: the second waits for the lock and takes the
+    state of the first from the cache (without the lock both would read at the same time)."""
+    write_status(tmp_path, gauges())
+    entered = threading.Event()
+    release = threading.Event()
+    reads: list[int] = []
+    inside = 0
+    most = 0
+    guard = threading.Lock()
+
+    def slow_read(directory: Path) -> dict[str, int] | None:
+        nonlocal inside, most
+        with guard:
+            inside += 1
+            most = max(most, inside)
+            reads.append(threading.get_ident())
+        entered.set()
+        release.wait(5)
+        with guard:
+            inside -= 1
+        return read_status(directory)
+
+    monkeypatch.setattr(backup, "read_status", slow_read)
+    cache = StateCache()
+    states: list[BackupState] = []
+    first = threading.Thread(target=lambda: states.append(cache.state(tmp_path, NOW)))
+    second = threading.Thread(target=lambda: states.append(cache.state(tmp_path, NOW)))
+    first.start()
+    assert entered.wait(5)
+    second.start()
+    second.join(0.3)  # the second request is waiting meanwhile (or, without the lock, reading)
+    release.set()
+    first.join(5)
+    second.join(5)
+    assert (most, len(reads)) == (1, 1)
+    assert [state.status for state in states] == ["ok", "ok"]
+
+
+def test_cache_lock_timeout(tmp_path: Path) -> None:
+    """A computation that hangs (a stalled volume) holds the lock: another request waits at most the timeout, then
+    answers the last state of the directory, or `unknown` with `status_unreadable` when there is none; it caches
+    nothing."""
+    cache = StateCache(lock_timeout=0.05)
+    write_status(tmp_path, gauges())
+    assert cache._lock.acquire()  # a computation that hangs
+    try:
+        assert cache.state(tmp_path, NOW) == BackupState("unknown", ("status_unreadable",), None, None, None)
+    finally:
+        cache._lock.release()
+    assert cache.state(tmp_path, NOW).status == "ok"
+    write_status(tmp_path, gauges(run_success=0))
+    assert cache._lock.acquire()
+    try:
+        # the cached state, even when it is older than the cache time
+        assert cache.state(tmp_path, NOW + timedelta(seconds=300)).status == "ok"
+    finally:
+        cache._lock.release()
+    assert cache.state(tmp_path, NOW + timedelta(seconds=300)).status == "failed"
+    assert backup.LOCK_TIMEOUT_SECONDS == 5.0
+    assert StateCache()._lock_timeout == backup.LOCK_TIMEOUT_SECONDS
+
+
+def test_route_computes_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file is read in a thread of the pool (`asyncio.to_thread`), never on the event loop, where a stalled volume
+    would stop every request of the hub."""
+    write_status(tmp_path, gauges())
+    loop_threads: list[bool] = []
+
+    def recording_read(directory: Path) -> dict[str, int] | None:
+        try:
+            asyncio.get_running_loop()
+            loop_threads.append(True)
+        except RuntimeError:
+            loop_threads.append(False)
+        return read_status(directory)
+
+    monkeypatch.setattr(backup, "read_status", recording_read)
+    monkeypatch.setattr(health_routes, "backup_states", StateCache())
+    context: Any = SimpleNamespace(config=SimpleNamespace(backup_status_dir=tmp_path), clock=lambda: NOW)
+    response = asyncio.run(health_routes.health_backup(context))
+    assert response.status_code == 200
+    assert loop_threads == [False]
 
 
 # --- the setting -----------------------------------------------------------------------------------------------------
@@ -564,6 +737,47 @@ def test_route_fifo_is_unknown(backup_hub: HubHarness, status_dir: Path) -> None
     os.mkfifo(status_dir / STATUS_FILE)
     response = backup_hub.anon.get("/v1/health/backup")
     assert (response.status_code, response.json()["detail"]["reasons"]) == (503, ["status_unreadable"])
+
+
+@pytest.mark.parametrize(
+    ("line", "reasons"),
+    [
+        (f"{LAST_RUN_TIMESTAMP} 100000000000000000000", ["status_unreadable"]),  # 1e20 s, written out
+        (f"{LAST_RUN_TIMESTAMP} 1e20", ["status_unreadable"]),
+        (f"{LAST_DUMP_TIMESTAMP} 1e20", ["status_unreadable"]),
+        (f"{FREE_BYTES} 1e308", ["status_unreadable"]),
+        (f"{NEXT_FULL_BYTES} 1e-300", ["status_unreadable"]),
+        (f"{RESERVE_BYTES} 1.5", ["status_unreadable"]),
+        (f"{LAST_RUN_TIMESTAMP} {BEYOND_THE_CALENDAR}", ["clock_skew"]),
+        (f"{LAST_DUMP_TIMESTAMP} {BEYOND_THE_CALENDAR}", ["clock_skew"]),
+    ],
+)
+def test_route_values_out_of_range_are_unknown(
+    backup_hub: HubHarness, status_dir: Path, line: str, reasons: list[str]
+) -> None:
+    """A time beyond the calendar or an extreme figure is the documented `503 backup_unhealthy` with `unknown`, never
+    a `200` and never `503 unavailable`."""
+    name = line.split(maxsplit=1)[0]
+    text = status_text({key: value for key, value in hub_gauges().items() if key != name}) + line + "\n"
+    (status_dir / STATUS_FILE).write_text(text, encoding="utf-8")
+    response = backup_hub.anon.get("/v1/health/backup")
+    assert response.status_code == 503
+    body = response.json()
+    assert (body["error"], body["detail"]["status"], body["detail"]["reasons"]) == (
+        "backup_unhealthy",
+        "unknown",
+        reasons,
+    )
+    assert response.headers["cache-control"] == "public, max-age=30"
+
+
+def test_route_absent_prunable_with_little_space_warns(backup_hub: HubHarness, status_dir: Path) -> None:
+    """1 GiB free, 10 GiB reserve, prunable space absent: a `200` without `"status":"ok"`, so the monitor warns."""
+    write_status(status_dir, hub_gauges(free=1 * GIB, prunable=None))
+    response = backup_hub.anon.get("/v1/health/backup")
+    assert response.status_code == 200
+    assert (response.json()["status"], response.json()["reasons"]) == ("degraded", ["space_unknown"])
+    assert '"status":"ok"' not in response.text
 
 
 def test_route_reads_at_most_every_30_seconds(backup_hub: HubHarness, status_dir: Path) -> None:
