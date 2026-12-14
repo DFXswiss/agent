@@ -17,6 +17,8 @@ from agent_hub.billing import prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.offers import routes as offers
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.device.support import CAPACITY, Fleet
+from tests.platform.hub.orgs.support import World
 
 PRICE_LIST = Path(__file__).resolve().parents[4] / "docs/platform/billing/price-list-2026-12-14.json"
 
@@ -33,6 +35,48 @@ def _store(hub: HubHarness, version: int, document: dict[str, Any], valid_from: 
         )
 
 
+BUDGET = 28_672
+"""The VM memory budget a Mac mini M6 reports today (28 GiB)."""
+
+
+def _device(fleet: Fleet, budget: int, *, vm_class: str = "M6", online: bool = True) -> None:
+    """A platform device of the class that reports `budget` MiB of VM memory, online (a live channel and a fresh
+    heartbeat) or not."""
+    device, _ = fleet.platform_device()
+    capacity = {**CAPACITY, "vm_memory_budget_mib": budget}
+    fleet.execute(
+        "UPDATE hub.device SET capacity = %s, vm_class = %s WHERE id = %s", json.dumps(capacity), vm_class, device.id
+    )
+    seen = fleet.hub.clock() - (timedelta(seconds=0) if online else timedelta(days=1))
+    fleet.execute(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+        " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id) DO UPDATE SET connected_at = EXCLUDED.connected_at,"
+        " last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL",
+        device.id,
+        seen,
+        seen,
+    )
+
+
+def test_twelve_cores_get_the_vm_memory_budget_of_the_m6_devices(hub: HubHarness) -> None:
+    """Owner decision of 2026-12-14 ("wer 12 Kerne kauft bekommt allen RAM"): the offer of 12 cores states the smallest
+    VM memory budget an online platform device of class M6 reports, so the promise holds on each; 1 to 11 cores keep 2
+    GiB per core, the price stays 12 packages, the disk 180 GiB. A device of class M5, or an offline one, does not
+    count."""
+    fleet = Fleet(World(hub))
+    _device(fleet, BUDGET)
+    _device(fleet, 65_536)  # a larger M6 device: the smaller budget is the promise
+    _device(fleet, 8_192, vm_class="M5")  # an M5 device never counts
+    _device(fleet, 4_096, online=False)  # an offline M6 device does not count
+    body = _get(hub, agent_ram_gib="24", agents="2").json()
+    top = body["offers"][11]
+    assert top == {"cores": 12, "memory_gib": 28, "disk_gib": 180, "price_per_hour_usd": 0.864}
+    assert [offer["memory_gib"] for offer in body["offers"][:11]] == [2 * cores for cores in range(1, 12)]
+    estimate = body["estimate"]
+    assert (estimate["packages_per_agent"], estimate["memory_gib"], estimate["packages_total"]) == (12, 28, 24)
+    assert estimate["cost_per_hour_usd"] == pytest.approx(24 * 0.072)
+
+
 def test_the_offers_are_the_twelve_sizes_of_class_m6_only(hub: HubHarness) -> None:
     response = _get(hub)
     assert response.status_code == 200, response.text
@@ -41,7 +85,8 @@ def test_the_offers_are_the_twelve_sizes_of_class_m6_only(hub: HubHarness) -> No
     assert body["offers"] == [
         {
             "cores": cores,
-            "memory_gib": 2 * cores,
+            # 12 cores get all the VM memory of the device: unknown while no M6 platform device reports a budget
+            "memory_gib": 2 * cores if cores < 12 else None,
             "disk_gib": 15 * cores,
             "price_per_hour_usd": float(Decimal("0.072") * cores),
         }
@@ -93,7 +138,7 @@ def test_the_estimate_of_the_calculator(
     assert estimate == {
         "packages_per_agent": per_agent,
         "cores": per_agent,
-        "memory_gib": 2 * per_agent,
+        "memory_gib": 2 * per_agent if per_agent < 12 else None,  # 12: the device budget, none reported here
         "disk_gib": 15 * per_agent,
         "packages_total": total,
         "cost_per_hour_usd": hourly,

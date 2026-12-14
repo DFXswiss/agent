@@ -4,7 +4,9 @@ A Lima VM has `N` packages, `MIN_CPUS <= N <= MAX_CPUS`, so exactly twelve sizes
 cores `N` is the only size input; RAM and disk follow from it and from the class of the device the VM runs on
 (`hub.device.vm_class`, owner decision of 2026-12-14):
 
-- class M6, the class sold to every organization: 2 GiB RAM and 15 GiB disk per core (ADR-1085 D3);
+- class M6, the class sold to every organization: 2 GiB RAM and 15 GiB disk per core (ADR-1085 D3), except that its
+  largest size, 12 cores, gets all the memory the device makes available to VMs (`top_size_memory`
+  `device_budget`, owner decision of 2026-12-14), still billed as 12 packages with 180 GiB disk;
 - class M5, the operator's own workspace devices: never sold and never charged, only for the workgroups of the
   device's own organization; for the time being (`interim`) with the ratio of M6, 2 GiB RAM and 15 GiB disk per core;
 - `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the twelve tuples `(N, memory_mib, disk_gib)`;
@@ -48,21 +50,30 @@ class VmClass:
     sold: bool
     interim: bool = False
     """The ratio is set for the time being (owner decision of 2026-12-14); it is used like any other."""
+    top_size_memory: str = "per_core"
+    """The RAM of the largest size (`MAX_CPUS`): `PER_CORE` like every other size, or `DEVICE_BUDGET` - all the memory
+    the device makes available to VMs (owner decision of 2026-12-14: "wer 12 Kerne kauft bekommt allen RAM")."""
 
 
+PER_CORE = "per_core"
+DEVICE_BUDGET = "device_budget"
+"""`top_size_memory` of a class whose largest size gets the device's whole VM memory budget (`vm_memory_budget_mib` of
+its capacity report, `agent_hub.scheduler.core.CAPACITY_KEYS`)."""
 SOLD = "M6"
 """The class sold to every organization, charged by the price list."""
 WORKSPACE = "M5"
 """The operator's own workspace devices: never sold, never charged, only for the workgroups of the device's own
 organization (`agent_hub.scheduler.load`)."""
 CLASSES: Mapping[str, VmClass] = {
-    SOLD: VmClass(memory_mib_per_core=MIB_PER_CPU, disk_gib_per_core=DISK_GIB_PER_CPU, sold=True),
+    SOLD: VmClass(
+        memory_mib_per_core=MIB_PER_CPU, disk_gib_per_core=DISK_GIB_PER_CPU, sold=True, top_size_memory=DEVICE_BUDGET
+    ),
     WORKSPACE: VmClass(memory_mib_per_core=2048, disk_gib_per_core=15, sold=False, interim=True),
 }
 """The classes of `contracts/vm/packages.json`."""
 SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, "
-    "7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
+    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB up to 11 cores: 1/2, 2/4, 3/6, 4/8, "
+    "5/10, 6/12, 7/14, 8/16, 9/18, 10/20 or 11/22 (cores/GiB), and 12 cores get all the VM memory of the device."
 )
 """The fixed first sentence of every refusal `vm_size_invalid` (hub, runner, guest, CLI and web; ADR-1085 D2)."""
 OLD_NAMES: Mapping[str, int] = {"standard": 4, "large": 8, "xlarge": 12}
@@ -92,9 +103,19 @@ class VmSizeInvalid(ValueError):
         self.reason = reason
 
 
-def memory_mib(cpus: int, vm_class: str = SOLD) -> int:
-    """The RAM of a VM of `cpus` packages of the class in MiB."""
-    return CLASSES[vm_class].memory_mib_per_core * cpus
+def memory_mib(cpus: int, vm_class: str = SOLD, budget_mib: int | None = None) -> int:
+    """The RAM of a VM of `cpus` packages of the class in MiB: per core, except the largest size of a class with
+    `top_size_memory` `device_budget`, which gets `budget_mib`, the device's VM memory budget (per core while it is
+    unknown, the least the device promises)."""
+    found = CLASSES[vm_class]
+    if cpus == MAX_CPUS and found.top_size_memory == DEVICE_BUDGET and budget_mib:
+        return max(budget_mib, found.memory_mib_per_core * cpus)
+    return found.memory_mib_per_core * cpus
+
+
+def top_size_takes_budget(vm_class: str = SOLD) -> bool:
+    """Whether the largest size of the class gets the device's whole VM memory budget."""
+    return CLASSES[vm_class].top_size_memory == DEVICE_BUDGET
 
 
 def disk_gib(cpus: int, vm_class: str = SOLD) -> int:
@@ -129,5 +150,8 @@ def invalid(error: VmSizeInvalid, pointer: str) -> HubError:
 
 def packages(cpus: int, memory: int) -> int:
     """The packages a VM of `cpus` cores and `memory` MiB is billed for: its cores, or the RAM in whole packages where
-    a VM of an older size had more (12-billing.md section 2)."""
+    a VM of an older size had more (12-billing.md section 2). The largest size is always `MAX_CPUS` packages, also
+    with all the device's VM memory (owner decision of 2026-12-14: the price stays 12 packages)."""
+    if cpus == MAX_CPUS:
+        return MAX_CPUS
     return max(cpus, math.ceil(memory / MIB_PER_CPU))

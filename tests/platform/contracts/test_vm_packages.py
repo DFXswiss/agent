@@ -20,25 +20,45 @@ def test_the_catalogue_names_the_bounds_and_the_two_classes() -> None:
     assert "$schema" not in document  # a data file, no schema (test_ctr02.test_data_files_are_not_schemas)
     assert (document["cores_min"], document["cores_max"]) == (1, 12)
     assert document["classes"] == {
-        "M6": {"memory_mib_per_core": 2048, "disk_gib_per_core": 15, "sold": True, "interim": False},
-        # owner decision of 2026-12-14: the interim ratio of M5 is that of M6
-        "M5": {"memory_mib_per_core": 2048, "disk_gib_per_core": 15, "sold": False, "interim": True},
+        # owner decision of 2026-12-14: whoever buys 12 cores of M6 gets all the VM memory of the device
+        "M6": {
+            "memory_mib_per_core": 2048,
+            "disk_gib_per_core": 15,
+            "sold": True,
+            "interim": False,
+            "top_size_memory": "device_budget",
+        },
+        # owner decision of 2026-12-14: the interim ratio of M5 is that of M6, also for 12 cores
+        "M5": {
+            "memory_mib_per_core": 2048,
+            "disk_gib_per_core": 15,
+            "sold": False,
+            "interim": True,
+            "top_size_memory": "per_core",
+        },
     }
-    # only M6 is sold; the fixed sentence names its RAM (2 GiB per core)
+    # only M6 is sold; the fixed sentence names its RAM (2 GiB per core up to 11, all the device's VM memory at 12)
     assert [name for name, item in document["classes"].items() if item["sold"]] == [vm_size.SOLD]
     assert "1/2, 2/4" in document["message"]
-    assert "12/24 (cores/GiB)" in document["message"]
+    assert "11/22 (cores/GiB), and 12 cores get all the VM memory of the device." in document["message"]
+    assert "12/24" not in document["message"]
 
 
 def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
     document = load_json(CATALOGUE)
     assert (document["cores_min"], document["cores_max"]) == (vm_size.MIN_CPUS, vm_size.MAX_CPUS)
     found = {
-        name: (item["memory_mib_per_core"], item["disk_gib_per_core"], item["sold"], item["interim"])
+        name: (
+            item["memory_mib_per_core"],
+            item["disk_gib_per_core"],
+            item["sold"],
+            item["interim"],
+            item["top_size_memory"],
+        )
         for name, item in document["classes"].items()
     }
     kept = {
-        name: (item.memory_mib_per_core, item.disk_gib_per_core, item.sold, item.interim)
+        name: (item.memory_mib_per_core, item.disk_gib_per_core, item.sold, item.interim, item.top_size_memory)
         for name, item in vm_size.CLASSES.items()
     }
     assert found == kept

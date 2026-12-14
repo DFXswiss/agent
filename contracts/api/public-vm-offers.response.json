@@ -62,9 +62,17 @@
             "$ref": "../common.json#/$defs/vm_cpus"
           },
           "memory_gib": {
-            "type": "integer",
-            "minimum": 2,
-            "maximum": 24
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 2,
+                "maximum": 16384
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "2 GiB per core; 12 cores get all the VM memory of the device: the smallest VM memory budget an online platform device of class M6 reports, null while none reports one"
           },
           "disk_gib": {
             "type": "integer",
@@ -98,9 +106,17 @@
           "$ref": "../common.json#/$defs/vm_cpus"
         },
         "memory_gib": {
-          "type": "integer",
-          "minimum": 2,
-          "maximum": 24
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 16384
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the RAM of that VM, as in offers (null for 12 cores while no device reports its budget)"
         },
         "disk_gib": {
           "type": "integer",

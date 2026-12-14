@@ -55,7 +55,10 @@ def test_every_other_size_is_refused_with_the_fixed_sentence(value: object, code
         vm_size.check_cpus(value)
     assert (raised.value.code, raised.value.reason) == (code, reason)
     assert str(raised.value) == f"{vm_size.SENTENCE} {reason}"
-    assert str(raised.value).startswith("A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB:")
+    assert str(raised.value).startswith(
+        "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB up to 11 cores:"
+    )
+    assert "12 cores get all the VM memory of the device." in str(raised.value)
     error = vm_size.invalid(raised.value, "/cpus")
     assert (error.code, error.status, error.detail) == ("vm_size_invalid", 400, {"pointers": ["/cpus"], "reason": code})
 
@@ -90,3 +93,25 @@ def test_old_names_and_the_billed_packages_of_older_vms() -> None:
     assert vm_size.packages(4, 8193) == 5
     assert vm_size.packages(2, 1024) == 2
     assert [vm_size.disk_gib(cpus) for cpus in (1, 4, 12)] == [15, 60, 180]
+
+
+BUDGET = 28_672
+"""The VM memory budget a Mac mini M6 reports today (28 GiB)."""
+
+
+@pytest.mark.parametrize("cpus", list(range(1, 12)))
+def test_one_to_eleven_cores_keep_two_gib_per_core_also_with_a_budget(cpus: int) -> None:
+    for vm_class in ("M6", "M5"):
+        assert vm_size.memory_mib(cpus, vm_class, BUDGET) == 2048 * cpus
+
+
+def test_twelve_cores_of_m6_get_all_the_vm_memory_of_the_device() -> None:
+    """Owner decision of 2026-12-14 ("wer 12 Kerne kauft bekommt allen RAM"): 12 cores on M6 get the device's VM
+    memory budget, still 12 packages and 180 GiB disk; M5 keeps 2 GiB per core also at 12; without a known budget the
+    per-core RAM is the least the device promises."""
+    assert vm_size.memory_mib(12, "M6", BUDGET) == BUDGET
+    assert vm_size.memory_mib(12, "M6") == 24_576
+    assert vm_size.memory_mib(12, "M5", BUDGET) == 24_576
+    assert vm_size.packages(12, BUDGET) == 12  # the price stays 12 packages
+    assert vm_size.disk_gib(12) == 180
+    assert (vm_size.top_size_takes_budget("M6"), vm_size.top_size_takes_budget("M5")) == (True, False)
