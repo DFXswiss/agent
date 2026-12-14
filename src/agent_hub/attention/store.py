@@ -48,6 +48,7 @@ from agent_hub.attention.derive import (
     REFUSED_STATES,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
+    WORKING,
     Attention,
     Inputs,
     Operation,
@@ -143,8 +144,10 @@ _INPUTS = (
     " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END,"
     # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6)
     " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL),"
-    " s.github_wait_until, s.retry_until"
-    " FROM hub.task t"
+    " s.github_wait_until, s.retry_until,"
+    # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
+    " {person}, a.asked_since, a.ref_id"
+    " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
@@ -162,17 +165,33 @@ _INPUTS = (
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
-# Rule 3: the newest operation of the main session's last turn (created by the device after the end of its previous
-# turn - its last `idle` before its newest `working`, device clock; an operation may be requested a moment before the
-# guest reports `working` - and decided by the hub after the last prompt, hub clock) that matters.
+# Rule 3a: the task's open question - the newest question or approval of any of its main sessions (an earlier one too:
+# the continuation after a failure) decided by the hub after the last input of a person (`person_input`, hub clock),
+# except one the main session asked in the turn it works in now (created after the end of its previous turn, device
+# clock, as `_LAST_TURN` reads a turn): that turn shows `working` until it ends. Turns the platform starts itself end no
+# question (ADR-076 addendum 2026-12-14). A question asked before the record's cut-off (`asked_since`, migration
+# 20261214195512_open_questions) counts only while the record shows it. State and types are literals, so the planner
+# reads the partial index `operation_task_asked` (only the task's succeeded questions) instead of every operation.
+_QUESTION_LIST = ", ".join(f"'{name}'" for name in sorted(QUESTION_TYPES))
+_ASKED = (
+    "SELECT o.id, o.type, o.state, o.error_code FROM hub.operation o"
+    " JOIN hub.session s ON s.id = o.session_id AND s.depth = 0"
+    f" WHERE o.task_id = %(task)s AND o.state = '{SUCCEEDED}' AND o.type IN ({_QUESTION_LIST})"
+    " AND COALESCE(o.decided_at, o.created_at) > %(person)s"
+    " AND (o.created_at > %(since)s OR o.id = %(shown)s)"
+    " AND NOT COALESCE(o.session_id = %(working)s AND o.created_at > %(turn)s, false)"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
+)
+# Rule 3b: the newest refused operation of the main session's last turn (created by the device after the end of its
+# previous turn - its last `idle` before its newest `working`, device clock; an operation may be requested a moment
+# before the guest reports `working` - and decided by the hub after the last prompt, hub clock) that matters.
 _LAST_TURN = (
     "SELECT o.id, o.type, o.state, o.error_code FROM hub.operation o"
     " WHERE o.session_id = %(session)s AND o.created_at > %(turn)s"
     " AND COALESCE(o.decided_at, o.created_at) > %(prompt)s"
-    " AND ((o.state = %(succeeded)s AND o.type = ANY(%(questions)s))"
-    " OR (o.state = ANY(%(refused)s) AND o.error_code = ANY(%(codes)s)"
+    " AND o.state = ANY(%(refused)s) AND o.error_code = ANY(%(codes)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.operation l WHERE l.task_id = o.task_id AND l.type = o.type"
-    " AND l.state = %(succeeded)s AND (l.created_at, l.id) > (o.created_at, o.id))))"
+    " AND l.state = %(succeeded)s AND (l.created_at, l.id) > (o.created_at, o.id))"
     " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
 )
 _NO_PROMPT = datetime.fromisoformat("0001-01-01T00:00:00+00:00")
@@ -186,17 +205,34 @@ def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: date
     return credit.exhausted(connection, org_id, now)
 
 
+def person_input(task: str) -> str:
+    """The SQL of the hub's time of a task's newest input of a person, NULL without one (ADR-076 addendum 2026-12-14):
+    the newer of its newest prompt event and the newest turn a person typed into the pane of one of its main sessions
+    (`typed_prompt`, KONZEPT E-52); a turn the platform starts itself is none. `task` is the SQL of the task's ID. The
+    one definition that the record (rule 3a) and the booking of a report (`agent_hub.tasks.completion`) read; each part
+    reads a partial index (the prompts of `event`, `session_transition_typed`)."""
+    from agent_hub.sessions.prompts import TYPED_TURN  # noqa: PLC0415 - the sessions area refreshes this record
+
+    return (
+        "GREATEST((SELECT max(e.received_at) FROM hub.event e JOIN hub.task p ON p.id = e.task_id"
+        f" AND p.wg_id = e.scope_id WHERE e.task_id = {task} AND e.kind = 'prompt'),"
+        " (SELECT max(x.received_at) FROM hub.session y JOIN hub.session_transition x ON x.session_id = y.id"
+        f" AND x.state = 'working' AND x.reason = '{TYPED_TURN}' WHERE y.task_id = {task} AND y.depth = 0))"
+    )
+
+
 def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> Read:
     """The inputs of the derivation of a known task."""
     row = cast(
         tuple[Any, ...],
         connection.execute(
-            _INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now}
+            _INPUTS.format(person=person_input("t.id")),
+            {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now},
         ).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
     turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
-    github_wait, retry_until = row[20:22]
+    github_wait, retry_until, person, asked_since, shown = row[20:25]
     last_turn: tuple[Operation, ...] = ()
     if turn is not None:
         found = connection.execute(
@@ -206,12 +242,22 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
                 "turn": turn,
                 "prompt": prompt or _NO_PROMPT,
                 "succeeded": SUCCEEDED,
-                "questions": list(QUESTION_TYPES),
                 "refused": sorted(REFUSED_STATES),
                 "codes": list(BLOCKING_CODES),
             },
         ).fetchall()
         last_turn = tuple(Operation(*operation) for operation in found)
+    asked = connection.execute(
+        _ASKED,
+        {
+            "task": task_id,
+            "person": person or _NO_PROMPT,
+            "since": asked_since or _NO_PROMPT,
+            "shown": shown,
+            "working": main_id if main_state == WORKING else None,
+            "turn": turn,
+        },
+    ).fetchone()
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -219,6 +265,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         main_state=main_state,
         main_reason=main_reason,
         last_turn=last_turn,
+        asked=None if asked is None else Operation(*asked),
         device_assigned=bool(device),
         operation_running=bool(running),
         main_working=bool(main_working),

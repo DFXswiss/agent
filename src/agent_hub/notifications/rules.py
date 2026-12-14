@@ -13,7 +13,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   `created_at` = the hub receive time of the `idle` transition.
 - `task.failed` (`task_rule`): to the task owner when the task became `failed`; `created_at` = the task transition.
   Both task rules notify an owner only while the owner still reads the task's workgroup. No `task.idle` is written
-  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5).
+  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
+  and no `task.failed` while it is `needs_decision` for another reason than an open question or approval
+  (`ASKED_REASONS`): the question was notified when it opened, and the owner must still learn of the failure (ADR-076
+  addendum 2026-12-14).
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
   attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
   assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
@@ -88,7 +91,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.store import acting_user
-from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, WG_WIDE
+from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, QUESTION_TYPES, WG_WIDE
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -296,6 +299,8 @@ _IDLE_AT = (
     " AND i.seq = (SELECT max(seq) FROM hub.session_transition WHERE session_id = i.session_id AND state = 'idle')"
     " AND w.state = 'working' AND i.at - w.at >= %(after)s"
 )
+ASKED_REASONS = frozenset(reason for _category, reason in QUESTION_TYPES.values())
+"""The reasons of an open question or approval: a failed task whose record shows one still gets `task.failed`."""
 _FAILED_AT = (
     "SELECT at FROM hub.task_transition WHERE task_id = %(task)s AND state = 'failed' ORDER BY seq DESC LIMIT 1"
 )
@@ -308,7 +313,9 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     task = connection.execute("SELECT org_id, wg_id, owner_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if task is None or not _wg_reader(connection, task[1], task[2]):
         return []
-    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,)):
+    # a failure with an open question is no decision the record notifies: the question was notified when it opened
+    passed = frozenset[str]() if state == "idle" else ASKED_REASONS
+    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
     kind, query = (TASK_IDLE, _IDLE_AT) if state == "idle" else (TASK_FAILED, _FAILED_AT)
     at = connection.execute(query, {"task": task_id, "after": IDLE_AFTER}).fetchone()
@@ -317,9 +324,13 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     return _write(connection, task[2], kind, at[0], org_id=task[0], wg_id=task[1], task_id=task_id, once=True)
 
 
-def _needs_attention(connection: Connection, task_id: UUID, categories: Iterable[str]) -> bool:
+def _needs_attention(
+    connection: Connection, task_id: UUID, categories: Iterable[str], passed: Iterable[str] = ()
+) -> bool:
+    """Whether the task's record is in one of `categories` with a reason not in `passed`."""
     found = connection.execute(
-        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s)", (task_id, sorted(categories))
+        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s) AND NOT reason = ANY(%s::text[])",
+        (task_id, sorted(categories), sorted(passed)),
     ).fetchone()
     return found is not None
 

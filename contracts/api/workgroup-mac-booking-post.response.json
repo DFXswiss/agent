@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-mac-booking-post.response.json",
   "title": "POST /v1/workgroups/{wg}/mac-booking response",
-  "description": "Body of a successful response to POST /v1/workgroups/{wg}/mac-booking (ADR-1106): as the read, the workgroup's live booking of a dedicated Mac with its holders (null without one), the agents a member may give it to, the bounds of the hours and the prices of the list in force (mac_hour_micro_usd, minimum_charge_micro_usd: of the live booking, else of a new one; null while no price list is in force).",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/mac-booking (ADR-1106): as the read, the workgroup's live booking of a dedicated Mac with its newest 100 holders (null without one), the agents a member may give it to, the bounds of the hours and the prices of the list in force (mac_hour_micro_usd, minimum_charge_micro_usd: of the live booking, else of a new one; null while no price list is in force).",
   "type": "object",
   "properties": {
     "booking": {
@@ -85,7 +85,7 @@
             },
             "holders": {
               "type": "array",
-              "description": "every session of the workgroup that held the booked Mac, oldest first; the one without unassigned_at holds it now",
+              "description": "the newest sessions of the workgroup that held the booked Mac (at most 100, agent_hub.macbooking.store.HOLDERS_MAX), oldest first; the one without unassigned_at holds it now",
               "items": {
                 "type": "object",
                 "properties": {
@@ -145,7 +145,11 @@
                 "additionalProperties": false
               },
               "minItems": 0,
-              "maxItems": 100000
+              "maxItems": 100
+            },
+            "holders_truncated": {
+              "type": "boolean",
+              "description": "older holders exist than the listed ones (more than 100)"
             }
           },
           "required": [
@@ -161,7 +165,8 @@
             "ended_at",
             "ended_by",
             "minimum_charged",
-            "holders"
+            "holders",
+            "holders_truncated"
           ],
           "additionalProperties": false
         },

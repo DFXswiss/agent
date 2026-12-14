@@ -45,7 +45,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents.combinations import RELAYED_FAMILIES
+from agent_hub.agents.combinations import PROGRAM_FAMILIES
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import store
@@ -171,8 +171,9 @@ def _live_rows(connection: Connection) -> list[Any]:
 
 
 def _family(bound: str | None, model_access: str | None, pinned: str | None = None) -> str | None:
-    if pinned in RELAYED_FAMILIES:
-        # ADR-1027: a task pinned to `openai` or `google` runs that family only - its pin is the session's binding
+    if pinned in PROGRAM_FAMILIES:
+        # ADR-1027: a task pinned to `openai` or `google` runs that family only - its pin is the session's binding (for
+        # `openai` also since it left the relayed families: the relay serves it only while an executor is online)
         return pinned
     if bound is not None:
         return bound
