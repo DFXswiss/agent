@@ -687,22 +687,41 @@ If the budget is exceeded in operation, admission stops **new** CI VMs on the de
 > What follows
 > is what is built, an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)), and no permission.
 
-| Size | CPU / RAM / disk | Source |
-|---|---|---|
-| standard | 4 / 8 GiB / 50 GiB | `13-work-vm.md` §2 |
-| large | 8 / 16 GiB / 100 GiB | same |
-| xlarge | 16 / 32 GiB / 200 GiB | same |
+A VM size is the number of CPU cores N, 1 to 12, sold in packages of one core and 2 GiB of RAM (owner rule of
+2026-12-14).
+The same twelve sizes hold for every VM of the platform: session, work, test, browser, subagent and warm-pool VMs and
+the CI runs for GitHub.
+There are no size names: every check of `.agent/ci.json` names its `cpus` (section 18.1), and the former names
+`standard`, `large` and `xlarge` are read as 4, 8 and 12 cores only in history and in a device's own configuration
+(section 18.7).
 
-- The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest worker - measured [OPS]
-  (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with `--maxWorkers=2` 12.7 GiB in 458 s,
-  `test:gate:cov` with `--maxWorkers=4` 27.0 GiB in 348 s; the operator's budget plans about 44 GiB for 8 workers
-  (`infrastructure/dfx02/README.md`).
-  With 2-4 workers the job fits the profiles large (16 GiB, 2 workers) to xlarge
-  (32 GiB, 4 workers), or Jest sharding spreads it over several VMs; only 8 workers in one VM need more than 32 GiB
-  (D-11).
+| Cores N | RAM | Disk |
+|---|---|---|
+| 1 to 4 | 2 GiB × N (2, 4, 6 or 8 GiB) | 50 GiB |
+| 5 to 8 | 2 GiB × N (10, 12, 14 or 16 GiB) | 100 GiB |
+| 9 to 12 | 2 GiB × N (18, 20, 22 or 24 GiB) | 200 GiB |
+
+A request without `cpus`, with a value outside 1 to 12, with a RAM that is not twice the cores or with a size name is
+refused with the code `vm_size_invalid`.
+Its message starts with this fixed sentence and ends with the short reason (`cores missing`, `cores out of range: <v>`,
+`RAM <v> is not twice the cores`, `size names are gone: <name>`):
+
+> A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).
+
+The checks of this repository: `platform` 12 cores, `legacy` 8, `static` 4 and `web` 8.
+
+- The heaviest documented test run, the full test of a private product repository, needs about 6 GiB per Jest
+  worker - measured [OPS] (`docs/operations/journal/2026-09-08-dfxci-five-test-w2.md`): `npm test` with
+  `--maxWorkers=2` 12.7 GiB in 458 s, `test:gate:cov` with `--maxWorkers=4` 27.0 GiB in 348 s; the operator's budget
+  plans about 44 GiB for 8 workers (`infrastructure/dfx02/README.md`).
+  At 2 GiB per core a Jest worker needs about three cores: 2 workers fit from 7 cores (14 GiB), 3 workers from 10
+  cores (20 GiB), and the largest size (12 cores, 24 GiB) holds at most 3 workers.
+  4 workers (27.0 GiB) no longer fit one VM: Jest sharding spreads them over several VMs; 8 workers in one VM are out
+  of reach (D-11).
+  A test command that sets `--maxWorkers` from the cores of its VM sets it to at most a third of them.
   Keeping the current host is excluded by [E-35](../KONZEPT.md#e-35).
-- The current large script-test job uses 16 workers and has its host to itself [OPS]; a 16-CPU VM does not reproduce
-  that 1:1.
+- The current large script-test job uses 16 workers and has its host to itself [OPS]; a VM of at most 12 cores does not
+  reproduce that 1:1.
   **To be measured:** M-5.
 
 ### 7.3 Differences to the work VM and the session golden
@@ -1187,9 +1206,9 @@ The concrete assignment to the fleet is kept in the operator's internal infrastr
 - Resource: CPU
   - Requirement: Budget for both workloads (§6.6).
     CI: no overcommit (the operator's CI policy forbids it [OPS]) or a measured quota per class (D-10).
-    Arithmetic only: without overcommit a device carries at most one standard CI VM (4 vCPU) per four cores, fewer after the host reserve and the agent share; the sustainable mix is **to be measured** (M-5, M-9, M-19, M-20)
+    Arithmetic only: without overcommit a device carries at most one 4-core CI VM per four cores, fewer after the host reserve and the agent share; the sustainable mix is **to be measured** (M-5, M-9, M-19, M-20)
 - Resource: RAM
-  - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI profile sizes of §7.2; RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
+  - Requirement: Host reserve (default 32 GiB, [ADR-009](../adr/009-vm-start-under-ten-seconds.md)) plus the agent VMs plus the CI sizes of §7.2 (2 GiB per core); RAM figures are no CI capacity: the RAM slots are for both workloads together (budgets per device: [OPS])
 - Resource: Disk
   - Requirement: Golden, work and CI images with two generations each, warm-pool clones of both workloads, Docker layers per running VM; 50 GiB reserve per pool entry and disk admission against a volume quota (`13-work-vm.md` §7); one APFS volume with quota per workload kind (`13-work-vm.md` §6.1)
 - Resource: Isolation
@@ -1232,7 +1251,7 @@ Data, versions and budgets of the concrete devices are kept in [OPS]; which of t
 operator's machines become pool devices at which time is D-25:
 
 - Device type: Pool device for Linux VMs
-  - Requirement: §10.1; RAM above the host reserve for at least one standard profile (arithmetic: 32 + 8 = 40 GiB), otherwise it has no VM capacity
+  - Requirement: §10.1; RAM above the host reserve for at least one 4-core VM (arithmetic: 32 + 8 = 40 GiB), otherwise it has no VM capacity
 - Device type: Pool device with macOS VMs
   - Requirement: In addition this section; RAM for the pilot value of two macOS VMs above the host reserve (arithmetic: 32 + 2 × 16 = 64 GiB) plus the agent share; the Linux capacity they cost is a question of shares (D-22)
 - Device type: Pool device that already runs sessions
@@ -1986,12 +2005,12 @@ before the hub's link.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
-- `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission
+- `capacity`: `WorkVms.can_start(cpus, kind=ci)` (the cores the check names, §7.2) - ready image and boundary, a free slot, the device's one admission
   (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota - or, on a device short of room, the
   hub's hint `handover_room` that another device would take the check now (ADR-631 §8).
   The controller acquires a
   job only while this holds (§6.6: no job without capacity); a check the area refuses with `handover_deferred` (the
-  hub took no handover after all) stays queued, and the hint no longer counts for its size until it comes on again
+  hub took no handover after all) stays queued, and the hint no longer counts for its cores until it comes on again
   or 5 minutes passed (`DEFER_S`).
   The area asks the hub (`POST /v1/device/ci-handovers/room`, no write) before
   it uploads a check, so a refusal costs no upload.
@@ -2034,7 +2053,8 @@ exits is restarted after 10 s. The runner's socket missing (`LinkDown`) means: n
 - **Audit:** the runner audit action `ci.job` (`contracts/audit/ci.job.json`) with `task_id` (the hub takes the
   workgroup and organization from the task and requires that the device serves it), target `ci_job` with an opaque
   keyed ID (`ci:<24 hex>`, §18.1; the former form `run:<run id>:<request id>` is refused), and the detail `stage`
-  (`accepted`, `refused` with result `denied`, `ended`), event, basis, reason, GitHub's result, size, duration, work
+  (`accepted`, `refused` with result `denied`, `ended`), event, basis, reason, GitHub's result, the VM's cores
+  (`cpus`; rows written before the owner rule of 2026-12-14 keep their size name `size`), duration, work
   VM and - for an ended check (JOB-TIMELINE) - its `job_id`, which names the check's memory and CPU timeline
   (08-monitoring.md §4.1; absent from a controller before it).
   Refused jobs are written under the repository's fixed
@@ -2182,14 +2202,18 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    count them (step 7):
 
    ```json
-   {"checks": [{"name": "unit", "command": "pip install -e . && pytest", "size": "standard",
+   {"checks": [{"name": "unit", "command": "pip install -e . && pytest", "cpus": 4,
                 "timeout_seconds": 3600, "cwd": "."}]}
    ```
 
    At most 20 checks; `name` `[a-z0-9][a-z0-9_-]{0,39}`, not `ci` (reserved for the aggregate `agent/ci`, step 6;
    status context `agent/<name>`), `command` up to 4096
-   characters, `size` `standard`/`large`/`xlarge` (default: the repository's size), `timeout_seconds` 60–21600 (default
-   3600), `cwd` a relative path without `..`.
+   characters, `cpus` the CPU cores of the check's VM, 1 to 12 with twice the cores in GiB of RAM (§7.2; required, no
+   default, neither in the file nor in the controller's configuration), `timeout_seconds` 60–21600 (default 3600),
+   `cwd` a relative path without `..`.
+   A check without `cpus`, with a value outside 1 to 12 or with the former key `size` makes the file invalid with the
+   code `vm_size_invalid`: the status `error` on `agent/ci` names the pointer, the code and the short reason (a status
+   keeps 140 characters), the controller's log the pointer and the code.
    JSON, not YAML: the runner has no YAML parser and needs none.
    Without the
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
@@ -2836,8 +2860,11 @@ for Review 1; without a rule it is still not checked.
   runner, group of the controller, 0770), `registry/` (the registry tokens, §18.8: controller, 0700) and the textfile
   directory (`--textfile-dir`, default `<base>/metrics`, 0755).
 - **Configuration** (`--config`, controller, 0600): repositories (`--repository
-  repo=,org=,wg=,task=,session=[,size=][,statuses=checks|both|aggregate][,release=<head>><base>]...
-  [,build=<branch>><image>:<tag>]...`, the fixed task of each, D-12; `statuses=` the commit statuses of its heads,
+  repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,release=<head>><base>]...
+  [,build=<branch>><image>:<tag>]...[,build_cpus=<cores>]`, the fixed task of each, D-12; no size for the checks,
+  which name their own `cpus` in `.agent/ci.json` (the former `size=` is refused `vm_size_invalid`; a `size` of an
+  older configuration is ignored with a logged warning); `build_cpus=` the cores of a build's VM, 1 to 12, required
+  with `build=`; `statuses=` the commit statuses of its heads,
   §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for
   a branch name or pair that does not fit; `build=` repeatable, the build rules of §18.8, e.g.
   `build=develop>example-org/example-api:beta`, `build_branch_production` for a rule on `main` or `master`),
@@ -2969,8 +2996,10 @@ stays off (D-2 (e)); the DEV and STG hosts of a product repository follow a chan
 their own, outside this repository.
 
 1. **Build rules** (`repos.py`, operator configuration only): `builds: [{"branch", "image", "tag"}]` of a repository
-   entry (`--repository ...,build=develop>example-org/example-api:beta`, repeatable), with `build_size` (default
-   `large`), `build_max_bytes` (default 8 GiB) and `build_timeout_seconds` (default 3600).
+   entry (`--repository ...,build=develop>example-org/example-api:beta,build_cpus=8`, repeatable), with `build_cpus`
+   (the cores of the build's VM, 1 to 12, §7.2; required with build rules, no default; a `build_size` of an older
+   configuration is read as 4, 8 or 12 cores with a logged warning), `build_max_bytes` (default 8 GiB) and
+   `build_timeout_seconds` (default 3600).
    A rule on `main` or `master`,
    or on a name that is not the plain branch name (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic
    ref such as `HEAD`; any case), is refused (`build_branch_production`), and a head is taken only when GitHub's answer
@@ -2996,7 +3025,7 @@ their own, outside this repository.
    `<sha>` and `<tag>`): both name the same digest - nothing to do (`unchanged`); only the commit tag - the channel tag
    is moved (`retagged`); else it builds.
    A registry that does not answer leaves the head waiting until the next poll.
-4. **Build** (runner, op `build` of the CI area, `build.py`): a fresh CI VM of kind `ci` and the rule's size (it ranks
+4. **Build** (runner, op `build` of the CI area, `build.py`): a fresh CI VM of kind `ci` and the entry's `build_cpus` (it ranks
    with the release pull requests' checks, first), the head's archive unpacked into `/workspace`, the platform's fixed
    command - `docker-buildx` installed when missing, a `docker-container` builder of the BuildKit image pinned in
    `images/versions.json` (`buildkit_image`), `docker buildx build --platform linux/arm64 --file Dockerfile
