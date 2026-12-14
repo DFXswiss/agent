@@ -19,9 +19,10 @@
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
 `not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
-`unavailable` (5xx), `timeout`, `unreachable` (transport), `invalid_answer` (a body that is no JSON of the expected
-shape, or longer than `MAX_BODY_BYTES`) and `refused` (any other status, a redirect included, which is never
-followed). Its text is the code and the status only: no body, no header, no key and no token. Nothing is logged.
+`unavailable` (5xx), `timeout`, `unreachable` (transport), `invalid_answer` (a body that cannot be decoded, is no
+JSON of the expected shape, is nested too deeply to parse, or is longer than `MAX_BODY_BYTES`) and `refused` (any
+other status, a redirect included, which is never followed). Its text is the code and the status only: no body,
+no header, no key and no token. Nothing is logged.
 """
 
 from __future__ import annotations
@@ -191,7 +192,7 @@ def iso(instant: float) -> str:
 def _json(body: bytes) -> Any:
     try:
         return json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -356,6 +357,8 @@ class GitHubApp:
             raise GitHubAppError("timeout") from None
         except httpx.TransportError:
             raise GitHubAppError("unreachable") from None
+        except httpx.DecodingError:
+            raise GitHubAppError("invalid_answer") from None
 
     def _refusal(self, status: int, headers: httpx.Headers, body: bytes) -> GitHubAppError:
         now = self._clock()
@@ -384,6 +387,12 @@ class GitHubApp:
             if self._token is None or self._clock() >= self._token.renew_at:
                 self._token = await self._exchange()
             return self._token.value
+
+    async def _drop(self, failed: str) -> None:
+        """Forget the token GitHub refused, under the lock and only if no other call has renewed it meanwhile."""
+        async with self._lock:
+            if self._token is not None and self._token.value == failed:
+                self._token = None
 
     def _observe(self, headers: httpx.Headers) -> None:
         remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
@@ -428,7 +437,7 @@ class GitHubApp:
         self._observe(headers)
         if not 200 <= status < 300:
             if status == 401:
-                self._token = None
+                await self._drop(token)
             raise self._refusal(status, headers, body)
         return self._answer(status, body)
 

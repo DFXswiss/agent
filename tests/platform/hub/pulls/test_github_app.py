@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -466,6 +466,39 @@ def test_a_body_that_is_no_json(app: GitHubApp, github: GitHub, body: bytes) -> 
     assert failure(app).code == "invalid_answer"
 
 
+def test_a_body_nested_too_deeply_to_parse(app: GitHubApp, github: GitHub) -> None:
+    # the JSON parser raises RecursionError, not ValueError, on such a body
+    github.token()
+    github.queue("/graphql", httpx.Response(200, content=b"[" * 200_000 + b"]" * 200_000))
+    error = failure(app)
+    assert (error.code, error.status, error.__cause__) == ("invalid_answer", 200, None)
+
+
+class _Raw(httpx.AsyncByteStream):
+    """A body sent as a stream, so httpx decodes it only while the client reads it (as from the network)."""
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b"this is no gzip stream"
+
+
+def _broken_gzip() -> httpx.Response:
+    return httpx.Response(200, headers={"content-encoding": "gzip"}, stream=_Raw())
+
+
+def test_a_body_that_cannot_be_decoded(app: GitHubApp, github: GitHub, key_b64: str) -> None:
+    # the token exchange: a broken Content-Encoding is httpx.DecodingError while the body is read
+    github.queue(TOKEN_PATH, _broken_gzip())
+    error = failure(app)
+    assert (error.code, error.status, error.__cause__) == ("invalid_answer", None, None)
+    # GraphQL
+    github.token()
+    github.queue("/graphql", _broken_gzip())
+    error = failure(app)
+    assert (error.code, error.status, error.__cause__) == ("invalid_answer", None, None)
+    assert github.paths() == [TOKEN_PATH, TOKEN_PATH, "/graphql"]
+    assert_no_secret(str(error), key_b64)
+
+
 def test_a_body_too_large_is_not_read_to_its_end(
     app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -567,6 +600,31 @@ def test_a_refused_token_is_dropped_and_taken_again(app: GitHubApp, github: GitH
     query(app)
     assert github.paths() == [TOKEN_PATH, "/graphql", TOKEN_PATH, "/graphql"]
     assert github.requests[-1].headers["authorization"] == f"Bearer {SECOND_TOKEN}"
+
+
+def test_a_second_refusal_of_a_dropped_token_drops_nothing(app: GitHubApp, github: GitHub) -> None:
+    # a second call refused with the token another call already dropped: there is nothing to drop
+    github.token()
+    github.token(SECOND_TOKEN)
+    github.queue("/graphql", httpx.Response(401), ok(rate()))
+    assert failure(app).code == "unauthorized"
+    asyncio.run(app._drop(TOKEN))
+    query(app)
+    assert github.paths() == [TOKEN_PATH, "/graphql", TOKEN_PATH, "/graphql"]
+    assert github.requests[-1].headers["authorization"] == f"Bearer {SECOND_TOKEN}"
+
+
+def test_a_refused_old_token_keeps_the_renewed_one(app: GitHubApp, github: GitHub, clock: Clock) -> None:
+    # a 401 for an old token that arrives after another call renewed it: the renewed token stays
+    github.token()
+    github.token(SECOND_TOKEN)
+    github.queue("/graphql", ok(rate()), ok(rate()))
+    query(app)
+    clock.now += 50 * 60
+    query(app)
+    asyncio.run(app._drop(TOKEN))
+    assert asyncio.run(app.token()) == SECOND_TOKEN
+    assert github.paths().count(TOKEN_PATH) == 2
 
 
 @pytest.mark.parametrize(
