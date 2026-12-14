@@ -71,6 +71,7 @@
     "rounding_per_part",
     "shared_subscription_full_cost",
     "subscription_value_spread_by_tokens",
-    "tier_assigned_by_admin"
+    "tier_assigned_by_admin",
+    "view_only_not_counted"
   ]
 }

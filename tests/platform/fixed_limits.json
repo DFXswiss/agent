@@ -3994,6 +3994,10 @@
    "/properties/tasks/maxItems": "page",
    "/properties/tiers/items/properties/share/maximum": "integer",
    "/properties/tiers/maxItems": "answer"
+  },
+  "contracts/api/org-costs-value-settings.response.json": {
+   "/properties/assignments/maxItems": "answer",
+   "/properties/prices/maxItems": "answer"
   }
  }
 }

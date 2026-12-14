@@ -866,6 +866,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.costs.value.settings",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },

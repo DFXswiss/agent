@@ -101,6 +101,8 @@ Two append-only tables of hub migration `20261214135959_ai_value_settings`; both
 
 The same migration adds the index (`org_id`, `slot`, `credential_id`) on `hub.subscription_usage`, so the subscriptions that served an organization in a span are found without a scan of the table.
 
+`GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read-logged `read.org.costs.value.settings`, the refusals of the write below) answers the stored settings: the newest row of every tier that has a price row (`prices`) and the newest row of every subscription that has an assignment row (`assignments`, each with `owner_id` as in section 5).
+
 `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`) takes `prices` (per tier a monthly price or null) and `assignments` (per subscription a tier or null), at least one entry, each tier and each subscription at most once.
 An assignment names a subscription the organization counts in some span: a live `claude_subscription` record whose use mirror names the organization or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.
 A write that changes nothing (the same price or tier as the newest row) adds no row.
@@ -124,21 +126,24 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   Per tier: the number of subscriptions, their active days, the monthly price in force at the end of the span with its `valid_from` (null: without a price), how many other prices of the tier were in force in the span (`price_changes`), the cost and its share of `subscription_cost`.
   `unassigned` holds the counted subscriptions without a tier.
   A tier with subscriptions and no price is "without a price": left out of the cost, named (`tiers_without_price`).
-- **The subscriptions themselves** (`subscriptions`: ID, tier, record created, active days, cost, whether it is counted by its use mirror, by served sessions or both) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
+- **The subscriptions themselves** (`subscriptions`: ID, tier, record created, active days, cost, whether it is counted by its use mirror, by served sessions or both, `owner_id` and `pool`) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
+  `owner_id` is the record's owner while the owner is an active member of the organization, else null (the operator's pool, a former member, a record that no longer exists); `pool` is whether its use mirror puts it into the operator's pool.
+  These are the facts the list of shared subscriptions already shows a member of an organization a record is released to (`owner_id` and `use.pool`, ADR-754 and ADR-788); the hub sends no name, no account and not whether a record is its owner's primary one.
 - **The remaining assumptions** are a sorted list of codes the clients translate (`assumptions`); the always-present ones describe the method, the conditional ones appear only when they apply to the span:
-  - always: `month_is_30_days`, `api_value_excludes_compute`, `subscription_value_spread_by_tokens`, `all_tokens_denominator`, `tier_assigned_by_admin`, `active_until_span_end`, `removed_subscriptions_not_counted`, `shared_subscription_full_cost`, `pool_token_files_not_counted`, `rounding_per_part`;
+  - always: `month_is_30_days`, `api_value_excludes_compute`, `subscription_value_spread_by_tokens`, `all_tokens_denominator`, `tier_assigned_by_admin`, `active_until_span_end`, `removed_subscriptions_not_counted`, `shared_subscription_full_cost`, `pool_token_files_not_counted`, `rounding_per_part`, `view_only_not_counted`;
+  - `view_only_not_counted` names that a subscription only to look at (no use mirror naming the organization, never serving one of its sessions) is not counted;
   - when they apply: `no_tokens`, `no_subscriptions`, `tiers_without_price`, `subscriptions_without_tier`, `price_before_first_set`, `spread_before_recorded_since`, `api_value_provider_cost` (some token value is the provider's reported cost instead of a list price).
 - `api.bases` names the cost bases of the span's token values (`provider`, `list_price`, `subscription_equivalent`) as `rates.token_bases` of ADR-1010 does.
 
 **Who sees what.**
 Every active member sees every figure of the organization, as ADR-1010 section 5; a task of a workgroup the caller does not read is listed with `readable: false`.
-The hub sends user and subscription IDs, never names: the clients name people from the member list, and a subscription by its ID (`shared-` and the last eight characters, as ADR-703) or, for the caller's own records, by the name they can open.
+The hub sends user and subscription IDs, never names: the clients name people from the member list, a subscription by its owner (`owner_id`, from the member list) and its ID (`shared-` and the last eight characters, as ADR-703), and the caller's own records by the name the caller's client can open.
 The monthly prices per tier are shown to every member: they are the assumptions the subscription value rests on.
 
 ### 6. The feature switch
 
 `ai_value` in `src/agent_hub/features.json` (ADR-906 section 11), one line per environment.
-While it is off the hub is built without both routes (their paths answer like unknown paths), the web client leaves the AI value routes out of its router and hides their entry, and the agent tool's command asks `GET /v1/config` first and ends as `hub_refused` with `reason` `ai_value_off`.
+While it is off the hub is built without its three routes (their paths answer like unknown paths), the web client leaves the AI value routes out of its router and hides their entry, and the agent tool's command asks `GET /v1/config` first and ends as `hub_refused` with `reason` `ai_value_off`.
 `GET /v1/config` publishes it as the optional `features.ai_value`.
 The route reads the tables of the cost monitoring but does not depend on the switch `cost_monitoring`, so either can be switched alone.
 The settings tables are not behind the switch in the database (the migration always runs); only the routes are.
@@ -155,7 +160,7 @@ The settings tables are not behind the switch in the database (the migration alw
 - One more read over `cost_hour` (the same index `(org_id, hour)`) plus the subscription tables, bounded by the span of at most 92 days.
 - The subscription value moves when a price or a tier changes: it is computed at read time from the settings, nothing is stored per task.
 - A subscription removed today disappears from every earlier period, because its rows are no longer readable; the answer names this.
-- Contract change AI-VALUE: two new routes, the feature `ai_value` in `features` of `GET /v1/config`, the read log `read.org.costs.value` and the audit action `org.ai_value_settings`.
+- Contract change AI-VALUE: three new routes, the feature `ai_value` in `features` of `GET /v1/config`, the read logs `read.org.costs.value` and `read.org.costs.value.settings`, the audit action `org.ai_value_settings` and the six view types `costs.value…` of the UI health report (`contracts/enums/ui-views.json`).
 
 ## Open points
 

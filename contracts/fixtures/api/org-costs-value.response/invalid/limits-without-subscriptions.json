@@ -64,7 +64,9 @@
       "created_at": "2026-11-01T08:00:00.000Z",
       "active_days": 7.0,
       "cost_micro_usd": 46666667,
-      "counted_by": "both"
+      "counted_by": "both",
+      "owner_id": "01930000-0000-7000-8000-000000000005",
+      "pool": false
     },
     {
       "subscription_id": "01a26000-0000-7000-8000-00000000000b",
@@ -72,7 +74,9 @@
       "created_at": "2026-10-01T08:00:00.000Z",
       "active_days": 7.0,
       "cost_micro_usd": 0,
-      "counted_by": "served"
+      "counted_by": "served",
+      "owner_id": "01930000-0000-7000-8000-000000000005",
+      "pool": false
     }
   ],
   "series": {
@@ -197,6 +201,7 @@
     "spread_before_recorded_since",
     "subscription_value_spread_by_tokens",
     "subscriptions_without_tier",
-    "tier_assigned_by_admin"
+    "tier_assigned_by_admin",
+    "view_only_not_counted"
   ]
 }

@@ -73,6 +73,7 @@ ALWAYS = (
     "shared_subscription_full_cost",
     "subscription_value_spread_by_tokens",
     "tier_assigned_by_admin",
+    "view_only_not_counted",
 )
 """The assumptions of the method, named in every answer (ADR-1164 section 5)."""
 
@@ -144,6 +145,15 @@ _SEGMENTS = (
 """The prices of every tier as segments of time: the first one reaches back without a start, each ends where the next
 one starts."""
 _OVERLAP = "extract(epoch FROM (least(s.seg_to, x.a_to) - greatest(s.seg_from, x.a_from))) * 1000000"
+_SHOWN_OWNER = (
+    "CASE WHEN EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = c.owner_id AND m.org_id = %(org)s"
+    " AND m.removed_seq IS NULL) THEN c.owner_id END"
+)
+"""SQL over the record `c`: its owner while the owner is an active member of the organization - the admin reads the
+member's name in the organization anyway, as the list of shared subscriptions shows an organization share's owner
+(`agent_hub.subscriptions.shared`, ADR-754) -, else null (the operator's pool, a former member)."""
+_POOL = "coalesce((SELECT u.pool FROM hub.subscription_use u WHERE u.credential_id = c.id), false)"
+"""SQL over the record `c`: whether its use mirror puts it into the operator's pool (`use.pool` of the shared list)."""
 _SUBSCRIPTIONS = (
     "WITH found AS (SELECT u.credential_id AS id, true AS by_use, false AS served FROM hub.subscription_use u"
     " WHERE u.orgs ? %(org_text)s"
@@ -152,12 +162,12 @@ _SUBSCRIPTIONS = (
     " x AS (SELECT c.id, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
     " greatest(c.created_at, %(start)s) AS a_from, %(until)s::timestamptz AS a_to,"
     " (SELECT a.tier FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s AND a.credential_id = c.id"
-    " ORDER BY a.set_at DESC LIMIT 1) AS tier"
+    f" ORDER BY a.set_at DESC LIMIT 1) AS tier, {_SHOWN_OWNER} AS owner, {_POOL} AS pool"
     " FROM found f JOIN hub.credential c ON c.id = f.id"
     " WHERE c.kind = 'claude_subscription' AND greatest(c.created_at, %(start)s) < %(until)s"
-    " GROUP BY c.id, c.created_at),"
+    " GROUP BY c.id, c.created_at, c.owner_id),"
     f" {_SEGMENTS}"
-    " SELECT x.id, x.tier, x.created_at, x.by_use, x.served,"
+    " SELECT x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
     " extract(epoch FROM (x.a_to - x.a_from)) * 1000000 AS active_us,"
     f" coalesce(sum(s.price::numeric * {_OVERLAP}) FILTER (WHERE s.price IS NOT NULL"
     " AND s.seg_to > x.a_from AND s.seg_from < x.a_to), 0) AS numerator,"
@@ -165,7 +175,7 @@ _SUBSCRIPTIONS = (
     " coalesce(bool_or(s.seg_from = '-infinity' AND s.price IS NOT NULL AND s.valid_from > x.a_from"
     " AND s.seg_to > x.a_from), false) AS before_first"
     " FROM x LEFT JOIN seg s ON s.tier = x.tier"
-    " GROUP BY x.id, x.tier, x.created_at, x.by_use, x.served, x.a_from, x.a_to"
+    " GROUP BY x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool, x.a_from, x.a_to"
 )
 """Every subscription the organization counts in the span (module docstring) with its tier, its active time in
 microseconds, the sum of price x time of the prices in force in it (`numerator`, micro-USD x microseconds per month),
@@ -211,6 +221,8 @@ class Subscription:
     tier: str | None
     created_at: datetime
     counted_by: str
+    owner: UUID | None
+    pool: bool
     active_us: Decimal
     cost: int
     priced: bool
@@ -223,7 +235,7 @@ class Subscription:
 
 def _subscriptions(connection: Connection, params: Mapping[str, Any]) -> list[Subscription]:
     found = []
-    for sub, tier, created, by_use, served, active_us, numerator, priced, before in connection.execute(
+    for sub, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before in connection.execute(
         _SUBSCRIPTIONS, params
     ).fetchall():
         found.append(
@@ -232,6 +244,8 @@ def _subscriptions(connection: Connection, params: Mapping[str, Any]) -> list[Su
                 tier=tier,
                 created_at=created,
                 counted_by="both" if by_use and served else ("use" if by_use else "served"),
+                owner=owner,
+                pool=bool(pool),
                 active_us=Decimal(active_us),
                 cost=round_even(numerator, MONTH_US),
                 priced=bool(priced) and tier is not None,
@@ -439,6 +453,8 @@ def overview(
                 "active_days": sub.active_days,
                 "cost_micro_usd": sub.cost,
                 "counted_by": sub.counted_by,
+                "owner_id": None if sub.owner is None else str(sub.owner),
+                "pool": sub.pool,
             }
             for sub in ordered[:SUBSCRIPTIONS_MAX]
         ]
@@ -458,16 +474,19 @@ _COUNTED_EVER = (
 
 
 def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """The newest price of every tier with one and the newest tier of every subscription with an assignment."""
+    """The newest price of every tier with one and the newest tier of every subscription with an assignment, each
+    subscription with its owner as `subscriptions` of the overview names it (`_SHOWN_OWNER`; null also for a record
+    that no longer exists)."""
     prices = connection.execute(
         "SELECT DISTINCT ON (tier) tier, monthly_price_micro_usd, valid_from, set_by FROM hub.subscription_tier_price"
-        " WHERE org_id = %s ORDER BY tier, valid_from DESC",
-        (org,),
+        " WHERE org_id = %(org)s ORDER BY tier, valid_from DESC",
+        {"org": org},
     ).fetchall()
     assignments = connection.execute(
-        "SELECT DISTINCT ON (credential_id) credential_id, tier, set_at, set_by FROM hub.subscription_tier_assignment"
-        " WHERE org_id = %s ORDER BY credential_id, set_at DESC",
-        (org,),
+        f"SELECT DISTINCT ON (a.credential_id) a.credential_id, a.tier, a.set_at, a.set_by, {_SHOWN_OWNER}"
+        " FROM hub.subscription_tier_assignment a LEFT JOIN hub.credential c ON c.id = a.credential_id"
+        " WHERE a.org_id = %(org)s ORDER BY a.credential_id, a.set_at DESC",
+        {"org": org},
     ).fetchall()
     return (
         sorted(
@@ -483,10 +502,22 @@ def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], l
             key=lambda row: TIERS.index(row["tier"]),
         ),
         [
-            {"subscription_id": str(sub), "tier": tier, "set_at": format_time(at), "set_by": str(user)}
-            for sub, tier, at, user in assignments
+            {
+                "subscription_id": str(sub),
+                "tier": tier,
+                "set_at": format_time(at),
+                "set_by": str(user),
+                "owner_id": None if owner is None else str(owner),
+            }
+            for sub, tier, at, user, owner in assignments
         ],
     )
+
+
+def stored(connection: Connection, org: UUID, now: datetime) -> dict[str, Any]:
+    """The answer of `GET /v1/orgs/{org}/costs/value/settings`: the settings as they are stored (`settings`)."""
+    prices, assignments = settings(connection, org)
+    return {"org_id": str(org), "at": format_time(now), "prices": prices, "assignments": assignments}
 
 
 def _duplicates(values: Sequence[object], pointer: str) -> None:

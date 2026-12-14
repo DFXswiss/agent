@@ -17,6 +17,14 @@
       "section": "4.11b"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.11b"
+    },
+    {
       "method": "PUT",
       "path": "/v1/orgs/{org}/costs/value/settings",
       "rights": [

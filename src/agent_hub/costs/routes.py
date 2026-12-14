@@ -4,6 +4,9 @@ paths), and of the AI value overview (ADR-1164), only while the feature `ai_valu
 
 - `GET /v1/orgs/{org}/costs/value` (`org:member`): the tokens of a span as API value and subscription value
   (`agent_hub.costs.value.overview`). Read-logged (`read.org.costs.value`).
+- `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`): the stored settings (`agent_hub.costs.value.stored`), with
+  the refusals of the write (a caller who is no admin of a known organization `403 forbidden`). Read-logged
+  (`read.org.costs.value.settings`).
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`): the monthly prices per tier and the tiers of subscriptions
   (`agent_hub.costs.value.put_settings`); the form and `value.check` before the right, a caller who is no admin of a
   known organization `403 forbidden`. Audited (`org.ai_value_settings`).
@@ -208,6 +211,28 @@ class SettingsBody(Strict):
 
     prices: Annotated[list[PriceEntry], Field(min_length=1, max_length=len(value.TIERS))] | None = None
     assignments: Annotated[list[AssignmentEntry], Field(min_length=1, max_length=ASSIGNMENTS_MAX)] | None = None
+
+
+def _get_value_settings(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        return value.stored(connection, org, context.clock())
+
+
+@router.get(
+    "/v1/orgs/{org}/costs/value/settings",
+    auth="browser",
+    right="org:admin",
+    read_resource="org.costs.value.settings",
+    feature=features.AI_VALUE,
+)
+async def get_value_settings(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    """The stored prices per tier and tiers of subscriptions (`agent_hub.costs.value.stored`); read-logged
+    (`read.org.costs.value.settings`); the refusals of the write."""
+    org_id = path_id(org)
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_get_value_settings, context, user, org_id)
 
 
 def _put_value_settings(context: HubContext, user: UUID, org: UUID, body: SettingsBody) -> dict[str, Any]:

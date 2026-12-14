@@ -180,7 +180,8 @@
     "spread_before_recorded_since",
     "subscription_value_spread_by_tokens",
     "subscriptions_without_tier",
-    "tier_assigned_by_admin"
+    "tier_assigned_by_admin",
+    "view_only_not_counted"
   ],
   "tasks_truncated": true,
   "people_truncated": true,

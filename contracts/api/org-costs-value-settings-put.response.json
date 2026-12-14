@@ -89,13 +89,25 @@
           },
           "set_by": {
             "$ref": "../common.json#/$defs/uuid"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null for the operator's pool, a former member or a record that no longer exists"
           }
         },
         "required": [
           "subscription_id",
           "tier",
           "set_at",
-          "set_by"
+          "set_by",
+          "owner_id"
         ],
         "additionalProperties": false
       },

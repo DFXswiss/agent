@@ -73,7 +73,13 @@ def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str
         }
     ]
     assert first["assignments"] == [
-        {"subscription_id": named, "tier": "max_20x", "set_at": format_time(now), "set_by": ai.scene.admin.id}
+        {
+            "subscription_id": named,
+            "tier": "max_20x",
+            "set_at": format_time(now),
+            "set_by": ai.scene.admin.id,
+            "owner_id": ai.scene.writer.id,
+        }
     ]
     assert _audit(ai) == [{"prices": 1, "assignments": 1, "tiers": "max_20x"}]
     # the same again: nothing written, no audit row
@@ -107,6 +113,48 @@ def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str
     assert rows[0][0] == 3
     with pytest.raises(psycopg.Error):
         ai.costs.execute("DELETE FROM hub.subscription_tier_price WHERE org_id = %s", ai.org)
+
+
+def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str, str, str]) -> None:
+    """`GET /v1/orgs/{org}/costs/value/settings`: the newest price of every tier with a price row and the newest tier of
+    every subscription with an assignment row, each with its owner while the owner is an active member; the refusals
+    of the write; read-logged."""
+    named, serving, _foreign = records
+    empty = ai.stored()
+    assert (empty.status_code, empty.json()["prices"], empty.json()["assignments"]) == (200, [], [])
+    written = ai.settings(
+        {
+            "prices": [
+                {"tier": "pro", "monthly_price_micro_usd": 20_000_000},
+                {"tier": "max_5x", "monthly_price_micro_usd": None},
+            ],
+            "assignments": [{"subscription_id": named, "tier": "pro"}, {"subscription_id": serving, "tier": "max_5x"}],
+        }
+    )
+    ai.settings({"prices": [{"tier": "pro", "monthly_price_micro_usd": 25_000_000}]})
+    # the owner of `serving` leaves the organization's member view: the record of a stranger keeps no owner
+    ai.costs.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", ai.scene.stranger.id, serving)
+    body = ai.stored().json()
+    assert body["org_id"] == ai.org
+    assert body["at"] == format_time(ai.costs.now())
+    assert [(row["tier"], row["monthly_price_micro_usd"]) for row in body["prices"]] == [
+        ("pro", 25_000_000),
+        ("max_5x", None),
+    ]
+    owners = {row["subscription_id"]: (row["tier"], row["owner_id"]) for row in body["assignments"]}
+    assert owners == {named: ("pro", ai.scene.writer.id), serving: ("max_5x", None)}
+    assert [row["subscription_id"] for row in body["assignments"]] == sorted(owners)
+    assert written["assignments"][0]["owner_id"] is not None
+    response = ai.stored(ai.scene.writer, contract=False)
+    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+    response = ai.scene.admin.browser.get(f"/v1/orgs/{new_id()}/costs/value/settings", extensions={"contract": False})
+    assert response.status_code == 404
+    response = ai.scene.admin.browser.get("/v1/orgs/not-an-id/costs/value/settings", extensions={"contract": False})
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    logged = ai.costs.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = 'read.org.costs.value.settings' AND result = 'ok'"
+    )
+    assert logged[0][0] >= 1  # the read is logged (repeated reads of one caller may share a row)
 
 
 @pytest.mark.parametrize(

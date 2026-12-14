@@ -82,14 +82,22 @@ class Value:
         )
         return record
 
-    def use(self, record: str, *orgs: str) -> None:
-        """The record's use mirror names `orgs`."""
+    def use(self, record: str, *orgs: str, pool: bool = False) -> None:
+        """The record's use mirror names `orgs` (and the operator's pool with `pool`)."""
         self.costs.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " SELECT id, owner_id, false, %s::jsonb, updated_at FROM hub.credential WHERE id = %s",
+            " SELECT id, owner_id, %s, %s::jsonb, updated_at FROM hub.credential WHERE id = %s",
+            pool,
             json.dumps(list(orgs)),
             record,
         )
+
+    def stored(self, actor: Actor | None = None, /, *, contract: bool = True) -> httpx.Response:
+        """`GET /v1/orgs/{org}/costs/value/settings`."""
+        found: httpx.Response = (actor or self.scene.admin).browser.get(
+            f"/v1/orgs/{self.org}/costs/value/settings", extensions={} if contract else {"contract": False}
+        )
+        return found
 
     def served(self, record: str, session: str, slot: datetime, org: str | None = None) -> None:
         """The record served the session at `slot` (for `org`, default the scene's)."""

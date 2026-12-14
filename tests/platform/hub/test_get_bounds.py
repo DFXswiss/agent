@@ -227,6 +227,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
     # ADR-1164: every person with people=all (agent_hub.costs.value.PEOPLE_MAX), 1000 tasks, models and subscriptions
     "/v1/orgs/{org}/costs/value": "capped:10000",
+    # ADR-1164: one price per tier, the newest tier of each subscription an admin assigned (administrative set)
+    "/v1/orgs/{org}/costs/value/settings": "structural: the AI value settings (administrative set)",
     # ADR-1012: the organization's task handling, its four values
     "/v1/orgs/{org}/task-handling": ONE,
     "/v1/orgs/{org}/devices": "paged",

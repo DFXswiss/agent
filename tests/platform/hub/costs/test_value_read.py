@@ -200,6 +200,25 @@ def test_a_price_change_a_tier_without_a_price_and_a_record_created_inside(ai: V
     )
 
 
+def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
+    """Each counted subscription names its owner while the owner is an active member (the operator's pool and a
+    stranger's record: null) and whether it is in the operator's pool; a subscription only to look at (no use, never
+    served) is not counted (`view_only_not_counted`)."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 10, 10)
+    own = ai.subscription(top - 30 * H)
+    ai.use(own, ai.org)
+    pooled = ai.subscription(top - 30 * H, ai.scene.stranger)
+    ai.use(pooled, pool=True)
+    ai.served(pooled, session, top - H)
+    ai.subscription(top - 30 * H, ai.scene.reader)  # view only: never named, never serving
+    body = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
+    rows = {row["subscription_id"]: (row["owner_id"], row["pool"], row["counted_by"]) for row in body["subscriptions"]}
+    assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, True, "served")}
+    assert "view_only_not_counted" in body["assumptions"]
+
+
 def test_no_tokens_and_no_subscriptions(ai: Value) -> None:
     """An empty span: the prices per million tokens and the factor are null, nothing is divided by zero."""
     body = ai.read()

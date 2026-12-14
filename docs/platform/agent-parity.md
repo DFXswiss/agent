@@ -1466,6 +1466,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: costs-person
 - Route: `GET /v1/orgs/{org}/costs/value`
   - Actions: costs-value
+- Route: `GET /v1/orgs/{org}/costs/value/settings`
+  - Actions: costs-value-settings
 - Route: `PUT /v1/orgs/{org}/costs/value/settings`
   - Actions: costs-value-settings
 - Route: `GET /v1/orgs/{org}/quotas`

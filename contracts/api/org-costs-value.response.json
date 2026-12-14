@@ -287,6 +287,21 @@
               "both"
             ],
             "description": "use: its use mirror names the organization; served: it served a session of the organization in the span"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the record's owner while the owner is an active member of the organization (the clients name the member from the member list); null for the operator's pool, a former member or a record that no longer exists"
+          },
+          "pool": {
+            "type": "boolean",
+            "description": "the record's use mirror puts it into the operator's pool (use.pool of the shared list)"
           }
         },
         "required": [
@@ -295,7 +310,9 @@
           "created_at",
           "active_days",
           "cost_micro_usd",
-          "counted_by"
+          "counted_by",
+          "owner_id",
+          "pool"
         ],
         "additionalProperties": false
       },
@@ -520,7 +537,7 @@
     },
     "assumptions": {
       "type": "array",
-      "maxItems": 17,
+      "maxItems": 18,
       "uniqueItems": true,
       "items": {
         "type": "string",
@@ -541,7 +558,8 @@
           "subscription_value_spread_by_tokens",
           "subscriptions_without_tier",
           "tier_assigned_by_admin",
-          "tiers_without_price"
+          "tiers_without_price",
+          "view_only_not_counted"
         ]
       },
       "description": "the remaining assumptions and omissions of this answer as codes the clients translate (ADR-1164 section 5), sorted; the method's codes always, the others only when they apply to the span"
