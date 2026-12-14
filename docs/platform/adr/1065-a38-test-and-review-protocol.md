@@ -107,6 +107,26 @@ Each conflict in one line, with the reading that keeps both rules:
 - Stage 3 vs "a release pull request is outside the A38 scope" (`docs/platform/adr/758-three-environments-each-follows-its-branch.md:80`, `docs/a38.md:80`): that scope is the guard's (its report and review-record gates, `a38.exclude`) and stays; stage 3 is a merge condition the person who merges checks, and no guard judges it.
 - Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3.
 
+### 7. The release gate shows each item (owner decision of 2026-12-14)
+
+On the release pull request DFXswiss/agent#1079 the heavy suites had been started by hand, but the only entry among its
+checks was one failed status of the gate, because a suite was still running; the owner called that a bug and wants no
+name of the standard on a release pull request. So, in every core repository with a release gate:
+
+- No check, status, job or workflow name of the gate contains `A38`. The gate's workflow and job are `release gate`.
+- Each item is a commit status of its own on the head, linked to its deciding run: `release gate / <suite>` per heavy
+  suite (`pending` while not started, with the command that starts it, `pending` while running, `success` when its
+  newest run and every job of it succeeded, `failure` otherwise), `release gate / release review` and
+  `release gate / Cloudflare security review` (`pending` while not recorded, `success` when passed, `failure` on a
+  `fail` record or a blocked entry).
+- The overall `release gate` is `success` only when every item is `success`, `failure` when any item is `failure`,
+  else `pending`; it is the status `main` requires.
+- The release pull request's own required run of the gate is green only on `success`, red only on `failure`, and
+  cancels itself while the gate is `pending` (neither green nor red); a person re-runs it once everything is in.
+- The other runs only post statuses, and only those that changed.
+
+The conditions of section 4 are unchanged; only what the gate shows, and when, changes.
+
 ## Consequences
 
 - A merge into `main` costs one full run of every heavy suite and one scoped security review per release head.

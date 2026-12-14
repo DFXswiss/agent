@@ -75,8 +75,9 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
 
 
 RELEASE_GATE_FILE = "platform-release-gate.yml"
-"""A38 stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the
-records of the head through the API and posts the commit status `a38/release-gate`, which main's protection requires."""
+"""Stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the records
+of the head through the API and posts the commit statuses `release gate / <item>` and `release gate`, the one main's
+ruleset requires."""
 CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
@@ -239,7 +240,8 @@ RELEASE_GATE_CONDITION = (
 )
 """The exact job condition of the release gate: a person's dispatch on main, the release pull request staging -> main of
 this repository, a comment on a pull request whose body holds the release-record marker or held it before the edit, or
-a completed run of a light workflow or heavy suite on staging. Any other pull request into main gets a skipped job,
+a requested, running or completed run of a light workflow or heavy suite on staging. Any other pull request into main
+gets a skipped job,
 which posts no status; a skipped job counts as passed for a required workflow, so this job holds nothing for such a
 pull request by itself: the required workflow `release source branch` (`platform-release-source.yml`, `REFUSAL`), which
 runs on every pull request into main and fails for any head other than staging of this repository, blocks it, and the
@@ -271,7 +273,10 @@ RELEASE_GATE_FOLLOWS = [
     "platform-web",
     "platform-web-e2e",
 ]
-"""The workflows whose completed runs the release gate follows (`workflow_run`): the six workflows it judges."""
+"""The workflows whose runs the release gate follows (`workflow_run`): the six workflows it judges."""
+RELEASE_GATE_FOLLOW_TYPES = ["requested", "in_progress", "completed"]
+"""The run events the release gate follows: a run that is requested, in progress or completed, so a heavy suite shows
+`running` on the release head while it runs and its result once it ended (owner decision of 2026-12-14)."""
 RELEASE_GATED: dict[tuple[str, str], str] = {(RELEASE_GATE_FILE, "gate"): RELEASE_GATE_CONDITION}
 """Every job that may take a runner on `pull_request`, with its exact condition."""
 REFUSAL = frozenset({("platform-release-source.yml", "source")})
@@ -386,7 +391,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     RELEASE_GATE_FILE: {
         "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
         "issue_comment": {"types": ["created", "edited", "deleted"]},
-        "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": ["completed"]},
+        "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
         "workflow_dispatch": {},
     },
     "platform-runner.yml": MANUAL_ONLY,
@@ -841,7 +846,7 @@ def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any
                 found.append(f"{name}/{job_name}: takes a runner on issue_comment of an ordinary pull request")
     if "workflow_run" in on and name == RELEASE_GATE_FILE:
         # the release gate follows exactly the six workflows it judges, and only their runs on staging (its condition)
-        if (on.get("workflow_run") or {}) != {"workflows": RELEASE_GATE_FOLLOWS, "types": ["completed"]}:
+        if (on.get("workflow_run") or {}) != {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES}:
             found.append(f"{name}: workflow_run follows {on.get('workflow_run')}, not the six judged workflows")
         for job_name, job in jobs.items():
             if (job_name, normal(str(job.get("if") or ""))) != ("gate", normal(RELEASE_GATE_CONDITION)):
