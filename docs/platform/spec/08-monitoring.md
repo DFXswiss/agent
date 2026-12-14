@@ -448,6 +448,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start.
   `_max` is the longest since the copy behind the file written before, so no request or statement falls between two files, also not one that ends while a file is written; a failed write keeps it for the next file.
   The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.
+  The histogram `agent_hub_pulls_read_seconds` (ADR-1137 §7, `agent_hub.pulls.metrics`) is a different measure next to it: it times only the read of a core pull request route, the right's check and the statement in their transaction, while `agent_hub_request_duration_seconds` times every request to its last byte, so a call of such a route counts in both.
 - **Not on the request path.**
   The measurement writes nothing to the database, holds no lock during I/O and never fails a request or a statement: a failure of its own is counted in `agent_hub_timing_failures_total` and logged once per process.
   No line and no metric carries a value, a body, a header, a token, a path ID, a query string or a client address.
