@@ -390,7 +390,19 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
+  // the tasks of one tile of an organization's start page (`?show=`, the one place of that list): the other
+  // organizations of the overview, the way back of the tile's full list, and the paused tasks of an organization on
+  // "My subscriptions" (ADR-1148 section 7.3)
+  '/o/:org?show=': [
+    'src/ui/screens/home/Overview.tsx',
+    'src/ui/screens/home/HomeScreen.tsx',
+    'src/ui/subscriptions/UrgencyHolds.tsx',
+  ],
 };
+
+/** The start page of an organization with one tile open (`/o/:org?show=…`), a place of `LINKS` of its own: the start
+ *  page without a tile is linked from everywhere. */
+const SHOWN = '/o/:org?show=';
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
@@ -687,10 +699,15 @@ describe('every view in one place', () => {
         const tab = /\?tab=([a-z]+)/.exec(literal)?.[1];
         // an interpolation glued to the end of a segment is the query of the link (`/subscriptions/usage/people${query}`)
         const path = literal.split(/[?#]/)[0]!.replace(/([^/]):p$/, '$1');
+        const shown = /\?show=/.test(literal) && matchPath('/o/:org', path) !== null;
         const target =
           tab !== undefined
             ? `?tab=${tab}`
-            : Object.keys(LINKS).find((place) => !place.startsWith('?') && matchPath(place, path) !== null);
+            : shown
+              ? SHOWN
+              : Object.keys(LINKS).find(
+                  (place) => !place.startsWith('?') && place !== SHOWN && matchPath(place, path) !== null,
+                );
         if (target === undefined || !Object.hasOwn(LINKS, target)) continue;
         found[target] = [...new Set([...(found[target] ?? []), file.path])].sort();
       }
