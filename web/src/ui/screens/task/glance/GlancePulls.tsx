@@ -95,7 +95,7 @@ function ReleaseLink({ stage, testId }: { readonly stage: GlanceStage; readonly 
   if (release === null) return null;
   return (
     <a
-      className="inline-flex min-h-11 items-center gap-1 text-blue-800 underline sm:min-h-0"
+      className="inline-flex min-h-11 items-center gap-1 text-blue-800 underline"
       href={release.url}
       target="_blank"
       rel={LINK_REL}
@@ -200,7 +200,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
           <a
-            className="inline-flex min-h-11 items-center gap-1 self-start break-all font-mono text-sm text-blue-800 underline sm:min-h-0"
+            className="inline-flex min-h-11 items-center gap-1 self-start break-all font-mono text-sm text-blue-800 underline"
             href={pull.url}
             target="_blank"
             rel={LINK_REL}
@@ -255,7 +255,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
           <Icon name="undo" />
           <span className="font-medium">{t('glance.reverted.label')}</span>
           <a
-            className="inline-flex min-h-11 items-center gap-1 underline sm:min-h-0"
+            className="inline-flex min-h-11 items-center gap-1 underline"
             href={pull.reverted_by.url}
             target="_blank"
             rel={LINK_REL}

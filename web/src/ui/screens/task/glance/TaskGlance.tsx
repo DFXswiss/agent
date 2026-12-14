@@ -103,7 +103,7 @@ function Cost({ row }: { readonly row: TaskRow }) {
     <span data-testid="glance.cost.value" data-state={charges.status}>
       {charges.status === 'ready' ? (
         <Link
-          className="inline-flex min-h-11 items-center text-blue-800 underline sm:min-h-0"
+          className="inline-flex min-h-11 min-w-11 items-center text-blue-800 underline"
           to={chargesLink(row.org_id, row.task_id)}
           data-testid="glance.cost.link"
         >
@@ -160,7 +160,7 @@ function LastStep({ row, glance }: { readonly row: TaskRow; readonly glance: Gla
       ) : (
         <>
           <Link
-            className="inline-flex min-h-11 items-center font-medium text-blue-800 underline sm:min-h-0"
+            className="inline-flex min-h-11 items-center font-medium text-blue-800 underline"
             to={operationLink(row.org_id, row.task_id, step.operation_id)}
             data-testid="glance.step.link"
             data-type={step.type}
@@ -348,7 +348,7 @@ export function TaskGlance(props: TaskGlanceProps) {
               <li aria-hidden="true">/</li>
               <li>
                 <Link
-                  className="inline-flex min-h-11 items-center text-blue-800 underline sm:min-h-0"
+                  className="inline-flex min-h-11 items-center text-blue-800 underline"
                   to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
                   data-testid="glance.workgroup"
                 >
