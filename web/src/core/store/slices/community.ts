@@ -122,11 +122,13 @@ export function putMessages(store: Store, messages: readonly CommunityMessage[],
 
 /**
  * The newest page of a visit (`Community.readLatest`): the shown messages become `messages` and the held ones newer than
- * it (a pull that came first); older held ones are dropped. An empty page leaves no message.
+ * it (a pull that came first); older held ones are dropped. An empty page leaves no message. A message the store holds
+ * as removed stays removed (a `delete` frame while the page was on its way), as in `putMessages`.
  */
 export function showLatest(store: Store, messages: readonly CommunityMessage[], patch: Partial<CommunityState> = {}) {
   store.update('community', (state) => {
-    const sorted = [...messages].sort((a, b) => a.seq - b.seq);
+    const removed = new Map(state.messages.filter((m) => m.removed).map((m) => [m.seq, m]));
+    const sorted = messages.map((m) => removed.get(m.seq) ?? m).sort((a, b) => a.seq - b.seq);
     const newest = sorted.at(-1)?.seq ?? Infinity;
     return { ...state, ...patch, messages: [...sorted, ...state.messages.filter((m) => m.seq > newest)] };
   });

@@ -640,6 +640,9 @@ export class Community {
     const page = parsePage(await this.#call('GET', `/v1/community/messages?limit=${PAGE}`));
     const messages = await this.#ingest(page);
     if (!this.#current) return;
+    // rows of the dropped pages that wait for the key are dropped with them (`#openPending` would show them again)
+    const oldest = Math.min(...page.rows.map((row) => row.seq));
+    for (const seq of [...this.#pending.keys()]) if (seq < oldest) this.#pending.delete(seq);
     showLatest(this.#store, messages, { loaded: true, older: page.nextBefore !== null });
     this.#figures(page.figures);
   }

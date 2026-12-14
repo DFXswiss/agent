@@ -422,6 +422,21 @@ describe('reading', () => {
     const row = await hub.sealed(a, raw, body('Anna', 'x'));
     await A.engine.pullNew();
     expect(state(A).messages[0]).toMatchObject({ removed: false, text: 'x' });
+    // a removal whose frame lands while the visit's page is on its way stays removed when the older page arrives
+    const later = await hub.sealed(a, raw, body('Anna', 'y'));
+    await A.engine.pullNew();
+    // (the page was built before the removal: it still carries the text)
+    hub.answer.set('GET /v1/community/messages', (result) => {
+      hub.answer.delete('GET /v1/community/messages');
+      later.deleted = 'moderator';
+      frame(A, 'delete', later.seq);
+      return result;
+    });
+    await A.engine.readLatest();
+    expect(state(A).messages.find((m) => m.seq === later.seq)).toMatchObject({ removed: true, text: null });
+    // the frame's pull runs after the visit's read: let it end
+    await A.engine.pullNew();
+    expect(state(A).messages.find((m) => m.seq === later.seq)).toMatchObject({ removed: true, text: null });
     // a pull that failed before does not stop the visit's read, which comes after it
     hub.failWith('GET /v1/community/messages', new HubError('unavailable', 503));
     const failed = A.engine.pullNew();
@@ -530,6 +545,33 @@ describe('reading', () => {
     ]);
     expect(state(reader).messages.at(-1)).toMatchObject({ removed: true, at: 0 });
     expect(state(reader).messages[0]!.at).toBe(T0);
+  });
+
+  it('drops the waiting rows of the pages a visit dropped, so the key does not bring them back', async () => {
+    const { hub, a, A, B, raw } = await withRequester();
+    for (let i = 0; i < 55; i += 1) await hub.sealed(a, raw, body('Anna', `m${i}`));
+    await B.engine.pullNew();
+    expect(state(B).messages).toHaveLength(55);
+    await B.engine.readLatest();
+    expect(state(B).messages).toHaveLength(50);
+    await A.engine.serve();
+    frame(B, 'key');
+    await until(() => state(B).messages.every((m) => m.status !== 'pending'));
+    expect(state(B).messages.map((m) => m.seq)).toEqual(Array.from({ length: 50 }, (_, index) => 6 + index));
+    // an empty page drops every waiting row
+    const { hub: other, a: c, A: holder, B: D, raw: key } = await withRequester();
+    await other.sealed(c, key, body('Anna', 'x'));
+    await D.engine.pullNew();
+    expect(state(D).messages).toHaveLength(1);
+    other.answer.set('GET /v1/community/messages', (result) => ({ ...(result as object), messages: [] }));
+    await D.engine.readLatest();
+    expect(state(D).messages).toEqual([]);
+    other.answer.clear();
+    await holder.engine.serve();
+    frame(D, 'key');
+    await until(() => state(D).key === 'ready');
+    await settle();
+    expect(state(D).messages).toEqual([]);
   });
 
   it('opens pending messages when the key arrives, unless another epoch', async () => {
