@@ -29,10 +29,7 @@ export function EpicBadge({ row, testId = 'work.epic' }: { readonly row: WorkRow
     epicId === null ? none : (state: StoreState): TaskRow | null => state.tasks.tasks[epicId] ?? null,
     app.store,
   );
-  const title = useStore(
-    epic === null ? none : selectTitle(epic.wg_id, epic.task_id, epic.title_event_id),
-    app.store,
-  );
+  const title = useStore(epic === null ? none : selectTitle(epic.wg_id, epic.task_id, epic.title_event_id), app.store);
   const names = useWorkNames(row.org_id);
   useEffect(() => {
     if (epicId === null || epic !== null) return;

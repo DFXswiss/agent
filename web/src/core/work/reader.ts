@@ -19,9 +19,7 @@ import type { Store, StoreState } from '../store/store';
 export type { TaskChildren, TaskReader } from '../store/slices/readers';
 
 /** What a part shows of the reader of a task. */
-export type ReaderState =
-  | { readonly status: 'loading' }
-  | { readonly status: 'ready'; readonly reader: TaskReader };
+export type ReaderState = { readonly status: 'loading' } | { readonly status: 'ready'; readonly reader: TaskReader };
 
 const LOADING: ReaderState = { status: 'loading' };
 const ready = new WeakMap<TaskReader, ReaderState>();

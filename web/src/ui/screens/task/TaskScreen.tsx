@@ -43,6 +43,7 @@ import { THEME } from '../../task-tabs/terminal/theme';
 import { OwnLook } from '../../theme/ownLook';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
+import { TaskKey } from '../../work/TaskName';
 import { AgentStateLine } from '../home/AgentStateLine';
 import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
@@ -256,6 +257,8 @@ function TaskView({ row }: { readonly row: TaskRow }) {
   const active = shown.find((tab) => tab.id === selected)!;
   const heading = (
     <>
+      {/* work management on: the key (or handle) before the title (ADR-906 section 2; WM-06) */}
+      <TaskKey row={row} className="whitespace-nowrap tabular-nums opacity-80" testId="task.key" />
       {title.status === 'verified' && title.text}
       {title.status === 'missing' && t('tasks.title.loading')}
       {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}

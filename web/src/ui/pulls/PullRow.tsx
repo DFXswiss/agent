@@ -35,6 +35,7 @@ import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
+import { useKeyedText } from '../work/TaskName';
 import { Involved } from './Involved';
 
 const BUTTON = 'min-h-11 rounded px-4 disabled:opacity-50';
@@ -65,13 +66,15 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
       : title.status === 'missing'
         ? t('pulls.task.loading')
         : t('pulls.task.unverifiable', { code: title.code });
+  // work management on: the task's key before its title (ADR-906 section 2; WM-06)
+  const named = useKeyedText(task, text);
   return (
     <Link
       className="inline-flex min-h-11 items-center break-words text-blue-800 underline"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
-      {t('pulls.task', { title: text })}
+      {t('pulls.task', { title: named })}
     </Link>
   );
 }

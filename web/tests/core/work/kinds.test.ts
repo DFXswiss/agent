@@ -79,8 +79,9 @@ describe('the event kinds of a feature (ADR-906 section 11)', () => {
   });
 
   it('is the only module beside the two lists of all kinds that names a kind of a feature', () => {
-    // a read of such a kind outside the code of its feature would be refused by a hub that has the feature off
-    const allowed = new Set(['core/work/kinds.ts', 'core/store/focus.ts', 'core/log/events.ts']);
+    // a read of such a kind outside the code of its feature would be refused by a hub that has the feature off;
+    // `core/work/names.ts` is code of the feature (WM-06): its reads run only while the hub has it on
+    const allowed = new Set(['core/work/kinds.ts', 'core/store/focus.ts', 'core/log/events.ts', 'core/work/names.ts']);
     const files = sources(SRC);
     expect(files.length).toBeGreaterThan(200);
     const naming = files

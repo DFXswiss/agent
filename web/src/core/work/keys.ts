@@ -54,8 +54,7 @@ export function knownPrefix(names: WorkNames, prefix: string): boolean {
 export type KeyMiss = 'ambiguous' | 'not_found' | 'unavailable';
 
 export type KeyResolution =
-  | { readonly status: 'found'; readonly task: string }
-  | { readonly status: 'missed'; readonly reason: KeyMiss };
+  { readonly status: 'found'; readonly task: string } | { readonly status: 'missed'; readonly reason: KeyMiss };
 
 /** The topics a prefix is resolved through, in order; null when two topics hold it alike (module comment). */
 export function resolutionOrder(names: WorkNames, prefix: string): string[] | null {
@@ -87,7 +86,8 @@ export async function resolveKey(
       if (isRecord(body) && typeof body.task_id === 'string') return { status: 'found', task: body.task_id };
       return { status: 'missed', reason: 'unavailable' };
     } catch (error) {
-      if (!(error instanceof HubError) || error.code !== 'not_found') return { status: 'missed', reason: 'unavailable' };
+      if (!(error instanceof HubError) || error.code !== 'not_found')
+        return { status: 'missed', reason: 'unavailable' };
     }
   }
   return { status: 'missed', reason: 'not_found' };

@@ -39,10 +39,7 @@ export function loadTypes(context: TasksContext, org: string): Promise<void> {
   typesLoading(store, org);
   const read = (async () => {
     try {
-      const body = await context.client.request(
-        'GET',
-        `/v1/orgs/${encodeURIComponent(org)}/issue-types?archived=true`,
-      );
+      const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/issue-types?archived=true`);
       const types = ownTypes(body);
       if (store.generation !== generation) return;
       if (types === null) throw new Error('out of form');

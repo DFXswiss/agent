@@ -128,7 +128,15 @@ function RowFigures({ row, order }: { readonly row: TaskRow; readonly order: Fig
 
 /** The sealed title states shared by list rows and board cards; while work management is on the task's key (or handle)
  *  stands before it (`TaskKey`, ADR-906 section 2; WM-06). */
-function TaskTitle({ title, overview, row }: { readonly title: Title; readonly overview: boolean; readonly row: TaskRow }) {
+function TaskTitle({
+  title,
+  overview,
+  row,
+}: {
+  readonly title: Title;
+  readonly overview: boolean;
+  readonly row: TaskRow;
+}) {
   const { t } = useI18n();
   return (
     <span

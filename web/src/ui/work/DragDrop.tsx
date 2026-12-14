@@ -140,7 +140,8 @@ export function dropZone(drag: DragDrop, target: string): Record<string, string 
 }
 
 /** The classes of a drop target while the lifted item is over it (an outline, no motion). */
-export const DROP_OVER = 'data-[drop-over=true]:bg-theme-accent-surface data-[drop-over=true]:outline-dashed data-[drop-over=true]:outline-2 data-[drop-over=true]:outline-theme-accent-border-strong';
+export const DROP_OVER =
+  'data-[drop-over=true]:bg-theme-accent-surface data-[drop-over=true]:outline-dashed data-[drop-over=true]:outline-2 data-[drop-over=true]:outline-theme-accent-border-strong';
 
 function targetAt(x: number, y: number): string | null {
   const found = document.elementFromPoint(x, y)?.closest(`[${DROP_ATTRIBUTE}]`);
@@ -227,9 +228,7 @@ export function DragHandle({
         data-lifted={lifted}
       >
         <svg aria-hidden="true" viewBox="0 0 24 24" className="h-4 w-4 fill-current">
-          {[9, 15].flatMap((x) =>
-            [6, 12, 18].map((y) => <circle key={`${x} ${y}`} cx={x} cy={y} r="1.5" />),
-          )}
+          {[9, 15].flatMap((x) => [6, 12, 18].map((y) => <circle key={`${x} ${y}`} cx={x} cy={y} r="1.5" />))}
         </svg>
       </button>
       <span id={describedBy} className="sr-only">

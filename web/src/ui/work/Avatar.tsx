@@ -27,7 +27,10 @@ export function avatarColor(userId: string): ColorName {
 
 /** Up to two initials of a name: the first letters of its first and last word, upper case; "?" for none. */
 export function initials(name: string | null): string {
-  const words = (name ?? '').trim().split(/\s+/u).filter((word) => /\p{L}|\p{N}/u.test(word));
+  const words = (name ?? '')
+    .trim()
+    .split(/\s+/u)
+    .filter((word) => /\p{L}|\p{N}/u.test(word));
   if (words.length === 0) return '?';
   const first = (word: string) => [...word].find((char) => /\p{L}|\p{N}/u.test(char))!;
   const letters = words.length === 1 ? [first(words[0]!)] : [first(words[0]!), first(words.at(-1)!)];

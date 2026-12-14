@@ -21,6 +21,7 @@ import { buildTree, type MonitoredSession, type Overview, type Tree } from '../.
 import { loadOverview, type OrgMonitoring, orgMonitoring, RELOAD_MS } from '../../../core/store/slices/monitoring';
 import type { Selector, StoreState } from '../../../core/store/store';
 import { selectTitle } from '../../../core/tasks/directory';
+import { keyedTitle } from '../../../core/work/label';
 import { titles as pullTitles } from '../../../core/tasks/list';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -38,17 +39,22 @@ export const TREE_SIZE = 100;
 export const TREE_PAGE = 50;
 export const TREE_MAX_ROWS = 200;
 
-/** Task ID → verified title of the overview's sessions: one selector for the whole list, stable while unchanged. */
+/** Task ID → verified title of the overview's sessions - while work management is on with the task's key (or handle)
+ *  before it (ADR-906 section 2; WM-06) -: one selector for the whole list, stable while unchanged. */
 export function selectTitles(sessions: readonly MonitoredSession[]): Selector<ReadonlyMap<string, string>> {
   let events: StoreState['events'] | null = null;
+  let rows: StoreState['tasks']['tasks'] | null = null;
+  let config: StoreState['config'] | null = null;
   let last: ReadonlyMap<string, string> = new Map();
   return (state) => {
-    if (state.events === events) return last;
+    if (state.events === events && state.tasks.tasks === rows && state.config === config) return last;
     events = state.events;
+    rows = state.tasks.tasks;
+    config = state.config;
     const next = new Map<string, string>();
     for (const item of sessions) {
       const title = selectTitle(item.wg_id, item.task_id, null)(state);
-      if (title.status === 'verified') next.set(item.task_id, title.text);
+      if (title.status === 'verified') next.set(item.task_id, keyedTitle(state, item.task_id, title.text));
     }
     if (next.size !== last.size || [...next].some(([task, text]) => last.get(task) !== text)) last = next;
     return last;

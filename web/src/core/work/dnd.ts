@@ -48,7 +48,9 @@ export function dragReducer(state: DragState, action: DragAction): DragState {
   switch (action.type) {
     case 'lift':
       // one item at a time: nothing is lifted while a move waits for the hub
-      return state.phase === 'pending' ? state : { phase: 'lifted', item: action.item, from: action.from, over: action.from };
+      return state.phase === 'pending'
+        ? state
+        : { phase: 'lifted', item: action.item, from: action.from, over: action.from };
     case 'over':
       return state.phase === 'lifted' && state.over !== action.target ? { ...state, over: action.target } : state;
     case 'cancel':
@@ -75,8 +77,7 @@ export function placeOf(state: DragState, item: string, home: string): string {
 }
 
 /** Whether `item` waits for the hub's answer to its move. */
-export const isPending = (state: DragState, item: string): boolean =>
-  state.phase === 'pending' && state.item === item;
+export const isPending = (state: DragState, item: string): boolean => state.phase === 'pending' && state.item === item;
 
 /** The refusal of a failed write, in the words a part says (module comment of `Refusal`). */
 export function refusalOf(error: unknown): { readonly reason: Refusal; readonly conditions: readonly string[] } {

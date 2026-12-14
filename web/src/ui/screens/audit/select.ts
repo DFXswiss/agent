@@ -7,6 +7,7 @@ import type { AuditActors, AuditRow } from '../../../core/monitoring/audit';
 import type { Selector } from '../../../core/store';
 import { agentName } from '../../../core/store/slices/agents';
 import { selectTitle } from '../../../core/tasks/directory';
+import { keyedTitle } from '../../../core/work/label';
 import { cachedSelector } from '../../hooks/cachedSelector';
 
 export { cachedSelector };
@@ -32,15 +33,18 @@ export function tasksOf(rows: readonly AuditRow[]): TaskRef[] {
   return [...seen.values()];
 }
 
-/** Task ID → verified title of the given tasks; recomputed only when one of their workgroup scopes changed. */
+/**
+ * Task ID → verified title of the given tasks, while work management is on with the task's key (or handle) before it
+ * (ADR-906 section 2; WM-06; `keyedTitle`); recomputed only when the events, the task rows or the switch changed.
+ */
 export function titlesSelector(tasks: readonly TaskRef[]): Selector<ReadonlyMap<string, string>> {
   return cachedSelector(
-    (state) => tasks.map((ref) => state.events[ref.wg]),
+    (state) => [...tasks.map((ref) => state.events[ref.wg]), state.events, state.tasks.tasks, state.config, state.orgs],
     (state) => {
       const titles = new Map<string, string>();
       for (const ref of tasks) {
         const title = selectTitle(ref.wg, ref.task, null)(state);
-        if (title.status === 'verified') titles.set(ref.task, title.text);
+        if (title.status === 'verified') titles.set(ref.task, keyedTitle(state, ref.task, title.text));
       }
       return titles;
     },

@@ -21,7 +21,7 @@ import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
 import { useNotUnique } from './fieldkit';
 import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
 import { type ColumnFilter, sealedColumn } from '../../../core/tasks/table';
-import { taskAssignee, taskTopic } from '../../../core/tasks/tickets';
+import { putFields, STATUSES, taskAssignee, type TaskStatus, taskTopic } from '../../../core/tasks/tickets';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -41,6 +41,24 @@ import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
+import { isPending, placeOf } from '../../../core/work/dnd';
+import { taskWords } from '../../../core/work/label';
+import { useWorkOn } from '../../work/hooks';
+import {
+  Announcer,
+  DragHandle,
+  type DragDrop,
+  DROP_OVER,
+  dropZone,
+  MoveMenu,
+  PendingMark,
+  Refusal,
+  useDragDrop,
+} from '../../work/DragDrop';
+import '../../../core/i18n/lazy/work';
+
+/** The grouping by status, whose rows move between the groups while work management is on. */
+const STATUS_GROUP = 'status';
 import '../../../core/i18n/lazy/tasks';
 
 /** The most rows rendered at once. */
@@ -102,14 +120,44 @@ function GroupedRows({
   readonly more: ReactNode;
 }) {
   const { app } = useAppEnv();
+  const { t } = useI18n();
   const rows = useMemo(() => items.map((item) => item.row), [items]);
   const keys = useStore(
     useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
     app.store,
   );
   useOpenerPulls(rows, group.by === PERSON);
-  const keyOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
-  const groups = arranged(groupRows(items, group.by, keyOf, group.name), group);
+  // work management on and grouped by status: a row moves between the status groups by drag and drop or "Move to …"
+  // (ADR-906 section 10; WM-06), the write of its status through the fields route
+  const movable = useWorkOn() && group.by === STATUS_GROUP;
+  const drag = useDragDrop({
+    targets: STATUSES,
+    targetName: group.name,
+    itemName: (task) => {
+      const row = app.store.getState().tasks.tasks[task];
+      return row === undefined ? task : taskWords(app.store.getState(), row, t('tasks.title.loading'));
+    },
+    onMove: async (task, to) => {
+      const row = app.store.getState().tasks.tasks[task];
+      if (row === undefined) throw new Error('unknown task');
+      await putFields(app.tasks, row, { status: to as TaskStatus });
+    },
+  });
+  const homeOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
+  // a row grouped by status is in one group: on its way it is shown at its drop place (`placeOf`)
+  const keyOf = (item: TaskItemData) =>
+    movable && isPending(drag.state, item.row.task_id)
+      ? [placeOf(drag.state, item.row.task_id, homeOf(item)[0]!)]
+      : homeOf(item);
+  // the count of a group is that of the hub's state: an item on its way is shown at its drop place and still counted
+  // at its old place until the hub answers (ADR-906 section 10)
+  const homeGroups = new Map(groupRows(items, group.by, homeOf, group.name).map((item) => [item.key, item.rows]));
+  const shownGroups = arranged(groupRows(items, group.by, keyOf, group.name), group);
+  // while a row is lifted every status is a target, also one no loaded row has
+  const lifted = movable && drag.state.phase === 'lifted';
+  const groups = lifted
+    ? STATUSES.map((status) => shownGroups.find((item) => item.key === status) ?? { key: status, rows: [] })
+    : shownGroups;
   // by person: the tasks no group takes (their opener can never be known) are named, never hidden in a group
   const unresolved = ungrouped(items, keyOf).map((item) => item.row);
   // the entries in the order shown (collapsed groups have none): one per group and task
@@ -121,19 +169,32 @@ function GroupedRows({
   return (
     <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
       <UnresolvedOpeners rows={unresolved} />
+      {movable && <Announcer drag={drag} testId="tasks.move.live" />}
       {groups.map(({ key, rows: members }) => {
         const collapsed = group.collapsed.includes(key);
+        const home = homeGroups.get(key) ?? [];
         return (
-          <section key={key} className="flex min-w-0 flex-col gap-1" data-testid="tasks.group.section" data-group={key}>
+          <section
+            key={key}
+            className={movable ? `flex min-w-0 flex-col gap-1 rounded ${DROP_OVER}` : 'flex min-w-0 flex-col gap-1'}
+            data-testid="tasks.group.section"
+            data-group={key}
+            {...(movable ? dropZone(drag, key) : {})}
+          >
             <GroupHeader
               group={key}
               name={group.name(key)}
-              count={members.length}
+              count={home.length}
               collapsed={collapsed}
               onToggle={() => group.onToggle(key)}
               person={group.people?.counts.get(key) ?? null}
-              shown={openRows(members.map((item) => item.row))}
+              shown={openRows(home.map((item) => item.row))}
             />
+            {lifted && members.length === 0 && (
+              <p className="rounded border border-dashed border-theme-border-strong px-3 py-3 text-sm text-theme-text-muted">
+                {t('work.dnd.target', { target: group.name(key) })}
+              </p>
+            )}
             {!collapsed && (
               <ul className="flex flex-col">
                 {members
@@ -142,7 +203,11 @@ function GroupedRows({
                     const { className, ...data } = taskRowAttributes(item);
                     return (
                       <li key={item.row.task_id} className={className} {...data}>
-                        <TaskItem item={item} />
+                        {movable ? (
+                          <MovableRow drag={drag} item={item} from={homeOf(item)[0]!} />
+                        ) : (
+                          <TaskItem item={item} />
+                        )}
                       </li>
                     );
                   })}
@@ -153,6 +218,46 @@ function GroupedRows({
       })}
       <RowWindowNav at={at} size={MAX_ROWS} testId="tasks.groups" />
       {more}
+    </div>
+  );
+}
+
+/**
+ * A row of the status groups that moves (ADR-906 section 10; WM-06): the handle before the row, "Move to …" after it,
+ * the pending mark while the hub has not answered, and the hub's refusal below it, back at its old place.
+ */
+function MovableRow({
+  drag,
+  item,
+  from,
+}: {
+  readonly drag: DragDrop;
+  readonly item: TaskItemData;
+  readonly from: string;
+}) {
+  const task = item.row.task_id;
+  const lifted = drag.state.phase === 'lifted' && drag.state.item === task;
+  return (
+    <div
+      className={`flex min-w-0 flex-col ${lifted ? 'bg-theme-accent-surface' : ''}`}
+      data-testid="tasks.move.row"
+      data-pending={isPending(drag.state, task)}
+    >
+      <div className="flex min-w-0 items-start gap-1">
+        <DragHandle drag={drag} item={task} from={from} testId="tasks.move.handle" />
+        <div className="min-w-0 flex-1">
+          <TaskItem item={item} />
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 pb-1 pl-9">
+        <MoveMenu drag={drag} item={task} from={from} testId="tasks.move.menu" />
+        {isPending(drag.state, task) && <PendingMark testId="tasks.move.pending" />}
+      </div>
+      {drag.state.phase === 'refused' && drag.state.item === task && (
+        <div className="pb-2 pl-9 pr-2">
+          <Refusal drag={drag} testId="tasks.move.refused" />
+        </div>
+      )}
     </div>
   );
 }
