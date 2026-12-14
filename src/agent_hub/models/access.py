@@ -26,8 +26,9 @@ the outbox push that reported the fact, in a transaction of its own (`agent_hub.
 `agent_hub.models.occasions.reported`): such a session keeps its subscription while that stays eligible and gets a
 new order only when its access must change; a new order is announced to its device with the hint `reconcile {}`.
 The model of a child session is the model its `subagent.request` asked for (`hub.session.requested_model`, a
-required model), else the task's or the owner's. The budget of the organization's DFX access is still refused by the
-runner.
+required model), else the model of the task owner's setting for subagents the hub kept with it
+(`hub.session.subagent_setting_model`, a required model too, ADR-1032), else the task's or the owner's. The budget
+of the organization's DFX access is still refused by the runner.
 
 **Moves, waits and pauses are decided here** (ADR-818 section 6, step 4). The further occasions of a decision made
 again are the hub's own writes and its periodic job (`agent_hub.models.occasions`). A running session keeps the
@@ -221,6 +222,9 @@ FILE_STATES = {"ignored": TOKEN, "blocked": BLOCKED}
 """The reason of a token file by the state its device reports (`agent_runner.model.operator.STATES`)."""
 UNAVAILABLE = "model_access_unavailable"
 QUOTA = "model_quota_exhausted"
+SUBAGENT_SETTING = "subagent_setting"
+"""`source` of `child_model` of a registration answer: the model is the one of the task owner's setting for subagents
+(`model_of`, ADR-1032)."""
 START, CHILD = "start", "child"
 OBSERVATION, READING, REFUSAL, RUNNER = "observation", "reading", "refusal", "runner"
 """The triggers of a decision: the placement of a main session and the creation of a child session, and - for a
@@ -811,19 +815,30 @@ LOGS_READ = (
 """SQL over a session `s`: its task has read production logs - a log query of the task answered or has not finished
 (the rule of `logs_read` in the device state, `agent_hub.sessions.device_state.LOGS_READ_OUTCOME`, and of a refused
 claim, `agent_hub.loki.claims.READ`); the record is never deleted, so the mark outlives the task's close."""
-CHOSEN_MODEL = "s.requested_model IS NOT NULL OR (t.model_id IS NOT NULL AND NOT t.model_by_role)"
+SETTING_MODEL = "s.subagent_setting_model"
+"""SQL over a session `s`: the model of the task owner's setting for subagents the hub kept with a child session when
+it created it (`settings.subagent_model_id`, ADR-1032; `agent_hub.operations.children.create_child`). NULL for a main
+session, for a child whose request named a model, for every child of a task handled by `orchestrator` (the hub does
+not read the setting there, ADR-1012 section 4) and while the setting was null."""
+CHOSEN_MODEL = (
+    "s.requested_model IS NOT NULL OR " + SETTING_MODEL + " IS NOT NULL"
+    " OR (t.model_id IS NOT NULL AND NOT t.model_by_role)"
+)
 """The session's model is named for it: its `subagent.request` asked for one or the hub chose the executor model of
-an orchestrator task's subagent (`requested_model`), or a person chose the task's model; such a session takes no
+an orchestrator task's subagent (`requested_model`), its owner's setting for subagents named one (ADR-1032), or a
+person chose the task's model; such a session takes no
 binding of its parent's. A role model on the task (`model_by_role`, ADR-1012 section 4) is a preference and blocks
 nothing: a child nobody named a model for takes its parent's binding (ADR-791 section 2), so a task never mixes
 provider families without a model someone chose."""
 REQUIRED_MODEL = (
     "CASE WHEN s.requested_model IS NOT NULL THEN NOT s.requested_by_role"
+    " WHEN " + SETTING_MODEL + " IS NOT NULL THEN true"
     " ELSE t.model_id IS NOT NULL AND NOT t.model_by_role END"
 )
 """A person chose the model the session runs on, so it is required (ADR-641 section 2) - judged for the model
-`COALESCE(s.requested_model, t.model_id, ...)` picks: the request's model when there is one (required unless it is the
-executor model the hub chose, `requested_by_role`), else the task's (required unless it is a role model,
+`COALESCE(s.requested_model, s.subagent_setting_model, t.model_id, ...)` picks: the request's model when there is one
+(required unless it is the executor model the hub chose, `requested_by_role`), else the model of the owner's setting
+for subagents (always required, ADR-1032 section 3), else the task's (required unless it is a role model,
 `model_by_role`). A role model or an executor model the hub chose (ADR-1012 section 4) is a preference, like the
 owner's default, also on a task whose model a person chose: the access fallback still applies and an older device may
 run the session."""
@@ -839,15 +854,18 @@ BOUND_MODEL = (
 """The model of that binding (null: the family's default model), from the same session as `BOUND_FAMILY`."""
 DECIDED_MODEL = (
     "CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + ""
-    " ELSE COALESCE(s.requested_model, t.model_id, u.model_id) END,"
+    " ELSE COALESCE(s.requested_model, " + SETTING_MODEL + ", t.model_id, u.model_id) END,"
     " CASE WHEN " + BOUND_FAMILY + " IS NOT NULL THEN " + BOUND_MODEL + " IS NOT NULL ELSE " + REQUIRED_MODEL + " END"
 )
 """The model the hub decides a session's access for, and whether it is required. A bound session runs the model it
 is bound to, as a required model - the family's default, no model and not required, when it is bound to none -,
 whatever the task and the owner name now (ADR-791: a session never changes its model). An unbound one (ADR-641
-section 2): the model its `subagent.request` asked for, else the task's - both required when a person chose them,
-a preference when the hub chose them as a role or executor model (`REQUIRED_MODEL`, ADR-1012 section 4) -, else the
-owner's default, a preference. (Not `MODEL`: that is the trigger of a decision made again for a task's model.)"""
+section 2, ADR-1032 section 2): the model its `subagent.request` asked for, else - for a child session - the model of
+its owner's setting for subagents (`SETTING_MODEL`, always required), else the task's - the request's and the task's
+required when a person chose them, a preference when the hub chose them as a role or executor model
+(`REQUIRED_MODEL`, ADR-1012 section 4) -, else the owner's default, a preference. The setting comes before the task's
+model on purpose: a strong main agent on the task's model, cheaper children. (Not `MODEL`: that is the trigger of a
+decision made again for a task's model.)"""
 BINDING_JOINS = " LEFT JOIN hub.session f ON f.id = s.failover_of LEFT JOIN hub.session p ON p.id = s.parent_session_id"
 PINNED_JOIN = " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
 """The combination of the session's task (ADR-1027): every session of the task - a restart, a successor, a recovery
@@ -864,7 +882,8 @@ SESSION = (
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
 MODEL_OF = (
-    "SELECT " + DECIDED_MODEL + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    "SELECT " + DECIDED_MODEL + ", " + SETTING_MODEL + " IS NOT NULL"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + " WHERE s.id = %s"
 )
 
@@ -873,16 +892,23 @@ def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
     """`child_model` of a registration answer (ADR-818 section 5): `{model_id, required}`, the model the hub decided
     the access of the session `session` for (`DECIDED_MODEL`, the columns `decide` reads) and whether it is required.
     The child's runner starts it on exactly that model - the access order was made for it -, as a required model
-    where the hub says so, also for a child that names no model itself: the task's model is required for every
-    session of the task (ADR-641 section 2). The caller reads it after `decide`, which binds the child with an
-    order that names an access (`bind`): then it is the model of the child's binding (`bound_model`) - the decided
-    model when the catalog of the ordered kind allows it, also the owner's default, and then required; the model of
-    the binding it took over from its parent; else the default of the kind, which is no model (and not required)
-    for a subscription or an API key. `model_id` null otherwise: the order bound nothing, and neither the request,
-    the task nor the owner names a model."""
+    where the hub says so, also for a child that names no model itself: the model of its owner's setting for
+    subagents (ADR-1032), else the task's model, is required (ADR-641 section 2). The caller reads it after
+    `decide`, which binds the child with an order that names an access (`bind`): then it is the model of the
+    child's binding (`bound_model`) - the decided model when the catalog of the ordered kind allows it, also the
+    owner's default, and then required; the model of the binding it took over from its parent; else the default
+    of the kind, which is no model (and not required) for a subscription or an API key. `model_id` null otherwise:
+    the order bound nothing, and neither the request,
+    the setting for subagents, the task nor the owner names a model. `source` `subagent_setting` (ADR-1032 section
+    3) only for a child that runs the model of its owner's setting for subagents - always a required model, bound or
+    not, because only a kind whose catalog allows it is ordered for it -, so its runner can say where the model came
+    from when no access serves it; absent for every other model."""
     row = connection.execute(MODEL_OF, (session,)).fetchone()
     assert row is not None  # the caller created the session in this transaction
-    return {"model_id": row[0], "required": bool(row[1])}
+    found: dict[str, Any] = {"model_id": row[0], "required": bool(row[1])}
+    if row[2]:
+        found["source"] = SUBAGENT_SETTING
+    return found
 
 
 Verified = Callable[[Connection], PlatformState | None]

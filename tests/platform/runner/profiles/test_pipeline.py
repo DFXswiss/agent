@@ -114,27 +114,35 @@ def test_a_child_accepted_without_a_named_profile_keeps_nothing(rig: Rig) -> Non
     run(rig, body)
 
 
-TASK_ORCHESTRATOR = {
+ORCHESTRATING = ["github.get_issue", "review.verdict", "subagent.request"]
+TASK_ORCHESTRATOR: dict[str, Any] = {
     "name": "task_orchestrator",
-    "operations": ["github.get_issue", "review.verdict", "subagent.request"],
+    "operations": ORCHESTRATING,
     "reads": "all",
+    "withheld_tools": ["Edit", "NotebookEdit", "Write"],
+    "brief": "orchestrator_session",
+    "children_at_hub": True,
 }
-"""A part of the built-in snapshot of ADR-1012 section 2: it may start subagents but writes no code."""
+"""A part of the built-in snapshot of ADR-1012 section 2 as the hub sends it to a runner with `profile.tools`
+(`agent_hub.profiles.device_state.device_json`): it may start subagents but writes no code, and its children are checked
+by the hub (rule E-76)."""
+NAMED_ONLY = {key: value for key, value in TASK_ORCHESTRATOR.items() if key in ("name", "operations", "reads")}
+"""The same profile without what the hub decided beyond the types (an older hub's form)."""
 DEVELOPMENT = {"name": "development", "operations": ["github.commit", "github.push", "workvm.request"], "reads": "all"}
 
 
 def test_the_task_orchestrator_leaves_the_child_profile_to_the_hub(rig: Rig) -> None:
     """ADR-1012 section 2: a child profile that allows more than the orchestrator session is not refused locally (the
     hub checks it against the task's ceiling without the computed profile); it is registered as `child_profile`, and
-    the child keeps the profile the hub answers, never its parent's. An unknown name is still refused, and every other
-    profile keeps the `within` check."""
+    the child keeps the profile the hub answers, never its parent's. An unknown name is still refused, and every profile
+    the hub did not mark `children_at_hub` keeps the `within` check - also one named `task_orchestrator` (rule E-76)."""
 
     async def body(env: Env) -> None:
         kit_ = await setup(env, executors={"subagent.request": ok, "task.set_title": ok})
         sid = await kit_.session()
         other = await kit_.session(2)
         names = {"development": DEVELOPMENT, "task_orchestrator": TASK_ORCHESTRATOR}
-        await _section(env, {sid: TASK_ORCHESTRATOR, other: {**TASK_ORCHESTRATOR, "name": "read_only"}}, names)
+        await _section(env, {sid: TASK_ORCHESTRATOR, other: NAMED_ONLY}, names)
         kit_.hub.decisions.append({"state": "accepted", "child_session_id": CHILD, "child_profile": DEVELOPMENT})
         op = await kit_.run(sid, "subagent.request", {**SUBAGENT, "profile": "development"})
         assert op.state == "succeeded", op.answer
@@ -147,7 +155,7 @@ def test_the_task_orchestrator_leaves_the_child_profile_to_the_hub(rig: Rig) -> 
         unknown = await kit_.run(sid, "subagent.request", {**SUBAGENT, "prompt": "u", "profile": "unknown"})
         assert unknown.state == "rejected"
         assert kit_.hub.requests[-1]["error_code"] == "rights_denied"
-        # the same types under another name: the local `within` check refuses as before
+        # the same types and name without the hub's mark: the local `within` check refuses as before
         kit_.hub.decisions.append(REJECTED)
         refused = await kit_.run(other, "subagent.request", {**SUBAGENT, "prompt": "o", "profile": "development"})
         assert refused.state == "rejected"
@@ -182,11 +190,43 @@ def test_a_child_of_the_task_orchestrator_without_a_profile_gets_every_right(rig
     run(rig, body)
 
 
-def test_only_the_task_orchestrator_leaves_the_ceiling_to_the_hub() -> None:
+def test_only_the_hubs_mark_leaves_the_ceiling_to_the_hub() -> None:
+    """Rule E-76: `children_at_hub` decides, never the name."""
     assert model.ceiling_at_hub(model.parse(TASK_ORCHESTRATOR))
+    assert model.ceiling_at_hub(model.parse({**READ_ONLY, "children_at_hub": True}))
+    assert not model.ceiling_at_hub(model.parse(NAMED_ONLY))
     assert not model.ceiling_at_hub(model.parse(READ_ONLY))
     assert not model.ceiling_at_hub(None)
-    assert model.TASK_ORCHESTRATOR == "task_orchestrator"
+    assert not hasattr(model, "TASK_ORCHESTRATOR")
+
+
+def test_the_profile_carries_what_the_hub_decided() -> None:
+    """`device_agent_profile`: the optional fields are read and kept (`as_json`, the stored form); the guest gets the
+    withheld tools and the brief only when it knows them, never `children_at_hub`; anything else is refused."""
+    found = model.parse(TASK_ORCHESTRATOR)
+    assert found is not None
+    assert (found.withheld_tools, found.brief, found.children_at_hub) == (
+        ("Edit", "NotebookEdit", "Write"),
+        "orchestrator_session",
+        True,
+    )
+    assert found.as_json() == {**TASK_ORCHESTRATOR, "operations": sorted(ORCHESTRATING)}
+    assert model.parse(found.as_json()) == found
+    guest = {key: value for key, value in found.as_json().items() if key != "children_at_hub"}
+    assert found.for_guest(applied=True) == guest
+    plain = model.parse(NAMED_ONLY)
+    assert plain is not None
+    assert found.for_guest(applied=False) == plain.as_json()
+    assert plain.as_json() == plain.for_guest(applied=True) == {**NAMED_ONLY, "operations": sorted(ORCHESTRATING)}
+    for wrong in (
+        {"withheld_tools": ["Read"]},
+        {"withheld_tools": "Write"},
+        {"brief": "other"},
+        {"children_at_hub": False},
+        {"other": 1},
+    ):
+        with pytest.raises(ValueError, match="profile"):
+            model.parse({**NAMED_ONLY, **wrong})
 
 
 def test_the_decision_with_a_child_profile() -> None:

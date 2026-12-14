@@ -18,8 +18,10 @@ import subprocess
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
+from agent_guest import profiles
+from agent_guest.policy import PLATFORM_PREFIX
 from agent_guest.sandbox import settings
 
 CAPABILITY = "codex-app-server-0.166.0"
@@ -96,8 +98,25 @@ which no switch of the pinned version removes and which reach only the configure
 (``[mcp_servers.platform]``)."""
 
 
+ORCHESTRATOR_SERVER = settings.ORCHESTRATOR_SERVER
+ORCHESTRATOR_URL = "http://127.0.0.1:7700/mcp-orchestrator"
+"""The main orchestrator's second MCP server (05-runner.md section 17.5): the same guest route Claude Code reaches
+through ``images/mcp-orchestrator.json``, authenticated with the session token; the route serves only the session that
+is the claimed orchestrator of the VM (``api_routes.orchestrator_mcp``)."""
+
+
 def _toml_list(values: tuple[str, ...]) -> str:
     return "[" + ", ".join(json.dumps(value) for value in values) + "]"
+
+
+def enabled_tools(profile: Mapping[str, Any] | None) -> tuple[str, ...]:
+    """The platform tools of a session of the second program (``enabled_tools`` of ``[mcp_servers.platform]``):
+    ``settings.MCP_TOOLS`` without those its rights profile withholds - exactly the platform tools the first program is
+    not offered (``profiles.disallowed_tools``, its ``--disallowedTools``), so a profile hides the same tools from both
+    programs. The hub, the runner and the guest still check every operation (the three layers of ADR-094); this list
+    only keeps the program from offering a tool the profile does not allow."""
+    hidden = frozenset(profiles.disallowed_tools(profile))
+    return tuple(tool for tool in settings.MCP_TOOLS if PLATFORM_PREFIX + tool not in hidden)
 
 
 def catalog_text(model_id: str) -> str:
@@ -131,16 +150,28 @@ def catalog_text(model_id: str) -> str:
     return json.dumps({"models": [entry]}, indent=1) + "\n"
 
 
-def config_text(catalog: str | None = None, model_id: str | None = None) -> str:
+def config_text(
+    catalog: str | None = None,
+    model_id: str | None = None,
+    *,
+    profile: Mapping[str, Any] | None = None,
+    orchestrator: bool = False,
+) -> str:
     """Fixed app-server configuration; contains no credential or request input.
 
     The platform's tools come from the guest's MCP server ``platform`` exactly as Claude Code gets them
     (``images/mcp.json``): the same streamable HTTP endpoint, the session token as bearer (``bearer_token_env_var``:
-    the program reads it from the unit's environment, it is never in this file) and the same allow-list
-    (``enabled_tools`` = ``sandbox.settings.MCP_TOOLS``, the managed settings' ``mcp__platform__*`` rules), approved
-    without asking like Claude Code's allow rules (``default_tools_approval_mode`` ``approve``). ``required``: the
-    program does not start without them. Web search, updates and the features of ``DISABLED_FEATURES`` are off; no
-    ``AGENTS.md`` of the workspace is read as instructions (``project_doc_max_bytes`` 0: ADR-045's protected
+    the program reads it from the unit's environment, it is never in this file) and the same allow-list narrowed by
+    the session's rights ``profile`` as Claude Code's ``--disallowedTools`` (``enabled_tools``:
+    ``enabled_tools(profile)``, without a profile ``sandbox.settings.MCP_TOOLS``, the managed settings'
+    ``mcp__platform__*`` rules), approved without asking like Claude Code's allow rules
+    (``default_tools_approval_mode`` ``approve``). ``required``: the program does not start without them.
+    ``orchestrator``: the session is the claimed main orchestrator of this VM (``orchestrator.launch_configs``, also a
+    hosted orchestrator's main session): the second server ``orchestrator`` with its two tools
+    (``settings.ORCHESTRATOR_TOOLS``), as ``images/mcp-orchestrator.json`` gives it to Claude Code. The program's own
+    subagents, its command execution and its sandbox stay off whatever the profile (``DISABLED_FEATURES``; a subagent
+    of the platform is only ``subagent.request``). Web search, updates and the features of ``DISABLED_FEATURES`` are
+    off; no ``AGENTS.md`` of the workspace is read as instructions (``project_doc_max_bytes`` 0: ADR-045's protected
     instruction file, which the program's own edits could otherwise write; the session's harness reaches it as its
     developer instructions); no project is trusted, so a workspace's own ``.codex/config.toml`` is never loaded. The
     program's bundled skills and its skills block in every turn are off (``[skills]``, ATK-07; ADR-1027 amendment of
@@ -152,6 +183,20 @@ def config_text(catalog: str | None = None, model_id: str | None = None) -> str:
     features = "".join(f"{name} = false\n" for name in DISABLED_FEATURES)
     catalog_line = "" if catalog is None else f"model_catalog_json = {json.dumps(catalog)}\n"
     review_line = "" if model_id is None else f"review_model = {json.dumps(model_id)}\n"
+    second = (
+        ""
+        if not orchestrator
+        else (
+            f"[mcp_servers.{ORCHESTRATOR_SERVER}]\n"
+            f'url = "{ORCHESTRATOR_URL}"\n'
+            f'bearer_token_env_var = "{settings.SESSION_TOKEN_ENV}"\n'
+            "required = true\n"
+            f"startup_timeout_sec = {MCP_STARTUP_SECONDS}\n"
+            'default_tools_approval_mode = "approve"\n'
+            f"enabled_tools = {_toml_list(settings.ORCHESTRATOR_TOOLS)}\n"
+            "\n"
+        )
+    )
     return (
         'model_provider = "agent-gateway"\n'
         f"{catalog_line}"
@@ -179,8 +224,9 @@ def config_text(catalog: str | None = None, model_id: str | None = None) -> str:
         "required = true\n"
         f"startup_timeout_sec = {MCP_STARTUP_SECONDS}\n"
         'default_tools_approval_mode = "approve"\n'
-        f"enabled_tools = {_toml_list(settings.MCP_TOOLS)}\n"
+        f"enabled_tools = {_toml_list(enabled_tools(profile))}\n"
         "\n"
+        f"{second}"
         "[tools.experimental_request_user_input]\n"
         "enabled = false\n"
         "\n"

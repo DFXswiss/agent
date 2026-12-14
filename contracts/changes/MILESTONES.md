@@ -76,6 +76,8 @@ Contract changes of milestones, behind the feature switch `milestones` (`src/age
 
 - `enums/milestone-reasons.json`: the reason codes in their order.
 - `vectors/milestones/state.json`: the shared vectors of the state function.
+- `enums/ui-views.json`: the routes `/o/:org/milestones*` of the web are reported as the view type `other`, like the
+  repository overview, until the hub knows a view type of their own.
 
 Rollout: the hub migration `20261212151830_milestones`, then the hub (behind its switch), then the runner
 (the clear fields and the executors), the agent tool (`agent-platform milestone`) and the web.
