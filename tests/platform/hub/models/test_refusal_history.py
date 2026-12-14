@@ -301,10 +301,36 @@ def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> 
         format_time(blocked_at),
         None,
     )
+    # the status is that of the observation kept with the limit: another one of the same session, access and time that
+    # reached the hub at another moment (a repeated push) is not the one that made it
+    keys.execute(
+        "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, effect, at,"
+        " received_at) VALUES (%s, %s, 1, %s, %s, %s, '403', 'blocked', %s, %s)",
+        uuid7(0),
+        session,
+        keys.org,
+        keys.device.id,
+        limits.own_key(writer.id),
+        blocked_at,
+        blocked_at + timedelta(seconds=5),
+    )
+    assert _history(keys, primary)["limits"][0]["status"] == "401"
     renewed = _wait(keys, 30)
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert limits.renewed(connection, writer.id, renewed) == [UUID(session)]
     assert _history(keys, primary)["limits"][0]["end"] == {"cause": "version", "at": format_time(renewed)}
+    # once the owner no longer reads the session's workgroup, the limit keeps its session and task and names neither
+    # the workgroup, the organization nor the device
+    keys.execute("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE user_id = %s", writer.id)
+    [item] = _history(keys, primary)["limits"]
+    assert (item["session_id"], item["readable"], item["wg_id"], item["org_id"], item["device_id"]) == (
+        session,
+        False,
+        None,
+        None,
+        None,
+    )
+    assert item["task_id"] is not None
 
 
 def test_pages_of_fifty_newest_first(keys: Keys) -> None:

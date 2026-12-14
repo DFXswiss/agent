@@ -81,7 +81,8 @@ const EVERY = [
     device_id: null,
     end: { cause: 'until', at: iso(NOW - 4 * 60_000) },
   }),
-  limit(6, { status: '403', readable: false, wg_id: null, org_id: null, device_id: null, end: { cause: 'success', at: iso(NOW - 5 * 60_000) } }), // prettier-ignore
+  // not readable: never a link to its task, whatever else the answer names
+  limit(6, { status: '403', readable: false, wg_id: null, device_id: null, end: { cause: 'success', at: iso(NOW - 5 * 60_000) } }), // prettier-ignore
   limit(7, { session_id: null, end: { cause: 'version', at: iso(NOW - 6 * 60_000) } }),
 ];
 
