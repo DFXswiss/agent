@@ -7,7 +7,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 - Deviates from DESIGN.md: no
 - Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
-  The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.065 USD per package and hour is added but not put in force.
+  The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.072 USD per package and hour (with 10 % referral included) is added but not put in force.
   The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page; this pull request adds the public hub route `GET /api/public/vm-offers` with the offers, their prices and the cost calculation, and a separate pull request builds the page, which sells autonomous agents in high numbers.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -16,7 +16,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 
 The owner, 2026-12-14 ([E-83](../KONZEPT.md#e-83), quoted there in full): the money is earned by renting Lima VM capacity, the central hub is free of charge, RAM and CPU are coupled, the largest package sold is 12 cores and 24 GB, and „agent hub soll nur noch diese 12 Möglichkeiten anbieten […] auch alle LIM VM die Agent Hub vergibt“.
 „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“
-The price is 0.065 USD per package and hour, calculated as the owner ordered: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ (D11).
+The price is 0.072 USD per package and hour, calculated as the owner ordered: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“, and „wir zahlen 10% Refferal“; asked how the price should deal with the 10 % leaving the revenue, the owner chose 0.072 USD (D11).
 Overbooking is explicitly not yet ordered.
 The disk, the same day: „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“ (D3).
 The public page, the same day: „bitte auch die agent.dfx.swiss page so ergänzen mit diesen 12 Angeboten und schreiben was man bekommt ans CPU, RAM und Speicher“ (D14).
@@ -130,18 +130,23 @@ Reason: a CI run is treated like every other VM („CI Läufe für Github wird a
 
 ### D11 - Price per package and hour
 
-The price list format gets `runtime` = `{"per_package_hour": 0.065, "per_hour": {"mac": 1.44}}`.
+The price list format gets `runtime` = `{"per_package_hour": 0.072, "per_hour": {"mac": 1.44}}`.
 A charge is packages × hours × `per_package_hour`, with packages = `cpus` of the VM.
 Price lists with prices per size name stay valid for stored history.
 The new list is `docs/platform/billing/price-list-2026-12-14.json`; it is not in force, and billing is not switched on.
 
-Origin of 0.065 USD, the owner's rule: the purchase of one device plus its electricity for one year equals the income of one year at 25 % utilisation; taxes and all other charges are left out.
+Origin of 0.072 USD, the owner's rule: the purchase of one device plus its electricity for one year equals the income of one year at 25 % utilisation after the 10 % referral; taxes and all other charges are left out.
 
 - Device: one Mac mini M6 (12 cores, 32 GB, 256 GB), CHF 1'299 (Swiss list price including VAT) = USD 1'511.78 at 1 CHF = 1.1638 USD (rate of 2026-12-11).
 - Electricity for one year: 613.2 kWh (70 W maximum draw, continuous) at 26.5 Rp./kWh (ElCom household median 2027) = CHF 162.50 = USD 189.12.
 - Together: USD 1'700.89.
 - Package-hours a year at 25 % utilisation: 12 packages × 8'760 h × 0.25 = 26'280.
-- Price: 1'700.89 / 26'280 = 0.0647 USD, rounded up to 0.065 USD so the income is not below the cost.
+- Cost per package-hour: 1'700.89 / 26'280 = 0.0647 USD.
+- 10 % referral leaves the revenue: 0.0647 / 0.9 = 0.0719 USD, rounded up to 0.072 USD so the income after the referral is not below the cost.
+- Check: 26'280 × 0.072 × 0.9 = USD 1'702.94.
+
+This replaces the earlier 0.065 USD (the same calculation without the referral).
+The referral itself is not built: no payment path exists, and on what the 10 % are paid, to whom and for how long the owner has not decided.
 
 Reason: the owner's order quoted in the context; the dedicated Mac ([ADR-325](325-dedicated-mac.md)) is no Lima VM and keeps the 1.44 USD per hour of the former `default` for billing only; its price is not decided (D14).
 
@@ -176,14 +181,14 @@ What it must present (rule E-83 point 8):
 
 - above all autonomous AI agents that run in high numbers with high reliability, each with everything it needs: an Ubuntu VM on request, a whole Mac mini as a dedicated Mac ([ADR-325](325-dedicated-mac.md)), scalable beyond local hardware;
 - parallelism as the main advantage: many agents at once, around the clock, steerable from the phone and visible to the team;
-- the 12 offers with cores, RAM, disk and price, from 0.065 USD per hour;
+- the 12 offers with cores, RAM, disk and price, „ab 0.072 USD pro Stunde“ with the billing granularity as really built;
 - the calculator;
 - the granularity of billing as it is really built.
 
 So the page advertises a price while billing is still off and no price list is in force; switching billing on stays a separate decision of the owner.
 The price of the whole Mac mini is not decided by the owner: the list of 2026-12-14 keeps the 1.44 USD per hour of the former `default` for billing only, and neither the route nor the page shows a Mac price unless the owner decides one.
 This replaces the earlier versions of this decision (first no price on the page, then the page inside this pull request).
-Reason: the owner's orders to show the 12 offers, to sell parallelism and autonomous agents in high numbers, to use the price from 0.065 USD per hour in marketing and to offer a calculator;
+Reason: the owner's orders to show the 12 offers, to sell parallelism and autonomous agents in high numbers, to use the entry price per hour in marketing (now 0.072 USD, D11) and to offer a calculator;
 one catalogue and one price list keep the route, the page, the refusal sentence of D2, what a device creates and what is charged from ever differing, and the separate page pull request keeps this one to the sizes.
 
 ## Running VMs
@@ -215,6 +220,7 @@ The guest tools change with the runner, because the guest is part of the runner'
 
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
 - The price of renting a whole Mac mini: a decision of the owner (D14).
+- The 10 % referral (D11): no payment path exists; on what it is paid, to whom and for how long is a decision of the owner; not built in this task.
 - The public page itself: a separate pull request (D14).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).

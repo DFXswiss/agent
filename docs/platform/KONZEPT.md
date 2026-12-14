@@ -3330,7 +3330,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      alles identisch.
   5. **Preis je Kern nach Generation.**
      Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
-     **Ergänzt durch [E-83](#e-83)** (2026-12-14): Vorerst kostet ein Paket auf jeder Generation gleich viel, 0,065 USD je Paket und Stunde; ein Preis je Generation bleibt offen.
+     **Ergänzt durch [E-83](#e-83)** (2026-12-14): Vorerst kostet ein Paket auf jeder Generation gleich viel, 0,072 USD je Paket und Stunde; ein Preis je Generation bleibt offen.
 - **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen.
   Wir dürfen keine
   VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen.
@@ -3534,20 +3534,26 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
   5. **Preis je Paket und Stunde.**
-     Eine VM kostet 0,065 USD je Paket und Stunde, gerechnet nach den reservierten Paketen mal der Zeit, die sie gehalten wird.
+     Eine VM kostet 0,072 USD je Paket und Stunde, gerechnet nach den reservierten Paketen mal der Zeit, die sie gehalten wird.
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
   6. **Noch kein Überbuchen.**
      Ein Gerät vergibt nicht mehr Pakete, als es hat; leichtes Überbuchen bei mehreren Kunden ist ausdrücklich noch nicht angeordnet.
   7. **Kein Überschuss im ersten Jahr.**
-     Der Preis ist so kalkuliert, dass die Beschaffung eines Geräts plus der Strom eines Jahres gleich den Einnahmen eines Jahres bei 25 % Auslastung sind; Steuern und alle übrigen Abgaben bleiben aussen vor.
+     Der Preis ist so kalkuliert, dass die Beschaffung eines Geräts plus der Strom eines Jahres gleich den Einnahmen eines Jahres bei 25 % Auslastung nach Abzug des Referrals sind; Steuern und alle übrigen Abgaben bleiben aussen vor.
      Herleitung: ein Mac Mini M6 (12 Kerne, 32 GB, 256 GB) kostet CHF 1'299 (Schweizer Listenpreis inkl. MWST) = USD 1'511.78 bei 1 CHF = 1.1638 USD (Kurs vom 2026-12-11).
      Strom eines Jahres: 613.2 kWh (70 W höchste Leistungsaufnahme, durchgehend) zu 26.5 Rp./kWh (Median der Haushalte 2027 der ElCom) = CHF 162.50 = USD 189.12.
      Zusammen USD 1'700.89.
-     Bei 25 % Auslastung sind das 12 Pakete × 8'760 h × 0.25 = 26'280 Paketstunden im Jahr; 1'700.89 / 26'280 = 0.0647 USD, aufgerundet auf 0.065 USD, damit die Einnahmen nicht unter den Kosten liegen.
+     Bei 25 % Auslastung sind das 12 Pakete × 8'760 h × 0.25 = 26'280 Paketstunden im Jahr; 1'700.89 / 26'280 = 0.0647 USD.
+     Davon gehen 10 % als Referral weg (Punkt 9); deshalb 0.0647 / 0.9 = 0.0719 USD, aufgerundet auf 0.072 USD, damit die Einnahmen nach dem Referral nicht unter den Kosten liegen.
+     Probe: 26'280 × 0.072 × 0.9 = USD 1'702.94.
+     Auf die Frage, wie der Preis mit den 10 % umgehen soll, die vom Umsatz weggehen, wählte der Auftraggeber 0,072 USD; das ersetzt die frühere Fassung mit 0,065 USD.
+  9. **10 % Referral.**
+     Die Plattform zahlt 10 % Referral.
+     Offen und in dieser Aufgabe nicht gebaut: Es gibt keinen Weg, das Referral auszuzahlen, und worauf die 10 % gezahlt werden, an wen und wie lange, hat der Auftraggeber nicht entschieden.
   8. **Die öffentliche Seite verkauft autonome Agenten in hoher Zahl.**
      Die Seite agent.dfx.swiss verkauft vor allem autonome KI-Agenten, die in hoher Zahl und mit hoher Zuverlässigkeit laufen und alles haben, was sie zum Arbeiten brauchen: eine Ubuntu-VM auf Anforderung, einen ganzen Mac Mini als dedizierten Mac, skalierbar über die Hardware hinaus, die man lokal hätte.
      Als wichtigsten Vorteil präsentiert sie die Parallelität: viele Agenten gleichzeitig, rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
-     Sie zeigt die 12 Angebote und je Angebot, was man bekommt (CPU-Kerne, RAM, Festplatte) und was es kostet, ab 0,065 USD pro Stunde.
+     Sie zeigt die 12 Angebote und je Angebot, was man bekommt (CPU-Kerne, RAM, Festplatte) und was es kostet: „ab 0.072 USD pro Stunde“, mit der tatsächlich gebauten Abrechnungsgranularität.
      Ein kleiner Rechner nimmt den RAM je Agent und die Anzahl Agenten und zeigt die nötigen Pakete und ihre Kosten; das Ergebnis rechnet der Hub ([E-58](#e-58)), nicht die Seite.
      Grössen und Preise kommen nur aus dem Katalog `contracts/vm/packages.json` (derselbe für Hub, Runner, CLI, Web und Seite; keine Stelle hält eine eigene Liste) und der Preisliste vom 2026-12-14.
      Wie fein abgerechnet wird, nennt die Seite so, wie es tatsächlich gebaut ist.
@@ -3560,6 +3566,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „ok das sollten wir jetzt umsetzen. das mit dem überbuchen noch nicht, aber die kopplung von RAM und CPU und diese 1 CPU Schirtte.
   Es gibt also exakt 12 Möglichkeiten die man buchen kann korrekt? 1 - 12 CPU ?“ –
   zur Festplatte: „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“ –
+  zum Referral: „wir zahlen 10% Refferal“ –
   zum Preis: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ –
   „das soll jetzt umgesetzt werden! agent hub soll nur noch diese 12 Möglichkeiten anbieten. ich bin mir nicht ganz sicher wie es heute gemacht wird, aber das sollten wir jetzt so umsetzen, fix nur noch diese 12 Möglichkeiten. auch alle LIM VM die Agent Hub vergibt.“ –
   „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“ –
@@ -3585,7 +3592,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: der Katalog `contracts/vm/packages.json`, die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen,
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /api/public/vm-offers` mit den 12 Angeboten, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
-  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers) und der Preis des ganzen Mac Mini (Entscheid des Auftraggebers); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), der Preis des ganzen Mac Mini (Entscheid des Auftraggebers) und das Referral von Punkt 9 (kein Auszahlungsweg; worauf, an wen und wie lange: Entscheid des Auftraggebers); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4033,9 +4040,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-79](#e-79), [E-83](#e-83) Mindesthardware und Preis
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine der 12 Paketgrössen, jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
-    Die Preisliste vom 2026-12-14 (0,065 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5).
-    Den Preis des ganzen Mac Mini hat der Auftraggeber nicht entschieden; die Preisliste behält dafür nur zur Abrechnung 1,44 USD pro Stunde, und die öffentliche Seite zeigt keinen Mac-Preis (E-83 Punkt 8)
-  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation und Preis des Mac Mini: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers
+    Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5).
+    Den Preis des ganzen Mac Mini hat der Auftraggeber nicht entschieden; die Preisliste behält dafür nur zur Abrechnung 1,44 USD pro Stunde, und die öffentliche Seite zeigt keinen Mac-Preis (E-83 Punkt 8).
+    Das Referral von 10 % (E-83 Punkt 9) ist im Preis eingerechnet, aber es gibt keinen Weg, es auszuzahlen
+  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation und Preis des Mac Mini: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers; Referral: Entscheid des Auftraggebers, worauf, an wen und wie lange, dann Paket
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt
