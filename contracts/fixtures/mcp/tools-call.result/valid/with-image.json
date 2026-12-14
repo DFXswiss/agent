@@ -1,0 +1,14 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"operation_id\":\"01a1ee56-5e00-7003-8f1b-340691d99f01\",\"status\":\"succeeded\",\"result\":{\"ok\":true,\"url\":\"https://example.com/\",\"title\":\"Example\",\"snapshot\":null,\"truncated\":false,\"image\":{\"format\":\"png\",\"image_item\":1}}}"
+    },
+    {
+      "type": "image",
+      "data": "iVBORw0KGgo=",
+      "mimeType": "image/png"
+    }
+  ],
+  "isError": false
+}

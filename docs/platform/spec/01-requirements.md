@@ -351,7 +351,8 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§4 b1](../KONZEPT.md#k-4-b1)
   - Requirement: Version 1 uses Claude Code as the agent software; amended by ADR-1027 (owner decision 12.12.2026): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are further allowed agent programs.
   - Decision / interpretation: Pinned version per golden, auto-update off, for every program.
-    Each further program needs its own sandbox proof (ADR-021, ADR-008: ATK as gate) and an attested golden whose device announces `agent.codex-app-server` / `agent.antigravity-cli`; a task keeps its combination (program, family, access kind) for its whole life, without fallback (`combination_unavailable`); credentials only through the central model relay (ADR-538 §3, P3).
+    Each further program needs its own sandbox proof (ADR-021, ADR-008: ATK as gate) and an attested golden whose device announces `agent.codex-app-server` / `agent.antigravity-cli`; a task keeps its combination (program, family, access kind) for its whole life, without fallback (`combination_unavailable`);
+    credentials only through the central model relay (ADR-538 §3, P3), except for `openai`, which takes the first program's dual path since the owner decision of 14.12.2026 (ADR-1027 amendment of that day).
     Behind the feature switch `multi_agent`.
     ADR-1027.
   - Comp: SBX, GST, HUB, RUN
@@ -1120,7 +1121,8 @@ row adds `R-` rows with their tests and replaces the row here.
   - Ref: [Idee 28](../KONZEPT.md#k-idee-28)
   - Requirement: Temporary browser VMs: isolated Ubuntu VM with a browser controlled through controlled interfaces, traceable and live, removed after use.
   - Status: gebaut
-  - As built today: Operations `browser.open`/`browser.close` with a temporary browser VM (torn down on close, idle, session end, task close, credit, restart; a failed VM is replaced on the next action), eleven browser tools for the session, every action an encrypted record entry with the picture after it, the live picture end to end encrypted and sent only while someone watches;
+  - As built today: Operations `browser.open`/`browser.close` with a temporary browser VM (torn down on close, idle, session end, task close, credit, restart;
+    a failed VM is replaced on the next action), eleven browser tools for the session, every action an encrypted record entry as text, without a picture (the hub stores no pictures, ADR-085 amendment of 2026-12-12), the live picture end to end encrypted and sent only while someone watches;
     the free browser of the work VM stays unwatched ([ADR-085](../adr/085-browser-as-platform-operation.md), [A6](../KONZEPT.md#a-6), [E-09](../KONZEPT.md#e-09)); E2E-66.
   - Package: KOR-44
 - ID: K-29
@@ -1740,8 +1742,10 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-81](../KONZEPT.md#e-81)
   - Rule (short): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are allowed agent programs next to Claude Code, each by the owner's subscription login or API key; their keys and logins only through the central model relay of ADR-538 §3, never through a runner device (no exception to E-62);
     a task is pinned to its combination (program, family, access kind) for its whole life without fallback (`combination_unavailable`); every workgroup has an editable default combination.
+    Amended 2026-12-14 (owner decision 14.12.2026, ADR-1027 amendment of that day): Codex runs exactly like Claude Code (same devices, session kinds, subagents, profiles, restore, orchestrators, captured tasks, analyses, model access page);
+    `openai_api_key` and `openai_subscription` are owner records under `CK` with the first program's dual path (relay while online, direct otherwise), the ChatGPT plan login is allowed; kept: ATK gate per pinned binary, no subscription token in the sandbox, the program's own multi-agent, shell and sandbox off; the window is a follow-up.
   - Status: offen
-  - Where: ADR-1027; behind the feature switch `multi_agent`; runs only once the relay part of ADR-538 P3 that carries a model key is deployed
+  - Where: ADR-1027; behind the feature switch `multi_agent`; `google` runs only once the relay part of ADR-538 P3 that carries a model key is deployed, `openai` takes the first program's dual path (amendment of 2026-12-14, which widens the open E-62 deviation to `openai` resting on the owner's decision as the owner's instruction of 14.12.2026 reads it, E-78 addendum)
 - ID: E-82
   - Ref: [E-82](../KONZEPT.md#e-82)
   - Rule (short): Whoever creates a task chooses how it is handled: to-do only (nothing starts), one session, or an orchestrator session that writes no code itself - it coordinates, starts executing subagents, accepts their results, runs the reviews and merges - and the platform, not only the prompt, refuses it every operation and tool that writes or runs code.

@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by the owner's decision that the hub stores no pictures (contracts/changes/BROWSER-NO-PICTURES.md, ADR-100 amendment of 2026-12-12): the device relays the picture of a check for humans of a login apart from the stored responses (03-api.md section 6.1).",
+  "rights": [
+    "device_addressed"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/requests/{id}/picture",
+      "rights": [
+        "device_addressed"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

@@ -19,6 +19,10 @@ and the executor fails one a hub accepted anyway.
 `person.request` (ADR-351): the same rule; the hub captured the task for the person when it accepted the registration
 (`register.person_request`), the result is `{task_id}` of that task. The session reads the answers on its whiteboard
 (`get_whiteboard` level task) and is pinged for each one and for the close.
+
+`milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task` (ADR-1049 section 8): the hub did the
+work when it accepted the registration (`register.milestone_fields` wrote its clear fields); the pipeline keeps the
+hub's answer in `checked`, and the result is that answer, or the operation fails with its error and reason.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from typing import Any
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationContext, OperationFailed
+from agent_runner.operations.register import MILESTONE_ANSWER
 from agent_runner.sync.outbox import event_draft
 
 
@@ -73,10 +78,37 @@ async def request_person(ctx: OperationContext) -> dict[str, Any]:
     return {"task_id": task_id}
 
 
+MILESTONE_MESSAGES = {
+    "pr_not_linked": "The task has no link of this pull request: a session registers the pull requests it creates, a"
+    " person links another one with `agent-platform pr link <owner>/<name>#<n> --task <task_id>`.",
+    "milestone_ended": "The milestone is reached or cancelled and takes no change of its scope.",
+    "other_workgroup": "A milestone of a workgroup takes only the pull requests and tasks of its workgroup.",
+}
+"""The sentence of a refused milestone work by its reason (ADR-1049 section 8)."""
+
+
+async def milestone_answer(ctx: OperationContext) -> dict[str, Any]:
+    """`milestone.list`, `milestone.show`, `milestone.link_pr`, `milestone.link_task` (ADR-1049 section 8): the hub did
+    the work when it accepted the registration; the result is its answer as it came, or the operation fails with the
+    answer's error. The executor decides nothing (E-76)."""
+    found = (ctx.operation.checked or {}).get(MILESTONE_ANSWER)
+    if not isinstance(found, dict):
+        raise OperationFailed("upstream_error", message="The hub sent no answer for this milestone operation.")
+    error = found.get("error")
+    if isinstance(error, str):
+        reason = found.get("reason")
+        raise OperationFailed(error, message=MILESTONE_MESSAGES.get(str(reason)) if reason is not None else None)
+    return found
+
+
 EXECUTORS: dict[str, Callable[..., Any]] = {
     "task.set_title": set_title,
     "human.question": ask_person,
     "human.approval": ask_person,
     "task.complete": book_done,
     "person.request": request_person,
+    "milestone.list": milestone_answer,
+    "milestone.show": milestone_answer,
+    "milestone.link_pr": milestone_answer,
+    "milestone.link_task": milestone_answer,
 }

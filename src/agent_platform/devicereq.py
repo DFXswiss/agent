@@ -18,7 +18,9 @@ and `credentials/login.ts`). The hub relays opaque envelopes only; everything is
   admin check, ADR-078 section 1).
 - Every response of `GET /v1/device-requests/{id}` must be signed by the request's device, name this request, the
   actor, device, kind and its `seq`, open with the actor's key and hold a body the contracts allow for the kind;
-  anything else is `unverifiable` and never shown as content.
+  anything else is `unverifiable` and never shown as content. The picture of a check for humans of a `claude.login`
+  is no response (the hub stores no pictures, ADR-100 amendment of 2026-12-12): the view's `picture`, relayed by the
+  hub, is checked the same way (`seq` = its `frame`) and kept only when it verifies (`picture`).
 - The tool waits (polling) up to `--wait` seconds for the next step a person would act on, then returns; a later call
   with `--request` continues. A device code or authorization link is opened in the user's browser.
 - `github.pull_status` (KOR-48, ADR-084 section 2) reads the fresh state of pull requests; its answer is checked by
@@ -177,7 +179,7 @@ def _count(value: object, most: int) -> bool:
 
 
 def _image(value: object) -> bool:
-    """The picture of a check for humans (`verify.image`, KOR-73): JPEG in base64 with its size."""
+    """The picture of a check for humans (`claude.login.picture` `image`, KOR-73): JPEG in base64 with its size."""
     return (
         isinstance(value, dict)
         and _keys(value, {"width", "height", "data"})
@@ -198,8 +200,8 @@ def _login(body: dict[str, Any]) -> bool:
             and body.get("automation", "failed") == "failed"
             and body.get("reason", "human_check") in FALLBACK_REASONS
         )
-    if step == "verify":
-        return _keys(body, {"step", "frame", "image"}) and _count(body["frame"], MAX_FRAMES) and _image(body["image"])
+    if step == "verify":  # the picture comes apart, through the hub's relay (`picture`)
+        return _keys(body, {"step", "frame"}) and _count(body["frame"], MAX_FRAMES)
     if step == "needs_human":
         return _keys(body, {"step", "vnc_available"}) and isinstance(body["vnc_available"], bool)
     if step == "progress":
@@ -528,7 +530,42 @@ def read(account: Account, prepared: dict[str, Any]) -> dict[str, Any]:
         raise unverified("response_invalid")
     responses = [_open(account, prepared, item) for item in rows_of(view, "responses")]
     responses.sort(key=lambda item: int(item["seq"]))
-    return {"state": view["state"], "expires_at": view.get("expires_at"), "responses": responses}
+    found = {"state": view["state"], "expires_at": view.get("expires_at"), "responses": responses}
+    return {**found, "picture": picture(account, prepared, view.get("picture"))}
+
+
+def picture(account: Account, prepared: dict[str, Any], item: object) -> dict[str, Any] | None:
+    """The relayed picture of a check for humans (`picture` of the request's view, ADR-100 amendment of 2026-12-12):
+    `{frame, image}` when its envelope is signed by the request's device, names this request, the actor, device and
+    kind with `seq` = `frame` and not final, opens with the actor's key and holds `claude.login.picture`; None for none
+    (also an older hub) and for anything else - a picture is never shown unverified."""
+    if prepared["kind"] != "claude.login" or not isinstance(item, dict):
+        return None
+    frame, sig = item.get("frame"), prepared["keys"][1]
+    try:
+        envelope = item["envelope"]
+        header = verify_response(envelope, sig)
+        expected = {
+            "in_reply_to": prepared["id"],
+            "user": account.actor,
+            "device": prepared["device"],
+            "kind": prepared["kind"],
+            "seq": frame,
+            "final": False,
+        }
+        if any(header[name] != value for name, value in expected.items()):
+            return None
+        body = parse_json(open_response(account.signer.kem, envelope, sig))
+    except (CryptoError, KeyError, TypeError):
+        return None
+    valid = (
+        isinstance(body, dict)
+        and _keys(body, {"frame", "image"})
+        and body["frame"] == frame
+        and _count(frame, MAX_FRAMES)
+        and _image(body["image"])
+    )
+    return cast(dict[str, Any], body) if valid else None
 
 
 def resume(account: Account, request: str, kinds: tuple[str, ...]) -> dict[str, Any]:

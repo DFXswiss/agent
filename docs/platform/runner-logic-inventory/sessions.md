@@ -115,6 +115,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/requests/hints.py` | none - parsing hub hint
 - `src/agent_runner/requests/reconcile.py` | none - step wiring only
 - `src/agent_runner/requests/service.py` | SE-42, SE-62, SE-64
+- `src/agent_runner/requests/shape.py` | none - the form of a `claude.login` response as its contract states it (format)
 - `src/agent_runner/requests/tasks.py` | none - task wiring only
 - `src/agent_runner/terminal/__init__.py` | none - docstring only
 - `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33

@@ -24,7 +24,7 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
 - Runbook: [model-access.md](model-access.md)
   - Covers: Model access with fallback and visible quotas, DFX access on own hardware: release order, placing the provider's management key, checks (ADR-081)
 - Runbook: [platform-release.md](platform-release.md)
-  - Covers: How a commit reaches the hub and the runner devices of an environment: DEV and STG follow their branch and the merge is the release today (a two-key gate for all environments is planned), production only after two SSH device approvals (the hub's release step by step and what a failure of each step means), the release command that brings the devices along,
+  - Covers: How a commit reaches the hub and the runner devices of an environment: DEV and STG follow their branch and the merge is the release today (a two-key gate for all environments is planned), production only after two valid approvals from whitelisted keys (the hub's release step by step and what a failure of each step means), the release command that brings the devices along,
     the device's side (`runner_update.py`, the switch-over the first release does by itself, drain, way back), the hub's restore point, faults (ADR-758, ADR-618)
 - Runbook: [hub-operation.md](hub-operation.md)
   - Covers: Hub process (one per database), configuration and what is registered per environment, migrations, rate limits behind NAT, audit verification

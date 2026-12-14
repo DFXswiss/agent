@@ -62,7 +62,8 @@ The review does not change files.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
   Today a merge into `develop` or `staging` is the release of its environment; nothing and nobody starts a release after it.
   A two-key gate for all environments is planned (owner decision 2026-12-12).
-  Production is released only after two SSH approvals from two different approver devices (owner decision of 2026-12-12, ADR-758 amendment): a merge into `main` is not the release of production, and no tool for the approvals exists yet (open).
+  Production is released only after exactly two valid approvals from whitelisted keys (owner decision of 2026-12-14, [ADR-758 correction](docs/platform/adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)): a merge into `main` is not the release of production, and no tool for the approvals exists yet (open).
+  Nothing requires the two approvals to come from two different devices or from two different persons.
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
   Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
 - **Release flow** (the same flow as in app, backend, wallet-api and front-api): Every pull request targets `develop`.

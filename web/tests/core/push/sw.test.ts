@@ -140,6 +140,8 @@ describe('push', () => {
     ],
     ['blocked', 'Aufgabe blockiert', 'Eine Aufgabe kommt nicht weiter.', 'Task blocked', 'A task cannot go on.'],
     ['reply', 'Neue Antwort', 'Zu einer Aufgabe gibt es eine Antwort.', 'New reply', 'There is a reply on a task.'],
+    // a direct message from another member (ADR-1050); the push names neither the sender nor the text
+    ['message', 'Neue Nachricht', 'Ein Mitglied hat dir geschrieben.', 'New message', 'A member wrote to you.'],
   ];
 
   it.each(VARIANTS)('shows %s in German and English', async (variant, deTitle, deBody, enTitle, enBody) => {

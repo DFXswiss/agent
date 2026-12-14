@@ -297,6 +297,30 @@
       "dedupe": false
     },
     {
+      "type": "monitor.set_check",
+      "params": "ops/monitor.set_check.params.json",
+      "result": "ops/monitor.set_check.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.result",
+      "params": "ops/monitor.result.params.json",
+      "result": "ops/monitor.result.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.mute",
+      "params": "ops/monitor.mute.params.json",
+      "result": "ops/monitor.mute.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.configure",
+      "params": "ops/monitor.configure.params.json",
+      "result": "ops/monitor.configure.result.json",
+      "dedupe": false
+    },
+    {
       "type": "mail.draft",
       "params": "ops/mail.draft.params.json",
       "result": "ops/mail.draft.result.json",
@@ -378,6 +402,30 @@
       "type": "telegram.send",
       "params": "ops/telegram.send.params.json",
       "result": "ops/telegram.send.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.list",
+      "params": "ops/milestone.list.params.json",
+      "result": "ops/milestone.list.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.show",
+      "params": "ops/milestone.show.params.json",
+      "result": "ops/milestone.show.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.link_pr",
+      "params": "ops/milestone.link_pr.params.json",
+      "result": "ops/milestone.link_pr.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.link_task",
+      "params": "ops/milestone.link_task.params.json",
+      "result": "ops/milestone.link_task.result.json",
       "dedupe": false
     }
   ]

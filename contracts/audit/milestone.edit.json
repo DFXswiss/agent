@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/milestone.edit.json",
+  "title": "audit detail milestone.edit",
+  "description": "detail of audit rows with action milestone.edit: a manager changed the target or the responsible person of a milestone (ADR-1049 section 6): <field>_from and <field>_to of every changed field (target_day, target_time, target_zone, due_at, responsible_id), flat because a detail holds no objects; a new title or goal is a milestone.profile event the event store records. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "target_day_from": {
+      "$ref": "../common.json#/$defs/milestone_day"
+    },
+    "target_day_to": {
+      "$ref": "../common.json#/$defs/milestone_day"
+    },
+    "target_time_from": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/milestone_time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "target_time_to": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/milestone_time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "target_zone_from": {
+      "$ref": "../common.json#/$defs/milestone_zone"
+    },
+    "target_zone_to": {
+      "$ref": "../common.json#/$defs/milestone_zone"
+    },
+    "due_at_from": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "due_at_to": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "responsible_id_from": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "responsible_id_to": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}
