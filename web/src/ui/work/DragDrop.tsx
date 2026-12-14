@@ -93,8 +93,8 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
   useEffect(() => {
     const key = wanted.current;
     if (key === null) return;
-    const node = controls.current.get(key);
-    if (node !== undefined && focusLost()) node.focus();
+    // the control is not mounted while its item is not shown (a collapsed group): it takes the focus when it mounts
+    if (focusLost()) controls.current.get(key)?.focus();
     if (state.phase === 'idle') wanted.current = null;
   }, [state]);
 

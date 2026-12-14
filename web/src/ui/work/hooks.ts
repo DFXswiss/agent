@@ -11,7 +11,8 @@
 // tests): there no hub is known, so work management counts as off and the parts render as before.
 import { useEffect } from 'react';
 import { workManagementOn } from '../../core/work/features';
-import { loadWorkNames, orgSealed, selectWorkNames, type WorkNames } from '../../core/work/names';import { type ReaderState, selectReader } from '../../core/work/reader';
+import { loadWorkNames, orgSealed, selectWorkNames, type WorkNames } from '../../core/work/names';
+import { type ReaderState, selectReader } from '../../core/work/reader';
 import { refreshReaders } from '../../core/work/refresh';
 import { loadTypes, selectOwnType } from '../../core/work/types';
 import type { OwnType } from '../../core/store/slices/work';

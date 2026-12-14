@@ -7,6 +7,7 @@ import { join, relative } from 'node:path';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
+import { notificationNames } from '../../../src/core/notifications/text';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../../src/ui/i18n';
@@ -65,6 +66,17 @@ describe('useWorkNamesOf', () => {
     expect(namePulls(t)).toHaveLength(1);
   });
 
+  it('leaves the titles as they are when the pull of the names fails', async () => {
+    const t = await workWorld();
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      throw new Error('network');
+    });
+    render(frame(t, <Pulls orgs={[t.org]} />));
+    await waitFor(() => expect(namePulls(t)).toHaveLength(1));
+    await act(async () => undefined);
+    expect(t.store.getState().events[t.org]).toBeUndefined();
+  });
+
   it('pulls nothing for no organization and outside the app', async () => {
     const t = await workWorld();
     servesNames(t);
@@ -114,6 +126,10 @@ describe('a notification names its task by its key on a cold start', () => {
     expect(screen.getByTestId('task')).toHaveTextContent(/^#9 Fix the login$/);
     act(() => t.store.update('orgs', () => orgs));
     expect(screen.getByTestId('task')).toHaveTextContent(/^SEC-12 Fix the login$/);
+    // the switch alone goes off (the names stay in the store): the text is the title as before, also in a toast
+    act(() => setSwitch(t.store, false));
+    expect(screen.getByTestId('task')).toHaveTextContent(/^Fix the login$/);
+    expect(notificationNames(t.store.getState(), rows[0]!).task).toBe('Fix the login');
   });
 });
 
