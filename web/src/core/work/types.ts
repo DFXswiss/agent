@@ -12,8 +12,6 @@ import { isColorName, isIconCode, isLevel } from './codes';
 /** The stored bound of own types per organization (ADR-906 section 2, Bounds). */
 export const TYPES_MAX = 100;
 
-const reads = new WeakMap<object, Map<string, Promise<void>>>();
-
 /** The own types of an answer, by type ID; null when the answer is out of form. */
 export function ownTypes(body: unknown): Record<string, OwnType> | null {
   if (!isRecord(body) || !Array.isArray(body.types) || body.types.length > TYPES_MAX) return null;
@@ -27,30 +25,25 @@ export function ownTypes(body: unknown): Record<string, OwnType> | null {
   return types;
 }
 
-/** Reads the own types of `org` once per sign-in (a failed read is tried again at the next call). */
-export function loadTypes(context: TasksContext, org: string): Promise<void> {
+/**
+ * Reads the own types of `org` once per sign-in: a read that runs or has answered is not repeated (the slice, which a
+ * sign-out resets, says so); a failed read is tried again at the next call.
+ */
+export async function loadTypes(context: TasksContext, org: string): Promise<void> {
   const { store } = context;
-  const byOrg = reads.get(store) ?? new Map<string, Promise<void>>();
-  reads.set(store, byOrg);
-  const key = `${store.generation} ${org}`;
-  const known = byOrg.get(key);
-  if (known !== undefined) return known;
+  const known = store.getState().work.types[org]?.status;
+  if (known === 'loading' || known === 'ready') return;
   const generation = store.generation;
   typesLoading(store, org);
-  const read = (async () => {
-    try {
-      const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/issue-types?archived=true`);
-      const types = ownTypes(body);
-      if (store.generation !== generation) return;
-      if (types === null) throw new Error('out of form');
-      putTypes(store, org, types);
-    } catch {
-      byOrg.delete(key);
-      if (store.generation === generation) typesFailed(store, org);
-    }
-  })();
-  byOrg.set(key, read);
-  return read;
+  try {
+    const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/issue-types?archived=true`);
+    const types = ownTypes(body);
+    if (store.generation !== generation) return;
+    if (types === null) throw new Error('out of form');
+    putTypes(store, org, types);
+  } catch {
+    if (store.generation === generation) typesFailed(store, org);
+  }
 }
 
 /** The own type `type` of `org`, null while it is not read (or not one of the organization's). */

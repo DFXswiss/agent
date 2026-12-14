@@ -7,14 +7,13 @@
 // The organization is the one of the page (`/o/:org/…`, `/support/:org/…`). While work management is off, for a reader
 // who cannot open the organization's sealed events (invariant 16: a key stays plain text) and outside an organization's
 // page, nothing is linked and every text renders exactly as before.
-import { Fragment, useContext, useEffect, useMemo, useState } from 'react';
+import { Fragment, useContext, useMemo, useState } from 'react';
 import { UNSAFE_RouteContext, useNavigate } from 'react-router-dom';
-import { workManagementOn } from '../../core/work/features';
 import { type KeyMiss, keyPieces, knownPrefix, resolveKey } from '../../core/work/keys';
-import { loadWorkNames, orgSealed, selectWorkNames, type WorkNames } from '../../core/work/names';
-import { useStore } from '../hooks/useStore';
+import type { WorkNames } from '../../core/work/names';
 import { useI18n } from '../i18n';
-import { useAppEnv, useAppEnvOrNull } from '../shell/context';
+import { useAppEnv } from '../shell/context';
+import { useWorkNames } from './hooks';
 import '../../core/i18n/lazy/work';
 
 /** What the key links of a page need: its organization and the names its reader opened; null: link nothing. */
@@ -23,25 +22,15 @@ export interface KeyScope {
   readonly names: WorkNames;
 }
 
-const nothing = (): null => null;
-
 /**
  * The key scope of the current page (module comment). The text renderers are also rendered outside the app and outside
  * a route (their own tests, a lazily loaded part), so this asks both without requiring them: there it links nothing.
  */
 export function useKeyScope(): KeyScope | null {
-  const env = useAppEnvOrNull();
   const { matches } = useContext(UNSAFE_RouteContext);
   const org = matches.at(-1)?.params.org ?? null;
-  const store = env?.app.store;
-  const readable = useStore(
-    env === null || org === null ? nothing : (state) => workManagementOn(state) && orgSealed(org)(state),
-    store,
-  );
-  useEffect(() => {
-    if (env !== null && org !== null && readable) void loadWorkNames(env.app.tasks, org).catch(() => undefined);
-  }, [env, org, readable]);
-  const names = useStore(readable && org !== null ? selectWorkNames(org) : nothing, store);
+  // no organization: no reader can open its names (`orgSealed` of an empty ID is false)
+  const names = useWorkNames(org ?? '');
   return useMemo(() => (org === null || names === null ? null : { org, names }), [org, names]);
 }
 

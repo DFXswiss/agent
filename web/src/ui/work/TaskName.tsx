@@ -13,7 +13,7 @@ import type { TaskRow } from '../../core/store/slices/tasks';
 import type { StoreState } from '../../core/store/store';
 import { type TaskLabel, taskLabel } from '../../core/work/naming';
 import { useStore } from '../hooks/useStore';
-import { useAppEnv } from '../shell/context';
+import { useAppEnvOrNull } from '../shell/context';
 import { useWorkNames, useWorkOn } from './hooks';
 
 /** The key or handle of `row` for this reader; null while work management is off. */
@@ -71,9 +71,9 @@ const noRow = (): null => null;
 
 /** The key or handle of the task `task` the store holds a row of; null while off or while the store holds none. */
 export function useStoredLabel(task: string): TaskLabel | null {
-  const { app } = useAppEnv();
+  const env = useAppEnvOrNull();
   const on = useWorkOn();
-  const row = useStore(on ? (state: StoreState) => state.tasks.tasks[task] ?? null : noRow, app.store);
+  const row = useStore(on ? (state: StoreState) => state.tasks.tasks[task] ?? null : noRow, env?.app.store);
   const names = useWorkNames(row?.org_id ?? '');
   return row === null ? null : taskLabel(row, names);
 }
