@@ -5,7 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 §3 - with the last steps of P7 the central executor seals the logs of test runs, and the runner carries what the VM gives it sealed to the central executor's key; the parameters and results of `test.run` are sealed between the guests (§4a, D-538-3).
 Until then this decision holds as written.
 §3 is withdrawn for new output by the addendum of 2026-12-12 (owner decisions of 2026-12-12 and 2026-12-14): the hub stores no full log, a result names the output's size and where it stays.
-Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): `test.run` takes `cpus` (1 to 12) instead of `size`, required unless the command's declaration names it, capped by `WORKVM_MAX_CPUS`; there is no default size.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): `test.run` takes `cpus` (a size of the class table) instead of `size`, required unless the command's declaration names it, capped by `WORKVM_MAX_CPUS`; there is no default size.
 
 - [KONZEPT](../KONZEPT.md): [Idee 27](../KONZEPT.md#k-idee-27), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)
 - Deviates from DESIGN.md: no

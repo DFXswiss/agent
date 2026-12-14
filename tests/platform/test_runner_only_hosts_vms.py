@@ -58,15 +58,15 @@ RULE_TEXTS = {
         "Never tie work to a device",
         "writes everything to its own local database",
         "only the owner changes the rule",
-        "**A customer orders a VM in packages of 1 CPU core and 2 GiB RAM, nothing else**",
-        "exactly 12 sizes",
+        "**A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else**",
+        "a size of the class table of its device",
     ),
     "REVIEW.md": (
         "## Runner devices are plain, interchangeable VM hosts (E-78)",
         "Each of these is a blocking defect",
         "Only the owner changes these rules.",
         "on one or on all of them",
-        "offers a VM size other than the 12 packages",
+        "offers a VM size other than the sizes of the class table",
     ),
     "docs/platform/runbooks/ci-controller.md": ("**Stop: install nothing from this runbook on a device.**",),
     "docs/platform/runbooks/runner-installation.md": (

@@ -3378,7 +3378,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
      **Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
-     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1 bis 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne, zweimal so viele GiB RAM und fünfzehnmal so viele GiB Festplatte.
+     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1, 2, 4, 8 oder 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne, zweimal so viele GiB RAM (mit 12 Kernen in der Klasse M6 allen RAM des Geräts, [E-84](#e-84) Punkt 12) und fünfzehnmal so viele GiB Festplatte.
   2. **Obergrenze.**
      Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
      Wer mehr
@@ -3387,7 +3387,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
      jedes Gerät.
      **Geändert durch [E-84](#e-84) Punkt 11** (2026-12-14): Die Geräteklasse M5 läuft nur auf den eigenen Geräten des Betreibers und wird keiner anderen Organisation angeboten; für die angebotenen VMs der Klasse M6 gilt dieser Punkt weiter.
-     Ihr Verhältnis von RAM zu Kernen ist offen; ein Verhältnis über 2 GiB je Kern ergäbe VMs, die nicht auf die Mindesthardware passen.
+     Ihre grösste Grösse (16 Kerne, 48 GiB) passt nicht auf die Mindesthardware; sie läuft nur auf Geräten der Klasse M5.
   4. **Hardware nicht wählbar.**
      Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
      der Kunde nicht.
@@ -3638,13 +3638,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-84"></a>
 
-### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: genau 12 Grössen, jede Anforderung nennt die Kerne
+### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: die Grössen 1, 2, 4, 8 und 12 Kerne, jede Anforderung nennt die Kerne
 
 - **Datum:** 2026-12-14
 - **Regel:**
   1. **Ein Paket ist 1 CPU-Kern und 2 GiB RAM.**
-     Eine Lima-VM, die der Hub vergibt, hat N Pakete, N = 1 bis 12: N Kerne und 2·N GiB RAM.
-     Es gibt genau 12 Grössen (1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22, 12/24, Kerne/GiB); eine andere bietet der Hub nicht an.
+     Eine Lima-VM, die der Hub vergibt, hat N Pakete: N Kerne und 2·N GiB RAM.
+     Verkauft werden nur die Grössen der Klasse M6: N = 1, 2, 4, 8 und 12 (1/2, 2/4, 4/8, 8/16 Kerne/GiB und 12 Kerne mit allem RAM des Geräts, Punkt 12), mit 15 GiB Festplatte je Kern (15, 30, 60, 120, 180 GiB); eine andere bietet der Hub auf keinem Weg an.
+     Jede Geräteklasse hat ihre eigene Grössentabelle (die Klasse M5: Punkt 11); der Katalog `contracts/vm/packages.json` hält eine Tabelle je Klasse, die der Auftraggeber ändern kann.
+     Begründung: 4, 8 und 16 Kerne sind die Grössen, die heute genutzt werden (aus 16 wird 12, die grösste, die auf das Gerät passt); gemessene gewöhnliche CI-Läufe brauchen 2 Kerne; 1 Kern ist die Einstiegsgrösse für „ab 0.072 USD pro Stunde“.
+     Das ersetzt die frühere Fassung mit genau 12 Grössen von 1 bis 12 Kernen.
      Zu jedem Paket gehören gratis 15 GiB Festplatte: Eine VM mit N Paketen hat 15·N GiB.
      Die Festplatte folgt aus den Kernen, wird nie für sich gewählt und hat keinen eigenen Preis.
      Auf Geräten der Klasse M6 wird sie nicht überbucht: Die Festplatten aller VMs, die ein solches Gerät vergibt, passen zusammen auf das Gerät (zur Klasse M5 Punkt 11).
@@ -3652,11 +3655,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      15 GiB ist die grösste ganze Zahl mit sicherer Reserve: 16 GiB liessen nur 36 GiB, ohne Platz für ein macOS-Update, und 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Jede Anforderung nennt die Kerne.**
      Wer eine VM anfordert, nennt immer die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
-     Eine Anforderung ohne Kerne, mit einer Zahl ausserhalb von 1 bis 12 oder mit einem RAM, der nicht zweimal die Kerne in GiB ist, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
+     Eine Anforderung ohne Kerne, mit einer Zahl, die nicht in der Grössentabelle der Klasse steht, oder mit einem RAM oder einer Festplatte, die nicht zu dieser Grösse gehören, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
   3. **Alle Arten gleich.**
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
+     Seit Punkt 12 hat die grösste Grösse der Klasse M6 allen RAM, den das Gerät für VMs hat; sie belegt ein ganzes Gerät und passt damit auf die Mindesthardware.
   5. **Preis je Paket und Stunde.**
      Eine VM kostet 0,072 USD je Paket und Stunde, gerechnet nach den reservierten Paketen mal der Zeit, die sie gehalten wird.
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
@@ -3674,7 +3678,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   8. **Die öffentliche Seite verkauft autonome Agenten in hoher Zahl.**
      Die Seite agent.dfx.swiss verkauft vor allem autonome KI-Agenten, die in hoher Zahl und mit hoher Zuverlässigkeit laufen und alles haben, was sie zum Arbeiten brauchen: eine Ubuntu-VM auf Anforderung, einen ganzen Mac Mini als dedizierten Mac, skalierbar über die Hardware hinaus, die man lokal hätte.
      Als wichtigsten Vorteil präsentiert sie die Parallelität: viele Agenten gleichzeitig, rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
-     Sie zeigt die 12 Angebote und je Angebot, was man bekommt (CPU-Kerne, RAM, Festplatte) und was es kostet: „ab 0.072 USD pro Stunde“, mit der tatsächlich gebauten Abrechnungsgranularität.
+     Sie zeigt die angebotenen Grössen (1, 2, 4, 8 und 12 Kerne) und je Grösse, was man bekommt (CPU-Kerne, RAM, Festplatte) und was es kostet: „ab 0.072 USD pro Stunde“, mit der tatsächlich gebauten Abrechnungsgranularität.
+     Der Rechner rundet auf die nächste angebotene Grösse auf und sagt das.
      Ein kleiner Rechner nimmt den RAM je Agent und die Anzahl Agenten und zeigt die nötigen Pakete und ihre Kosten; das Ergebnis rechnet der Hub ([E-58](#e-58)), nicht die Seite.
      Grössen und Preise kommen nur aus dem Katalog `contracts/vm/packages.json` (derselbe für Hub, Runner, CLI, Web und Seite; keine Stelle hält eine eigene Liste) und der Preisliste vom 2026-12-14.
      Wie fein abgerechnet wird, nennt die Seite so, wie es tatsächlich gebaut ist.
@@ -3688,28 +3693,53 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)), ein ganzer Mac Mini, kostet je Stunde genau so viel wie eine VM mit 12 Paketen: 12 × 0,072 = 0,864 USD.
       Der Preis wird aus dem Paketpreis abgeleitet (Schlüssel `mac_packages: 12` der Preisliste), nie als zweite Zahl geführt.
       Er ersetzt die 1,44 USD pro Stunde, die die Preisliste vorher nur zur Abrechnung behielt, und die öffentliche Seite zeigt ihn.
-      Wie ein Mac Mini gebucht wird (für 24 Stunden), regelt die Regel von Pull Request #1106.
+      Wie ein Mac Mini gebucht wird (für 24 Stunden), regelt Regel E-86, Pull Request #1106.
   11. **Geräteklassen.**
-      Das Verhältnis von RAM und Festplatte zu den Kernen gehört zu einer Geräteklasse; die Eingabe bleibt in jeder Klasse die Anzahl Kerne, 1 bis 12.
-      Klasse M6: 1 Kern, 2 GiB RAM und 15 GiB Festplatte je Paket, 0,072 USD je Paket und Stunde, wie in den Punkten 1 bis 10.
+      Grössen, RAM und Festplatte gehören zu einer Geräteklasse: eine Grössentabelle je Klasse im Katalog `contracts/vm/packages.json`.
+      Eine Anforderung nennt in jeder Klasse nur die Kerne; RAM und Festplatte folgen aus der Tabelle der Klasse des Geräts, auf dem die Arbeit läuft.
+      Klasse M6: die Grössen 1, 2, 4, 8 und 12 von Punkt 1, 0,072 USD je Paket und Stunde, wie in den Punkten 1 bis 10 und 12.
       Sie ist die einzige Klasse, die anderen Teams verkauft wird, und die einzige auf der öffentlichen Seite, in den Angeboten, im Rechner und in der Preisliste.
-      Klasse M5, die eigenen Geräte des Betreibers (ein MacBook Pro M5 Max mit 18 Kernen und etwa 124 GiB für VMs, zwei Mac Studio M5 Ultra mit je 36 Kernen und etwa 232 und 488 GiB): Ihr Verhältnis ist wieder offen und Sache des Auftraggebers.
-      Bis er entscheidet, gilt als Zwischenwert 1 Kern, 2 GiB RAM und 15 GiB Festplatte je Kern, als vorläufig gekennzeichnet und im Katalog `contracts/vm/packages.json` eingestellt.
-      Der frühere Vorschlag von 6 GiB je Kern war allein aus physischen Kernen und RAM abgeleitet, passt nicht dazu, wie die Geräte wirklich laufen, und ist nicht gebaut.
+      Klasse M5, die eigenen Geräte des Betreibers (ein MacBook Pro M5 Max mit 18 Kernen und etwa 124 GiB für VMs, zwei Mac Studio M5 Ultra mit je 36 Kernen und etwa 232 und 488 GiB).
+      Ihre Tabelle hat die lokale Session im Auftrag des Auftraggebers festgelegt; er kann sie ändern.
+      Sein Auftrag dazu: „bei den M-Klassen analog dem, was wir für die M6 entschieden haben, auch auf M5 anwenden, so dass es Sinn macht.
+      Nicht gleich machen, sondern so, dass es Sinn macht.
+      Das kannst du selber entscheiden, musst du nicht nachfragen.“
+      Festlegung, je mit Grund:
+      (a) Eine Anforderung nennt nur die Kerne; RAM und Festplatte folgen aus der Klasse.
+      (b) Grössen 1, 2, 4, 8 und 16 Kerne: 4, 8 und 16 werden heute genutzt; 16 passt auf jedes Gerät der Klasse M5; 12 als „ganzer Mac Mini“ hat auf M5 keine Bedeutung.
+      (c) 2 GiB RAM je Kern für 1 bis 8 Kerne: das sind die heutigen Formen 4/8 und 8/16, und die Geräte halten so viele VMs wie heute (gemessen etwa 152 und 248 vCPU auf 36 Kernen).
+      (d) 16 Kerne bekommen 48 GiB: das Gegenstück zu „die grösste Grösse bekommt den RAM, den das Gerät übrig hat“; die Speicherlast der Klasse M5 liegt bei etwa 41 %, und schwere Tests hängen am RAM (etwa 6 GiB je Jest-Worker, etwa 44 GiB für 8 Worker).
+      Würden 48 GiB verringern, wie viele solche VMs gleichzeitig passen, bleiben es 32 GiB; das wird geprüft.
+      (e) Festplatte 25, 25, 50, 100 und 200 GiB für 1, 2, 4, 8 und 16 Kerne: die heutigen 50, 100 und 200 GiB; 25 GiB ist die kleinste Festplatte, mit der eine VM arbeitet, das wird geprüft.
+      (f) Session-VMs auf M5 haben 4 Kerne und 8 GiB: derselbe RAM wie heute; Sessions brauchen etwa 245 der 49'932 reservierten Kernstunden.
+      (g) Bewusst anders als M6: Die Klasse M5 wird wie heute mehrfach vergeben, nie verrechnet, keiner anderen Organisation und nicht auf der Seite angeboten und mit Marktpreisen bewertet; die Klasse M6 wird verkauft, ohne mehr Kerne zu vergeben, als ein Gerät hat.
+      (h) Der schwere Backend-Test behält seinen Platz ohne Änderung: 16 Kerne auf M5, auf M6 12 Kerne mit 28 GiB.
+      Die frühere Fassung (6 GiB je Kern, dann der Zwischenwert 2 GiB und 15 GiB je Kern für alle Grössen) ist damit ersetzt; die 6 GiB waren allein aus physischen Kernen und RAM abgeleitet und sind nicht gebaut.
       Messung auf der laufenden Plattform am 2026-12-14 gegen 09:10 UTC: Session-VMs haben auf den beiden Mac Studio 12 vCPU und 8 GiB, auf dem Mac Mini M6 4 vCPU und 8 GiB; Arbeits-VMs meist 4 vCPU und 8 GiB, sonst 8/16 oder 16/32.
       Gleichzeitig liefen auf dem Mac Studio mit 256 GB 3 Session- und 18 Arbeits-VMs (etwa 152 vCPU auf 36 Kernen), auf dem mit 512 GB 6 und 41 (etwa 248 vCPU auf 36 Kernen), auf dem Mac Mini 2 und 4 (24 vCPU auf 12 Kernen).
       Über 1'392 Aufgaben seit dem 2026-12-02 waren 49'932 vCPU-Stunden und 71'039 GiB-Stunden reserviert, etwa 1,4 GiB je vCPU; mit 6 GiB je vCPU hätte der Mac Studio mit 512 GB nur etwa 81 vCPU gehalten, der mit 256 GB etwa 38.
       Regel: Die Änderung darf nicht verringern, wie viele VMs die eigenen Geräte des Betreibers gleichzeitig halten; deshalb gilt die Prüfung der Festplattensumme (kein Überbuchen der Festplatte) nur für die Klasse M6.
-      Folgen: Eine Session-VM mit 12 vCPU und 8 GiB bekäme bei jedem Verhältnis über 0,67 GiB je Kern mehr RAM;
-      mit dem Zwischenwert von 2 GiB hätte eine Session-VM mit 12 Kernen 24 GiB, deshalb behalten Session-VMs als Voreinstellung 4 Kerne und 8 GiB, also weniger vCPU als die 12, die sie heute auf den Mac Studio haben.
-      Arbeits-VMs mit 16 vCPU sind nicht mehr möglich; die grösste hat 12.
+      Folgen: Session-VMs haben 4 Kerne und 8 GiB, also weniger vCPU als die 12, die sie heute auf den Mac Studio haben, bei gleichem RAM.
+      Arbeits-VMs mit 16 Kernen gibt es weiter auf M5, auf M6 ist die grösste 12.
       Die Klasse M5 wird nie verrechnet, nie einer anderen Organisation angeboten, hat keinen Kundenpreis und steht nicht auf der Seite; sie bleibt dem DFX-Workspace.
       Für jede Klasse und jedes Gerät, auch eigene Geräte, die nie verrechnet werden, wird jeder Verbrauch mit seinem USD-Gegenwert errechnet und festgehalten; „nicht verrechnet“ heisst nie „nicht errechnet“.
       Bewertet wird er mit den Marktpreisen, die der Hub schon hält: vCPU-Stunde 0,02290217 USD, GiB-Stunde 0,003069707 USD, dazu Festplatte und ausgehender Verkehr wie heute.
-      Ein Paket zu 1 vCPU und 2 GiB wird so mit etwa 0,0290 USD je Stunde errechnet (vor Festplatte und Verkehr); in der Klasse M6 kostet es 0,072 USD, in der Klasse M5 mit dem Zwischenwert wird derselbe Betrag errechnet und nicht verrechnet.
+      Ein Paket zu 1 vCPU und 2 GiB wird so mit etwa 0,0290 USD je Stunde errechnet (vor Festplatte und Verkehr); in der Klasse M6 kostet es 0,072 USD, in der Klasse M5 wird derselbe Betrag errechnet und nicht verrechnet (16 Kerne mit 48 GiB: etwa 0,514 USD je Stunde).
       Echte Kosten (gegen das Guthaben gebucht, Klasse M6) und errechnete Kosten (USD-Gegenwert) bleiben getrennt.
       Die Klasse ist eine Eigenschaft des Geräts, die der Hub hält und der Betreiber setzt; der Hub leitet sie daraus ab, wo die Arbeit läuft, und kein Mitglied nennt sie ([E-76](#e-76)).
       Offen und in dieser Aufgabe nicht getan: Die beiden Mac Studio bedienen heute auch andere Organisationen; sie auf den Workspace des Betreibers zu beschränken, ist eine Änderung am laufenden Hub und ein Schritt des Auftraggebers.
+  12. **Wer 12 Kerne kauft, bekommt allen RAM.**
+      In der Klasse M6 behalten die Grössen 1, 2, 4 und 8 je Kern 2 GiB RAM.
+      Die Grösse mit 12 Kernen bekommt allen RAM des Geräts, der für VMs zur Verfügung steht, genommen aus dem tatsächlichen VM-Budget des Geräts (beim Mac Mini M6 heute 28 GiB).
+      Der Preis bleibt 12 × 0,072 USD je Stunde, die Festplatte 15 GiB je Kern; eine VM mit 12 Kernen belegt ein ganzes Gerät.
+      Gemeint ist nicht aller RAM eines Mac Studio: Die Klasse M5 hat keine Grösse 12, ihre grösste Grösse (16 Kerne) bekommt 48 GiB (Punkt 11 d).
+  13. **Eine Klasse ist ein eingestellter Eintrag.**
+      Eine Geräteklasse ist ein Eintrag im Katalog `contracts/vm/packages.json`: ihre Grössentabelle mit RAM und Festplatte je Grösse, ob sie verkauft wird und ob sie mehrfach vergeben wird; ihr Preis steht in der Preisliste, nach Klasse geordnet.
+      Eine neue Klasse (später M3) braucht keine Änderung am Code; M3 ist jetzt nicht festgelegt.
+      Ein Gerät einer Klasse, die nicht festgelegt ist, bekommt keine VM, bis der Betreiber eine festgelegte Klasse setzt; es wird nie still einer anderen Klasse zugerechnet.
+      Die Klasse M5 hängt nicht am Mac Studio mit 512 GB: Nimmt der Betreiber ihn aus dem Pool, besteht sie aus dem MacBook Pro M5 Max (18 Kerne) und dem Mac Studio mit 256 GB (36 Kerne), und ihre Grössen passen auf beide.
+      Nichts in der Klasse M6 setzt ein einzelnes Gerät voraus.
+      Diese Änderung nimmt kein Gerät heraus, fügt keines hinzu und teilt keines neu zu.
 - **Wortlaut:** „geld verdienen wir mit der vermietung von LIM VM Kapazität“ – „der zentrale Hub Koordinator ist kostenlos“ –
   „wir könnnten ram und cpu fix koppeln“ –
   „ok, nehmen wir an das grösste packet das wir verkaufen ist 12 Kern, 24 GB RAM, aber wenn wir mehrere Kunden haben dann überbuchen wir leicht“ –
@@ -3724,6 +3754,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „für andere Teams verkaufen wir ausschliesslich M6 Leistung, die M5er bleiben dfx workspace geräte die nicht verrechnet werden“ –
   „doch preis musst du trotzdem setzen, jedes mal wenn Leistung verbraucht wird muss immer ein Verbrauch erreichnet werden! auch wenn er nicht bezahlt erden muss, es muss immer ein Verbrauch mit USD Equivalent errechnet werden“ –
   auf die Frage, mit welchem Preis, wählte der Auftraggeber die Marktpreise, die der Hub schon hält –
+  zur grössten Grösse: „wir sollten die regel ändern, wer 12 Kerne kauft bekommt allen RAM“ –
+  zu den angebotenen Grössen: „sowas wie 11 CPU oder 9 wird eh niemand kaufen, bitte das angebotauf die sinnvollen grössen reduzieren.“ –
+  zur Klasse M5 (vollständig in Punkt 11): „bei den M-Klassen analog dem, was wir für die M6 entschieden haben, auch auf M5 anwenden, so dass es Sinn macht. […]“ –
+  zum Ausblick (Punkt 13): „mehrere M6 hinzufügen, damit wir mehr Leistung haben, und werde […] aus dem Pool entfernen.
+  Zusätzlich wird es einige M3 geben.“ – „[…] werde ich herausnehmen und einen KI Modell Runner draus machen für ein locales KI Modell, das nur zur Info für später“ –
   zum Preis: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ –
   „das soll jetzt umgesetzt werden! agent hub soll nur noch diese 12 Möglichkeiten anbieten. ich bin mir nicht ganz sicher wie es heute gemacht wird, aber das sollten wir jetzt so umsetzen, fix nur noch diese 12 Möglichkeiten. auch alle LIM VM die Agent Hub vergibt.“ –
   „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“ –
@@ -3744,13 +3779,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zu den Einzelheiten der Umsetzung: „eigenständig arbeiten und selber entscheiden“
 - **Bezug:** **Ändert** [E-79](#e-79) Punkt 1: Der Kunde wählt Kerne und RAM nicht mehr unabhängig voneinander, sondern nur die Anzahl Pakete; die Punkte 2 bis 4 von E-79 bleiben, und die grösste Grösse erfüllt Punkt 2.
   Zu E-79 Punkt 5 (Preis je Kern nach Chip-Generation): Der Paketpreis ist vorerst für jede Generation gleich; ein Preis je Generation bleibt offen.
-  Mit Punkt 11 ändert E-84 auch E-79 Punkt 3 (die Klasse M5 läuft nur auf den eigenen Geräten des Betreibers, ihr Verhältnis ist offen) und Punkt 4 (die Kapazität ist an eine Geräteklasse gebunden).
+  Mit Punkt 11 ändert E-84 auch E-79 Punkt 3 (die Klasse M5 läuft nur auf den eigenen Geräten des Betreibers, ihre grösste Grösse passt nicht auf die Mindesthardware) und Punkt 4 (die Kapazität ist an eine Geräteklasse gebunden).
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46); hält [E-78](#e-78) (der Hub entscheidet die Grösse, das Gerät führt aus).
   Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)) ist keine Lima-VM und kein Paket; sein Preis folgt aus dem Paketpreis (Punkt 10).
 - **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: der Katalog `contracts/vm/packages.json`, die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen,
-  die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /api/public/vm-offers` mit den 12 Angeboten, ihren Preisen und dem Rechner.
+  die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /v1/public/vm-offers` mit den angebotenen Grössen, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
-  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), das Verhältnis der Klasse M5 (Entscheid des Auftraggebers; bis dahin der Zwischenwert von Punkt 11),
+  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB und der 25 GiB der Klasse M5 (Punkt 11 d und e),
   die Beschränkung der Geräte der Klasse M5 auf den Workspace des Betreibers (Punkt 11, eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-85"></a>
@@ -4008,8 +4043,10 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - Die Zitate von [E-78](#e-78) und [E-79](#e-79) sind Auszüge aus gesprochenen Anweisungen; „lim-VM“ steht für „Lima-VM“, „Agent“ für agent.dfx.swiss.
   Jede Auslassung
   ist mit „[…]“ gekennzeichnet; ausgelassen sind unter anderem die Namen der Geräte.
-- Die Zitate von [E-84](#e-84) sind ungekürzte schriftliche Anweisungen, mit ihren Tippfehlern; „LIM VM“ steht für „Lima-VM“.
+- Die Zitate von [E-84](#e-84) sind schriftliche Anweisungen, mit ihren Tippfehlern; „LIM VM“ steht für „Lima-VM“.
   Die Zahlen der Herleitung des Preises (Punkt 7) stehen in der Schreibweise des Auftrags.
+  Gekürzt ist nur der Name eines Geräts in den beiden Zitaten zum Ausblick (Punkt 13), jeweils als „[…]“; gemeint ist der Mac Studio mit 512 GB.
+  Im Wortlaut ist das Zitat zur Klasse M5 mit „[…]“ verkürzt, weil Punkt 11 es vollständig wiedergibt.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
   Nicht wiedergegeben ist
@@ -4222,12 +4259,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
-  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine der 12 Paketgrössen, jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
+  - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine Grösse aus der Tabelle ihrer Klasse (M6: 1, 2, 4, 8, 12 Kerne; M5: 1, 2, 4, 8, 16), jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).
     Die beiden Mac Studio der Klasse M5 bedienen heute auch andere Organisationen, obwohl die Klasse M5 nur dem Workspace des Betreibers gehört (E-84 Punkt 11).
-    Das Verhältnis der Klasse M5 ist offen; bis zum Entscheid gilt der Zwischenwert 2 GiB RAM und 15 GiB Festplatte je Kern (E-84 Punkt 11)
-  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation und Verhältnis der Klasse M5: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers; Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber
+    Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 und die 25 GiB Festplatte der kleinen Grössen werden noch geprüft
+  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers; Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt

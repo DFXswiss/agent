@@ -768,7 +768,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/config.py` `_workvm` (542-544), `WORKVM_SIZES` (193), `_INTEGERS` `WORKVM_DISK_QUOTA_GIB` (155); used in `workvm/service.py` (706, 712)
   - Decides: Which work VM sizes the device accepts (`standard`, `large`, `xlarge`; default up to `large`) and how much disk all work VMs may hold together (0 = no quota).
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D7) the cap is `WORKVM_MAX_CPUS`, a number of cores 1 to 12 (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D7) the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
   - Package: WP-00
 - ID: MI-07
   - Risk: high
@@ -1263,7 +1263,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.check_new` (1200), `WorkVms.size_for` (1126), `sizes_fit` (4389); `service.py` `workvms_for` (706)
   - Decides: refuses (`limit_exceeded` / `params_invalid`) every VM above the device's configured largest size.
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) the largest size is a number of cores (`WORKVM_MAX_CPUS`, default 8), and a size outside the 12 packages is refused with `vm_size_invalid`.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) the largest size is a number of cores (`WORKVM_MAX_CPUS`, default 8), and a size that is not in the table of the device's class is refused with `vm_size_invalid`.
   - Package: WP-03
 - ID: WV-06
   - Risk: high
@@ -2749,7 +2749,8 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/workvm/manager.py` module constants (144-152), `WorkVms.request` (1075), `WorkVms._row` (1786), `WorkVms._sets` (1818); `testrun.py` `TestRuns.execute` (268); `browser.py` `Browsers._create` (580)
   - Decides: what `standard`, `large` and `xlarge` mean in CPU, RAM and disk, and that a request without `size`, every browser VM, every login VM and every implicit VM is `standard`.
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores (1 to 12) with 2048·N MiB and 15·N GiB disk, every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores from the table of the device's class (M6: 1, 2, 4, 8, 12 with 2 GiB and 15 GiB disk per core, 12 cores with all the device's VM memory; M5: 1, 2, 4, 8, 16),
+    every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
   - Package: WP-03
 - ID: WV-03
   - Risk: medium

@@ -166,7 +166,7 @@
 - two devices differ: A script that declares `xlarge` runs on one device and is refused or shrunk on another.
 - verdict: moves
 - why: The hub should know each device's allowed sizes and quota (set centrally per device) and place the request on a device that fits; the device reports its hardware and refuses only what physically cannot start.
-- since ADR-1085 (2026-12-14, rule E-84): the cap is `WORKVM_MAX_CPUS`, a number of cores 1 to 12 (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
+- since ADR-1085 (2026-12-14, rule E-84): the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
 - adr538: none
 - risk: high
 
