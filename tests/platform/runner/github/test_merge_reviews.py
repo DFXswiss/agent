@@ -1,0 +1,204 @@
+"""ADR-1153 (owner decision of 2026-12-14): a merge never waives Review 2 or its fixes. `github.merge` through the
+operation pipeline against the GitHub double, with the A38 guard's real selection of the review comments
+(`agent_runner.github.review_rule`, nothing of the guard replaced): on a base whose approval policy asks for `a38`
+reviews a merge needs Review 1 and Review 2 of exactly the head, Review 2 without any defect and of the model the base
+names; one review only for an opener of `one_review_authors`. The worked comments of `examples/a38-review-comments.md`
+are the review comments."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.github import approval_policy
+
+from .comment_texts import FIRST_RUN, SECOND_RUN, example
+from .conftest import REPO
+from .run10_kit import R10, refused, run10
+
+SHIPPED = json.loads(approval_policy.PATH.read_text("utf-8"))
+BLOCKING = "Second review, defects that must be fixed"
+NOT_BLOCKING = "Second review, defects that do not block the merge"
+FABLE = "claude-fable-5-2"
+
+
+def policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, model: str | None = FABLE, reviews: str = "a38") -> None:
+    """The shipped approval policy, serving the double's organization with `main` (the base of pull request #1) as a
+    base that asks for `reviews`, naming `model` for Review 2."""
+    base: dict[str, Any] = {"heads": "feature", "reviews": reviews, "merge": "agent"}
+    if model is not None:
+        base["review2_model"] = model
+    data = {**SHIPPED, "repositories": ["octo-org/*"], "bases": {"main": base}}
+    path = tmp_path / "approval-policy.json"
+    path.write_text(json.dumps(data), "utf-8")
+    monkeypatch.setattr(approval_policy, "PATH", path)
+
+
+def repo(github: Any) -> Any:
+    return github.double.world.repo("octo-org", "hello")
+
+
+def head_of(github: Any) -> str:
+    return str(repo(github).refs["refs/heads/feature"])
+
+
+def post(github: Any, title: str, head: str, *, user: str = "octo-user", model: str | None = None) -> None:
+    """A worked review comment for `head` by `user` (the opener by default), its Review 2 model replaced by `model`."""
+    body = example(title, head)
+    if model is not None:
+        body = body.replace(FABLE, model).replace("Claude Fable 5.2", "Claude Opus 5.5")
+    github.double.world.add_comment(repo(github), 1, body, user)
+
+
+def push(github: Any, files: dict[str, str]) -> str:
+    """A new commit on the pull request's branch; the new head."""
+    return str(github.double.world.add_commit({"repo": REPO, "branch": "feature", "commit": {"files": files}}))
+
+
+def merge(head: str) -> dict[str, Any]:
+    return {"repo": REPO, "number": 1, "head_sha": head}
+
+
+def message(op: Any) -> str:
+    return str(op.answer["error"]["message"])
+
+
+def refusal_code(op: Any) -> str:
+    """The code of the review rule the refusal names (`review_rule=<code>: ...`)."""
+    text = message(op)
+    assert refused(op) == "rights_denied", op.answer
+    assert text.startswith("review_rule="), text
+    return text.split(":", 1)[0].removeprefix("review_rule=")
+
+
+def test_a_merge_without_review_2_of_the_head_is_refused(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    policy(tmp_path, monkeypatch)
+    github = start_github()
+    head = head_of(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        assert refusal_code(await r.run(sid, "github.merge", merge(head))) == "review1_missing"
+        post(github, FIRST_RUN, head)
+        op = await r.run(sid, "github.merge", merge(head), key="first")
+        assert refusal_code(op) == "review2_missing"
+        assert "one_review_authors" in message(op)
+        assert repo(github).pulls[1].state == "open"
+        post(github, SECOND_RUN, head)
+        done = await r.run(sid, "github.merge", merge(head), key="both")
+        assert done.state == "succeeded", done.answer
+        assert repo(github).pulls[1].state == "closed"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_reviews_of_an_older_head_do_not_count(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both reviews name the old head; a code change came after it (#947, #1137). A later change of `.md` files only
+    keeps a review, as the A38 rule says (CONTRIBUTING.md "Ready for review" point 2)."""
+    policy(tmp_path, monkeypatch)
+    github = start_github()
+    old = head_of(github)
+    post(github, FIRST_RUN, old)
+    post(github, SECOND_RUN, old)
+    head = push(github, {"src/app.py": "x = 3\n"})
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        assert refusal_code(await r.run(sid, "github.merge", merge(head))) == "review_head_mismatch"
+        post(github, FIRST_RUN, head)
+        op = await r.run(sid, "github.merge", merge(head), key="first")
+        assert refusal_code(op) == "review_head_mismatch"  # Review 2 still names the old head
+        post(github, SECOND_RUN, head)
+        docs = push(github, {"docs/notes.md": "notes\n"})
+        done = await r.run(sid, "github.merge", merge(docs), key="docs")
+        assert done.state == "succeeded", done.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("title", [BLOCKING, NOT_BLOCKING])
+def test_a_review_2_with_any_defect_is_refused(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, title: str
+) -> None:
+    """Also defects that "do not block the merge" (#1103): a merge never waives a fix."""
+    policy(tmp_path, monkeypatch)
+    github = start_github()
+    head = head_of(github)
+    post(github, FIRST_RUN, head)
+    post(github, title, head)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        op = await r.run(sid, "github.merge", merge(head))
+        assert refusal_code(op) == "review2_defects"
+        assert repo(github).pulls[1].state == "open"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_review_2_of_another_model_than_the_base_names_is_refused(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1087: Review 2 ran with another model than the rules ask for; it does not count, and the refusal names the
+    model. A base that names no model takes it."""
+    policy(tmp_path, monkeypatch)
+    github = start_github()
+    head = head_of(github)
+    post(github, FIRST_RUN, head)
+    post(github, SECOND_RUN, head, model="claude-opus-5-5")
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        op = await r.run(sid, "github.merge", merge(head))
+        assert refusal_code(op) == "review2_model"
+        assert FABLE in message(op)
+        policy(tmp_path, monkeypatch, model=None)
+        done = await r.run(sid, "github.merge", merge(head), key="any")
+        assert done.state == "succeeded", done.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_base_without_a38_reviews_and_a_repository_the_policy_does_not_serve_keep_their_rules(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The release pull requests (reviews `none`) keep their own rules; so does a repository outside the policy."""
+    policy(tmp_path, monkeypatch, model=None, reviews="none")
+    github = start_github()
+    head = head_of(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        done = await r.run(sid, "github.merge", merge(head))
+        assert done.state == "succeeded", done.answer
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_policy_that_does_not_load_refuses(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = tmp_path / "broken.json"
+    broken.write_text("{", "utf-8")
+    monkeypatch.setattr(approval_policy, "PATH", broken)
+    github = start_github()
+    head = head_of(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        assert refusal_code(await r.run(sid, "github.merge", merge(head))) == "review_unreadable"
+
+    run10(store_dsn, github, tmp_path, body)

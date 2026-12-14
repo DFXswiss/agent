@@ -18,7 +18,11 @@
   the first criterion not met), and the pull request's current title and text keep the binding rule of its
   repository (`text_refusal`, `pull_text`, CONTRIBUTING.md "Pull request text": `rights_denied` with
   `comment_rules=<codes>` and the fix, also for a text edited on GitHub outside the platform; a rule or file list that
-  does not read refuses). The executor reads and checks everything again right before the merge call (a verdict
+  does not read refuses), and the A38 review comments of exactly `head_sha` let it merge (`review_rule`, ADR-1153: on
+  a base of a repository the approval policy serves that asks for `a38` reviews, Review 1 and Review 2 of that head,
+  Review 2 without any defect and, where the base names one, of its model; one review for an opener of
+  `one_review_authors`; `rights_denied` with `review_rule=<code>` otherwise - a merge never waives them). The executor
+  reads and checks everything again right before the merge call (a verdict
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the caller's method (default `merge`; a squash with `squash_text` as title and message,
   without skip markers): GitHub merges only exactly that head. The device chooses no method (KONZEPT E-76): a method
@@ -67,6 +71,7 @@ from typing import Any
 from agent_runner.github import (
     access,
     app,
+    approval_policy,
     events,
     identity,
     keeper_migrations,
@@ -75,6 +80,7 @@ from agent_runner.github import (
     pull_text,
     push,
     reach,
+    review_rule,
 )
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
 from agent_runner.operations import drain
@@ -629,17 +635,34 @@ async def guarded_push(request: PrecheckRequest) -> PrecheckResult:
     return found
 
 
-def gate_reads(settings: WorkgroupSettings, gate: Gate | None) -> frozenset[str]:
+def gate_reads(settings: WorkgroupSettings, gate: Gate | None, repo: str | None = None) -> frozenset[str]:
     """What `_decide` reads beyond the pull request for a company account's App (ADR-681 section 2): the commits and
     reviews of the pull request (`pull_requests`) for separate duties, verdicts and GitHub approvals; the check runs
-    and the status (`checks`, `statuses`) for green checks and agent CI's gate."""
+    and the status (`checks`, `statuses`) for green checks and agent CI's gate; for a `repo` the review rule may apply
+    to (`review_serves`) its files and comments (`REVIEW_READS`)."""
     wanted = settings.merge_criteria
     found: set[str] = set()
     if settings.separate_duties or wanted.passed_verdicts > 0 or wanted.github_approvals > 0:
         found.add("pull_requests")
     if wanted.checks_green or gate is not None:
         found.update(("checks", "statuses"))
+    if repo is not None and review_serves(repo):
+        found.update(REVIEW_READS)
     return frozenset(found)
+
+
+REVIEW_READS = frozenset({"pull_requests", "issues"})
+"""What the review rule reads besides `contents` (`review_rule.read_sync`): the pull request, its files and commits,
+and its comments."""
+
+
+def review_serves(repo: str) -> bool:
+    """Whether the review rule may apply to `repo`: the approval policy serves it, or the policy does not load (the
+    rule then refuses, and its reads are asked for)."""
+    try:
+        return approval_policy.load().serves(repo)
+    except approval_policy.PolicyInvalid:
+        return True
 
 
 MIGRATION_READS = frozenset({"pull_requests"})
@@ -788,7 +811,7 @@ async def text_refusal(github: GitHubClient, repo: str, number: int, failure: Ca
 async def merge_check(request: PrecheckRequest) -> PrecheckResult:
     repo, number = str(request.params["repo"]), int(request.params["number"])
     gate = gate_of(request.context, repo)
-    reads = gate_reads(request.settings, gate)
+    reads = gate_reads(request.settings, gate, repo)
     with app.reading(*reads):
         async with access.client(request) as github:
             try:
@@ -810,6 +833,8 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     reads=reads,
                 )
                 await text_refusal(github, repo, number, CheckFailed)
+                head = str(request.params["head_sha"]).lower()
+                await review_rule.refusal(github, repo, number, head=head, base_ref=base_ref, failure=CheckFailed)
             except ops.NotConnected:  # the files' client of the migration check (the gates' one is open already)
                 raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
             except GitHubError as error:
@@ -839,9 +864,9 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     operation's own client otherwise), the merge itself goes with the operation's client (`contents: write`)."""
     async with store_session(ctx.context.pool) as conn:
         current = await workgroup_settings.load(conn, ctx.env.storage_key, ctx.operation.wg_id)
-    gate = gate_of(ctx.context, str(ctx.params["repo"]))
-    reads = gate_reads(current, gate)
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
+    gate = gate_of(ctx.context, repo)
+    reads = gate_reads(current, gate, repo)
     async with contextlib.AsyncExitStack() as stack:
         reader = github
         if reads:
@@ -859,6 +884,9 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
                 gate=gate,
             )
             await text_refusal(reader, repo, number, OperationFailed)  # a text edited while the merge waited
+            # the A38 reviews of exactly this head, read again right before the call (a Review 2 posted meanwhile)
+            head = str(ctx.params["head_sha"]).lower()
+            await review_rule.refusal(reader, repo, number, head=head, base_ref=found, failure=OperationFailed)
             return found
 
         base_ref = str((await _pull(reader, repo, number))["base_ref"])

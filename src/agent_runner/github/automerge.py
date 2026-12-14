@@ -55,9 +55,11 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   while it is not completed, `failure` for any other conclusion, `missing` without such a run; a run of that name from
   another App counts for nothing, and a list that does not read whole is `failure`;
 - `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`, the selection
-  of `evaluate_review_gate`): `clean` with defects 0, `defects` with any (also a blocking one), `waived` for an opener
-  in `one_review_authors` of the trusted file with no second run (or only a stale one), else `missing` - also when it
-  cannot be read;
+  of `evaluate_review_gate`, judged as the review rule of every merge judges it, `review_rule.review2_of`): `clean`
+  with defects 0 and, where the central approval policy names a Review 2 model for the base
+  (`review_rule.central_model`), that model on every pass lane; `defects` with any (also a blocking one), `waived` for
+  an opener in `one_review_authors` of the trusted file with no second run (or only a stale one, or one of another
+  model), else `missing` - also for a run of another model and when it cannot be read;
 - `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`)
   as Ready reads them (`merge.checks_state` over both lists): `failure`, `pending`, `success`, `none`; a list read only
   in part, or not at all, `failure`. Stricter for what the trusted file's `lifecycle` requires (`required_lifecycle`:
@@ -127,7 +129,8 @@ no `github.merge` of this device and no other attempt passes its checks against 
 the facts again, and only when the head key and the facts key are the ones the hub decided on and the base is still the
 locked one (`same`) does it run `github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no
 session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
-duties, agent CI's merge gate - and the migration check against the current tip of the base (`merge.migration_refusal`).
+duties, agent CI's merge gate, the text rule and the A38 review rule of the head (`review_rule.refusal`, ADR-1153) -
+and the migration check against the current tip of the base (`merge.migration_refusal`).
 A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
 call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`, with the merge account
@@ -162,7 +165,17 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
-from agent_runner.github import app, approval_gate, approval_policy, keeper, merge, migration_numbers, ops, pull_text
+from agent_runner.github import (
+    app,
+    approval_gate,
+    approval_policy,
+    keeper,
+    merge,
+    migration_numbers,
+    ops,
+    pull_text,
+    review_rule,
+)
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import settings as workgroup_settings
@@ -853,21 +866,12 @@ def hold_state(status: str, hold: Any, *, draft: bool, head: str, first_head: st
     return "none" if released else "held"
 
 
-def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool) -> str:
-    """`review2` of the guard's selection of the newest second run (module docstring)."""
-    from agent_cli.a38_review import ReviewError, is_stale_review_reason, parse_review_block  # noqa: PLC0415
-
-    if status == "blocking":
-        return "defects"
-    if status == "clear" and comment is not None:
-        try:
-            defects = parse_review_block(str(comment.get("body") or "")).get("defects")
-        except ReviewError:
-            return "missing"
-        return "clean" if defects == 0 else "defects"
-    if status == "absent" or is_stale_review_reason(status):
-        return "waived" if one_review else "missing"
-    return "missing"
+def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool, model: str | None = None) -> str:
+    """`review2` of the guard's selection of the newest second run (module docstring): the review rule of every merge
+    (`review_rule.review2_of`) in the words of the contract - a stale run or one of another model than `model` is
+    `missing`."""
+    found = review_rule.review2_of(status, comment, one_review, model)
+    return found if found in ("clean", "defects", "waived") else "missing"
 
 
 @dataclass(frozen=True)
@@ -945,7 +949,8 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
             }
             first, _reasons = a38_review.select_review_comment(comments, **args)
             status, second = a38_review._second_run_selection(comments, **args)
-            review2 = review2_of(status, second, pr_guard_config.one_review_for(config, snap.author_login))
+            one_review = pr_guard_config.one_review_for(config, snap.author_login)
+            review2 = review2_of(status, second, one_review, review_rule.central_model(repo, snap.base_ref))
             people = people_of(snap.author_id, (first, second))
             if first is not None:
                 record: dict[str, Any] = {}
@@ -1489,8 +1494,10 @@ async def merge_checks(
         return OUTDATED, None
     try:
         await merge.text_refusal(client, target.repo, target.number, Refusal)
+        # the A38 review rule of every merge on exactly this head (`github.merge`'s check, ADR-1153)
+        await review_rule.refusal(client, target.repo, target.number, head=head, base_ref=base_ref, failure=Refusal)
     except Refusal:
-        return REFUSED, "rights_denied"  # the text broke the rule since the facts were read (`github.merge`'s check)
+        return REFUSED, "rights_denied"  # the text or the reviews broke the rule since the facts were read
     refused = await merge.migration_refusal(
         client, _no_reader, repo=target.repo, number=target.number, base_ref=base_ref, reads=frozenset(READS)
     )
