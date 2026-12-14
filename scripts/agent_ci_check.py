@@ -73,6 +73,9 @@ STATIC_PATHS = (
 )
 """The paths for which the gate `ci-after-review-1.yml` dispatches `platform-static.yml` (its `LIGHT` table: the
 `paths` that workflow's pull_request trigger had until ADR-902; a test keeps both equal)."""
+MARKDOWN_PATHS = ("*.md",)
+"""Every Markdown file (`*` crosses `/`, as in `fnmatch`): `make platform-lint` checks its layout (ADR-1040), so the
+check `static` runs for a change of Markdown files alone, beyond the paths of the gate."""
 WEB_PATHS = (
     "web/**",
     "contracts/**",
@@ -458,7 +461,7 @@ def suite(steps: Steps, name: str, head: Head) -> str:
 
 def needed(name: str, files: Sequence[str]) -> str | None:
     """Why the suite has nothing to check for these files, or None when it runs (module docstring step 2)."""
-    if name == "static" and files and not any(matches(path, STATIC_PATHS) for path in files):
+    if name == "static" and files and not any(matches(path, (*STATIC_PATHS, *MARKDOWN_PATHS)) for path in files):
         return "no file platform-static.yml checks changed"
     if name == "web" and files and not any(matches(path, WEB_PATHS) for path in files):
         return "no file platform-web.yml checks changed"

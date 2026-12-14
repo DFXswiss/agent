@@ -66,12 +66,14 @@ def strip_file(
     limits: Any,
     count: bool = True,
     seal: sealfile.Seal | None = None,
+    exclude: Mapping[str, Any] | None = None,
 ) -> gitpart.Stripping:
-    """`gitpart.strip` (runs in the worker process); `trees` in their stored form (`gittree.encode`), decoded here."""
+    """`gitpart.strip` (runs in the worker process); `trees` in their stored form (`gittree.encode`), decoded here;
+    `exclude` the hub's rule for the archive of a guest without `CHECKPOINT-EXCLUDE`."""
     _bind(source, seal)
     try:
         plain = {directory: gittree.decode(packed) for directory, packed in trees.items()}
-        return gitpart.strip(source, target, references, plain, limits, count=count)
+        return gitpart.strip(source, target, references, plain, limits, count=count, exclude=exclude)
     finally:
         sealfile.unbind(source.parent)
 
@@ -83,11 +85,13 @@ def export_body_of(
     transcript_max_bytes: int,
     dirs_max: int,
     files_max: int,
+    exclude: Mapping[str, Any] | None = None,
 ) -> bytes | None:
     """The JSON body of the guest's export request with the `trees` (`(dir, stored tree, object format)` each, decoded
-    here) - built once, here, and sent as these bytes; None when the trees are above the request's limits
-    (`dirs_max` directories, `files_max` paths in all). Runs in the worker process: decoding and encoding up to 100 000
-    paths holds the interpreter lock for tens of milliseconds (module docstring)."""
+    here) and, for a guest with `CHECKPOINT-EXCLUDE`, the hub's rule `exclude` (ADR-072 addendum 2026-12-12) - built
+    once, here, and sent as these bytes; None when the trees are above the request's limits (`dirs_max` directories,
+    `files_max` paths in all). Runs in the worker process: decoding and encoding up to 100 000 paths holds the
+    interpreter lock for tens of milliseconds (module docstring)."""
     if len(trees) > dirs_max:
         return None
     found: list[dict[str, Any]] = []
@@ -98,7 +102,13 @@ def export_body_of(
         if paths > files_max:
             return None
         found.append({"dir": directory, "files": files, "format": object_format})
-    body = {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes, "trees": found}
+    body: dict[str, Any] = {
+        "workspace_max_bytes": workspace_max_bytes,
+        "transcript_max_bytes": transcript_max_bytes,
+        "trees": found,
+    }
+    if exclude is not None:
+        body["exclude"] = dict(exclude)
     return json.dumps(body, separators=(",", ":")).encode("utf-8")
 
 
@@ -162,12 +172,15 @@ async def strip(
     *,
     count: bool = True,
     seal: sealfile.Seal | None = None,
+    exclude: Mapping[str, Any] | None = None,
 ) -> gitpart.Stripping:
     """`gitpart.strip` in a worker process (module docstring); `trees` in their stored form (`gittree.encode`: bytes,
-    which the daemon hands over without walking them); `seal` the seal of the directory of both files."""
+    which the daemon hands over without walking them); `seal` the seal of the directory of both files; `exclude` the
+    hub's rule for the archive of a guest without `CHECKPOINT-EXCLUDE` (ADR-072 addendum 2026-12-12)."""
+    rule = None if exclude is None else dict(exclude)
     return await _run(
         strip_file, source, target, references=list(references), trees=dict(trees), limits=limits, count=count,
-        seal=seal,
+        seal=seal, exclude=rule,
     )  # fmt: skip
 
 
@@ -178,11 +191,14 @@ async def export_body(
     transcript_max_bytes: int,
     dirs_max: int,
     files_max: int,
+    exclude: Mapping[str, Any] | None = None,
 ) -> bytes | None:
-    """`export_body_of` in a worker process: the export request's body as bytes, None above the request's limits."""
+    """`export_body_of` in a worker process: the export request's body as bytes (with the hub's rule `exclude` when
+    given), None above the request's limits."""
+    rule = None if exclude is None else dict(exclude)
     return await _run(
         export_body_of, list(trees), workspace_max_bytes=workspace_max_bytes,
-        transcript_max_bytes=transcript_max_bytes, dirs_max=dirs_max, files_max=files_max,
+        transcript_max_bytes=transcript_max_bytes, dirs_max=dirs_max, files_max=files_max, exclude=rule,
     )  # fmt: skip
 
 

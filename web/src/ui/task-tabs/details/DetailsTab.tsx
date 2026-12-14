@@ -8,8 +8,10 @@
 // requests are shown there only, rule E-61, ADR-642), and what the task has consumed at one glance as a link to the
 // tab "Consumption" (`ConsumptionGlance`, ADR-477); the total of the charges is the link to the tab "Costs"; and
 // the task's model, changed by the task's owner (a writer of an open task) with the picker of the form "New task"
-// (`TaskModel`, ADR-641; the model the main session runs on is shown once, in the head of the conversation); and, for
-// a task whose monitor exists, the monitor block with pause and resume for writers (`TaskMonitor`, ADR-940 P4).
+// (`TaskModel`, ADR-641; the model the main session runs on is shown once, in the head of the conversation); for a
+// task whose monitor exists, the monitor block with pause and resume for writers (`TaskMonitor`, ADR-940 P4); how
+// the task is handled, changed by a writer of an open task (`TaskHandling`, ADR-1012); last the milestones the task
+// belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on).
 // Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
 // as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
@@ -30,6 +32,7 @@ import { useNow } from '../../countdown/useNow';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { TaskMilestones } from '../../milestones/TaskMilestones';
 import { knownPersonName } from '../../names/names';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { AgentStateLine } from '../../screens/home/AgentStateLine';
@@ -38,6 +41,7 @@ import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/task
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/tasks';
+import { TaskHandling } from './TaskHandling';
 import { TaskModel } from './TaskModel';
 import { TaskMonitor } from './TaskMonitor';
 import '../../../core/i18n/lazy/tickets';
@@ -274,6 +278,8 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       <TaskFields row={row} writer={writer} directory={directory} />
       <TaskModel row={row} writer={writer && row.state !== 'closed'} />
       <TaskMonitor row={row} writer={writer && row.state !== 'closed'} />
+      {/* how the task is handled (ADR-1012; only while the hub has the feature on) */}
+      <TaskHandling row={row} writer={writer && row.state !== 'closed'} />
       {/* the linked pull requests are the tab "Pull requests", their one place on the task page (rule E-61, ADR-642):
           here the way to it */}
       <Link
@@ -283,6 +289,8 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       >
         {t('pulls.tab')}
       </Link>
+      {/* the milestones the task belongs to, as links to their one place (ADR-1049 section 9) */}
+      <TaskMilestones org={orgId} task={taskId} />
     </div>
   );
 }

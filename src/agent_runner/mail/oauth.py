@@ -13,7 +13,7 @@ every later operation on a released mailbox (the writing operations of stage S2a
    the operation's workgroup. Its `403` is `rights_denied` (`CENTRAL`), any other refusal `upstream_error`
    (`REFUSED`), a hub that cannot be asked `hub_unreachable` (retryable).
 1. **Addresses.** The token endpoint must be an `https` address (`vaultuse.web.target`), and the token endpoint's host
-   and the IMAP host must each resolve to public internet addresses only (`vaultuse.web.public`, the rule of the web
+   and the IMAP host must each resolve to public internet addresses only (`vaultuse.address.public`, the rule of the web
    request: no private, loopback, link-local, multicast or IPv4-embedding address); the connections go to the first
    checked address, with the host as the TLS server name (no second resolution). Otherwise `rights_denied` (`PRIVATE`)
    or `upstream_error` (`UNRESOLVED`, `ADDRESS`) - before anything is sent.

@@ -4,13 +4,15 @@ Additive contract changes (ADR-027 section 3) of [ADR-1010](../../docs/platform/
 routes behind the new feature switch `cost_monitoring`, their read logs, and the new table `hub.cost_hour` (hub
 migration `20261212093011_cost_hour`).
 
-An older client ignores the new field of `GET /v1/config`. An older hub sends no `cost_monitoring`, which every client
+An older client ignores the new field of `GET /v1/config`.
+An older hub sends no `cost_monitoring`, which every client
 reads as "cost monitoring is off": the switch is the hub's (ADR-906 section 11), no client holds one of its own.
 
 ## The switch
 
-- `api/config.response.json`: optional `features.cost_monitoring` (boolean), from `src/agent_hub/features.json` (on
-  in `dev` and `local`, off in `stg` and `prd`). Optional, unlike `work_management`: a hub from before this change
+- `api/config.response.json`: optional `features.cost_monitoring` (boolean), from `src/agent_hub/features.json` (its
+  line per environment is the switch's only place).
+  Optional, unlike `work_management`: a hub from before this change
   sends `features` without it.
 - Fixtures: `valid/features-cost-monitoring.json`, `invalid/features-cost-monitoring-not-boolean.json`.
 - While it is off both routes answer like unknown paths (`404 not_found`).
@@ -33,11 +35,13 @@ reads as "cost monitoring is off": the switch is the hub's (ADR-906 section 11),
   `org-costs-person.response/invalid/without-models-count.json`, `invalid/limits-with-people.json`).
 - `models` holds at most 1000 models; both answers name a longer list with the optional `models_truncated: true`
   (fixtures `org-costs.response/valid/empty-truncated.json`, `org-costs-person.response/valid/models-truncated.json`,
-  `invalid/models-truncated-false.json`). There is no search parameter: the hub reads no
+  `invalid/models-truncated-false.json`).
+  There is no search parameter: the hub reads no
   name and no title, so a client searches the rows it holds (`#q=`, D-796-4).
 - `rates.market_prices` of the overview (the market price list with its sources) is optional: the hub sends it only to
   an `org:admin`, the rule of `GET /v1/orgs/{org}/market-prices` (ADR-477 section 7), and leaves it out for every other
-  member (fixture `org-costs.response/valid/member-without-market-prices.json`). Absent, not empty: an empty list means
+  member (fixture `org-costs.response/valid/member-without-market-prices.json`).
+  Absent, not empty: an empty list means
   that no market price was in force in the span.
 - Errors are existing codes: `400 request_invalid` with the pointer of the parameter, `404 not_found` for a caller who
   is no active member, an unknown or a malformed organization.

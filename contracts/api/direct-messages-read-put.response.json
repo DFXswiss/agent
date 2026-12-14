@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-read-put.response.json",
+  "title": "PUT /v1/direct-messages/read response",
+  "description": "The conversation's unread count after the marking and the number of rows marked.",
+  "type": "object",
+  "properties": {
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "with": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "unread": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "marked": {
+      "$ref": "../common.json#/$defs/count"
+    }
+  },
+  "required": [
+    "org",
+    "with",
+    "unread",
+    "marked"
+  ],
+  "additionalProperties": false
+}

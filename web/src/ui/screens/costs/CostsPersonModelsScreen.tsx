@@ -3,6 +3,7 @@
 // five. The hub's `models` of the person in the period in the hub's order (`models_sort` of the person route: computed
 // or real costs, tokens; the client orders nothing), each with the computed amount, the hub's share as a bar, the real
 // amount and the tokens; a search by the model's name in the rows the page holds; the period kept in the address.
+import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
 import { MODEL_SORTS, type ModelRow, type ModelSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';

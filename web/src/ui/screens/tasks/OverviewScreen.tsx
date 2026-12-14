@@ -14,6 +14,8 @@
 // request (`core/tasks/filters.ts`), in every mode, so the counters behind "More filters" count the same set and a
 // shared link shows each reader their own tasks. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
+// While the hub has the feature `task_handling` on, "More filters" also filters by how a task is handled
+// (`HandlingFilter.tsx`, ADR-1012).
 // While the hub has work management on, the list and the table group also by responsible person (06-web.md section
 // 5.1a: the person, else the signed opener; each header with the hub's open tasks of the person and those active now,
 // `usePeopleCounts`), and "Only open tasks" narrows to the statuses todo and inProgress; the start page's link opens
@@ -39,6 +41,7 @@ import { countsScope } from '../../../core/tasks/counts';
 import { stripped } from '../../../core/tasks/fields';
 import { NONE, ORDERS, type Order, withOpen } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
+import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
 import { clientFiltered, readableWorkgroups } from '../../../core/tasks/overview';
 import { PERSON } from '../../../core/tasks/people';
 import { workManagementOn } from '../../../core/work/features';
@@ -77,6 +80,7 @@ import { type HiddenFilter, hubKey, NO_FILTERS, TicketFilters, ticketFiltered, u
 import { useTopicsOf, useUserOrgs } from './tickets';
 import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, PeopleStatus, useGroupName } from './Grouping';
+import { HandlingFilter } from './HandlingFilter';
 import { usePeopleCounts } from './usePeopleCounts';
 import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
@@ -228,6 +232,7 @@ export function OverviewScreen() {
   const wgId = useId();
   const captureId = useId();
   const { state, userId } = useOrgView(org);
+  const handlingOn = useStore(taskHandlingOn, app.store);
   const { all, logs } = useUserOrgs(org);
   const directories = useDirectories(all);
   const directory = useDirectory(org, state !== null);
@@ -529,12 +534,11 @@ export function OverviewScreen() {
       title: '',
       notUnique: table.notUnique,
     },
-    columns: table.columns,
+    // without the column of the handling (ADR-1012: no column of a view, `viewColumns`)
+    ...viewColumns(table),
     // a list order that is no column of the contract (`view_column`: an order by consumption) is not kept: the view
     // takes the default order, and the views bar says so (`orderKept`)
     sort: mode === 'table' ? table.sort : isColumn(order) ? { column: order, direction: 'desc' } : null,
-    widths: table.widths,
-    titles: table.titles,
     // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`;
     // the grouping by responsible person is no `view_group_by` and is not kept (06-web.md section 5.1a)
     groupBy: grouping.by === PERSON ? null : grouping.by,
@@ -837,6 +841,13 @@ export function OverviewScreen() {
         includeOverview={mode !== 'board'}
         overviewCounts={loaded.counts?.byOverview}
       />
+      {/* how the tasks are handled (ADR-1012; while the table shows its column, in that column's header) */}
+      {handlingOn && !headerColumns.has(HANDLING_COLUMN) && (
+        <HandlingFilter
+          filters={table.filters}
+          onFilters={(filters) => setTable({ ...table, filters: [...filters] })}
+        />
+      )}
     </div>
   );
   return (

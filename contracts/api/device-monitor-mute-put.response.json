@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-mute-put.response.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/mutes/{digest} response",
+  "description": "the hit's acknowledgement and mute after the change",
+  "type": "object",
+  "properties": {
+    "acked": {
+      "type": "boolean"
+    },
+    "muted_until": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "acked",
+    "muted_until"
+  ],
+  "additionalProperties": false
+}

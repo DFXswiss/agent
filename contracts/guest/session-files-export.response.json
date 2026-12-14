@@ -29,6 +29,10 @@
       },
       "minItems": 0,
       "maxItems": 100000
+    },
+    "excluded": {
+      "description": "Only when the request named exclude (ADR-072 addendum 2026-12-12): how many entries the rule left out (neither sent nor listed); a caller that needs the exact workspace - the copy of a handed-over run - keeps its work local when it is above zero.",
+      "$ref": "../common.json#/$defs/count"
     }
   },
   "required": [

@@ -3,6 +3,7 @@
 // a known VM – mostly paused sessions without a VM and sessions being continued. The same rows, charts and live values
 // as below the open card of a device on the page "Devices" (`view.tsx`), reached through the quiet link of the
 // monitoring page; a link leads back.
+import '../../../core/i18n/lazy/monitoring';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../../i18n';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';

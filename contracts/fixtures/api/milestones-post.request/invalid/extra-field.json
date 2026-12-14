@@ -1,0 +1,33 @@
+{
+  "id": "0193f1a0-0000-7000-8000-000000000101",
+  "responsible_id": "0193f1a0-0000-7000-8000-000000000103",
+  "target": {
+    "day": "2026-12-31",
+    "time": "17:00",
+    "zone": "Europe/Zurich"
+  },
+  "event": {
+    "header": {
+      "v": 1,
+      "alg": "A256GCM-HKDF",
+      "id": "01930028-0000-7000-8000-000000000028",
+      "org": "01930001-0000-7000-8000-000000000001",
+      "scope": "wg",
+      "scope_id": "01930002-0000-7000-8000-000000000002",
+      "epoch": 1,
+      "wg": "01930002-0000-7000-8000-000000000002",
+      "task": "",
+      "session": "",
+      "author": "0193000a-0000-7000-8000-00000000000a",
+      "kind": "milestone.profile",
+      "ref": "0193f1a0-0000-7000-8000-000000000101",
+      "ts": "2026-11-21T12:00:00.000Z",
+      "lh": 4,
+      "salt": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+      "nonce": "AgICAgICAgICAgIC"
+    },
+    "ct": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw",
+    "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
+  },
+  "unknown": 1
+}

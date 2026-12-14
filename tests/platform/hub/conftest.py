@@ -471,8 +471,9 @@ is the test hub's own state, and with this mark the `404`, the refused fields an
 
 @pytest.fixture
 def switches() -> Switches | None:
-    """The feature switches of the test hub. None: those of the versioned feature file for the test hub's
-    environment (`local`, a hub on `localhost`); `switched_off` names others."""
+    """The feature switches of the test hub. None: those of the test feature file for the test hub's environment
+    (`local`, a hub on `localhost`: every feature on, `tests/platform/feature_switches.py`), never the shipped
+    `src/agent_hub/features.json`; `switched_off` names others."""
     return None
 
 

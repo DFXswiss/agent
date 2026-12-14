@@ -108,7 +108,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "efa5306f95a8fb5b4227e79077c8363ad279d9218b0384315426df01f22b261b",
+    f"{WF}{RELEASE_GATE_FILE}": "7b59b3be6986e16025fddce1ba71afb00d998101391c971d95555cf744dfb31c",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -4421,10 +4421,11 @@ ADOPTER_WRONG = (
 )
 """Review 1 pass 3 (3): an adopter adapts the release pairs and lists its light workflows under `workflow_run`."""
 ADOPTER_ROW = (
-    "| `.github/workflows/a38-pr-event.yml` | Copy [the event signal](../examples/a38-pr-event.yml) and adapt its "
-    "release branch pairs to the repository's release path (trigger, job condition and first step alike). It brings"
+    "- Path: `.github/workflows/a38-pr-event.yml` - Role: Copy [the event signal](../examples/a38-pr-event.yml) and "
+    "adapt its release branch pairs to the repository's release path (trigger, job condition and first step alike). "
+    "It brings"
 )
-"""Review 1 pass 4: the adoption table row of the event signal, as step 5 says."""
+"""Review 1 pass 4: the adoption entry of the event signal (one entry per file, ADR-1040), as step 5 says."""
 GUARD_GUIDE_INSTALL = (
     "and the guard workflow lists its name `a38 pr event` under `workflow_run`, next to the light workflows the "
     "repository's gate dispatches after Review 1. Adapt the event signal's release branch pairs to the repository's "
@@ -4498,9 +4499,10 @@ GUARD_SENTENCES: dict[str, tuple[str, ...]] = {
         "guard never.",
     ),
     "docs/platform/adr/902-no-ci-before-review-1.md": (
-        "| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or "
-        "the platform App; successful release head runs (signal, light push of develop/staging) and completed "
-        "dispatched light runs, never a run of main; schedule; by hand | point 4 |",
+        # the entry of the workflow table (one entry per workflow, ADR-1040)
+        "- Workflow: `a38-guard.yml` - Before: every comment, every signal - Now: A38 review and local-report comments "
+        "of trusted authors or the platform App; successful release head runs (signal, light push of develop/staging) "
+        "and completed dispatched light runs, never a run of main; schedule; by hand - Reason: point 4",
         "the guard's job only for A38 review and local-report comments of trusted authors or the platform App, "
         "successful release runs and completed dispatched light runs, the schedule and a manual run.",
         "The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its "
@@ -4998,7 +5000,8 @@ KONZEPT_SUPERSEDED = (
 def _adr_parts() -> dict[str, str]:
     """The summary, point 1 of section 1 and the consequences of ADR-902, each whitespace-normalised."""
     text = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8")
-    summary = next(line for line in text.splitlines() if line.startswith("- Summary:"))
+    # the summary entry with its continuation lines (one sentence per line, ADR-1040)
+    summary = text.split("\n- Summary:", 1)[1].split("\n\n", 1)[0]
     section = text.split("### 1. GitHub Actions of this repository", 1)[1]
     point_1 = section.split("\n1. **Light workflows**", 1)[1].split("\n2. **The gate**", 1)[0]
     return {

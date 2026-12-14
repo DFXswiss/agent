@@ -26,6 +26,7 @@
 // the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
 // change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
 // current presence. A capped answer of an old hub says so.
+import '../../../core/i18n/lazy/devices';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import type { ListPaging } from '../../../core/lists/window';

@@ -7,6 +7,7 @@
 // capacity-low badge with what the hub found short (`capacity_reasons`) and its (i): the rule, with the device's
 // numbers. Every figure and verdict is the hub's (03-api.md section 4.5); the client only formats them. The texts of
 // the load, the reasons and the (i) are the lazily added area `capacity`.
+import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/device-card';
 import { useEffect, useRef, useState } from 'react';
 import '../../../core/i18n/lazy/capacity';

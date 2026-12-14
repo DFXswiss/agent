@@ -6,13 +6,15 @@ import base64
 import hashlib
 import uuid
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
 import psycopg
 import pytest
 
+from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import format_time
+from agent_hub.errors import HubError
 from agent_hub.monitor import jobs, routes, rules, store
 from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.notifications import view
@@ -56,7 +58,7 @@ def _checked(ops: Ops, task: str, version: int = 1) -> None:
 
 
 def _sweep(ops: Ops, now: datetime) -> int:
-    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now))
+    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=ops.hub.app.state.hub.config))
 
 
 def _section(ops: Ops, device: Any = None) -> dict[str, Any]:
@@ -176,6 +178,24 @@ def test_a_writer_changes_pauses_and_resumes(ops: Ops, published: MemoryPublishe
     off = _monitor(ops, task).json()["monitor"]
     assert (off["state"], off["reason"]) == ("off", None)
     assert _put(ops, task, {"paused": True}).status_code == 409
+
+
+def test_the_hosted_orchestrators_agent_changes_only_paused() -> None:
+    """ADR-940 section 7 (`routes.admitted`; the route through the hub in `agents/test_hosted.py`)."""
+    changes = {"paused": None, "interval_s": None, "wakes_per_hour": None, "daily_cost_cap_micro_usd": None}
+    marked = {"state": "active", "orchestrator": True}
+    hosted = Principal("agent", "a", uuid.uuid4(), "agent", MappingProxyType(marked))
+    plain = Principal("agent", "a", uuid.uuid4(), "agent", MappingProxyType({**marked, "orchestrator": False}))
+    person = Principal("session", "s", uuid.uuid4(), "user", MappingProxyType({"orchestrator": True}))
+    for paused in (True, False):
+        routes.admitted(hosted, {**changes, "paused": paused})
+    for field in ("interval_s", "wakes_per_hour", "daily_cost_cap_micro_usd"):
+        for change in ({**changes, field: 300}, {**changes, field: 300, "paused": True}):
+            with pytest.raises(HubError) as raised:
+                routes.admitted(hosted, change)
+            assert (raised.value.code, raised.value.detail) == ("forbidden", {"reason": "paused_only"})
+            routes.admitted(plain, change)
+            routes.admitted(person, change)
 
 
 def test_the_list_holds_the_monitors_the_user_reads(ops: Ops) -> None:
@@ -371,7 +391,7 @@ def test_no_run_without_a_check_a_live_session_or_the_mode(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.monitor SET check_version = 1 WHERE task_id = %s", task)
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     assert _sweep(ops, now) == 0  # no live main session
-    assert _section(ops) == {"api": 1, "runs": [], "wakes": []}
+    assert _section(ops) == {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []}
     ops.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
     assert _put(ops, task, {"paused": True}).status_code == 200
     assert _sweep(ops, now) == 0  # paused
@@ -402,6 +422,8 @@ def test_a_run_reported_ok_with_hits_wakes_the_session(ops: Ops, published: Memo
             "check_version": 1,
             "timeout_s": 30,
             "ordered_at": section["runs"][0]["ordered_at"],
+            "last_ok_run_id": None,
+            "last_ok_at": None,
         }
     ]
     assert _section(ops, ops.scene.other_device)["runs"] == []
@@ -790,7 +812,7 @@ def test_mode_off_and_a_closed_task_stop_runs_and_wakes(ops: Ops) -> None:
     assert [item["run_id"] for item in _section(ops)["runs"]] == [second]
     assert len(_section(ops)["wakes"]) == 1
     assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
-    assert _section(ops) == {"api": 1, "runs": [], "wakes": []}
+    assert _section(ops) == {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []}
     assert _report(ops, task, second, hits=[_hit("b")]).json() == {"wake_id": None}  # stored, nothing woken
     assert ops.desk.rows("SELECT count(*) FROM hub.monitor_hit WHERE task_id = %s", task) == [(1,)]
     third_task, _third = _on(ops)

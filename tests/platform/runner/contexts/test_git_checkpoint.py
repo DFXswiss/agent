@@ -400,6 +400,100 @@ def test_an_unpushed_commit_is_named_and_counts_against_its_tree(rig: Rig) -> No
     run(rig, body)
 
 
+def test_a_pushed_commit_whose_parent_had_no_recorded_tree_is_held_by_git(rig: Rig) -> None:
+    """Review 2 of #1042 at b3ccd0dc: the parent of a commit is the branch head at GitHub - here a branch whose head
+    the session never checked out. Its tree comes from GitHub's listing (`parent_files`), so after the push the
+    checkpoint finds git holding the workspace (`git`), and the note names the session's branch, nothing lost."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        changed = b"def changed():\n    return 'on feature'\n"
+        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
+        work[f"{REPO_DIR}/src/module_0.py"] = changed
+        ck.guest.archives[sid] = archive(work=work)
+        listed = {**dict(base().files), "docs/only_on_feature.md": gitobj.blob_sha(b"feature\n")}
+        made: list[dict[str, Any]] = [
+            {"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": gitobj.blob_sha(changed)},
+            {"path": "docs/only_on_feature.md", "mode": "100644", "type": "blob", "sha": None},
+        ]
+        async with ck.pk.env.pool.connection() as conn:  # each operation in its own transaction, as in the runner
+            await gittree.record_checkout(conn, sid, base())
+        async with ck.pk.env.pool.connection() as conn:
+            assert not await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent="9" * 40,
+                commit=SECOND, entries=made,
+            )  # fmt: skip
+            assert await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent="9" * 40,
+                commit=SECOND, entries=made, parent_files=listed,
+            )  # fmt: skip
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
+        object_id = await checkpoint_object(ck, sid)
+        found = entries(uploaded(ck, object_id))
+        [repo] = json.loads(found["git.json"] or b"")["repos"]
+        assert (repo["branch"], repo["commit"], repo["head"]) == ("feature", SECOND, None)
+        unsaved = json.loads(found["context.json"] or b"")["unsaved"]
+        assert (unsaved["changed"], unsaved["deleted"], unsaved["paths"]) == (0, 0, [])
+        assert await checkpoint_state(ck, sid) == "git"
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        note = (await start(ck))["restore"]["note"]
+        assert f"{REPO_DIR}: github.checkout of example-org/example-repo ref feature (it held {SECOND}" in note
+        assert "Git held all of your work at the checkpoint." in note
+        assert "Lost because" not in note
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("no_workspace", [False, True])
+def test_a_pushed_commit_with_an_unknown_tree_is_uncounted_never_lost(rig: Rig, no_workspace: bool) -> None:
+    """Review 2 of #1042 at b3ccd0dc: when the runner can learn no tree of a commit (`gittree.record_unknown`), the
+    commit is still the directory's reference after its push. A checkpoint counts nothing then - an older guest's
+    workspace is not counted against it, a guest without workspace gets no trees - and the note names the session's
+    branch and says the count was not possible; never are the pushed files named as lost."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        if no_workspace:
+            await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+            head_json = json.dumps(
+                context_json(workspace="omitted_too_large", workspace_files=0, workspace_bytes=0)
+            ).encode()
+            ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        else:
+            ck.guest.archives[sid] = archive(work={f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()})
+        async with ck.pk.env.pool.connection() as conn:  # each operation in its own transaction, as in the runner
+            await gittree.record_checkout(conn, sid, base())
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_unknown(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", commit=SECOND
+            )
+        async with ck.pk.env.pool.connection() as conn:
+            [unpushed] = await gittree.tips(conn, sid)
+            assert (unpushed.head is not None and unpushed.head.commit, unpushed.known) == (SECOND, False)
+            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
+        object_id = await checkpoint_object(ck, sid)
+        assert ck.guest.trees[sid] is None
+        found = entries(uploaded(ck, object_id))
+        [repo] = json.loads(found["git.json"] or b"")["repos"]
+        assert (repo["branch"], repo["commit"], repo["head"]) == ("feature", SECOND, None)
+        head = json.loads(found["context.json"] or b"")
+        assert (head["workspace"], "unsaved" in head) == ("none", False)
+        assert await checkpoint_state(ck, sid) == "git_unsaved"
+        assert any(f"checkpoint_uncounted session_id={sid} repos=1 reason=unknown" in line for line in ck.lines)
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        note = (await start(ck))["restore"]["note"]
+        assert f"{REPO_DIR}: github.checkout of example-org/example-repo ref feature (it held {SECOND}" in note
+        assert "could not be counted" in note
+        assert "Lost because" not in note
+
+    run(rig, body)
+
+
 def test_a_checkpoint_keeps_the_rows_it_names_from_the_prune(rig: Rig) -> None:
     """Review 2 of #1042: `gittree.prune` drops rows untouched for `KEEP_DAYS`; a living session that made no git
     operation for longer must not lose its reference. Every checkpoint refreshes the rows it names (base and unpushed
@@ -534,6 +628,36 @@ def test_a_checkpoint_without_a_repository_leaves_out_workspace_and_file_history
         staged = entries(ck.guest.staged[session_id(2)])
         assert [name for name in staged if name.startswith("work")] == ["work"]
         assert real_stage(session_id(2), ck.guest.staged[session_id(2)])["files"] >= 1  # the guest's own stage
+
+    run(rig, body)
+
+
+def test_the_conversation_of_a_guest_without_the_rule_reaches_the_hub_without_its_pictures(rig: Rig) -> None:
+    """ADR-072 addendum 2026-12-12 "a checkpoint holds no picture": a guest without `CHECKPOINT-EXCLUDE` exports the
+    pictures of its conversation and its screenshots; the hub gets neither - the workspace leaves as every workspace,
+    and the runner replaces every picture of the conversation by the hub's placeholder (`gitpart.strip`). A guest with
+    the change cleaned its conversation itself: the runner leaves it byte for byte."""
+    picture = json.dumps(
+        {"type": "user", "message": {"content": [{"type": "image", "source": {"data": "iVBORw0KGgoPICTURE="}}]}}
+    ).encode()
+    conversation = TURN + picture + b"\n"
+    screenshot = b"\x89PNG screenshot bytes"
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        ck.guest.archives[sid] = archive(work={".browser/screenshots/a.png": screenshot}, transcript=conversation)
+        stored = uploaded(ck, await checkpoint_object(ck, sid))
+        assert b"iVBORw0KGgoPICTURE=" not in stored
+        assert screenshot not in stored
+        cleaned = entries(stored)[CONVERSATION] or b""
+        placeholder = checkpoint.exclude_rule(ck.pk.kit.session_env.desired)["image_placeholder"]  # type: ignore[index]
+        assert json.loads(cleaned.split(b"\n")[2])["message"]["content"] == [{"type": "text", "text": placeholder}]
+        # a guest with the rule: what it exported is what the hub gets
+        await guest_changes(ck, guest_features.EXCLUDE.name)
+        ck.guest.archives[sid] = archive(work={}, transcript=conversation + TURN)
+        stored = uploaded(ck, await checkpoint_object(ck, sid))
+        assert entries(stored)[CONVERSATION] == conversation + TURN
 
     run(rig, body)
 
