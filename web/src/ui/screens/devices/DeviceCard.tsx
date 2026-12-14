@@ -10,6 +10,7 @@
 // device as two bars (`load`, ADR-819; the measured CPU series in the charts), the free disk only while no disk bar
 // names it. The
 // admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
+import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/device-card';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';

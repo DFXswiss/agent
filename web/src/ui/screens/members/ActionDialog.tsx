@@ -3,6 +3,7 @@
 // stays out of sight, ADR-058 section 4), and its error code with "Try again" if it is refused. Exported for the
 // device screen (WEB-07: unassign and unpair) and the retirement of a device on the platform overview (ADR-1006, with
 // sentences of its own for its refusals, `errorText`).
+import '../../../core/i18n/lazy/members';
 import { type ReactNode, useState } from 'react';
 import { actionErrorCode, BATCH_ATTEMPTS, type SubmitProgress } from '../../../core/org/batch';
 import { useI18n } from '../../i18n';

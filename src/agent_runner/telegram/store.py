@@ -416,6 +416,151 @@ async def prune_out(conn: AsyncConnection[Any]) -> None:
     )
 
 
+@dataclass(frozen=True)
+class Asked:
+    """A question the mirror sent to a chat (`runner.telegram_question`, ADR-993): the Telegram message that holds the
+    poll or the buttons, the assistant message (`draft_id`) of the session it came from - one question for every chat
+    it went to -, the poll's ID (None for buttons), the message's `date`, the sealed question and options, the update
+    that answered the question (in any of its chats; None while it is open) and whether this message was closed."""
+
+    owner_id: str
+    chat_id: int
+    message_id: int
+    session_id: str
+    draft_id: str
+    bot_id: int
+    kind: str
+    poll_id: str | None
+    sent_date: int
+    texts_ct: bytes
+    answer_update: int | None
+    closed: bool
+    close_attempts: int
+
+
+_ASKED = (
+    "owner_id::text, chat_id, message_id, session_id::text, draft_id, bot_id, kind, poll_id, sent_date, texts_ct,"
+    " answer_update, closed, close_attempts"
+)
+
+
+def _asked(row: tuple[Any, ...]) -> Asked:
+    return Asked(
+        owner_id=row[0],
+        chat_id=int(row[1]),
+        message_id=int(row[2]),
+        session_id=row[3],
+        draft_id=row[4],
+        bot_id=int(row[5]),
+        kind=row[6],
+        poll_id=row[7],
+        sent_date=int(row[8]),
+        texts_ct=bytes(row[9]),
+        answer_update=row[10],
+        closed=bool(row[11]),
+        close_attempts=int(row[12]),
+    )
+
+
+async def ask(conn: AsyncConnection[Any], asked: Asked) -> None:
+    """Record a question the mirror sent (a repeat of the same message changes nothing)."""
+    await conn.execute(
+        "INSERT INTO runner.telegram_question (owner_id, chat_id, message_id, session_id, draft_id, bot_id, kind,"
+        " poll_id, sent_date, texts_ct) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+        (
+            asked.owner_id,
+            asked.chat_id,
+            asked.message_id,
+            asked.session_id,
+            asked.draft_id,
+            asked.bot_id,
+            asked.kind,
+            asked.poll_id,
+            asked.sent_date,
+            asked.texts_ct,
+        ),
+    )
+
+
+async def asked_message(
+    conn: AsyncConnection[Any], owner: str, bot_id: int, chat_id: int, message_id: int
+) -> Asked | None:
+    """The question of a Telegram message of the owner's bot (the buttons a press names)."""
+    cur = await conn.execute(
+        f"SELECT {_ASKED} FROM runner.telegram_question"
+        " WHERE owner_id = %s AND bot_id = %s AND chat_id = %s AND message_id = %s",
+        (owner, bot_id, chat_id, message_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else _asked(row)
+
+
+async def asked_poll(conn: AsyncConnection[Any], owner: str, bot_id: int, poll_id: str) -> Asked | None:
+    """The question of a poll of the owner's bot (the poll a vote names)."""
+    cur = await conn.execute(
+        f"SELECT {_ASKED} FROM runner.telegram_question WHERE owner_id = %s AND bot_id = %s AND poll_id = %s",
+        (owner, bot_id, poll_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else _asked(row)
+
+
+async def claim_answer(conn: AsyncConnection[Any], asked: Asked, update_id: int) -> bool:
+    """Take `update_id` as the answer of the question in every chat it went to, unless another update answered it
+    first; True when `update_id` is (now or before) its answer. One answer per question: a second vote, a press in
+    another chat or a press after a vote is no answer."""
+    async with conn.transaction():
+        await conn.execute(
+            "UPDATE runner.telegram_question SET answer_update = %s, updated_at = now()"
+            " WHERE owner_id = %s AND bot_id = %s AND session_id = %s AND draft_id = %s AND answer_update IS NULL",
+            (update_id, asked.owner_id, asked.bot_id, asked.session_id, asked.draft_id),
+        )
+        cur = await conn.execute(
+            "SELECT answer_update FROM runner.telegram_question"
+            " WHERE owner_id = %s AND bot_id = %s AND chat_id = %s AND message_id = %s",
+            (asked.owner_id, asked.bot_id, asked.chat_id, asked.message_id),
+        )
+        row = await cur.fetchone()
+    return row is not None and row[0] == update_id
+
+
+CLOSE_LIMIT = 50
+"""Questions one pass closes at most; more are closed by the next passes."""
+
+
+async def to_close(conn: AsyncConnection[Any], owner: str, bot_id: int, attempts: int) -> list[Asked]:
+    """The owner's answered questions of the bot whose message is not closed yet, with fewer than `attempts` failed
+    attempts, oldest first."""
+    cur = await conn.execute(
+        f"SELECT {_ASKED} FROM runner.telegram_question WHERE owner_id = %s AND bot_id = %s"
+        " AND answer_update IS NOT NULL AND NOT closed AND close_attempts < %s"
+        " ORDER BY updated_at, chat_id, message_id LIMIT %s",
+        (owner, bot_id, attempts, CLOSE_LIMIT),
+    )
+    return [_asked(row) for row in await cur.fetchall()]
+
+
+async def closed(conn: AsyncConnection[Any], asked: Asked, *, done: bool) -> None:
+    """The message of an answered question was closed (`done`), or one more attempt failed."""
+    await conn.execute(
+        "UPDATE runner.telegram_question SET closed = closed OR %s,"
+        " close_attempts = close_attempts + CASE WHEN %s THEN 0 ELSE 1 END, updated_at = now()"
+        " WHERE owner_id = %s AND bot_id = %s AND chat_id = %s AND message_id = %s",
+        (done, done, asked.owner_id, asked.bot_id, asked.chat_id, asked.message_id),
+    )
+
+
+QUESTION_RETAIN_S = 30 * 24 * 3600
+"""Age after which a question's row is dropped (a vote on it then gets `texts.QUESTION_CLOSED`)."""
+
+
+async def prune_questions(conn: AsyncConnection[Any]) -> None:
+    await conn.execute(
+        "DELETE FROM runner.telegram_question WHERE created_at < now() - make_interval(secs => %s)",
+        (QUESTION_RETAIN_S,),
+    )
+
+
 async def notice_sent(conn: AsyncConnection[Any], owner: str, user_id: int) -> bool:
     """The end-to-end notice of the account was recorded as sent (`noticed`)."""
     cur = await conn.execute(

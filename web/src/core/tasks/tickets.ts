@@ -143,7 +143,7 @@ export function metaBody(input: MetaInput): TicketMeta {
 }
 
 /** The body as sent: every field, the empty optional ones as "" only when `clear` (an edit clears, a capture omits). */
-function sealedBody(meta: TicketMeta, clear: boolean): Record<string, string> {
+export function sealedBody(meta: TicketMeta, clear: boolean): Record<string, string> {
   return Object.fromEntries(META_FIELDS.filter((field) => clear || meta[field] !== '').map((f) => [f, meta[f]]));
 }
 
@@ -175,6 +175,8 @@ export interface PreparedCapture {
     readonly urgency?: Urgency;
     readonly assignee_id?: string;
     readonly topic_id?: string;
+    /** `todo` while the hub has the task handling on (ADR-1012); absent otherwise. */
+    readonly handling?: 'todo';
   };
 }
 
@@ -199,6 +201,8 @@ export async function prepareCapture(
     readonly urgency?: Urgency;
     readonly assigneeId?: string | null;
     readonly topicId?: string | null;
+    /** The task handling's `todo`, named while the hub has the feature on (ADR-1012). */
+    readonly handling?: 'todo';
   },
 ): Promise<PreparedCapture> {
   writerState(context, input.org, input.wg);
@@ -217,6 +221,7 @@ export async function prepareCapture(
       ...(input.urgency !== undefined && { urgency: input.urgency }),
       ...(input.assigneeId != null && { assignee_id: input.assigneeId }),
       ...(input.topicId != null && { topic_id: input.topicId }),
+      ...(input.handling !== undefined && { handling: input.handling }),
     },
   };
 }
