@@ -1,0 +1,10 @@
+{
+  "run_id": "0193002d-0000-7000-8000-0000000000d1",
+  "task_id": "0193002d-0000-7000-8000-0000000000a1",
+  "interpreter": "python3",
+  "script": "cHJpbnQoMSkK",
+  "salt": "q1Lw8yCTxLNn2Yp0aQzZcQ6tJxv7d8Kf3eRk0YbW4mA",
+  "last_ok_at": null,
+  "state": null,
+  "timeout_s": 600
+}

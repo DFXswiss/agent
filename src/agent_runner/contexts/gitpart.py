@@ -554,7 +554,8 @@ def strip(
     commit its unsaved files are counted against (only for an archive with workspace members); `count` False: the
     guest got no trees (more than `TREE_DIRS_MAX` directories or `TREE_FILES_MAX` paths, a body over
     `TREE_REQUEST_BYTES`, or the export asked again without them after a `413 size_exceeded`; 05-runner.md section
-    3.6), so nothing was counted - `unsaved` stays unknown."""
+    3.6), or a repository's tree is unknown (`gittree.Tip.known`, then also an older guest's workspace is not
+    counted), so nothing was counted - `unsaved` stays unknown."""
     counts = Stripping(repos=len(references))
     formats = {item.dir: gitobj.object_format(item.head or item.commit) for item in references}
     workspace = _measure(source, limits, counts)
@@ -562,7 +563,7 @@ def strip(
     if workspace:
         with sealfile.open_read(source) as second:
             unsaved, counts.workspace_files, counts.workspace_bytes = unsaved_of(second, trees, formats, limits)
-        counts.unsaved = unsaved
+        counts.unsaved = unsaved if count else None  # a tree the runner does not know: nothing is counted
     with (
         sealfile.open_read(source) as third,
         sealfile.open_write(target) as out,

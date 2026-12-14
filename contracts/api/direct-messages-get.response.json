@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-get.response.json",
+  "title": "GET /v1/direct-messages/{id} response",
+  "description": "One message of the caller (ADR-1050 C4).",
+  "type": "object",
+  "properties": {
+    "message": {
+      "$ref": "objects.json#/$defs/direct_message_row"
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "additionalProperties": false
+}

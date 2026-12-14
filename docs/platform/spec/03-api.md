@@ -1835,7 +1835,8 @@ names its own in `combination_detail` (below).
   `owner_decision_open`.
   A captured task and an analysis run `claude-code` and `codex-app-server` (the owner's
   decision of 2026-12-14, ADR-1027): `antigravity-cli` is `400 request_invalid` at `/agent_program`, and its default
-  does not apply to them. A window (`start`, E-56) runs only `claude-code`, the one program with a terminal: another
+  does not apply to them.
+  A window (`start`, E-56) runs only `claude-code`, the one program with a terminal: another
   known program is `409 combination_unavailable` with `detail.reason` `terminal_window`, and a default of another
   program does not apply to it.
 - **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
@@ -2242,11 +2243,12 @@ kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{
 `model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,
 `support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}`,
 `task.reply` `{completed,entry?}`, `skills.failed` `{setting,error}` (ADR-433), `monitor.alert` `{event}` (ADR-940), `host.waiting` `{operation}` (ADR-904
-stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
+stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), `message.direct` `{from,message}` (ADR-1050), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
 `{}` without a reference; the kinds of work management below: `task.assigned` `{by}`, `task.status` and `task.changed`
 `{by,fields}`, `task.mentioned` `{by,event}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
-task?,level?,subscription?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
-`settings`, `subscriptions` and `org_skills` (`{kind,org}`: the page "Organization skills" `/o/:org/skills`, which
+task?,level?,subscription?,with?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
+`settings`, `subscriptions`, `messages` (`{kind,org,with}`: the conversation with the sender of a direct message,
+ADR-1050) and `org_skills` (`{kind,org}`: the page "Organization skills" `/o/:org/skills`, which
 shows the active organization, so the client makes `org` the active one first, ADR-433 §6)).
 Clients split no `ref` and decide no target themselves; only the web client's own check
 that a support person who is no member of the organization opens the support area stays with the client (it verifies
@@ -2277,7 +2279,7 @@ workgroup-wide causes `device_missing`, `device_unreachable`, `no_capacity` once
 `task.reply` (ADR-351) on a task assigned to another person than its owner: a new task-level whiteboard entry without `notify` (`ref` = the entry, in the storing transaction) and the close of the task (`ref` = `completed`) reach owner and assignee except the author or closer (the user of an agent), each while it reads the workgroup; `invite.accepted` to the inviting admin;
 `subscription.attention` (SUB-NEED, account level, `org_id` null) to the owner of a subscription whose measuring device reports a new `blocker` in `quota.need` – only a person can go on (a check for humans, a login in the subscription's own way, a mailbox) – `ref` = `<blocker>:<subscription record ID>:<cause>`, not again while the same one is unread;
 the web client opens the subscription's login with one click.
-`rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
+`message.direct` (ADR-1050) to the recipient person of a new direct message, in the storing transaction, `ref` = `<sender>:<message>`; `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
 
 Notifications of work management **(new, ADR-906 §9, work package WM-16a; feature `work_management`, §4.6)**.
 Four
@@ -2351,13 +2353,14 @@ While the feature is off no row of these kinds is
 written; rows stored before stay listed with their `detail`.
 
 Push notifications (installable web app, extends ADR-020): after the commit, every published row of the kinds
-`task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`) and `task.reply` is also sent
+`task.idle`, `task.failed`, `task.attention` (categories `needs_decision` and `blocked`), `task.reply` and
+`message.direct` (ADR-1050; variant `message`, `url` `/notifications`, neither sender nor text) is also sent
 to each push subscription of its recipient (`agent_hub.push.sender`), as standard Web Push: payload encrypted for the
 browser (RFC 8291, `aes128gcm`), VAPID authorization with the hub's push key (RFC 8292), `TTL` one day, `Urgency` high
 for a task that waits for its person, failed or is blocked.
 The payload holds no content: `{v, kind, variant, url, tag,
 notification_id, lang, unread}` – `variant` one of `done`, `failed`, `answer`, `decision`, `assigned`, `blocked`,
-`reply`, which the service worker turns into a fixed sentence in `lang`; `url` the in-app path `/o/<org>/t/<task>`
+`reply`, `message`, which the service worker turns into a fixed sentence in `lang`; `url` the in-app path `/o/<org>/t/<task>`
 (else `/notifications`); `tag` `<kind>:<task>`; `unread` the recipient's unread count (app badge).
 A push service that
 answers 404 or 410 no longer knows the subscription: it is deleted (its row stays in `row_history` with the endpoint
@@ -2712,6 +2715,37 @@ The endpoints of the community (`/v1/community…`), its error codes and the aud
 specified in `14-community.md` §4 and §5 (KOR-26, ADR-069).
 The hub computes the reader's unread count and the actions
 of each message there and serves them with the messages, the read position and a deletion; clients compute neither.
+
+### 4.12a Direct messages **(new, ADR-1050)**
+
+Messages between two members of an organization both belong to, end-to-end encrypted (the format: `04-crypto.md`
+§4.19).
+Every route is signed by a browser session or the user's agent (KOR-24), right `user`, and exists only while
+the feature `direct_messages` is on (ADR-906 §11; otherwise `404 not_found`).
+The person of a request is its user, the
+author of a sent message must be the request's cryptographic actor (the user or its own-identity agent).
+The contract,
+with every check in its order, is ADR-1050 C4.
+
+- Endpoint: `POST /v1/direct-messages`
+  - Right: user
+  - Request → Response: `{message: {header, ct, sig}}` → `{id, org, thread, created_at, replayed}`; after the form and the author (the request's actor), a message stored under `header.id` answers first: the same bytes `replayed: true` (also after the members changed), other bytes `409 id_conflict`;
+    the sender person and the recipient (`header.to`) are active user members of `header.org` (sender: `403 forbidden`; recipient: `404 not_found`, itself `400 request_invalid`); `header.reply_to` names a message of the same two persons in the org;
+    `header.keys` names exactly both persons and their active agents in the hub's verified log (`409 conflict` with `detail {reason: "readers_changed", readers}`); signature under the author's key (`401 signature_invalid`); per person 20, then one every 3 s (`429 rate_limited`; a repeat takes no token); audit `direct_message.send {ct_bytes, reply}`;
+    a `message.direct` notification to the recipient and the frame `direct_message` to both persons
+- Endpoint: `GET /v1/direct-messages/conversations`
+  - Right: user, member of `org`
+  - Request → Response: `?org=&before=&limit=` (≤ 100, default 50) → `{org, unread, total, complete, next_before, conversations: [{with, last_id, last_at, unread, messages}]}`, one page newest first; `total` the hub's count of all the caller's conversations in `org`;
+    `before` the other person of a listed conversation (`next_before` of the page before, `400 request_invalid` for none of the caller's) starts the page after it; `next_before` null and `complete` true on the last page; the counts are the hub's
+- Endpoint: `GET /v1/direct-messages`
+  - Right: user, member of `org`
+  - Request → Response: `?org=&with=&before=&limit=` → `{org, with, total, unread, next_before, messages: [row]}`, one conversation newest first, `total` the hub's count of all its messages; `row = {id, org, from, author, to, reply_to, thread, created_at, read_at, message}`
+- Endpoint: `GET /v1/direct-messages/{id}`
+  - Right: user, one of the two persons, member of its org
+  - Request → Response: → `{message: row}`; anybody else `404 not_found`
+- Endpoint: `PUT /v1/direct-messages/read`
+  - Right: user, member of `org`
+  - Request → Response: `{org, with, until}` → `{org, with, unread, marked}`: `read_at` on the unread messages from `with` to the caller up to `until`
 
 ### 4.13 Rights profiles (KOR-51, ADR-094)
 
@@ -3138,6 +3172,8 @@ A refused client waits the
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch, untold}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again, or another `untold`: a session told, another reason; ADR-608, contracts/changes/PR-LIST-OPEN.md), and from the job `contexts.pr_watch_untold` for each link it audits past the bound;
     `watch` and `untold` as `GET /v1/workgroups/{wg}/pr-links` serves them (a client sets or clears both from the frame); only to readers of the link's workgroup
+- Frame: `direct_message`
+  - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 
@@ -3443,6 +3479,37 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` **(ADR-940)**
   - Right: device:wg
   - Request → Response: `{}` → `{}`: the device that serves the task's main session delivered the wake (listed in the section `monitor` until then); a repeat changes nothing; audit `monitor.delivered`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/turns/{ref}` **(ADR-940 P3)**
+  - Right: device:wg
+  - Request → Response: `{}` → `{}`: the device that serves the task's main session reports that the turn a delivered wake's prompt (`ref` the wake) or the newest prompt of the owner's hosted orchestrator (`ref` that prompt's event) started ended - the end of exactly that turn, as the device saw it (ADR-940 §7).
+    The section `monitor` of the device state lists these watched turns until then (`turns: [{task_id, kind wake|asked, ref}]`).
+    A watch belongs to the main session its prompt went to (`turn_session`, `asked_session`) and is listed only to that session's device while it is live;
+    when that session has ended (`stopped` or `failed`) without the report, the monitor's sweep moves the watch of the orchestrator's prompt to the session that took the task over (`moved_from`, `failover_of`) or else closes the watch (reason `session_ended`) and still orders the notice.
+    The first report sets `monitor_wake.turn_ended_at` or `monitor.asked_ended_at` (reason `reported`) and orders the notice `turn_end` while the owner has a hosted orchestrator (its device is told); a repeat changes nothing; a device other than the one of the watch's session, a `ref` that is neither a delivered wake of the task nor its newest asked prompt, or a task whose mode is off `404`;
+    audit `monitor.turn {kind, ref, reason, notice_id}`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/check` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: `{operation_id, sealed, sha256, size, first}` → `{version}`: the outcome of an open `monitor.set_check` of this task that the calling device registered (else `404`): the check sealed under the workgroup key (04-crypto.md §4.11d) stored as the next version (`sha256` of the sealed bytes checked, `size` of the script);
+    `first` (a newly drawn key salt) while a version exists `409 conflict` reason `check_exists`, a version without `first` while none exists `400`; the mode off or the task closed `409 conflict` reason `monitor_off`; audit `monitor.check_set {version, size, sha256}`
+- Endpoint: `GET /v1/device/tasks/{task}/monitor/check/{version}` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: → `{version, sealed, sha256, size}`: a stored check version (`404` for none); read resource `device.monitor.check`
+- Endpoint: `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: → `{run_id, state, error_code, check_version, result_sealed, state_sealed}`: a run of the task with its sealed parts as reported (`404` for a run of another task); read resource `device.monitor.run`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: `{operation_id, hours?, ack}` → `{acked, muted_until}`: the outcome of an open `monitor.mute`: the open hit of the digest, else its newest row, acknowledged and/or muted for `hours` or until it clears (`muted_until` 9999-12-31, which the clear sets back to null); `ack` without `hours` only acknowledges; a digest never reported `404`; `409 monitor_off`;
+    audit `monitor.mute {digest, hours, ack}`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/interval` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: `{operation_id, interval_s}` → `{interval_s}`: the outcome of an open `monitor.configure`; `409 monitor_off`; audit `monitor.update {interval_s}` by the device when it changed
+- Endpoint: `PUT /v1/device/monitor/notices/{notice}` **(ADR-940 P3)**
+  - Right: device:any
+  - Request → Response: `{notices: [uuid, 1-100]}` → `{}`: the device of the owner's hosted orchestrator's live main session delivered the listed notices of the owner's monitors (a brake, stale, recovered or the end of a turn after a wake or the owner's own orchestrator's prompt;
+    ordered only while the owner has a hosted orchestrator) as **one** prompt of the platform (cause `monitor`, no content but each task's number and its latest event); `{notice}` is the newest of them and is among `notices`.
+    The section `monitor` of the device state lists, for the owners whose orchestrator session is live on that device, the newest undelivered notice of each task until then (`notices: [{notice_id, task_id, task_number, event, session_id}]`); each listed notice is delivered with the older undelivered notices of its task it superseded.
+    Another device, an unknown notice, notices of several owners or a path outside `notices` `404`; a repeat changes nothing; audit `monitor.notice {notice_id, event, delivery_id, superseded}` per listed notice
 - Endpoint: `PUT /v1/device/tasks/{task}/modes/{mode}/driver` **(KOR-75)**
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
@@ -3869,6 +3936,12 @@ JSON bodies except tar streams.
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`
 - Endpoint: `POST /v1/sessions/{id}/pings`
   - Request → Response: `{ping_id,kind:"whiteboard.entry"|"subagent.finished"|"operation.finished",level?,ref}` → `{}`
+- Endpoint: `POST /v1/sessions/{id}/monitor/check` **(ADR-940 P2)**
+  - Request → Response: `{path}` → `{script, size}`: the file of a monitor's check in the session's workspace (a regular file reached without a link, b64u, at most 256 KiB; `path_invalid`, `not_found`, `size_exceeded`) for `monitor.set_check`
+- Endpoint: `POST /v1/sessions/{id}/monitor/run` **(ADR-940 P2)**
+  - Request → Response: `{run_id, task_id, interpreter, script, salt, last_ok_at, state, timeout_s}` → `{outcome, error_code, started_at, ended_at, hits, state, note, operations}`: one run of a monitor's check in a transient unit as a dynamic user of its own per run (`DynamicUser`, `ProtectProc=invisible`;
+    no network, no workspace, its own run directory read-only and no other run's, its private `/tmp`, the session's cgroup bounds, `RuntimeMaxSec` the time limit) with its door `AGENT_MONITOR_SOCKET` to the session's `dfx.debug` and `loki.query` (any other type `rights_denied`);
+    the output checked against `contracts/monitor/run.json` (`exit_nonzero`, `output_invalid`, `bounds`, `start_failed`, `timeout`); for `ok` each hit with its `digest` and `fingerprint` under the salt (04-crypto.md §4.11d)
 - Endpoint: `GET /v1/journal`
   - Request → Response: `?after=<seq>&limit=<n>&wait=<s ≤ 25>` → `{records:[{seq,ts,session_id,kind,body}],head}` (long poll); the `body` of a record of a kind with content (all but states, errors, usage, `session.tools_ready`, `session.pr_missing`, `ping.delivered`, `metrics`) of a session that got `fs_key` is `{sealed}` under the session's journal key (`agent_guest.journalseal`,
     ADR-776 section 4), opened only by the runner (`agent_runner.sessions.sealed`)
@@ -4612,6 +4685,30 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{result_type, entries, series, rows_total, truncated}` – run by the hub with its own login (`POST /v1/device/loki/query`), read only (one `GET` of `/loki/api/v1/query_range`); refusals as `rights_denied`, `limit_exceeded`, `params_invalid`, `upstream_error`, `timeout`; `hub_unreachable` while the device cannot reach the hub
+- Type: `monitor.set_check` (ADR-940 §2, P2)
+  - Params: `{path, interpreter?}`
+  - Formal checks (runner): `path` a relative path of the session's workspace (no empty, `.` or `..` segment, at most 1024 characters), a regular file of 1 byte to 256 KiB; `interpreter` `python3` (default), `node` or `bash`; class `write`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: `{version, size, sha256}` – the guest reads the file (`POST /v1/sessions/{id}/monitor/check`), the device seals it with the key salt of version 1 (a new one for the first) under the workgroup key (04-crypto.md §4.11d) and stores it (`PUT /v1/device/tasks/{task}/monitor/check`; `409 check_exists` retried); `409 monitor_off` ⇒ `not_found`
+- Type: `monitor.result` (ADR-940 §8, P2)
+  - Params: `{run_id}`
+  - Formal checks (runner): a run of the session's own task; class `read`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{run_id, outcome, error_code, hits, note}` – `GET .../monitor/runs/{run}/sealed`, the result opened on the device (`404` ⇒ `not_found`)
+- Type: `monitor.mute` (ADR-940 §4, P2)
+  - Params: `{key, hours?, ack?}`
+  - Formal checks (runner): `key` 1–200 characters, `hours` 1–8760 (absent: until the hit clears), `ack` acknowledges (with no `hours`: only that); class `write`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{acked, muted_until}` – the key's digest under the check's salt (`PUT .../monitor/mutes/{digest}`; no check yet or a digest never reported ⇒ `not_found`)
+- Type: `monitor.configure` (ADR-940 §3, P2)
+  - Params: `{interval_s}`
+  - Formal checks (runner): 60–86400; class `write`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{interval_s}` – `PUT .../monitor/interval`; never a brake
 - Type: `web.request` (ADR-904 S1b, ADR-101 decision 2)
   - Params: `{item, url, method?, place?, headers?, body?, timeout_seconds?}`
   - Formal checks (runner): `item` the ID of an agent vault item (kind `api_key` or `login`) whose policy names the session's workgroup, task and the tool `web_request`; `url` `https`, a host name or IPv4 address, no user part or fragment, at most 2048 characters, on the origin the item's `url` field names; `method` `GET` (default), `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`;
@@ -4925,7 +5022,8 @@ Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` 
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
 `workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3).
 Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session); links between tasks (ADR-455 §4): `conflict` (409, the
-same pair and kind under another link ID).
+same pair and kind under another link ID); direct messages (ADR-1050 C4): `conflict` (409, `detail.reason`
+`readers_changed` with `detail.readers`, the readers the hub expects).
 
 ## 12. Limits and timeouts (defaults; configurable only where marked)
 

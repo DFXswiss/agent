@@ -15,9 +15,9 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    git blob and nothing of it is kept; a link counts like a file whose content is its target, an entry the walk
    cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
    protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
-   ``CONTEXT-NO-WORKSPACE``; more than ``TREE_DIRS_MAX`` repository directories, more than ``TREE_FILES_MAX`` paths
-   in all, a request body over ``TREE_REQUEST_BYTES``; the export asked again without them after a ``413
-   size_exceeded`` of the request with them - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
+   ``CONTEXT-NO-WORKSPACE``; above ``TREE_DIRS_MAX`` directories, ``TREE_FILES_MAX`` paths or ``TREE_REQUEST_BYTES``;
+   a commit's tree it does not know; asked again without them after a ``413 size_exceeded`` of the request with them
+   - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
    zero counts and no ``unsaved``: nothing was counted, so an older runner names the workspace as not restored and
    holds a golden switch, and this release records it as not counted - never ``empty``, which an older runner would
    take for a complete workspace

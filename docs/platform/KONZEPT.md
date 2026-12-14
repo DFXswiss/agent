@@ -3301,6 +3301,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
   der offenen Abweichungen fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+- **Nachtrag 2026-12-14 (Auftraggeber, owner decision 14.12.2026, Pull Request #1069):** Die offene Abweichung von
+  [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
+  Die Erweiterung
+  beruht auf seinem Entscheid, wie ihn seine Anweisung vom 2026-12-14 liest.
+  Wortlaut des Auftraggebers: „codex und
+  claude vollständig identisch machen“.
+  Die Anweisung vom 2026-12-14, die die Plattform als vom Auftraggeber über
+  seinen eigenen Agenten gesendet bestätigt hat, liest diesen Satz so (Lesart seines Agenten, neutral wiedergegeben):
+  „keep security parity: a key of the second program is handled exactly like a credential of the first program is
+  handled today“.
+  Damit sind
+  `openai_api_key` und `openai_subscription` Datensätze unter dem `CK` des Owners; auf dem direkten Weg öffnet sie
+  ein Runner-Gerät und gibt sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des
+  ersten Programms ([E-81](#e-81), Nachtrag vom 2026-12-14;
+  [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md),
+  [ADR-538](adr/538-a-runner-is-only-hardware.md) §3 und §7).
+  Die Erweiterung endet mit P6 von ADR-538 zusammen
+  mit dem ersten Programm; weitere Erweiterungen erlaubt sie nicht.
 
 <a id="e-79"></a>
 
@@ -3466,9 +3484,37 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
   Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
 - **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
-  #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3,
+  #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3
+  (seit dem Nachtrag vom 2026-12-14 nur noch für Google; Codex nimmt den doppelten Weg des ersten Programms),
   das dieselbe Aufgabe vorher baut: #1028 (P2) und #1029 (P3 Teil 1, Boot-Schlüssel), dann #1030 (P3 Teil 2, das Relay
   mit einer Schnittstelle je Providerfamilie), danach #1027.
+- **Nachtrag 2026-12-14 (owner decision 14.12.2026, Pull Request #1069):** „codex und claude vollständig identisch
+  machen“.
+  Codex läuft genau wie Claude Code: dieselben Runner-Geräte und Work-VMs, dieselbe Platzierung, derselbe
+  Start, dieselben Sessions, Werkzeuge, Subagenten, Rechteprofile und Wiederherstellung aus dem Checkpoint, der
+  gehostete und der Haupt-Orchestrator, erfasste Aufgaben und Analysen, dieselbe Seite für den Modellzugang und
+  derselbe Umgang mit Zugangsdaten.
+  `openai_api_key` und `openai_subscription` sind Datensätze des Owners unter
+  seinem `CK` wie die Claude-Datensätze und nehmen den doppelten Weg des ersten Programms: das zentrale Modell-Relay,
+  solange eines online ist, sonst den direkten Weg (der Runner öffnet den Datensatz und gibt ihn dem Gateway der VM,
+  das ihn einsetzt; Codex hält nur das Gateway-Token).
+  Damit gilt Punkt 1 für OpenAI nicht mehr.
+  **Das erweitert die offene
+  Abweichung von [E-62](#e-62) auf die Familie `openai`:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und
+  geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
+  Das
+  darf nach [E-78](#e-78) Punkt 8 nur der Auftraggeber; die Erweiterung beruht auf seinem Entscheid vom 2026-12-14,
+  wie ihn seine Anweisung dieses Tages liest (Nachtrag zu E-78).
+  Die erweiterte Abweichung endet für beide Programme mit P6 von ADR-538.
+  Der
+  ChatGPT-Plan-Login ist erlaubt wie ein Claude-Abo.
+  Es bleiben drei Sicherheitsausnahmen: das Abnahme-Gate der
+  Angriffssuite je gepinnter Version, kein Abo-Token in der Sandbox des Programms und dessen eigene Subagenten, Shell
+  und Sandbox ausgeschaltet.
+  Offen als Folgearbeit: das Fenster (`start: true`) für Codex.
+  Für die Antigravity CLI
+  bleibt alles wie oben ([ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Nachtrag vom
+  2026-12-14; [ADR-538](adr/538-a-runner-is-only-hardware.md) §3).
 
 <a id="e-82"></a>
 
@@ -3794,8 +3840,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
-    Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und die Abo-Zugänge der neuen Familien (Entscheid des Owners)
-  - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugänge nach ADR-1027 Abschnitt 12 b und c
+    Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
+    Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
+  - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -3875,7 +3922,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
     der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll;
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
-    dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm
+    dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
+    Seit 2026-12-14 erweitert auf die Familie `openai`, gestützt auf den Entscheid des Auftraggebers, wie ihn seine Anweisung dieses Tages liest ([E-78](#e-78), Nachtrag vom 2026-12-14):
+    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (vorgesehen, noch nicht gebaut)
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,

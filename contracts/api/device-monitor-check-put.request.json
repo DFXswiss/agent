@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-check-put.request.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/check request",
+  "description": "The outcome of an operation monitor.set_check that this device executes (ADR-940 section 2): the check sealed under the task's workgroup key with the monitor's key salt (b64u, at most 393216 bytes), the SHA-256 of the sealed bytes, the size of the script, and whether the device drew a new key salt (first: the hub refuses it with 409 conflict reason check_exists once the task has a version, so two first versions never carry two salts). The hub stores it as the next version and never opens it.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "sealed": {
+      "type": "string",
+      "description": "b64u of the sealed bytes (canonical base64url without padding)",
+      "pattern": "^[A-Za-z0-9_-]{2,524288}$"
+    },
+    "sha256": {
+      "$ref": "../common.json#/$defs/sha256_hex"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 262144
+    },
+    "first": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "operation_id",
+    "sealed",
+    "sha256",
+    "size",
+    "first"
+  ],
+  "additionalProperties": false
+}

@@ -55,7 +55,7 @@ def _checked(ops: Ops, task: str, version: int = 1) -> None:
 
 
 def _sweep(ops: Ops, now: datetime) -> int:
-    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now))
+    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=ops.hub.app.state.hub.config))
 
 
 def _section(ops: Ops, device: Any = None) -> dict[str, Any]:
@@ -232,7 +232,7 @@ def test_no_run_without_a_check_a_live_session_or_the_mode(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.monitor SET check_version = 1 WHERE task_id = %s", task)
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     assert _sweep(ops, now) == 0  # no live main session
-    assert _section(ops) == {"api": 1, "runs": [], "wakes": []}
+    assert _section(ops) == {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []}
     ops.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
     assert _put(ops, task, {"paused": True}).status_code == 200
     assert _sweep(ops, now) == 0  # paused
@@ -263,6 +263,8 @@ def test_a_run_reported_ok_with_hits_wakes_the_session(ops: Ops, published: Memo
             "check_version": 1,
             "timeout_s": 30,
             "ordered_at": section["runs"][0]["ordered_at"],
+            "last_ok_run_id": None,
+            "last_ok_at": None,
         }
     ]
     assert _section(ops, ops.scene.other_device)["runs"] == []
@@ -557,7 +559,7 @@ def test_mode_off_and_a_closed_task_stop_runs_and_wakes(ops: Ops) -> None:
     assert [item["run_id"] for item in _section(ops)["runs"]] == [second]
     assert len(_section(ops)["wakes"]) == 1
     assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
-    assert _section(ops) == {"api": 1, "runs": [], "wakes": []}
+    assert _section(ops) == {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []}
     assert _report(ops, task, second, hits=[_hit("b")]).json() == {"wake_id": None}  # stored, nothing woken
     assert ops.desk.rows("SELECT count(*) FROM hub.monitor_hit WHERE task_id = %s", task) == [(1,)]
     third_task, _third = _on(ops)

@@ -17,7 +17,7 @@
 - `src/agent_runner/github/checkout.py` | GA-09, GA-10, GA-11
 - `src/agent_runner/github/client.py` | DW-02, GA-12, GA-13, GA-14, GA-15
 - `src/agent_runner/github/comments.py` | GA-01
-- `src/agent_runner/github/commit.py` | GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22
+- `src/agent_runner/github/commit.py` | CT-24, GA-16, GA-17, GA-18, GA-19, GA-20, GA-21, GA-22
 - `src/agent_runner/github/connect_store.py` | GA-23
 - `src/agent_runner/github/connection.py` | GA-24
 - `src/agent_runner/github/device_flow.py` | GA-25, GA-26, GA-27, GA-28
@@ -216,7 +216,7 @@
 - risk: medium
 
 ### GA-14  Refusal of outgoing text that names AI vendors or models
-- where: `src/agent_runner/github/client.py` `GitHubClient.request` (578-583), `TextRefused` (173); `src/agent_runner/github/commit.py` `trailers` (663), `check` (687)
+- where: `src/agent_runner/github/client.py` `GitHubClient.request` (578-583), `TextRefused` (173); `src/agent_runner/github/commit.py` `trailers` (685), `check` (705)
 - names: `agent_runner.github.client:TextRefused`, `agent_runner.github.client:GitHubClient.request`, `agent_runner.github.commit:trailers`, `agent_runner.github.commit:COAUTHOR_NAMES_AI`
 - kind: policy-check
 - decides: that a write request, commit message or co-author trailer is refused before it is sent (`vendor_names.outgoing`, ADR-657).
@@ -242,7 +242,7 @@
 - risk: medium
 
 ### GA-16  Who is author, committer and co-author of a commit, and whether it may be unsigned
-- where: `src/agent_runner/github/commit.py` `commit_identity` (559), `_person` (391), `_company` (454), `_is_company` (446), `_co_authors` (530)
+- where: `src/agent_runner/github/commit.py` `commit_identity` (580), `_person` (400), `_company` (463), `_is_company` (455), `_co_authors` (554)
 - names: `agent_runner.github.commit:commit_identity`, `agent_runner.github.commit:_person`, `agent_runner.github.commit:_company`, `agent_runner.github.commit:_is_company`, `agent_runner.github.commit:_co_authors`, `agent_runner.github.commit:UNSIGNED_POLICY`, `agent_runner.github.commit:COMPANY_SAME`, `agent_runner.github.commit:COMPANY_SIGNED`, `agent_runner.github.commit:NOT_INSTRUCTING`
 - kind: policy-check, admit, choose
 - decides: whether the named identities may be used, the company-account rules (same record, always signed, acting person as first co-author), who may be a co-author (a human who instructed the task, from prompts stored on this device), and that `signing: none` needs the workgroup setting.
@@ -255,7 +255,7 @@
 - risk: high
 
 ### GA-17  Which record's key signs a commit, and which identity is suggested instead
-- where: `src/agent_runner/github/commit.py` `account_signer` (483), `_keyed` (467), `_next_step` (606), `signing_seed` (903)
+- where: `src/agent_runner/github/commit.py` `account_signer` (492), `_keyed` (476), `_next_step` (627), `signing_seed` (1003)
 - names: `agent_runner.github.commit:account_signer`, `agent_runner.github.commit:_keyed`, `agent_runner.github.commit:_next_step`, `agent_runner.github.commit:signing_seed`
 - kind: choose, rank, fallback
 - decides: picks another record of the same GitHub account whose key signs (primary first, then cached records of user, task organization, operator organization; the hub's lists only when the cache yields none), and which identity the refusal message recommends.
@@ -268,7 +268,7 @@
 - risk: medium
 
 ### GA-18  What a commit may contain: limits, secrets, paths, protected names, modes, empty commits
-- where: `src/agent_runner/github/commit.py` `new_tree` (237), `file_mode` (227), `finish` (267), `scan` (312), `_check` (735-742), constants (162-164)
+- where: `src/agent_runner/github/commit.py` `new_tree` (246), `file_mode` (236), `finish` (276), `scan` (321), `_check` (718-793), constants (171-173)
 - names: `agent_runner.github.commit:new_tree`, `agent_runner.github.commit:file_mode`, `agent_runner.github.commit:finish`, `agent_runner.github.commit:scan`, `agent_runner.github.commit:MAX_CHANGES`, `agent_runner.github.commit:MAX_FILE`, `agent_runner.github.commit:MAX_TOTAL`, `agent_runner.operations.rules:COMMIT_LIMITS`, `agent_runner.operations.rules:find_secret`
 - kind: policy-check, threshold
 - decides: which workspace files become additions, modifications or deletions (protected names and skipped paths stay), the 500 files / 10 MiB / 50 MiB limits, the secret patterns, `no_changes` versus `allow_empty`, and which mode a file gets.
@@ -281,7 +281,7 @@
 - risk: high
 
 ### GA-19  The parent of a commit when the branch does not exist
-- where: `src/agent_runner/github/commit.py` `_parent` (323), `_check` (703-713)
+- where: `src/agent_runner/github/commit.py` `_parent` (332), `_check` (718-793)
 - names: `agent_runner.github.commit:_parent`, `agent_runner.github.checkout:base_sha`
 - kind: fallback, local-state
 - decides: takes the branch head at GitHub now (in the fork when routed), else the commit of the session's latest checkout on this device.
@@ -294,7 +294,7 @@
 - risk: medium
 
 ### GA-20  Refusing a commit while a prepared merge is open
-- where: `src/agent_runner/github/commit.py` `_prepared` (621), `_check` (711-712), `_marked` (636)
+- where: `src/agent_runner/github/commit.py` `_prepared` (643), `_check` (718-793), `_marked` (658)
 - names: `agent_runner.github.commit:_prepared`, `agent_runner.github.commit:_marked`, `agent_runner.github.commit:MERGE_PENDING`, `agent_runner.github.commit:MERGE_OUTDATED`
 - kind: admit, local-state, policy-check
 - decides: `merge_pending` for a normal commit while a merge preparation exists, `merge_outdated` when the preparation does not match the head, and the conflict-marker check of a merge commit.
@@ -307,7 +307,7 @@
 - risk: medium
 
 ### GA-21  Inline texts versus blobs when uploading a commit
-- where: `src/agent_runner/github/commit.py` `_upload` (809), `inline_text` (775), `INLINE_BYTES` (201)
+- where: `src/agent_runner/github/commit.py` `_upload` (888), `inline_text` (807), `INLINE_BYTES` (210)
 - names: `agent_runner.github.commit:_upload`, `agent_runner.github.commit:inline_text`, `agent_runner.github.commit:INLINE_BYTES`
 - kind: choose, fallback, threshold
 - decides: which files go inline into the tree request (up to 2 MiB) and the fallback to blobs when GitHub refuses or builds another tree.
@@ -320,7 +320,7 @@
 - risk: low
 
 ### GA-22  Device clocks in what is written to GitHub and into records
-- where: `src/agent_runner/github/commit.py` `_attributed` (927); `src/agent_runner/github/keeper.py` `merge_commit` (619), `act` (757); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
+- where: `src/agent_runner/github/commit.py` `_attributed` (1018); `src/agent_runner/github/keeper.py` `merge_commit` (619), `act` (757); `src/agent_runner/github/device_flow.py` `_signing` (397), `_body` (423); `src/agent_runner/github/app_form.py` `app_jwt` (40); `src/agent_runner/github/a38.py` `check` (146)
 - names: `agent_runner.github.commit:_attributed`, `agent_runner.github.keeper:merge_commit`, `agent_runner.github.keeper:act`, `agent_runner.github.device_flow:_body`, `agent_runner.github.app_form:app_jwt`, `agent_runner.github.app_form:JWT_BACK_S`, `agent_runner.github.app_form:JWT_AHEAD_S`
 - kind: measure-decide
 - decides: commit author and committer time, the key title's date, a record's `created_at`, the JWT validity window, the guard's `posted_at`, and the first migration ID of a restamp (GA-45): all from the device's wall clock.

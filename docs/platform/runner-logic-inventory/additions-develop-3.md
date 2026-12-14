@@ -82,7 +82,7 @@ Line numbers refer to ceded4c, except those in modules the pull request of the A
 - risk: low
 
 ### DW-05  The device skips a session's checkpoint upload by a limit an earlier refusal named
-- where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (265), `Checkpointer.upload` (640-648), `Checkpointer._send` (650-688); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
+- where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (267), `Checkpointer.upload` (648-656), `Checkpointer._send` (658-696); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
 - names: `agent_runner.contexts.checkpoint:_object_limit`, `agent_runner.contexts.env:ContextEnv.object_limits`
 - kind: admit, local-state, fallback
 - decides: that after a `quota_exceeded` of scope `object` naming `detail.quota.limit`, every later checkpoint of the same session with a larger sealed size is not sent and ends `refused` (`upload_skipped`), staying only on this device; the first oversized checkpoint of every other session is still sent.
