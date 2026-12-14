@@ -105,8 +105,8 @@ handles the second program's credentials exactly like the first program's): a re
 in the signed header which login it routes - the plaintext of a request is sealed to the device. It is routed like
 `claude.login`: to the device the client chose for a subscription login
 (`agent_hub.requests.purposes.SUBSCRIPTION_LOGIN`: the central executor where one exists, else a runner device), and
-the device stores its result as the owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with
-the request, `CREDENTIAL_KINDS`)."""
+the device stores its result as the owner's `openai_subscription` record under `CK`
+(`PUT /v1/device/credentials/{owner}/openai_subscription` with the request, `CREDENTIAL_KINDS`)."""
 CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records

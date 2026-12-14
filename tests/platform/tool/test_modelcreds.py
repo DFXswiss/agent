@@ -136,7 +136,7 @@ def test_the_kinds_are_the_contracts() -> None:
 
 def test_the_second_programs_kinds_are_neither_stored_nor_checked_here(hub: HubFake) -> None:
     """The hub answers a write of the second program's kinds here with `404` (they are records under `CK`): the tool
-    offers neither `set` nor `check` for them and refuses them before it asks the hub; `remove` still takes a kept row."""
+    offers neither `set` nor `check` for them and refuses them before it asks the hub; `remove` takes a kept row."""
     for kind in ("openai_api_key", "openai_subscription"):
         with pytest.raises(PlatformError) as refused:
             modelcreds.model_set(None, kind, "sk-x")  # type: ignore[arg-type]
