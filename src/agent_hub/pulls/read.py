@@ -18,9 +18,13 @@ formats what it read: the hub answers from no copy in memory, and the client com
 - `changes`: the change feed of `hub.core_pull_change` of the organization, oldest first by time and ID, at most
   `CHANGES_MAX` per page, after a time (`since`) or after a change (`after`, its exact time and ID).
 
-The task of a pull request is the one of its newest link of role `created`, else of its newest link (section 6), with
-its number, state and `living` (the task is not closed and its newest main session has not ended); `null` without a
-link (`hub.core_pull_task` is written by part 5 of ADR-1137).
+The task of a pull request (`pulls`, `pull`) is its responsible task of section 6, the rule of
+`agent_hub.pulls.tasks.responsible` joined into the route's one statement (`tasks.responsible_join`): the open task of
+its newest `created` link, else the newest open task with a link in a working role (a `read`, `commented`, `reviewed`,
+`updated` or `merged` link alone never counts), else the closed task of its newest `created` link, else its title's
+task; `via` names the rule. The answer carries its ID, number, state, `last_activity_at`, `living` (the task is not
+closed and its newest main session has not ended), `via`, `source` and `role`; `null` when no rule names a task, and
+only those pass `task=none`.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
-from agent_hub.sessions.derive import ENDING
+from agent_hub.pulls import tasks
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
@@ -48,19 +52,14 @@ PULL_COLUMNS: LiteralString = (
     " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.mergeable_pending_since, p.ci, p.ci_counts,"
     " p.review1_count, p.review1_result, p.review1_head_sha, p.review1_on_head, p.review2_count, p.review2_result,"
     " p.review2_head_sha, p.review2_on_head, p.comments, p.comment_id, p.comment_author, p.comment_at, p.class,"
-    " p.counted, p.merge_ready, p.release, p.read_at, p.written_by, p.delivery_seq,"
-    " k.task_id, k.source, k.role, t.number, t.state,"
-    " (SELECT s.state FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
-    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
+    " p.counted, p.merge_ready, p.release, p.read_at, p.written_by, p.delivery_seq, " + tasks.RESPONSIBLE_COLUMNS
 )
-"""The columns of a pull request with its repository and task (`_pull` reads them in this order)."""
+"""The columns of a pull request with its repository and responsible task (`_pull` reads them in this order)."""
+PULL_WIDTH = 52
+"""The number of `PULL_COLUMNS`: 44 of the pull request, 8 of its task (`tasks.RESPONSIBLE_COLUMNS`)."""
 
-TASK_JOIN: LiteralString = (
-    " LEFT JOIN LATERAL (SELECT k.task_id, k.source, k.role FROM hub.core_pull_task k"
-    " WHERE k.repo_id = p.repo_id AND k.number = p.number"
-    " ORDER BY (k.role = 'created') DESC NULLS LAST, k.at DESC, k.id DESC LIMIT 1) k ON true"
-    " LEFT JOIN hub.task t ON t.id = k.task_id"
-)
+TASK_JOIN: LiteralString = tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
+"""The responsible task of `p` (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6)."""
 
 SUMMARY: LiteralString = (
     "SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
@@ -95,7 +94,7 @@ PULL: LiteralString = (
     " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number)"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
     + TASK_JOIN
-    + " WHERE r.org_id = %s AND r.unlisted_at IS NULL AND r.full_name = %s AND p.number = %s"
+    + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.full_name = %(repo)s AND p.number = %(number)s"
 )
 
 CHANGES: LiteralString = (
@@ -138,16 +137,13 @@ def _json_time(value: str | None) -> str | None:
 
 
 def _task(row: Sequence[Any]) -> dict[str, Any] | None:
-    task_id, source, role, number, state, session_state = row
-    if task_id is None:
+    """The responsible task as the routes answer it (03-api.md section 4.20): the fields ADR-1137 section 6 names."""
+    found = tasks.answer(row)
+    if found is None:
         return None
     return {
-        "id": str(task_id),
-        "number": None if number is None else int(number),
-        "state": None if state is None else str(state),
-        "living": state is not None and state != "closed" and session_state is not None and session_state not in ENDING,
-        "source": source,
-        "role": role,
+        "id": found["task_id"],
+        **{name: found[name] for name in ("number", "state", "last_activity_at", "living", "via", "source", "role")},
     }
 
 
@@ -156,7 +152,7 @@ def _review(count: int, result: str | None, head_sha: str | None, on_head: bool)
 
 
 def _pull(row: Sequence[Any]) -> dict[str, Any]:
-    """One pull request of `PULL_COLUMNS` (its first 50 values)."""
+    """One pull request of `PULL_COLUMNS` (its first `PULL_WIDTH` values)."""
     mergeable_for = None if row[19] is None else {"head_sha": row[19], "base_sha": row[20]}
     comment = None if row[34] is None else {"id": int(row[34]), "author": row[35], "at": _time(row[36])}
     return {
@@ -195,7 +191,7 @@ def _pull(row: Sequence[Any]) -> dict[str, Any]:
         "read_at": _time(row[41]),
         "written_by": row[42],
         "delivery_seq": None if row[43] is None else int(row[43]),
-        "task": _task(row[44:50]),
+        "task": _task(row[44:PULL_WIDTH]),
     }
 
 
@@ -273,7 +269,7 @@ def pulls(connection: Any, org: UUID, found: Filter) -> dict[str, Any]:
             clauses.append(clause)
             params[name] = value
     if found.no_task:
-        clauses.append("k.task_id IS NULL")
+        clauses.append("t.id IS NULL")
     query: LiteralString = (
         "SELECT "
         + PULL_COLUMNS
@@ -291,7 +287,7 @@ def pulls(connection: Any, org: UUID, found: Filter) -> dict[str, Any]:
 
 def pull(connection: Any, org: UUID, full_name: str, number: int) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one."""
-    row = connection.execute(PULL, (org, full_name, number)).fetchone()
+    row = connection.execute(PULL, {"org": org, "repo": full_name, "number": number}).fetchone()
     if row is None:
         raise HubError("not_found")
     item = _pull(row)
@@ -300,10 +296,10 @@ def pull(connection: Any, org: UUID, full_name: str, number: int) -> dict[str, A
             **check,
             **{name: _json_time(check[name]) for name in ("started_at", "completed_at", "updated_at", "read_at")},
         }
-        for check in row[50]
+        for check in row[PULL_WIDTH]
     ]
     item["reviews"] = [
-        {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[51]
+        {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[PULL_WIDTH + 1]
     ]
     return item
 

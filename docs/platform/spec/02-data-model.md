@@ -894,6 +894,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     else the closed task of the newest `created` row (`created_closed`);
     else the newest `title` row or the match of the stored title (`title`); else none.
     A row whose task no longer exists is skipped.
+    The read routes of the pull requests (ADR-1137 §7, `agent_hub.pulls.read`) answer this task: they join the same rule (`agent_hub.pulls.tasks.responsible_join`) into their one statement.
 - Table: `telegram_bot_use`
   - Columns: `id` PK (the row's own ID), `credential_id` (the record's ID, no foreign key; UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_credential_id_key`), `owner_id` (UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_owner_id_key`), `bot_id` bigint (UNIQUE among the claimed rows without `removed_at`:
     partial index `telegram_bot_use_bot_id_key`), `state` CHECK in (`unchecked`,`ok`,`token_revoked`,`conflict`,`unreachable`,`mismatch`), `refused`, `blocked` (counters), `state_at`, `device_id` NULL, `claimed`, `removed_at` NULL (CHECK `telegram_bot_use_removed_unclaimed`: a removed row is never claimed); the writer holds no DELETE right

@@ -316,7 +316,9 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
             "id": living,
             "number": number(desk, living),
             "state": "working",
+            "last_activity_at": "2026-11-21T12:00:00.123Z",
             "living": True,
+            "via": "created",
             "source": "operation",
             "role": "created",
         },
@@ -326,7 +328,9 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
         "id": closed,
         "number": number(desk, closed),
         "state": "closed",
+        "last_activity_at": "2026-11-21T12:00:00.123Z",
         "living": False,
+        "via": "title",
         "source": "title",
         "role": None,
     }
@@ -358,6 +362,91 @@ def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> No
 def test_the_list_filters(desk: Desk, seed: Seed, params: dict[str, str], numbers: list[int]) -> None:
     estate(desk, seed)
     assert [item["number"] for item in get(desk, "", 200, **params)["pulls"]] == numbers
+
+
+def link(seed: Seed, repo: str, pull: int, task: str, *, role: str, minutes: int) -> None:
+    """A task link of `source` `operation` of `pull`, `minutes` after the seed's time."""
+    seed.insert(
+        "core_pull_task",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": repo,
+            "number": pull,
+            "task_id": task,
+            "operation_id": seed.id(),
+            "role": role,
+            "source": "operation",
+            "at": seed.now + timedelta(minutes=minutes),
+        },
+    )
+
+
+def test_the_routes_answer_the_open_worker_before_the_closed_creator(desk: Desk, seed: Seed) -> None:
+    """ADR-1137 section 6: a closed creator yields to the newest open task with a working row, and a newer `read` row
+    of another open task wins nothing - in the list, its `task=none` filter and one pull request (fails when the read
+    routes pick the task by their own order instead of `agent_hub.pulls.tasks.responsible`'s rule)."""
+    ids = estate(desk, seed)
+    scene = desk.scene
+    creator = seed.task(scene.wg, scene.writer.id, state="closed", session="stopped")
+    worker = seed.task(scene.wg, scene.writer.id)
+    reader = seed.task(scene.wg, scene.writer.id)
+    link(seed, ids["agent"], 3, creator, role="created", minutes=1)
+    link(seed, ids["agent"], 3, worker, role="pushed", minutes=2)
+    link(seed, ids["agent"], 3, reader, role="read", minutes=3)
+    expected = {
+        "id": worker,
+        "number": number(desk, worker),
+        "state": "working",
+        "last_activity_at": "2026-11-21T12:00:00.123Z",
+        "living": True,
+        "via": "working",
+        "source": "operation",
+        "role": "pushed",
+    }
+    assert get(desk, "/dfxswiss/agent/3")["task"] == expected
+    assert next(item for item in get(desk)["pulls"] if item["id"] == ids["conflict"])["task"] == expected
+    # once the worker is closed too, the closed creator answers (`created_closed`), never the reader
+    seed.run("UPDATE hub.task SET state = 'closed', closed_at = state_at WHERE id = %(id)s", {"id": worker})
+    task = get(desk, "/dfxswiss/agent/3")["task"]
+    assert (task["id"], task["via"], task["role"], task["living"]) == (creator, "created_closed", "created", False)
+    assert ids["conflict"] not in {item["id"] for item in get(desk, task="none")["pulls"]}
+
+
+def test_a_newer_read_row_never_makes_a_task_responsible(desk: Desk, seed: Seed) -> None:
+    """A `read` (or `commented`) row is newer than the working row of another open task: the worker stays
+    responsible; a pull request with only such rows has no task and passes `task=none` (fails when the read routes
+    take the newest row of any role)."""
+    ids = estate(desk, seed)
+    scene = desk.scene
+    worker = seed.task(scene.wg, scene.writer.id)
+    reader = seed.task(scene.wg, scene.writer.id)
+    link(seed, ids["agent"], 6, worker, role="pushed", minutes=1)
+    link(seed, ids["agent"], 6, reader, role="read", minutes=2)
+    link(seed, ids["agent"], 2, reader, role="read", minutes=1)
+    link(seed, ids["agent"], 2, reader, role="commented", minutes=2)
+    one = get(desk, "/dfxswiss/agent/6")["task"]
+    assert (one["id"], one["role"]) == (worker, "pushed")
+    assert one["via"] == "working"
+    listed = {item["number"]: item["task"] for item in get(desk, repo="dfxswiss/agent")["pulls"]}
+    assert listed[6] == one
+    assert listed[2] is None
+    assert get(desk, "/dfxswiss/agent/2")["task"] is None
+    assert 2 in {item["number"] for item in get(desk, repo="dfxswiss/agent", task="none")["pulls"]}
+    assert 6 not in {item["number"] for item in get(desk, repo="dfxswiss/agent", task="none")["pulls"]}
+
+
+def test_a_title_names_the_task_before_the_reader_wrote_its_row(desk: Desk, seed: Seed) -> None:
+    """The stored title's prefix names the one task it matches also without a `title` row (`via` `title`, no role);
+    a prefix two tasks share names none."""
+    ids = estate(desk, seed)
+    scene = desk.scene
+    task = seed.task(scene.wg, scene.writer.id)
+    seed.pull(ids["api"], 2, title=f"{task[:8]} - A change")
+    body = get(desk, "/dfxswiss/invented/2")["task"]
+    assert (body["id"], body["via"], body["source"], body["role"]) == (task, "title", "title", None)
+    seed.pull(ids["api"], 3, title="Pull 3 - no prefix")
+    assert get(desk, "/dfxswiss/invented/3")["task"] is None
 
 
 def test_a_task_lives_by_its_main_session_not_by_a_subagent(desk: Desk, seed: Seed) -> None:

@@ -35,7 +35,8 @@ task that pushed to it), the first that applies - `via` names it:
 A row whose task no longer exists is skipped. The answer carries the task's ID, number, state, `last_activity_at` and
 `living` (ADR-1035 section 6: the task is not closed and its newest main session has not ended), and how it was found
 (`via`, `source`, `role`, `at`). One statement for any number of pull requests (the index `core_pull_task_pull`, the
-primary key of `hub.task`), so the read routes of ADR-1137 section 7 stay one indexed query.
+primary key of `hub.task`); the read routes of ADR-1137 section 7 join the same rule (`responsible_join`) into their
+one indexed statement (`agent_hub.pulls.read`), so the list and one pull request answer exactly this task.
 
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other
 repository the link stays sealed as before (ADR-1137 section 8).
@@ -44,9 +45,9 @@ repository the link stays sealed as before (ADR-1137 section 8).
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -161,48 +162,93 @@ _WORKING = ", ".join(f"'{role}'" for role in WORKING_ROLES)
 _NEWEST = (
     "LEFT JOIN LATERAL (SELECT x.task_id, x.role, x.at, xt.state <> 'closed' AS open FROM hub.core_pull_task x"
     " JOIN hub.task xt ON xt.id = x.task_id"
-    " WHERE x.repo_id = w.repo_id AND x.number = w.number AND x.org_id = %(org)s AND {where}"
+    " WHERE x.repo_id = {repo} AND x.number = {number} AND x.org_id = %(org)s AND {where}"
     " ORDER BY x.at DESC, x.id DESC LIMIT 1) {name} ON true"
 )
 """The newest row of a pull request that `where` holds for (over `x` and its task `xt`), as `name`."""
-RESPONSIBLE = (
-    "WITH wanted(repo_id, number) AS (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]))"
-    " SELECT w.repo_id, w.number, t.id, t.number, t.state, t.last_activity_at,"
-    " COALESCE(k.via, CASE WHEN m.n = 1 THEN 'title' END), k.role, k.at,"
-    " (SELECT s.state FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
+
+
+def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
+    """The joins that find the responsible task (module docstring) of the pull request `(repo, number)` of the outer
+    query, whose stored title is `title` (SQL expressions; the title may be null), under the named parameter
+    `%(org)s`: `tk` the first rule that applies - `tc` the newest `created` row (open, then closed), `tw` the newest
+    working row of an open task, `tr` the newest title row -, else `tm` the title match, and `t` the task
+    (`hub.task`). `RESPONSIBLE_COLUMNS` reads them. Every lateral is one probe of the index `core_pull_task_pull` (the
+    title match one of the primary key of `hub.task`), so a statement that joins it stays one indexed statement - the
+    read routes of ADR-1137 section 7 join it (`agent_hub.pulls.read`), `responsible` too."""
+    where = {"repo": repo, "number": number}
+
+    def bound(rest: str) -> str:
+        return (
+            f"CASE WHEN tk.task_id IS NULL AND {title} ~ {_PREFIX_SQL}"
+            f" THEN (substr({title}, 1, 8) || '-{rest}')::uuid END"
+        )
+
+    return (
+        " "
+        + _NEWEST.format(name="tc", where="x.source = 'operation' AND x.role = 'created'", **where)
+        + " "
+        # the conflict watch's rule for the links of a closed task (`watch.WORKING_ROLES`, `watch._WATCHER`): the
+        # newest row in a working role of a task that is not closed
+        + _NEWEST.format(
+            name="tw", where=f"x.source = 'operation' AND x.role IN ({_WORKING}) AND xt.state <> 'closed'", **where
+        )
+        + " "
+        + _NEWEST.format(name="tr", where="x.source = 'title'", **where)
+        + " LEFT JOIN LATERAL (SELECT z.task_id, z.via, z.role, z.at FROM (VALUES"
+        " (1, CASE WHEN tc.open THEN tc.task_id END, 'created', tc.role, tc.at),"
+        " (2, tw.task_id, 'working', tw.role, tw.at),"
+        " (3, tc.task_id, 'created_closed', tc.role, tc.at),"
+        " (4, tr.task_id, 'title', NULL, tr.at)) z(rank, task_id, via, role, at)"
+        " WHERE z.task_id IS NOT NULL ORDER BY z.rank LIMIT 1) tk ON true"
+        # a title without a matching prefix (or a pull request with a task already) gives null bounds: no row
+        " LEFT JOIN LATERAL (SELECT (array_agg(y.id))[1] AS id, count(*) AS n FROM (SELECT y.id FROM hub.task y"
+        f" WHERE y.id BETWEEN {bound('0000-0000-0000-000000000000')}"
+        f" AND {bound('ffff-ffff-ffff-ffffffffffff')} AND y.org_id = %(org)s LIMIT 2) y) tm ON true"
+        " LEFT JOIN hub.task t ON t.id = COALESCE(tk.task_id, CASE WHEN tm.n = 1 THEN tm.id END)"
+    )
+
+
+RESPONSIBLE_COLUMNS: LiteralString = (
+    "t.id, t.number, t.state, t.last_activity_at, COALESCE(tk.via, CASE WHEN tm.n = 1 THEN 'title' END), tk.role,"
+    " tk.at, (SELECT s.state FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
-    " FROM wanted w "
-    + _NEWEST.format(name="c", where="x.source = 'operation' AND x.role = 'created'")
-    + " "
-    # the conflict watch's rule for the links of a closed task (`watch.WORKING_ROLES`, `watch._WATCHER`): the newest
-    # row in a working role of a task that is not closed
-    + _NEWEST.format(name="o", where=f"x.source = 'operation' AND x.role IN ({_WORKING}) AND xt.state <> 'closed'")
-    + " "
-    + _NEWEST.format(name="r", where="x.source = 'title'")
-    + " LEFT JOIN LATERAL (SELECT z.task_id, z.via, z.role, z.at FROM (VALUES"
-    " (1, CASE WHEN c.open THEN c.task_id END, 'created', c.role, c.at),"
-    " (2, o.task_id, 'working', o.role, o.at),"
-    " (3, c.task_id, 'created_closed', c.role, c.at),"
-    " (4, r.task_id, 'title', NULL, r.at)) z(rank, task_id, via, role, at)"
-    " WHERE z.task_id IS NOT NULL ORDER BY z.rank LIMIT 1) k ON true"
-    " LEFT JOIN hub.core_pull p ON k.task_id IS NULL AND p.repo_id = w.repo_id AND p.number = w.number"
-    f" AND p.org_id = %(org)s AND p.title ~ {_PREFIX_SQL}"
-    " LEFT JOIN LATERAL (SELECT (array_agg(m.id))[1] AS id, count(*) AS n FROM (SELECT mt.id FROM hub.task mt"
-    " WHERE mt.id BETWEEN (substr(p.title, 1, 8) || '-0000-0000-0000-000000000000')::uuid"
-    " AND (substr(p.title, 1, 8) || '-ffff-ffff-ffff-ffffffffffff')::uuid AND mt.org_id = %(org)s LIMIT 2) m) m"
-    " ON p.id IS NOT NULL"
-    " LEFT JOIN hub.task t ON t.id = COALESCE(k.task_id, CASE WHEN m.n = 1 THEN m.id END)"
 )
-"""The responsible task of each wanted pull request (module docstring): `k` the first rule that applies - `c` the
-newest `created` row (open, then closed), `o` the newest working row of an open task, `r` the newest title row -,
-else `m` the title match of the stored pull request."""
+"""The 8 columns of the responsible task of `responsible_join`, in the order `answer` takes them."""
+RESPONSIBLE: LiteralString = (
+    "WITH wanted(repo_id, number) AS (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]))"
+    " SELECT w.repo_id, w.number, "
+    + RESPONSIBLE_COLUMNS
+    + " FROM wanted w LEFT JOIN hub.core_pull p ON p.repo_id = w.repo_id AND p.number = w.number"
+    " AND p.org_id = %(org)s" + responsible_join(repo="w.repo_id", number="w.number", title="p.title")
+)
+"""The responsible task of each wanted pull request (module docstring), also of one the hub has not read yet."""
+
+
+def answer(row: Sequence[Any]) -> dict[str, Any] | None:
+    """The responsible task of the values of `RESPONSIBLE_COLUMNS` (`responsible`), None without a task."""
+    task_id, task_number, state, activity, via, role, at, session_state = row
+    if task_id is None:
+        return None
+    return {
+        "task_id": str(task_id),
+        "number": None if task_number is None else int(task_number),
+        "state": str(state),
+        "last_activity_at": format_time(activity),
+        "living": state != "closed" and session_state is not None and session_state not in ENDING,
+        "via": via,
+        "source": "title" if via == "title" else "operation",
+        "role": role,
+        "at": None if at is None else format_time(at),
+    }
 
 
 def responsible(connection: Connection, org_id: UUID | str, pulls: Iterable[Pull]) -> dict[Pull, dict[str, Any] | None]:
     """The responsible task of each pull request of the organization (module docstring), None where no source names
     one: `{task_id, number, state, last_activity_at, living, via, source, role, at}` - `via` the rule that applied
     (`created`, `working`, `created_closed`, `title`), `source` `title` for `title` and `operation` otherwise; `role`
-    null for `title`, `at` also for a title match without its row. For the read routes of ADR-1137 section 7."""
+    null for `title`, `at` null for a title match without its row. The read routes of ADR-1137 section 7 join the
+    same rule into their one statement (`responsible_join`)."""
     wanted = sorted(set(pulls))
     if not wanted:
         return {}
@@ -210,21 +256,4 @@ def responsible(connection: Connection, org_id: UUID | str, pulls: Iterable[Pull
         RESPONSIBLE,
         {"repos": [repo for repo, _ in wanted], "numbers": [number for _, number in wanted], "org": org_id},
     ).fetchall()
-    found: dict[Pull, dict[str, Any] | None] = {}
-    for repo_id, number, task_id, task_number, state, activity, via, role, at, session_state in rows:
-        found[(repo_id, number)] = (
-            None
-            if task_id is None
-            else {
-                "task_id": str(task_id),
-                "number": None if task_number is None else int(task_number),
-                "state": str(state),
-                "last_activity_at": format_time(activity),
-                "living": state != "closed" and session_state is not None and session_state not in ENDING,
-                "via": via,
-                "source": "title" if via == "title" else "operation",
-                "role": role,
-                "at": None if at is None else format_time(at),
-            }
-        )
-    return found
+    return {(row[0], row[1]): answer(row[2:]) for row in rows}
