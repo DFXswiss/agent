@@ -35,6 +35,8 @@ THREAD = "019b1e2a-7c00-7000-8000-00000000c0de"
 PARENT = "01a1ee56-5e00-7001-8f1b-340691d99f01"
 REVIEW = {"name": "review", "operations": ["github.comment"], "reads": "task"}
 SENTENCE = "Your orchestrator tools are ready."
+HANDED = "01a1ee56-5e00-7001-8f1b-340691d99f02"
+QUEUED = "01a1ee56-5e00-7001-8f1b-340691d99f03"
 
 
 @pytest.fixture(autouse=True)
@@ -354,15 +356,15 @@ def test_a_reload_hands_the_old_workers_prompts_to_the_new_one(
     manager._codex_thread(SESSION, THREAD)
     old = sessions._CodexRunning(manager._starts[SESSION], [], {})
     registry = PromptRegistry(context.journal, context.state)
-    registry.register(SESSION, "p-handed", "Handed.", None)
-    registry.register(SESSION, "p-queued", "Queued.", None)
-    old.handed.append(("p-handed", "Handed."))
-    old.prompts.put(("p-queued", "Queued."))
+    registry.register(SESSION, HANDED, "Handed.", None)
+    registry.register(SESSION, QUEUED, "Queued.", None)
+    old.handed.append((HANDED, "Handed."))
+    old.prompts.put((QUEUED, "Queued."))
     manager._codex[SESSION] = old
     assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
     assert old.stop.is_set()
     assert old.handed == []
-    wait_for(lambda: len(turns(launcher)) == 2)
+    wait_for(lambda: bool(launcher.processes) and len(turns(launcher)) == 2)
     handed, queued = turns(launcher)
     assert SENTENCE in handed
     assert handed.endswith("Handed.")
@@ -371,9 +373,7 @@ def test_a_reload_hands_the_old_workers_prompts_to_the_new_one(
     manager.stop(SESSION)
 
 
-def test_a_reload_refuses_while_a_prompt_is_accepted(
-    manager: sessions.SessionManager, context: ControlContext
-) -> None:
+def test_a_reload_refuses_while_a_prompt_is_accepted(manager: sessions.SessionManager, context: ControlContext) -> None:
     """The acceptance makes the session ``working`` under the lock: a reload in that moment refuses."""
     started(manager, context)
     PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Now.", None)
