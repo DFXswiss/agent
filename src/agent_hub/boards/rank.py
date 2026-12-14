@@ -19,10 +19,11 @@ characters long and never ending in `0`: between any two ranks there is then alw
   stands after every task that stood before it when it took its value, and an older task stands after it only when it
   was moved behind it or behind a task created later. "At the end" means right after the last task the mover sees; a
   create that commits later sorts after the moved task.
-- **A spread.** A rank longer than `MAX` is never stored: when the midpoint of a gap would be longer, the hub gives a
-  run of neighbours new ranks spread evenly over a wider gap (`spread`; `agent_hub.boards.ranks`), which keeps their
-  order - only moved tasks strictly between two neighbouring heads (`floor`, `ceiling`), never a task that holds a head
-  and never across one.
+- **A spread.** A rank longer than `MAX` is never stored: when the midpoint of a gap would be longer, the hub shifts a
+  run of neighbours by one fixed distance (`SHIFT`, with ranks read as numbers of `MAX` digits: `value`, `text`;
+  `agent_hub.boards.ranks`), which keeps their order and opens the gap - only moved tasks strictly between two
+  neighbouring heads (`floor`, `ceiling`), never a task that holds a head and never across one. The distance between
+  two ranks changes by `SHIFT` or not at all, so it tells nobody how many tasks stand between them.
 
 The module is pure: no database, no clock.
 """
@@ -43,6 +44,10 @@ FORM = re.compile(r"[0-9a-z]{0,39}[1-9a-z]")
 """The form of a rank: the CHECK `task_rank_form` (at most `MAX` characters, never ending in `0`)."""
 HEAD = re.compile(r"[0-9a-z]{10}i")
 """The form of a head: the rank of a new task."""
+SHIFT = BASE ** (MAX - 24)
+"""The distance a spread shifts its run of neighbours by (`agent_hub.boards.ranks`), in units of the last of `MAX`
+digits (`value`): a gap at least this wide has a midpoint of at most 25 digits, which leaves room for its salt and many
+moves more into it."""
 
 
 def head(number: int) -> str:
@@ -142,6 +147,21 @@ def spread(low: str, high: str | None, count: int) -> list[str]:
     middle = between(low, high)
     left = (count - 1) // 2
     return [*spread(low, middle, left), middle, *spread(middle, high, count - 1 - left)]
+
+
+def value(rank: str) -> int:
+    """`rank` as a number of `MAX` base-36 digits (zeros appended; "" is 0): ranks compare as these numbers do."""
+    return int(rank.ljust(MAX, "0"), BASE)
+
+
+def text(number: int) -> str:
+    """The rank whose `value` is `number` (0 <= number < BASE**MAX): its `MAX` digits without the zeros at the end."""
+    digits = []
+    rest = number
+    for _ in range(MAX):
+        rest, digit = divmod(rest, BASE)
+        digits.append(DIGITS[digit])
+    return "".join(reversed(digits)).rstrip("0")
 
 
 def valid(rank: object) -> bool:

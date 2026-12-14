@@ -79,14 +79,33 @@ def test_a_repeated_move_changes_nothing(desk: Desk) -> None:
     assert [entry for entry in audited(desk, "task.fields") if "rank" in entry[3]] == []
 
 
-def test_a_spread_takes_no_plan_that_keeps_one_moved_task_s_rank(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Of two moved tasks, a spread that would give the second its current rank is not taken: the next width is."""
-    window = [(UUID(new_id()), text) for text in ("r1", "", "", "r2")]
-    answers = {4: ["a", "x", "c2", "b"], 5: ["a", "x", "y", "b", "z"]}
-    monkeypatch.setattr(ranks, "fill", lambda low, high, count: answers[count])
-    found = ranks._spread_window(window, "", "z", start=1, current=["c1", "c2"])
-    assert found is not None
-    assert found.ranks == ["x", "y"]
+def test_a_shift_stops_at_the_first_task_with_room_after_it() -> None:
+    """A run walked up stops at the first task whose shifted rank stays strictly below the next one (or the band's
+    end); walked down, strictly above; none within `SPREAD_MAX` is None."""
+    one, two, three = (UUID(new_id()) for _ in range(3))
+    step = rank.SHIFT
+    at = [rank.text(rank.value("5") + offset) for offset in (0, 1, step + 2, 2 * step + 2)]
+    up = ranks._shifted([(one, at[0]), (two, at[1]), (three, at[3])], "6", step)
+    assert up == [(one, at[0], rank.text(rank.value(at[0]) + step)), (two, at[1], rank.text(rank.value(at[1]) + step))]
+    # a shifted rank equal to the next one is no room: the run goes on to the band's end
+    exact = ranks._shifted([(one, at[0]), (two, at[2])], "6", step + 2)
+    assert exact is not None
+    assert [task for task, _old, _new in exact] == [one, two]
+    assert ranks._shifted([(one, at[3])], rank.text(rank.value(at[3]) + step), step) is None
+    down = ranks._shifted([(three, at[3]), (two, at[1]), (one, at[0])], "", -step)
+    assert down == [(three, at[3], rank.text(rank.value(at[3]) - step))]
+    # down to the band's lower end itself is no room either
+    assert ranks._shifted([(one, at[0])], "", -rank.value(at[0])) is None
+    assert ranks._shifted([], "6", step) is None
+
+
+def test_rank_values_and_texts_are_twins() -> None:
+    for text in ("", "1", "0001", "z" * rank.MAX, "5" + "0" * 20 + "7"):
+        assert rank.text(rank.value(text)) == text
+    assert rank.value("") == 0
+    assert rank.value("1") == rank.BASE ** (rank.MAX - 1)
+    assert rank.text(rank.BASE**rank.MAX - 1) == "z" * rank.MAX
+    assert rank.value("a") < rank.value("a01") < rank.value("a1")
 
 
 def test_a_drop_sets_the_status_and_the_rank_in_one_request(desk: Desk) -> None:
@@ -218,20 +237,39 @@ def test_tasks_of_two_organizations_are_not_moved_together(desk: Desk) -> None:
     assert rank_of(desk, task) == before
 
 
-def test_a_gap_too_narrow_is_widened_by_a_spread_of_the_neighbours(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def _shifted_by(desk: Desk, task: str, before: str) -> int:
+    return rank.value(rank_of(desk, task)) - rank.value(before)
+
+
+def test_a_gap_too_narrow_is_widened_by_a_spread_of_the_neighbours(desk: Desk) -> None:
     first, second = _tasks(desk, 2)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "1", first)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "2", second)
     (mover,) = _tasks(desk, 1)
-    monkeypatch.setattr(ranks, "SPREAD_START", 1)
     response = move(desk, mover, after=first)
     assert response.status_code == 200, response.text
     assert order(desk, [first, second, mover]) == [first, mover, second]
     assert all(len(rank_of(desk, task)) <= rank.MAX for task in (first, second, mover))
     spread = audited(desk, "task.rank")
-    assert {entry[3]["cause"] for entry in spread} == {"spread"}
-    assert {entry[2] for entry in spread} <= {first, second}
-    assert spread
+    assert [(entry[2], entry[3]["cause"]) for entry in spread] == [(second, "spread")]
+    # the task above the gap moved up by the one distance, the task below stayed
+    assert _shifted_by(desk, second, "1" + "0" * (rank.MAX - 2) + "2") == rank.SHIFT
+    assert rank_of(desk, first) == "1" + "0" * (rank.MAX - 2) + "1"
+
+
+def test_a_spread_against_the_band_s_end_shifts_down(desk: Desk) -> None:
+    """The gap's lower end lies right below the next head: there is no room above it, so the tasks from the lower end
+    downwards are shifted; the head stays."""
+    head_task, anchor, mover = _tasks(desk, 3)
+    head = rank_of(desk, anchor)  # the next head above the band of the rank set below
+    low = rank.text(rank.value(head) - 1)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", low, head_task)
+    response = move(desk, mover, after=head_task)
+    assert response.status_code == 200, response.text
+    assert order(desk, [head_task, anchor, mover]) == [head_task, mover, anchor]
+    assert rank_of(desk, anchor) == head
+    assert _shifted_by(desk, head_task, low) == -rank.SHIFT
+    assert [entry[2] for entry in audited(desk, "task.rank")] == [head_task]
 
 
 def _deep(desk: Desk, count: int) -> list[str]:
@@ -242,24 +280,56 @@ def _deep(desk: Desk, count: int) -> list[str]:
     return tasks
 
 
-def test_a_spread_widens_until_its_ranks_fit(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_spread_shifts_its_run_until_it_finds_room(desk: Desk) -> None:
     deep = _deep(desk, 6)
+    before = {task: rank_of(desk, task) for task in deep}
     (mover,) = _tasks(desk, 1)
-    monkeypatch.setattr(ranks, "SPREAD_START", 1)
     assert move(desk, mover, after=deep[2]).status_code == 200
     assert order(desk, [*deep, mover]) == [*deep[:3], mover, *deep[3:]]
     assert all(len(rank_of(desk, task)) <= rank.MAX for task in (*deep, mover))
-    assert {entry[2] for entry in audited(desk, "task.rank")} <= set(deep)
+    assert [_shifted_by(desk, task, before[task]) for task in deep] == [0, 0, 0, rank.SHIFT, rank.SHIFT, rank.SHIFT]
+    assert sorted(entry[2] for entry in audited(desk, "task.rank")) == sorted(deep[3:])
 
 
-def test_a_spread_before_the_first_task(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_spread_before_the_first_task(desk: Desk) -> None:
     mover, first, second = _tasks(desk, 3)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "0" * (rank.MAX - 1) + "1", first)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "0" * (rank.MAX - 1) + "2", second)
-    monkeypatch.setattr(ranks, "SPREAD_START", 1)
     assert move(desk, mover, before=first).status_code == 200
     assert order(desk, [mover, first, second]) == [mover, first, second]
     assert all(len(rank_of(desk, task)) <= rank.MAX for task in (mover, first, second))
+
+
+def test_a_spread_tells_nothing_of_how_many_unseen_tasks_it_shifted(desk: Desk) -> None:
+    """The reproduction at the level of the workgroup: two bands alike but for the number of tasks of a workgroup the
+    mover cannot read packed above the gap - one there, four here. The mover's rank and the shifts of the tasks it
+    reads are the same in both: every shifted rank moved by `rank.SHIFT`, whoever's tasks stood in the run."""
+    hidden_wg = second_wg(desk)
+    (mover,) = _tasks(desk, 1)
+    found: list[tuple[str, int, int]] = []
+    for count in (1, 4):
+        base, low, high = _tasks(desk, 3)
+        hidden = [capture(desk, actor=desk.scene.admin, wg=hidden_wg) for _ in range(count)]
+        prefix = rank_of(desk, base) + "1" * 28  # in the band above the head of `base`, 39 characters
+        for index, task in enumerate([low, high, *hidden], 1):
+            desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", prefix + rank.DIGITS[index], task)
+        answer = move(desk, mover, after=low)
+        assert answer.status_code == 200, answer.text
+        assert order(desk, [low, mover, high, *hidden]) == [low, mover, high, *hidden]
+        assert [_shifted_by(desk, task, prefix + rank.DIGITS[index]) for index, task in enumerate(hidden, 3)] == [
+            rank.SHIFT
+        ] * count
+        answered = answer.json()["task"]["rank"]
+        found.append(
+            (
+                answered[len(prefix) - 16 :],
+                rank.value(answered) - rank.value(prefix + "1"),
+                _shifted_by(desk, high, prefix + "2"),
+            )
+        )
+    # the same answer below the bands' heads, the same distance from the anchor, the same shift of the task above
+    assert found[0] == found[1]
+    assert found[0][2] == rank.SHIFT
 
 
 def test_a_gap_without_room_is_refused_and_nothing_moves(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -271,21 +341,42 @@ def test_a_gap_without_room_is_refused_and_nothing_moves(desk: Desk, monkeypatch
     assert refusal(move(desk, mover, after=first)) == (409, "conflict", {"reason": "rank"})
     assert refusal(rank_many(desk, [mover], after=first)) == (409, "conflict", {"reason": "rank"})
     assert [rank_of(desk, task) for task in (first, second, mover)] == before
+    # a shift that opens no room is refused the same way
+    monkeypatch.setattr(ranks, "SPREAD_MAX", 1600)
+    monkeypatch.setattr(ranks, "_shifted", lambda run, _bound, _step: [(task, old, old) for task, old in run[:1]])
+    assert refusal(move(desk, mover, after=first)) == (409, "conflict", {"reason": "rank"})
+    assert [rank_of(desk, task) for task in (first, second, mover)] == before
+
+
+def test_a_rank_a_shifted_task_takes_or_leaves_counts_after_the_shift(desk: Desk) -> None:
+    held, leaving = _tasks(desk, 2)
+    taken, left = rank_of(desk, held), rank_of(desk, leaving)
+    with desk.hub.pool.connection() as connection:
+        found = ranks._taken(connection, UUID(desk.org), [taken, left, "5"], [], [(UUID(leaving), left, "5")])
+    assert sorted(found) == sorted([taken, "5"])
 
 
 def test_a_spread_never_plans_the_current_rank_of_a_moved_task(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     first, second, mover = _tasks(desk, 3)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "1", first)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "2", second)
-    monkeypatch.setattr(ranks, "SPREAD_START", 1)
-    monkeypatch.setattr(ranks, "SPREAD_MAX", 1)
     own = rank_of(desk, mover)
     real = ranks.fill
-    monkeypatch.setattr(ranks, "fill", lambda low, high, count: [own] * count if count > 1 else real(low, high, count))
-    # every spread would give the moved task its current rank: no plan, the move is refused and nothing moves
+    calls: list[str] = []
+
+    def fill(low: str, high: str, count: int) -> list[str]:
+        calls.append(low)
+        return real(low, high, count) if len(calls) == 1 else [own] * count
+
+    monkeypatch.setattr(ranks, "fill", fill)
+    # (the salt of a person's move left out: a task moved before holds a salted rank of its own the same way)
+    monkeypatch.setattr(ranks, "with_salt", lambda planned, _low, _top, _moved: list(planned))
+    # the plan after the spread would give the moved task its current rank: the move is refused and nothing moves
+    before = [rank_of(desk, task) for task in (first, second)]
     assert refusal(move(desk, mover, after=first)) == (409, "conflict", {"reason": "rank"})
     assert rank_of(desk, mover) == own
-    assert second
+    assert [rank_of(desk, task) for task in (first, second)] == before
+    assert len(calls) == 2
 
 
 def test_store_neighbours_without_neighbours_writes_nothing(desk: Desk) -> None:

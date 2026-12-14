@@ -762,8 +762,9 @@ type's maximum, it refuses with `task_rank_exhausted`.
 A head written explicitly - on insert (a restore) or on update - raises `rank_last` to it, so the next new task stands
 after it.
 No rank depends on another organization, and a head is a time, never a count (ADR-906 §12 invariant 2).
-A move never takes a rank at or above the next head above its gap, and a spread never re-ranks a task across one
-(`agent_hub.boards.rank.limit`, `floor`, `ceiling`).
+A move never takes a rank at or above the next head above its gap, and a spread never shifts a task across one
+(`agent_hub.boards.rank.limit`, `floor`, `ceiling`); a spread shifts every rank of its run by the one distance
+`agent_hub.boards.rank.SHIFT`, so no distance between two ranks counts the tasks between them.
 The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction (no
 read or write of a task until its commit), the one UPDATE writes a new version of every task row, then SET NOT NULL
 scans the table and the unique constraint and the two indexes are built - measured 23.2 s for 200 000 tasks on 4

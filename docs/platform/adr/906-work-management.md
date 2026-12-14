@@ -680,8 +680,10 @@ the contract changes `contracts/changes/WM-05.md`).
   task's own ID to the midpoint (`agent_hub.boards.ranks.salt`), so the rank answered depends on nothing the mover
   cannot read; only where that rank is held all the same (a task of another workgroup moved there with the same three
   digits) does the move take the midpoint below it.
-  A spread keeps the order of every task in its band, readable or not, and spaces them evenly: the ranks it gives tell
-  a reader how many tasks stood in the window it re-ranked.
+  A spread keeps the order of every task in its band, readable or not, and shifts a run of them by one fixed distance
+  (`agent_hub.boards.rank.SHIFT`): every rank changes by that distance or not at all, so no rank and no distance
+  between two ranks tells a reader how many tasks they cannot read stand between them; a spread that spaced its tasks
+  evenly would.
   Why the counter row and no sequence or lock: the first build ranked a new task after the last of its organization
   under the organization's lock, which every create then held from before its events to its commit, and the previous
   hub code, which takes the audit lock before its insert, deadlocked with a create of this release; one sequence of the
@@ -699,9 +701,11 @@ the contract changes `contracts/changes/WM-05.md`).
   The task list orders by rank with `order=rank` (the children of a task by rank are that
   list with the query `parent = <task>`).
 - **A spread.**
-  A gap whose midpoint would pass 40 characters is widened: the moved tasks and up to 1600 neighbours on
-  each side get ranks spread evenly over the gap around them, in the same transaction, their order kept; each
-  neighbour whose rank changes gets an audit row `task.rank` (`cause` `spread`) and its frame (invariant 5).
+  A gap whose midpoint would pass 40 characters is widened: up to 1600 neighbours from the next task above the gap
+  upwards - where the band up to the next head has no room, from the gap's lower end downwards - are shifted by the one
+  distance until the first of them with room behind it, in the same transaction, their order kept, and the moved tasks
+  take their ranks in the widened gap; each neighbour whose rank changes gets an audit row `task.rank` (`cause`
+  `spread`) and its frame (invariant 5).
   This
   changes tasks the caller may not write or read - an integrity change of the order that changes no order, like the
   container rule of invariant 1, recorded here as such; the answer names none of them (invariant 2).

@@ -2188,8 +2188,8 @@ on (the trigger `task_rank_assign`): a new task's rank is a head, ten base-36 di
 A rank tells nothing of another organization and, being a time and never a count, nothing of the creates of a workgroup the reader cannot read (ADR-906 §12, invariant 2).
 A head written from outside the hub's moves - a restore, a statement with an explicit rank - raises the organization's source in the same trigger, so after a restore the next create and a move to the end are answered as before and the new task stands last.
 From the last head on (the year 2085, also for a source at the type's maximum), and when a create's head is held already by a task a writer stored bypassing the trigger, `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
-Every head is a fixed boundary: a move takes its rank right after its lower neighbour and below the next head above it, and a spread re-ranks only moved tasks between two neighbouring heads.
-A move's gap lies between the tasks the mover reads, and a person's move appends three digits of the moved task's own ID to the midpoint, so the rank answered depends on nothing the mover cannot read; a spread spaces every task of its band evenly, readable or not.
+Every head is a fixed boundary: a move takes its rank right after its lower neighbour and below the next head above it, and a spread shifts only moved tasks between two neighbouring heads.
+A move's gap lies between the tasks the mover reads, and a person's move appends three digits of the moved task's own ID to the midpoint, so the rank answered depends on nothing the mover cannot read; a spread shifts every task of its run, readable or not, by one fixed distance, so no distance between two ranks tells how many tasks stand between them.
 So a new task, committed or still in flight, stands after every task that stood before it when it took its value; a move "to the end" (after the last task the mover sees) stands before a create that commits later.
 `PUT /v1/tasks/{task}/fields` takes the write-only `rank {before_task_id | after_task_id}`: the anchor is a task of the
 organization the caller reads, not the task itself (`400` at `/rank` otherwise, invariant 2); with `status_id` or
@@ -2197,8 +2197,9 @@ organization the caller reads, not the task itself (`400` at `/rank` otherwise, 
 the new rank and the audit row `task.fields` names it as `rank`.
 A task already in that place keeps its rank.
 When the
-midpoint of a gap would be longer than 40 characters the hub spreads the ranks of up to 1600 neighbours on each side
-evenly over a wider gap in the same transaction, keeping their order; each neighbour whose rank changes - also one the
+midpoint of a gap would be longer than 40 characters the hub shifts up to 1600 neighbours above the gap upwards (where
+the band up to the next head has no room, from the gap's lower end downwards) by one fixed distance until the first
+with room behind it, in the same transaction, keeping their order; each neighbour whose rank changes - also one the
 caller cannot read - gets an audit row `task.rank` (`cause` `spread`) and its frame, and the answer names none.
 A gap
 without room, and a deadlock with a writer of a neighbour's row (also of a request of the fields route that names

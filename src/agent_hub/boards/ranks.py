@@ -26,19 +26,22 @@ moved task stands right after the task before it, and every new task whose head 
 still in flight - stays after it. The gap is the one between the tasks the mover reads (`gap`), so a moved rank tells
 nothing of a task of another workgroup. A write of other fields takes no rank lock.
 
-**A spread.** When the midpoint of a gap would be longer than `agent_hub.boards.rank.MAX`, the hub gives the moved tasks
-and a run of their neighbours - `SPREAD_START` on each side of the gap, doubled up to `SPREAD_MAX` until the ranks fit -
-new ranks spread evenly over the wider gap around them (`plan`), all inside the band of the gap's lower end between two
-neighbouring ranks of a new task's form (`agent_hub.boards.rank.floor`, `ceiling`): no task holding such a rank is
-re-ranked and none is passed, so a spread beside a create in flight never puts a task after it. The order of the
-neighbours stays as it was. Each
+**A spread.** When the midpoint of a gap would be longer than `agent_hub.boards.rank.MAX`, the hub shifts a run of
+neighbours by the one distance `agent_hub.boards.rank.SHIFT` (`spread`): first the tasks from the next one above the gap
+upwards, as far as the first of them whose shifted rank stays below the next task (or the band's upper end); where the
+band has no such room, the tasks from the gap's lower end downwards the same way. The run stays inside the band of the
+gap's lower end between two neighbouring ranks of a new task's form (`agent_hub.boards.rank.floor`, `ceiling`): no task
+holding such a rank is shifted and none is passed, so a spread beside a create in flight never puts a task after it.
+The order of every task stays as it was, and the moved tasks then take their ranks in the gap the mover reads, widened
+by the shift (`plan`). Each rank changes by `SHIFT` or not at all, whoever's tasks stand in the run, so no rank and no
+distance between two ranks tells a reader how many tasks they cannot read stand between them (invariant 2). Each
 neighbour whose rank changes - also one the caller cannot read or write: an integrity change of the order, like the
 container rule of invariant 1 - gets an audit row `task.rank` with `cause` `spread` under the actor of the request and
 its frame; the answer names none of them (invariant 2). The uniqueness of the ranks is checked at the commit for such a
 transaction (`SET CONSTRAINTS ... DEFERRED`), because the ranks change in more than one statement. A run that finds no
-room within `SPREAD_MAX` neighbours - an organization would need thousands of moves into one gap - is `409 conflict`
-with `detail.reason` `rank`, and nothing is moved; a deadlock with a write that holds a neighbour's row and waits for a
-row this move holds is answered the same way.
+room within `SPREAD_MAX` neighbours on either side - an organization would need thousands of moves into one gap - is
+`409 conflict` with `detail.reason` `rank`, and nothing is moved; a deadlock with a write that holds a neighbour's row
+and waits for a row this move holds is answered the same way.
 """
 
 from __future__ import annotations
@@ -73,8 +76,8 @@ UNIQUE = "task_rank_unique"
 """The constraint of one rank per organization."""
 MOVE_MAX = 100
 """The most tasks one request of `POST /v1/tasks/rank` moves."""
-SPREAD_START, SPREAD_MAX = 50, 1600
-"""The neighbours on each side of a gap a spread gives new ranks first and at most (doubled in between)."""
+SPREAD_MAX = 1600
+"""The most neighbours one spread shifts (on the side it shifts)."""
 SPREAD, MOVED = "spread", "moved"
 """`cause` of the audit row `task.rank`: a neighbour whose rank a spread changed; a task the route of many moved."""
 RANK_REASON = "rank"
@@ -185,14 +188,20 @@ def fill(low: str, high: str, count: int) -> list[str]:
     return rank.clear(rank.spread(low, high, count), high)
 
 
-def _taken(connection: Connection, org: UUID, planned: Sequence[str], moved: Sequence[UUID]) -> list[str]:
+def _taken(
+    connection: Connection,
+    org: UUID,
+    planned: Sequence[str],
+    moved: Sequence[UUID],
+    shifted: Sequence[tuple[UUID, str, str]] = (),
+) -> list[str]:
     """The planned ranks another task of the organization holds (one the mover cannot read, which did not bound the
-    gap)."""
+    gap) - after the `shifted` tasks `(task, rank before, rank after)` of a spread took their new ranks."""
     found = connection.execute(
         "SELECT rank FROM hub.task WHERE org_id = %s AND rank = ANY(%s::text[]) AND NOT (id = ANY(%s::uuid[]))",
-        (org, list(planned), list(moved)),
+        (org, list(planned), [*moved, *(task for task, _old, _new in shifted)]),
     ).fetchall()
-    return [str(row[0]) for row in found]
+    return [str(row[0]) for row in found] + [new for _task, _old, new in shifted if new in planned]
 
 
 def _fits(ranks: Sequence[str]) -> bool:
@@ -266,66 +275,68 @@ def plan(
     salted: bool = False,
 ) -> Plan:
     """The ranks of `moved` (their `current` ranks beside them) in the gap `(low, high)` below `rank.limit`: the ranks
-    of `fill` when they fit, else a spread with the neighbours (module docstring). A spread stays inside the band of
-    `low` - strictly between `rank.floor(low)` and `rank.ceiling(low)` -, so it never re-ranks a task that holds a head
-    and never takes a task across one. A planned rank never equals the current rank of the same task when neighbours
-    change, so the move is a stored change of every task whose rank changes.
+    of `fill` when they fit, else the same after a spread of the neighbours (`spread`, module docstring), in the gap
+    `(low, high)` as the spread left it. A spread stays inside the band of `low` - strictly between `rank.floor(low)`
+    and `rank.ceiling(low)` -, so it never changes a task that holds a head and never takes a task across one. A plan
+    whose rank for a moved task is its current one while neighbours change is `409 conflict` (`rank`), so the move is a
+    stored change of every task whose rank changes.
 
     A move of a person (`salted`) read its gap over the tasks the person reads (`gap`) and appends each moved task's
     `salt` to its midpoint: a task of another workgroup moved to the same place holds the midpoint itself or another
     salt, so the rank answered depends on nothing the person cannot read. Only where a planned rank is held all the
-    same (three digits of two IDs alike) does the gap narrow below it (`_taken`). A spread reads every task of the
-    organization in its band: it keeps the order of all of them."""
+    same (three digits of two IDs alike) does the gap narrow below it (`_taken`)."""
     count = len(moved)
-    top = rank.limit(low, high)
 
-    def placed(upper: str) -> list[str]:
-        found = fill(low, upper, count)
-        return with_salt(found, low, upper, moved) if salted else found
+    def placed(lower: str, upper: str | None, shifted: Sequence[tuple[UUID, str, str]]) -> list[str]:
+        top = rank.limit(lower, upper)
+        while True:
+            found = fill(lower, top, count)
+            found = with_salt(found, lower, top, moved) if salted else found
+            taken = _taken(connection, org, found, moved, shifted) if _fits(found) else []
+            if not taken:
+                return found
+            top = min(taken)
 
-    ranks = placed(top)
-    while _fits(ranks) and (taken := _taken(connection, org, ranks, moved)):
-        top = min(taken)
-        ranks = placed(top)
+    ranks = placed(low, high, ())
     if _fits(ranks):
         return Plan(ranks)
-    floor, ceiling = rank.floor(low), rank.limit(low, None)
-    top = rank.limit(low, _next(connection, org, low, above=True, excluded=moved, readable=None))
-    width = SPREAD_START
-    while width <= SPREAD_MAX:
-        below = _run(
-            connection, org, low or None, above=False, inclusive=True, excluded=moved, limit=width + 1, band=floor
-        )
-        above = _run(connection, org, top, above=True, inclusive=True, excluded=moved, limit=width + 1, band=ceiling)
-        outer_low = below[width][1] if len(below) > width else floor
-        outer_high = above[width][1] if len(above) > width else ceiling
-        window = [*reversed(below[:width]), *[(task, "") for task in moved], *above[:width]]
-        found = _spread_window(window, outer_low, outer_high, start=len(below[:width]), current=current)
-        if found is not None:
-            return found
-        width *= 2
-    raise conflict()
+    shifted = spread(connection, org, low, moved=moved)
+    if shifted is None:
+        raise conflict()
+    renamed = {old: new for _task, old, new in shifted}
+    ranks = placed(renamed.get(low, low), None if high is None else renamed.get(high, high), shifted)
+    if not _fits(ranks) or any(new == old for new, old in zip(ranks, current, strict=True)):
+        raise conflict()
+    return Plan(ranks, shifted)
 
 
-def _spread_window(
-    window: Sequence[tuple[UUID, str]], low: str, high: str, *, start: int, current: Sequence[str]
-) -> Plan | None:
-    """New ranks for the `window` (neighbours with their ranks, the moved tasks from `start` on with none) spread over
-    the gap `(low, high)`, or None when they do not fit. A planned rank equal to a moved task's current one would leave
-    that task unchanged while its neighbours change: then the spread is taken with one or two slots more, cut at its
-    end and at its start, until no moved task keeps its rank."""
-    size, count = len(window), len(current)
-    for extra in range(3):
-        full = fill(low, high, size + extra)
-        if not _fits(full):
-            return None
-        for spread in (full[:size], full[extra:]):
-            mine = spread[start : start + count]
-            if all(new != old for new, old in zip(mine, current, strict=True)):
-                neighbours = [
-                    (task, old, new) for (task, old), new in zip(window, spread, strict=True) if old and old != new
-                ]
-                return Plan(mine, neighbours)
+def spread(connection: Connection, org: UUID, low: str, *, moved: Sequence[UUID]) -> list[tuple[UUID, str, str]] | None:
+    """The neighbours a spread beside the gap above `low` shifts, `(task, rank before, rank after)`, or None where the
+    band of `low` has no room within `SPREAD_MAX` of them on either side (module docstring). Up: the tasks from the next
+    one above `low` (of any workgroup, the `moved` ones left out) up to the band's upper end (`rank.ceiling`); down: the
+    tasks from `low` itself down to the band's lower end (`rank.floor`), a task holding a head never among them."""
+    upper = _next(connection, org, low, above=True, excluded=moved, readable=None)
+    ceiling = rank.limit(low, None)
+    above = _run(connection, org, upper, above=True, inclusive=True, excluded=moved, limit=SPREAD_MAX + 1, band=ceiling)
+    found = _shifted(above, ceiling, rank.SHIFT)
+    if found is not None:
+        return found
+    floor = rank.floor(low)
+    below = _run(
+        connection, org, low or None, above=False, inclusive=True, excluded=moved, limit=SPREAD_MAX + 1, band=floor
+    )
+    return _shifted(below, floor, -rank.SHIFT)
+
+
+def _shifted(run: Sequence[tuple[UUID, str]], bound: str, step: int) -> list[tuple[UUID, str, str]] | None:
+    """The tasks of `run` (in the order walked away from the gap) moved by `step`, up to and with the first one whose
+    moved rank stays strictly before the next task of the run - or before `bound`, the band's end, after the last one;
+    None when none of the first `SPREAD_MAX` does."""
+    edge = rank.value(bound)
+    for index, (_task, old) in enumerate(run[:SPREAD_MAX]):
+        following = rank.value(run[index + 1][1]) if index + 1 < len(run) else edge
+        if (rank.value(old) + step - following) * step < 0:
+            return [(task, found, rank.text(rank.value(found) + step)) for task, found in run[: index + 1]]
     return None
 
 

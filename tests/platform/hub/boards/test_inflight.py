@@ -29,6 +29,7 @@ INSERT = (
     " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task WHERE id = %s"
     " RETURNING rank"
 )
+FUTURE = 3_000_000_000_000_000  # microseconds since 1970: in the year 2065, ahead of the database's clock
 
 
 class Held:
@@ -102,6 +103,28 @@ def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> Non
     assert order(desk, [base, *packed, mover]) == [base, packed[0], mover, *packed[1:]]
     # the spread stayed inside the band of its gap: no task holding a rank of a new task's form was re-ranked
     assert {task: rank_of(desk, task) for task in fixed} == fixed
+
+
+def test_a_spread_packed_against_the_next_head_shifts_down_below_a_create_in_flight(desk: Desk) -> None:
+    """The tail packed right below the next head, which a create in flight holds: a move to the end finds no room
+    above, so the spread shifts the tail down; the create commits after every task. (The base's head is written ahead
+    of the clock, so the create takes the very next value.)"""
+    base = capture(desk)
+    packed = [capture(desk) for _ in range(6)]
+    mover = capture(desk)
+    texts = [rank.text(rank.value(rank.head(FUTURE + 1)) - index) for index in range(len(packed), 0, -1)]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (rank.head(FUTURE), base))
+        for task, text in zip(packed, texts, strict=True):
+            connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (text, task))
+        connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (rank.head(10**6), mover))
+    with ExitStack() as stack:
+        held = Held(desk, stack, base)
+        assert held.rank == rank.head(FUTURE + 1)
+        _ok(move(desk, mover, after=packed[-1]))
+        assert rank_of(desk, mover) < held.rank
+        assert [rank.value(rank_of(desk, task)) for task in packed] == [rank.value(text) - rank.SHIFT for text in texts]
+    assert _ordered(desk)[-9:] == [base, *packed, mover, held.task]
 
 
 # --------------------------------------------------------------------------------------------------- the model
