@@ -484,6 +484,81 @@
           "empty",
           "not_empty"
         ]
+      },
+      {
+        "name": "original_estimate",
+        "aliases": [
+          "originalestimate"
+        ],
+        "kind": "number",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "time.original",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "remaining_estimate",
+        "aliases": [
+          "remainingestimate"
+        ],
+        "kind": "number",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "time.remaining",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "time_spent",
+        "aliases": [
+          "timespent"
+        ],
+        "kind": "number",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "time.spent",
+        "group": false,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
       }
     ],
     "functions": [

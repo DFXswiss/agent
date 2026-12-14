@@ -1266,6 +1266,18 @@
       "group": "read"
     },
     {
+      "action": "task.worklog",
+      "group": "task"
+    },
+    {
+      "action": "task.worklog_void",
+      "group": "task"
+    },
+    {
+      "action": "read.task.worklogs",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },

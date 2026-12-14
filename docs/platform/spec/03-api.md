@@ -770,6 +770,23 @@ New audit actions: `auth.method_add`,
     Both lists are in the order of the request.
     In the sealed text a mention is written `@[<name>](user:<user id>)`; the hub never sees it.
     `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader without `task:write`
+- Endpoint: `GET /v1/tasks/{task}/worklogs?before&limit` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:read
+  - Request → Response: → `{worklogs:[work_log],next_before,time}`: every work log of the task, live and voided, newest first (`created_at`, then the log's ID, both descending), `limit` 1–200 (default 50) with the cursor of the other lists; `work_log` `{worklog_id,user_id,started_at,seconds,created_at,created_by,voided_at,voided_by,replaces_id}`;
+    `time {original,remaining,spent}` of the task (§4.6.10); read log `read.task.worklogs`; `404 not_found` for a task the caller cannot read
+- Endpoint: `POST /v1/tasks/{task}/worklogs` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{worklog_id,started_at,seconds,user_id?,adjust?,remaining_seconds?,replaces_id?}` → `{worklog,time}`: work logged on the task (§4.6.10): `seconds` 60–604800, `started_at` in the years 1900–2999, `user_id` whose work (default the caller, and for an edit the person of the replaced log, so an admin's correction stays that person's work;
+    another person: an admin of the organization, `403 forbidden` otherwise;
+    the person is an active member with access to the task's workgroup, else `400 request_invalid` at `/user_id`), `adjust` `auto` (default) | `set` (with `remaining_seconds`, 0–999999999, and only with it: `400` at `/remaining_seconds`) | `leave`, `replaces_id` the live log of this task the new one corrects (it is voided in the same transaction;
+    another task's or an unknown one `400` at `/replaces_id`, a voided one `409 conflict` `detail.reason: voided`).
+    A repetition of `worklog_id` with the same values changes nothing; other values are `409 id_conflict`.
+    The 2001st live log of a task is `413 quota_exceeded` `{scope: task, limit, used}`.
+    Audit `task.worklog`; the task's frame is sent, its last activity stays
+- Endpoint: `POST /v1/tasks/{task}/worklogs/{worklog}/void` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
+    Audit `task.worklog_void`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -2052,6 +2069,67 @@ the reads append `read.org.issue_types`, `read.org.topic.types` and `read.org.to
 The new fields of a task, and
 what a request's triggers changed on the task and its sub-tasks (`status`, `status_id`, `resolution_id`,
 `key_number`), are audited in `task.fields`.
+
+#### 4.6.10 Work logs and time estimates (WM-16b, ADR-906 §9)
+
+Everything here belongs to the feature `work_management` (§4.6, ADR-906 §11): while it is off the three routes of the
+work logs answer like an unknown path, the two fields are refused at their pointer, a task row carries no `time` and an
+answer no `reader`; stored logs and estimates stay as they are, and the trigger of a log stays on.
+The tables are
+02-data-model.md §2.4.8, the contracts `contracts/changes/WM-16b.md`.
+
+- **Units are presentation.**
+  The hub holds seconds: a log 60–604800, an estimate 0–999999999
+  (`agent_hub.worklogs.store.ESTIMATE_MAX`, the same bound in the CHECKs, the contracts and the agent tool).
+  Both
+  clients read and write `2w 3d 4h 30m` with a day of 8 hours and a week of 5 days.
+- **Estimates.**
+  `PUT /v1/tasks/{task}/fields` takes `estimate_seconds` (the original estimate) and
+  `remaining_seconds`, each an integer 0–999999999 or null (anything else `400 request_invalid` at the field); the route
+  writes the value as it is - setting the original estimate does not set the remaining one -, audits it in
+  `task.fields` and tells the watchers `task.changed`.
+- **The remaining estimate follows a log** by `adjust`: `auto` lowers it by the logged seconds, not below zero - from
+  the remaining estimate, or from the original one while the task has none, and not at all while it has neither; for an
+  edit (`replaces_id`) by the difference between the new and the replaced log, never above 999999999 -; `set` sets it,
+  `leave` leaves it.
+  A void leaves it unless it names `remaining_seconds`.
+  Every change of it is in the audit row
+  (`remaining_before`, `remaining_after`) and its old value in the history (`task_history_time`).
+- **The time spent** is the sum of the live logs of a task; a voided or replaced log counts nowhere, its replacement
+  once.
+  `task_row.time {original, remaining, spent}` (every route that answers task rows, and the task frames).
+  The
+  hub sends the task's frame after every log, edit and void.
+- **The per-reader object** gains `time_children {original, remaining, spent}` - the sums over the task's direct
+  children (estimates over the children that hold one, null when none does; the time spent over their live logs) - and
+  `time_total`, the task's own figures plus those, so no client adds them (ADR-906 §12 invariant 7).
+  A tree lives in one
+  workgroup, so the sums are the same for every reader of the task.
+- **Who.**
+  A person who may write the task logs their own work and corrects and voids their own logs; another
+  person's work needs an admin of the organization who may write the task.
+  The person of a log is an active member with
+  access to the task's workgroup: a support person logs nothing (ADR-906 §12 invariant 16).
+- **Concurrency.**
+  Every write of the time takes the task's row lock first (step 3 of
+  `agent_hub.workitems.store.LOCK_ORDER`) and the audit lock last; no lock is added.
+  Logs, edits, voids and the fields
+  route's write of the estimates of one task run one after the other: no log is counted twice, voided twice or replaced
+  twice, and no change of the remaining estimate is lost.
+  A deadlock or serialization failure the database still chooses such a write for (the previous hub code during a
+  rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, never a `5xx`.
+  The ID of a log is unique over every task, and the insert takes a conflict as an answer (`ON CONFLICT DO NOTHING`): an ID or a replacement that a writer outside the task's row lock committed meanwhile is answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
+- **Watchers** (§4.9): a log, an edit and a void tell the task's watchers `task.changed` with the fields `worklogs`,
+  and `remaining_seconds` when the remaining estimate changed; a change of an estimate through the fields route tells
+  `task.changed` with the field's name.
+- **The note** of a log is the sealed workgroup event `task.worklog` `{note}` (1–500 characters), header `task` the task
+  and `ref` the log's ID, written by a person with write access to the workgroup (`POST /v1/events`); the newest
+  verified event of a ref is the note.
+  The hub never sees it.
+- **The query** (ADR-906 §6, WM-10): the hub fields `original_estimate` (alias `originalestimate`),
+  `remaining_estimate` (alias `remainingestimate`) - both empty without an estimate, the list is ordered by them - and
+  `time_spent` (alias `timespent`; derived from the live logs, never empty, no order), each a number of seconds; the
+  rows carry all three (`time.original`, `time.remaining`, `time.spent`).
 
 ### 4.7 Operations (read-only for browsers)
 
@@ -4259,7 +4337,8 @@ the organization level (audit rows without a workgroup, the organization's billi
 The
 runner checks every row of the hub's answer (organization and workgroup, the contract's form) and drops the rest; an
 audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,32}`, values integers, booleans, null or
-strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters), a `target_id` outside that alphabet as null.
+strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters).
+A `target_id` outside `[A-Za-z0-9_.:/@+=-]{1,128}` is null.
 The hub chooses at most 16 detail entries of a row (§6.1): `event`, `reason`, `code`, `attempt` and `state` first,
 then the key the value of `reason` names when the detail has it, then the others by key order (ADR-097 §3).
 
