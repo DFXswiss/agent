@@ -17,8 +17,21 @@ is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapsho
 (ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of the child in
 the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the decision log
 and the log line `access.chosen`) on the device the child is placed on, for the model its request asked for when the
-registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the task's or
-the owner's model. The caller holds the task row (lock order of `agent_hub.sessions.taskstate`).
+registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the model of
+the task owner's setting for subagents (`settings.subagent_model_id`, ADR-1032 section 2: read once here and kept as
+`session.subagent_setting_model`, a required model before the task's; a later change of the setting changes no
+existing child; not on a task handled by `orchestrator`, whose subagents keep the models of ADR-1012 section 4),
+else for the task's or the owner's model. The caller holds the task row (lock order of
+`agent_hub.sessions.taskstate`).
+
+A child that takes the subagent setting needs a runner that starts it on the model the hub names: only one that
+announced `model.access_order` takes `child_model` of the registration answer, and an older one does not even name the
+model its request asked for. The hub treats it as it treats the task's model since the amendment of ADR-641 of
+2026-12-12 (below): while the requesting device has not announced the feature, the registration denies that
+`subagent.request` with `model_not_allowed` and creates no child (`child_device`), and a child placed on another
+device goes only to one that announced it (`agent_hub.operations.placement.device_for`). So the child is never
+started on another model (ADR-1032 section 6), and nobody else is held back: no setting is refused, and a request
+that names its own `model_id` on an up-to-date device, or an owner without the setting, is not touched.
 
 Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
 `agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until
@@ -77,17 +90,48 @@ def child_of(connection: Connection, operation_id: UUID) -> UUID | None:
     return None if row is None else UUID(str(row[0]))
 
 
+def setting_model(
+    connection: Connection, owner: UUID, requested_model: str | None, task: UUID | None = None
+) -> str | None:
+    """The model a new child of the task `task` of `owner` takes from the owner's setting for subagents
+    (`hub.user_settings.subagent_model_id`, ADR-1032 section 2): None for a child whose request named a model or for
+    which the hub chose the executor model (`requested_model`, ADR-1012 section 4) - that one comes first -, for every
+    child of a task handled by `orchestrator` (the models of its subagents are ADR-1012 section 4's, unchanged), and
+    while the setting is null ("like the main agent") or the owner has no settings row."""
+    if requested_model is not None:
+        return None
+    row = connection.execute(
+        "SELECT u.subagent_model_id FROM hub.user_settings u WHERE u.user_id = %s AND NOT EXISTS"
+        " (SELECT 1 FROM hub.task t WHERE t.id = %s AND t.handling = 'orchestrator')",
+        (owner, task),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def child_device(
-    connection: Connection, task: TaskRow, parent: Parent, now: datetime, *, capacity_move: bool = False
+    connection: Connection,
+    task: TaskRow,
+    parent: Parent,
+    now: datetime,
+    *,
+    capacity_move: bool = False,
+    requested_model: str | None = None,
 ) -> UUID | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
-    `task.model` (`agent_hub.operations.placement.outdated_parent`): the registration denies the request, whatever the
-    switch. Else the parent's device, or with the switch on `agent_hub.operations.placement.device_for`."""
+    `task.model` (`agent_hub.operations.placement.outdated_parent`), and likewise while the child would take the
+    model of its owner's setting for subagents (`setting_model` for `requested_model`) and the parent's device has
+    not announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`): the registration
+    denies the request, whatever the switch. Else the parent's device, or with the switch on
+    `agent_hub.operations.placement.device_for`, which then places a child on the setting only on a device that
+    announced the feature."""
+    setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     if placement.outdated_parent(connection, task, parent.device_id):
         return None
+    if setting and placement.outdated_for_setting(connection, parent.device_id):
+        return None
     if capacity_move:
-        return placement.device_for(connection, task, parent.device_id, now, binding.online_window())
+        return placement.device_for(connection, task, parent.device_id, now, binding.online_window(), setting=setting)
     return parent.device_id
 
 
@@ -112,11 +156,14 @@ def create_child(
     request asked for."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     elsewhere = device != parent.device_id
+    # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
+    from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, requested_by_role) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
-        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s)",
+        " requested_model, requested_by_role, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s,"
+        " %s, %s, %s)",
         (
             child,
             task.id,
@@ -136,6 +183,7 @@ def create_child(
             snapshot(agent_profile),
             requested_model,
             requested_by_role,
+            from_setting,
         ),
     )
     connection.execute(
