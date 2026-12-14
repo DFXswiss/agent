@@ -1,6 +1,7 @@
 """U-HUB-storage (checkpoints): the retention of closed tasks; the delete repeats its condition, so an object that no
-longer meets it between the selection and the delete stays (HOT-37, ADR-111 section 1); a removed object and its chunks
-move to their archives (rule E-66, migration 20261210092541_removed_archives)."""
+longer meets it between the selection and the delete stays (HOT-37, ADR-111 section 1); a removed object moves to its
+archive (rule E-66, migration 20261210092541_removed_archives) with its size, its chunks are deleted (owner's decision
+of 2026-12-14, migration 20261214104832_drop_unneeded_archives)."""
 
 from __future__ import annotations
 
@@ -22,10 +23,11 @@ def closed(store: Store, days: int = 30) -> list[UUID]:
 
 
 def archived(store: Store) -> tuple[set[UUID], int]:
-    """The archived objects and the sealed bytes of the archived chunks."""
+    """The archived objects and the sizes they name; their chunks are kept nowhere (no `hub.context_chunk_removed`)."""
     objects = {row[0] for row in store.rows("SELECT id FROM hub.context_object_removed")}
-    chunks = store.rows("SELECT COALESCE(sum(octet_length(ct)), 0) FROM hub.context_chunk_removed")
-    return objects, int(chunks[0][0])
+    sizes = store.rows("SELECT COALESCE(sum(size), 0) FROM hub.context_object_removed")
+    assert store.rows("SELECT to_regclass('hub.context_chunk_removed')") == [(None,)]
+    return objects, int(sizes[0][0])
 
 
 def test_delete_counts_objects_and_bytes(store: Store) -> None:
@@ -35,7 +37,7 @@ def test_delete_counts_objects_and_bytes(store: Store) -> None:
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned(2, 40)
     assert contexts.delete(store.hub.pool, rule, objects) == Pruned()  # gone meanwhile: nothing to count
     assert store.count("context_chunk") == 0
-    # rule E-66: both objects and their chunks (by cascade) moved to the archives, with their sealed bytes
+    # rule E-66: both objects moved to their archive with their sizes; the chunks went by cascade, without a copy
     assert archived(store) == (set(objects), 40)
 
 
