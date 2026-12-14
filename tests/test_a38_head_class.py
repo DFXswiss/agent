@@ -19,6 +19,7 @@ from agent_cli.a38_head_class import (
     OTHER,
     SAME,
     SAME_COMMIT,
+    UNREADABLE,
     GitHubReader,
     GitReader,
     Imports,
@@ -214,20 +215,32 @@ def test_github_reader_raises_a_rate_limit() -> None:
     [
         ({"status": "ahead", "behind_by": 0, "files": _files("a.py")}, (AHEAD, ["a.py"])),
         ({"status": "identical", "behind_by": 0, "files": []}, (SAME_COMMIT, [])),
-        ({"status": "ahead", "behind_by": 2, "files": _files("a.py")}, (OTHER, ["a.py"])),
+        ({"status": "ahead", "behind_by": 2, "files": _files("a.py")}, (UNREADABLE, ["a.py"])),
         ({"status": "diverged", "behind_by": 1, "files": _files("a.py")}, (OTHER, ["a.py"])),
+        ({"status": "behind", "behind_by": 1, "files": []}, (OTHER, [])),
+        ({"status": "strange", "files": []}, (UNREADABLE, [])),
         ({"status": "ahead", "behind_by": 0}, (AHEAD, None)),
         ({"status": "ahead", "behind_by": 0, "files": _files(*[f"f{i}" for i in range(300)])}, (AHEAD, None)),
     ],
-    ids=["ahead", "identical", "behind", "diverged", "no-files", "cut"],
+    ids=["ahead", "identical", "ahead-but-behind", "diverged", "behind", "unknown-status", "no-files", "cut"],
 )
 def test_github_reader_compares(data: dict, expected: tuple) -> None:
     api = Api({f"/repos/o/r/compare/{D}...{H}": (200, data)})
     assert GitHubReader(api, "o/r").compare(D, H) == expected
 
 
-def test_github_reader_unreadable_compare_is_other() -> None:
+def test_github_reader_a_missing_commit_is_other() -> None:
     assert GitHubReader(Api({}), "o/r").compare(D, H) == (OTHER, None)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [(502, {}), (200, []), RuntimeError("down")],
+    ids=["server-error", "not-a-dict", "error"],
+)
+def test_github_reader_a_failed_compare_is_unreadable(answer: object) -> None:
+    api = Api({f"/repos/o/r/compare/{D}...{H}": answer})
+    assert GitHubReader(api, "o/r").compare(D, H) == (UNREADABLE, None)
 
 
 # --- imports -------------------------------------------------------------------------------------------------------
@@ -323,7 +336,7 @@ def test_git_reader_failed_diff_is_unreadable(history: dict, monkeypatch: pytest
         return real(repo, *args)
 
     monkeypatch.setattr(a38_head_class, "_git", broken)
-    assert GitReader(history["repo"]).compare(history["reviewed"], history["merged"]) == (OTHER, None)
+    assert GitReader(history["repo"]).compare(history["reviewed"], history["merged"]) == (UNREADABLE, None)
 
 
 def test_scope_of_a_merge_names_the_files_and_what_they_import(history: dict) -> None:

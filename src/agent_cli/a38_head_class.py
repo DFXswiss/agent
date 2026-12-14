@@ -37,7 +37,9 @@ MAX_STEPS = 20
 COMPARE_FILES_CAP = 300
 """GitHub cuts a compare file list at 300 entries without saying so: a list that long is unreadable."""
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
-AHEAD, SAME_COMMIT, OTHER = "ahead", "same", "other"
+AHEAD, SAME_COMMIT, OTHER, UNREADABLE = "ahead", "same", "other", "unreadable"
+"""Relations of a compare: ``other`` is a readable answer (behind, diverged, or a commit that does not exist);
+``unreadable`` is a failed read, which no caller may take for ``other``."""
 
 
 class Reader(Protocol):
@@ -107,13 +109,18 @@ class GitHubReader:
         self.api = api
         self.repo = repo
 
-    def _get(self, path: str) -> Any:
+    def _read(self, path: str) -> tuple[int | None, Any]:
+        """The status and the answer; the status is None when the request failed."""
         try:
             status, data, _headers = self.api.request("GET", f"/repos/{self.repo}/{path}")
         except Exception as exc:
             if is_rate_limit_error(exc):
                 raise
-            return None
+            return None, None
+        return status, data
+
+    def _get(self, path: str) -> Any:
+        status, data = self._read(path)
         return data if status == 200 and isinstance(data, dict) else None
 
     def parents(self, sha: str) -> tuple[str, ...] | None:
@@ -133,13 +140,16 @@ class GitHubReader:
             return OTHER, None
         if earlier == later:
             return SAME_COMMIT, []
-        data = self._get(f"compare/{earlier}...{later}")
-        if data is None:
+        code, data = self._read(f"compare/{earlier}...{later}")
+        if code == 404:
             return OTHER, None
-        status = data.get("status")
-        relation = {"identical": SAME_COMMIT, "ahead": AHEAD}.get(str(status), OTHER)
+        if code != 200 or not isinstance(data, dict):
+            return UNREADABLE, None
+        relation = {"identical": SAME_COMMIT, "ahead": AHEAD, "behind": OTHER, "diverged": OTHER}.get(
+            str(data.get("status")), UNREADABLE
+        )
         if relation == AHEAD and data.get("behind_by") != 0:
-            relation = OTHER
+            relation = UNREADABLE
         files = data.get("files")
         if not isinstance(files, list) or len(files) >= COMPARE_FILES_CAP:
             return relation, None
@@ -175,7 +185,7 @@ class GitReader:
             self.repo, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", f"{earlier}...{later}"
         )
         if done.returncode != 0:
-            return OTHER, None
+            return UNREADABLE, None
         return (AHEAD if ancestor else OTHER), [path for path in done.stdout.split("\0") if path]
 
 

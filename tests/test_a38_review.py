@@ -2638,6 +2638,54 @@ def test_a_blocking_second_run_of_the_reviewed_head_still_blocks_the_merge_only_
     assert reasons == [BLOCKING_REVIEW_REASON]
 
 
+class _FlakyGitApi(_GitApi):
+    """`_GitApi` whose compare of one path fails from its `fail_from`-th read on (a transient GitHub error)."""
+
+    def __init__(self, repo: Path, path: str, fail_from: int) -> None:
+        super().__init__(repo)
+        self.path, self.fail_from, self.reads = path, fail_from, 0
+
+    def request(self, method: str, path: str, **kwargs: object) -> tuple[int, dict, dict]:
+        if path == self.path:
+            self.reads += 1
+            if self.reads >= self.fail_from:
+                return 502, {}, {}
+        return super().request(method, path, **kwargs)
+
+
+def _second_merge(history: dict) -> dict[str, str]:
+    """M1 (the fixture's head) got a reduced Review 1 and a blocking Review 2; M2 merges a newer develop D2."""
+    repo = history["repo"]
+    _git_run(repo, "checkout", "-q", "develop")
+    newer = _git_commit(repo, {"src/far.py": "Y = 4\n"}, "2026-09-10T00:00:00Z")
+    _git_run(repo, "checkout", "-q", "feature")
+    _git_run(repo, "merge", "-q", "--no-edit", "develop", date="2026-09-11T00:00:00Z")
+    return {"develop": newer, "head": _git_run(repo, "rev-parse", "HEAD")}
+
+
+@pytest.mark.parametrize("failing", ["contained", "base"])
+def test_a_failed_read_never_skips_a_newer_blocking_second_run(merge_history: dict, failing: str) -> None:
+    second = _second_merge(merge_history)
+    first_merge = merge_history["head"]
+    comments = [
+        *_merge_comments(merge_history),
+        _run_on(first_merge, second=True, blocks=True, cid=4, created="2026-09-03T00:00:00Z"),
+        _run_on(second["head"], cid=5, created="2026-09-12T00:00:00Z"),
+    ]
+    gate = dict(head=second["head"], base=second["develop"])
+    ok, reasons = _git_gate(_GitApi(merge_history["repo"]), comments, **gate)
+    assert ok is False
+    assert reasons == [BLOCKING_REVIEW_REASON]
+    path, fail_from = {
+        # the guard's own ancestry read of the head goes first and succeeds; the reduced review's read fails
+        "contained": (f"/repos/o/r/compare/{first_merge}...{second['head']}", 2),
+        "base": (f"/repos/o/r/compare/{first_merge}...{second['develop']}", 1),
+    }[failing]
+    ok, reasons = _git_gate(_FlakyGitApi(merge_history["repo"], path, fail_from), comments, **gate)
+    assert ok is False
+    assert reasons == [SECOND_REVIEW_MISSING]
+
+
 def test_a_merge_with_an_own_change_keeps_the_full_second_run(merge_history: dict) -> None:
     repo = merge_history["repo"]
     _git_run(repo, "reset", "-q", "--hard", merge_history["reviewed"])

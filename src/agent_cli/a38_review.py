@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 from .a38_errors import is_guard_error, is_rate_limit_error
-from .a38_head_class import AHEAD, MERGE, SAME_COMMIT, GitHubReader, classify
+from .a38_head_class import AHEAD, MERGE, SAME_COMMIT, UNREADABLE, GitHubReader, classify
 from .readme_only import github_file_paths, is_markdown_path, pull_is_markdown_only
 from . import object_ids
 
@@ -2257,9 +2257,12 @@ def _reduced_review_cover(
     for reviewed in heads[:CARRY_CANDIDATES]:
         if reviewed == head or reviewed in covered:
             return carried, stale
-        if reader.compare(reviewed, head)[0] != AHEAD:
+        contained = reader.compare(reviewed, head)[0]
+        if contained == UNREADABLE:
+            return carried, stale  # a failed read must not skip a newer review run
+        if contained != AHEAD:
             continue
-        if reader.compare(reviewed, base_sha)[0] in (AHEAD, SAME_COMMIT):
+        if reader.compare(reviewed, base_sha)[0] in (AHEAD, SAME_COMMIT, UNREADABLE):
             return carried, stale
         if classify(reader, reviewed=reviewed, head=head, base=base_sha) != MERGE:
             return carried, stale
