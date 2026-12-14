@@ -1,8 +1,10 @@
 """Monitors of tasks (ADR-940 sections 6 to 8, package P3a): the agent tool's side of the working mode `monitor`.
 
 - `monitor list`: the monitors of the tasks the user reads, newest change first (`GET /v1/monitors`), every record,
-  one line per monitor (`monitor_line`) and the hub's `truncated`, with a last line (`CUT_LINE`) when the list is cut
-  (a `truncated` that is no boolean is `response_invalid`);
+  the hub's figures over all of them - `total` and `by_state` (the count per state, `STATES`) - in a first line
+  (`figures_line`), one line per monitor (`monitor_line`) and the hub's `truncated`, with a last line (`CUT_LINE`)
+  when the list is cut (a `total` or a count that is no non-negative integer, a `by_state` without exactly the keys of
+  `STATES` or a `truncated` that is no boolean is `response_invalid`);
 - `monitor show --task ID`: one task's monitor (`GET /v1/tasks/{task}/monitor`), the record, its line and one line per
   open hit (`hit_line`); a read, it wakes nothing;
 - `task pause --task ID` / `task resume --task ID`: `PUT /v1/tasks/{task}/monitor` with `{"paused": true|false}` (a
@@ -26,7 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 from agent_platform import weblinks
 from agent_platform.account import Account
@@ -41,6 +43,8 @@ MAX_INTERVAL_S = 86_400
 """The bounds of the interval (`agent_hub.monitor.rules`, ADR-940 section 3)."""
 _INTERVAL = re.compile(r"([0-9]{1,6})([smh]?)")
 _UNIT = {"": 1, "s": 1, "m": 60, "h": 3600}
+STATES = ("running", "degraded", "stale", "paused", "off")
+"""The keys of the hub's `by_state` (`api/monitors-list.response.json`), in the order of the figures' line."""
 CUT_LINE = "the list is cut: these are the most recently changed monitors, more exist"
 """The last line of `monitor list` when the hub says `truncated` (it answers at most 100 monitors)."""
 
@@ -114,23 +118,41 @@ def hit_line(hit: Mapping[str, Any]) -> str:
     return line
 
 
+def _count(value: object) -> bool:
+    """A count of the hub: a non-negative integer (a boolean is none)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def figures_line(total: int, by_state: Mapping[str, int]) -> str:
+    """`total <n>: running <a>, degraded <b>, stale <c>, paused <d>, off <e>`, the hub's figures as they are."""
+    return f"total {total}: " + ", ".join(f"{state} {by_state[state]}" for state in STATES)
+
+
 def monitor_list(account: Account) -> dict[str, Any]:
-    """The monitors the user reads, in the hub's order, with the hub's `truncated`: when the hub cut the list (it
-    answers at most `LIST_MAX` monitors), a last line says so."""
+    """The monitors the user reads, in the hub's order, with the hub's `total`, `by_state` and `truncated` (module
+    docstring): a first line with the figures, one line per monitor and, when the hub cut the list (it answers at most
+    `LIST_MAX` monitors), a last line that says so."""
     answer = account.call("GET", "/v1/monitors")
-    rows, truncated = answer.get("monitors"), answer.get("truncated")
-    # the hub's flag, as `githubhooks.hooks` takes it: no boolean is an answer that does not verify
-    if not isinstance(rows, list) or not isinstance(truncated, bool):
+    rows, total, by_state, truncated = (answer.get(name) for name in ("monitors", "total", "by_state", "truncated"))
+    # the hub's figures and flag, as `githubhooks.hooks` takes a flag: another form is an answer that does not verify
+    if (
+        not isinstance(rows, list)
+        or not _count(total)
+        or not isinstance(by_state, dict)
+        or set(by_state) != set(STATES)
+        or not all(_count(count) for count in by_state.values())
+        or not isinstance(truncated, bool)
+    ):
         raise PlatformError("hub_refused", reason="response_invalid")
     monitors = [
         {**row, **weblinks.linked(account, row.get("org_id"), row)}
         for row in rows
         if isinstance(row, dict) and isinstance(row.get("task_id"), str)
     ]
-    lines = [monitor_line(row) for row in monitors]
+    lines = [figures_line(cast(int, total), by_state), *(monitor_line(row) for row in monitors)]
     if truncated:
         lines.append(CUT_LINE)
-    return {"monitors": monitors, "truncated": truncated, "lines": lines}
+    return {"monitors": monitors, "total": total, "by_state": by_state, "truncated": truncated, "lines": lines}
 
 
 def monitor_show(account: Account, task: str) -> dict[str, Any]:

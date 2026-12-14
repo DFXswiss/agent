@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-assignee-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee request",
+  "description": "Body of PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee (03-api.md section 4.6, contracts/changes/PR-AGE-RESPONSIBLE.md): a member with task:write in the workgroup sets the responsible person of one pull-request link - an active user member of the organization, as a task's person - or null, so the link follows the responsible person of its task again.",
+  "type": "object",
+  "properties": {
+    "assignee_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "assignee_id"
+  ],
+  "additionalProperties": false
+}

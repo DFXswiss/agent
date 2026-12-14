@@ -706,6 +706,23 @@ def test_every_state_change_publishes_the_task_frame(ops: Ops, published: Memory
     run = _run(ops, task, start + timedelta(seconds=1400))
     assert _report(ops, task, run, outcome="error", error_code="x", state_sealed=None).status_code == 200
     assert _monitor_frames(published, task) == ["running", "degraded"]
+    # one sweep ends a cost-cap pause on a new UTC day and places the ended main session again: the last frame of the
+    # task is the current row, with the new state and the new main session (built after the placement)
+    ops.desk.execute(
+        "UPDATE hub.monitor SET state = 'paused', reason = 'cost_cap', cost_day = %s WHERE task_id = %s",
+        (start + timedelta(seconds=1400)).date(),
+        task,
+    )
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE task_id = %s AND depth = 0", task)
+    published.clear()
+    _sweep(ops, start + timedelta(days=2))
+    assert _state(ops, task) == ("running", None)
+    [placed] = ops.desk.rows(
+        "SELECT id FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1", task
+    )
+    assert str(placed[0]) != session
+    last = [frame for frame in frames(published, "task") if frame["task_id"] == task][-1]
+    assert (last["monitor_state"], last["main_session_id"]) == ("running", str(placed[0]))
     # the mode switched off: the frame of the mode change names `off`
     published.clear()
     assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
