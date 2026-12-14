@@ -57,7 +57,7 @@ SPEC_CREDENTIAL_KINDS = (
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
-    " model.check model.login"  # ADR-1027: offered only to a central executor
+    " model.check model.login"  # ADR-1027; model.login is routed like claude.login since the owner decision 2026-12-14
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {

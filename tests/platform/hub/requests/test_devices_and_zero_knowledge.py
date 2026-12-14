@@ -3,8 +3,13 @@ credential and request flows (04-crypto.md section 7): a canary inside every pla
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 
+import pytest
+
+from agent_hub.credentials import renewal
+from agent_hub.credentials.routes import RENEWABLE
 from tests.platform.hub.credentials.support import CANARY, Desk, database_dump
 
 
@@ -55,24 +60,86 @@ def test_a_device_without_presence_is_offline(desk: Desk) -> None:
     assert {(item["online"], item["last_seen_at"]) for item in body["devices"]} == {(False, None)}
 
 
-def test_canaries_never_reach_hub_storage(desk: Desk) -> None:
+Program = tuple[str, str, dict[str, str], str]
+"""The login request kind, the subscription record kind, its body of canaries and the API key record kind."""
+PROGRAMS = [
+    pytest.param(
+        ("claude.login", "claude_subscription", {"token": CANARY, "kind": "setup_token"}, "anthropic_api_key"),
+        id="first-program",
+    ),
+    pytest.param(
+        (
+            "model.login",
+            "openai_subscription",
+            {
+                "token": CANARY,
+                "refresh_token": CANARY,
+                "account_id": "acc-1",
+                "expires_at": "2026-12-31T12:00:00.000Z",
+                "kind": "oauth_login",
+            },
+            "openai_api_key",
+        ),
+        id="second-program",
+    ),
+]
+"""Each agent program's subscription login (its device request, the record kind and a body of canaries) and its API
+key: the owner decision of 2026-12-14 gives the second program's credentials every protection of the first's."""
+
+
+def _leaks(texts: list[str]) -> list[str]:
+    return [text for text in texts if CANARY in text or CANARY.encode().hex() in text]
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_canaries_never_reach_hub_storage(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, program: Program
+) -> None:
+    """The plaintext of a subscription login and of an API key - stored by the browser, written by a device while it
+    answers the login request, and (the second program) renewed by the measuring device - reaches no table (audit,
+    events, operations, requests, notices, history), no log line and no answer of the hub: only ciphertext."""
+    login, kind, body, api_key = program
+    caplog.set_level(logging.DEBUG)
     scene = desk.scene
     writer, device = scene.writer, scene.device
     assert desk.put(writer, desk.record(writer), 0).status_code == 200
-    envelope = desk.request(writer, device, "claude.login")
+    assert desk.put(writer, desk.record(writer, api_key, body={"key": CANARY}), 0).status_code == 200
+    envelope = desk.request(writer, device, login)
     assert desk.send(writer, envelope).status_code == 200
     request_id = envelope["header"]["id"]
     client = desk.client(device)
     assert client.get(f"/v1/device/requests/{request_id}").status_code == 200
-    response = desk.response(device, writer, request_id, "claude.login", body={"step": "authorize", "url": CANARY})
+    response = desk.response(device, writer, request_id, login, body={"step": "authorize", "url": CANARY})
     assert client.post(f"/v1/device/requests/{request_id}/responses", json={"envelope": response}).status_code == 200
-    record = desk.record(writer, "claude_subscription", author=device, body={"token": CANARY, "kind": "setup_token"})
+    record = desk.record(writer, kind, author=device, body=body)
     put = client.put(
-        f"/v1/device/credentials/{writer.id}/claude_subscription",
+        f"/v1/device/credentials/{writer.id}/{kind}",
         json={"record": record, "expected_version": 0, "request_id": request_id},
     )
     assert put.status_code == 200, put.text
+    if kind in RENEWABLE:
+        # the renewal of the one measuring device (`renewal: true`) carries the rotated tokens as ciphertext too
+        monkeypatch.setattr(renewal, "polls_for", lambda _c, found, *_args, **_kw: str(found) == device.id)
+        renewed = desk.record(
+            writer, kind, author=device, version=2, record_id=record["header"]["id"], body={**body, "token": CANARY}
+        )
+        answer = client.put(
+            f"/v1/device/credentials/{writer.id}/{kind}",
+            json={"record": renewed, "expected_version": 1, "renewal": True},
+        )
+        assert answer.json() == {"version": 2}
+    answers = [
+        writer.browser.get("/v1/me/credentials").text,
+        writer.browser.get(f"/v1/me/credentials/{kind}").text,
+        writer.browser.get(f"/v1/me/credentials/{api_key}").text,
+        client.get(f"/v1/device/credentials/{writer.id}/{kind}").text,
+        client.get(f"/v1/device/credentials/{writer.id}/{api_key}").text,
+        client.get("/v1/device/state").text,
+        writer.browser.get(f"/v1/device-requests/{request_id}").text,
+    ]
+    assert _leaks(answers) == []
     desk.hub.flush_read_log()
     dump = database_dump(desk)
     assert dump
-    assert not [text for text in dump if CANARY in text or CANARY.encode().hex() in text]
+    assert _leaks(dump) == []
+    assert _leaks([caplog.text]) == []

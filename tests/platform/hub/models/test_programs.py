@@ -1,8 +1,8 @@
 """U-HUB-models (ADR-1027, rule E-76): what the hub decides for a session of the second and the third agent program,
 and how it reaches the runner and the guest.
 
-- the tables of `agent_hub.agents.programs`: the models of each further program's family (the pin's and the task model's check,
-  `combinations.model_allowed`) and the tool lists of each further program;
+- the tables of `agent_hub.agents.programs`: the models of each further program's family (the pin's and the task
+  model's check, `combinations.model_allowed`) and the tool lists of each further program;
 - the chain hub -> runner -> guest for both families, with a model and without one (the program's own default): the
   device state's `program`, the runner's reading of it (no catalog of the first program, no choice of its own), the
   relay form's allow-list and the guest gateway's check of a model against it, and the tool lists of the guest's start;

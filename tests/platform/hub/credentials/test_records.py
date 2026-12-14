@@ -10,6 +10,8 @@ import json
 import uuid
 from typing import Any
 
+import pytest
+
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from tests.platform.hub.credentials.support import Desk, database_dump
@@ -21,23 +23,30 @@ def _hints(published: MemoryPublisher, frame: str = "credentials") -> list[tuple
     return [(str(item.audience.id), dict(item.data)) for item in published.items() if item.frame == frame]
 
 
-def test_create_read_list_and_audit(desk: Desk, published: MemoryPublisher) -> None:
+AUDITED_KINDS = ("github", "anthropic_api_key", "claude_subscription", "openai_api_key", "openai_subscription")
+"""Kinds whose write and delete are checked for the audit detail (kind, version and owner only - never the record) and
+for a hard delete: the model-access records of both agent programs (the owner decision of 2026-12-14 gives the second
+program's every protection of the first's)."""
+
+
+@pytest.mark.parametrize("kind", AUDITED_KINDS)
+def test_create_read_list_and_audit(desk: Desk, published: MemoryPublisher, kind: str) -> None:
     writer = desk.scene.writer
-    record = desk.record(writer)
+    record = desk.record(writer, kind)
     response = desk.put(writer, record, 0)
     assert response.status_code == 200, response.text
     assert response.json() == {"version": 1}
-    got = writer.browser.get("/v1/me/credentials/github")
+    got = writer.browser.get(f"/v1/me/credentials/{kind}")
     assert got.status_code == 200
     assert got.json() == {"record": record}
     listed = writer.browser.get("/v1/me/credentials").json()
     assert listed == {
-        "credentials": [{"kind": "github", "version": 1, "epoch": 1, "updated_at": "2026-11-21T12:00:00.123Z"}]
+        "credentials": [{"kind": kind, "version": 1, "epoch": 1, "updated_at": "2026-11-21T12:00:00.123Z"}]
     }
     [(actor_kind, actor_id, device_id, target_kind, target_id, detail)] = desk.audit("credential.put")
     assert (actor_kind, str(actor_id), device_id, target_kind) == ("user", writer.id, None, "credential")
     assert target_id == record["header"]["id"]
-    assert detail == {"kind": "github", "version": 1, "owner_kind": "user"}
+    assert detail == {"kind": kind, "version": 1, "owner_kind": "user"}
     devices = sorted([desk.scene.device.id, desk.scene.other_device.id])
     assert sorted(_hints(published)) == [(device, {"owner_id": writer.id}) for device in devices]
     notices = desk.world.rows("SELECT device_id::text, owner_id::text FROM hub.credential_notice ORDER BY device_id")
@@ -180,23 +189,24 @@ def test_list_is_newest_first(desk: Desk) -> None:
     assert kinds == ["mailbox", "anthropic_api_key", "github"]
 
 
-def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published: MemoryPublisher) -> None:
+@pytest.mark.parametrize("kind", AUDITED_KINDS)
+def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published: MemoryPublisher, kind: str) -> None:
     writer = desk.scene.writer
-    record = desk.record(writer)
+    record = desk.record(writer, kind)
     assert desk.put(writer, record, 0).status_code == 200
     with desk.hub.pool.connection() as connection:
         connection.execute("DELETE FROM hub.credential_notice")
     published.clear()
     desk.hub.clock.advance(5)
-    response = writer.browser.delete("/v1/me/credentials/github")
+    response = writer.browser.delete(f"/v1/me/credentials/{kind}")
     assert response.status_code == 200
     assert response.json() == {}
-    assert desk.stored(writer) == []
-    assert writer.browser.get("/v1/me/credentials/github").status_code == 404
+    assert desk.stored(writer, kind) == []
+    assert writer.browser.get(f"/v1/me/credentials/{kind}").status_code == 404
     [(actor_kind, actor_id, _device, target_kind, target_id, detail)] = desk.audit("credential.delete")
     assert (actor_kind, str(actor_id), target_kind) == ("user", writer.id, "credential")
     assert target_id == record["header"]["id"]
-    assert detail == {"kind": "github", "version": 1, "owner_kind": "user"}
+    assert detail == {"kind": kind, "version": 1, "owner_kind": "user"}
     devices = sorted([desk.scene.device.id, desk.scene.other_device.id])
     assert sorted(_hints(published)) == [(device, {"owner_id": writer.id}) for device in devices]
     assert len(desk.world.rows("SELECT 1 FROM hub.credential_notice WHERE owner_id = %s", writer.id)) == 2
@@ -205,15 +215,15 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     dump = "\n".join(database_dump(desk))
     assert b64u_decode(record["ct"]).hex() not in dump
     with desk.hub.pool.connection() as connection:
-        [(kept, kind, sel)] = connection.execute(
+        [(kept, sel_kind, sel)] = connection.execute(
             "SELECT old_values, sel_kind, sel_id::text FROM hub.row_history WHERE table_name = 'credential'"
             " AND op = 'delete'"
         ).fetchall()
         live = "\n".join(str(row) for row in connection.execute("SELECT c::text FROM hub.credential c").fetchall())
-    assert (kept["id"], kept["kind"], "ct" in kept, kind, sel) == (target_id, "github", False, "user", writer.id)
+    assert (kept["id"], kept["kind"], "ct" in kept, sel_kind, sel) == (target_id, kind, False, "user", writer.id)
     assert b64u_decode(record["sig"]).hex() in kept["sig"]
     assert b64u_decode(record["sig"]).hex() not in live
-    assert writer.browser.delete("/v1/me/credentials/github").status_code == 404
+    assert writer.browser.delete(f"/v1/me/credentials/{kind}").status_code == 404
 
 
 PARITY: tuple[tuple[tuple[str, dict[str, Any]], tuple[str, dict[str, Any]]], ...] = (
