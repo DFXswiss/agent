@@ -243,8 +243,12 @@ def test_the_preview_reaches_100_percent_and_names_who_cannot_recover(fable: boo
     shown = summary.for_fable(rows_of(case()), fable)
     week = summary.preview(shown, LINES, NOW)
     workspace, view = week["lines"]
-    # 3 refused by the provider, 1 limited without an end: named apart, out of the line after now
-    assert workspace["held"] == [{"reason": "blocked", "count": 3}, {"reason": "unknown_release", "count": 1}]
+    # 3 refused by the provider, 1 limited without an end: named apart with their keys in the order of the rows, out
+    # of the line after now
+    assert workspace["held"] == [
+        {"reason": "blocked", "count": 3, "subscriptions": ["b0", "b1", "b2"]},
+        {"reason": "unknown_release", "count": 1, "subscriptions": ["l0"]},
+    ]
     assert view["held"] == []
     assert workspace["values"][-1] == pytest.approx(100.0)
     assert view["values"][-1] == pytest.approx(100.0)
@@ -325,7 +329,7 @@ def test_a_token_file_in_another_state_without_an_end_is_held_without_a_known_en
         summary.HELD_UNKNOWN, None, (Window(summary.FULLEST, 30, NOW + 2 * H),)
     )
     line = summary.preview([row], LINES[:1], NOW)["lines"][0]
-    assert line["held"] == [{"reason": "unknown_release", "count": 1}]
+    assert line["held"] == [{"reason": "unknown_release", "count": 1, "subscriptions": [row.key]}]
     assert _course(row) == ([NOW, NOW + 1, NOW + summary.PREVIEW_MS], [0.0, None, None])
 
 
@@ -341,7 +345,8 @@ def test_a_used_up_week_per_model_holds_nothing_of_the_whole_subscription() -> N
         None,
         (Window("seven_day", 30, NOW + D),),
     )
-    assert summary.preview([row], LINES[:1], NOW)["lines"][0]["held"] == [{"reason": "unknown_release", "count": 1}]
+    held = summary.preview([row], LINES[:1], NOW)["lines"][0]["held"]
+    assert held == [{"reason": "unknown_release", "count": 1, "subscriptions": ["w0"]}]
 
 
 @pytest.mark.parametrize("days", [30, 90])
@@ -394,7 +399,7 @@ def test_a_used_up_subscription_whose_used_up_window_already_reset_is_held_witho
     assert found is not None
     assert (found.held, found.release) == (summary.HELD_UNKNOWN, None)
     line = summary.preview([row], LINES[:1], NOW)["lines"][0]
-    assert line["held"] == [{"reason": "unknown_release", "count": 1}]
+    assert line["held"] == [{"reason": "unknown_release", "count": 1, "subscriptions": ["r0"]}]
     assert _course(row) == ([NOW, NOW + summary.SETTLE_MS, NOW + summary.PREVIEW_MS], [0.0, None, None])
 
 
@@ -483,7 +488,8 @@ def test_a_refused_record_named_like_a_token_file_that_is_not_refused_stays_held
     found = summary.outlook(shown[0], NOW)
     assert found is not None
     assert found.held == summary.HELD_BLOCKED
-    assert summary.preview(shown, LINES[:1], NOW)["lines"][0]["held"] == [{"reason": "blocked", "count": 1}]
+    held = summary.preview(shown, LINES[:1], NOW)["lines"][0]["held"]
+    assert held == [{"reason": "blocked", "count": 1, "subscriptions": [ID_DEFERRED]}]
     # without the block it recovers
     unblocked = summary.outlook(summary.for_fable([_named_like(entry)], fable)[0], NOW)
     assert unblocked is not None

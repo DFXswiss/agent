@@ -35,6 +35,7 @@ from .comment_texts import (
     neutral,
 )
 from .test_executors import precheck_request
+from .test_pull_text_lines import PROSE_1184, TEMPLATE
 
 REPO = "octo-org/hello"
 ROOT = Path(__file__).resolve().parents[4]
@@ -329,12 +330,15 @@ def test_a_pull_request_needs_a_text_without_review_results(store_dsn: str) -> N
 
 
 SECTIONS = (
-    "## Production impact\n\n- Running processes: none.\n- Customers and partners: none.\n- Data changes: none.\n"
-    "- Deploy concerns: none.\n- Who has to act after the merge: nobody.\n\n"
-    "## Depends on / conflicts with\n\n- Companion PRs: none.\n- PRs touching the same files or functions: none.\n"
+    "## Production impact\n\n- Running processes: none - only the gate changes.\n"
+    "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
+    "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody - no manual step.\n\n"
+    "## Depends on / conflicts with\n\n- Companion PRs: none - it ships alone.\n"
+    "- PRs touching the same files or functions: none - no other open change.\n"
     "- Merge order: any.\n\n<details>\n<summary>Details</summary>\n\nThe full text. More of it.\n\n</details>\n"
 )
-"""The two sections a pull request text may show after its summary (ADR-702), as the PR template words them."""
+"""The two sections a pull request text may show after its summary (ADR-702), with every line of the PR template
+answered (ADR-702 second amendment of 2026-12-14)."""
 
 
 def test_a_pull_request_text_may_show_production_impact_and_depends_on(store_dsn: str) -> None:
@@ -525,6 +529,47 @@ def test_update_is_refused_without_the_required_parts(store_dsn: str) -> None:
         github.pull = httpx.Response(200, json={"number": 1, "base": {"ref": "develop"}, "changed_files": 5})
         cut = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
         assert str(cut.message).startswith("comment_rules=section_missing,docs_only_impact:")
+
+    with_github(store_dsn, github, body)
+
+
+def test_create_and_update_are_refused_while_a_line_of_the_template_is_unanswered(store_dsn: str) -> None:
+    """ADR-702 second amendment of 2026-12-14 (#1184): every line of the pull request template is answered."""
+    github = GitHub()
+    github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
+    github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
+
+    async def body(env: Env) -> None:
+        # #1184: both headings, prose in the sections
+        prose = await refusal(env, "github.create_pull_request", pull(PROSE_1184))
+        assert (prose.code, prose.pointers) == ("params_invalid", ["/params/body"])
+        assert str(prose.message).startswith(
+            "comment_rules=section_line_missing: These lines are not shown in their section: Production impact /"
+            " Running processes; "
+        )
+        assert "Depends on / Merge order" in str(prose.message)
+        # the template itself, left unedited
+        template = await refusal(env, "github.create_pull_request", pull(TEMPLATE))
+        assert str(template.message).startswith("comment_rules=summary_missing,section_line_empty:")
+        empty = SECTIONS.replace("- Data changes: none - no row changes.", "- Data changes: <!-- migration -->")
+        unanswered = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + empty))
+        assert str(unanswered.message).startswith(
+            "comment_rules=section_line_empty: These lines have no answer after the colon"
+        )
+        bare = SECTIONS.replace("none - it ships alone.", "none.")
+        reason = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + bare))
+        assert str(reason.message).startswith("comment_rules=section_line_none_reason: ")
+        assert "Depends on / Companion PRs" in str(reason.message)
+        twice = SECTIONS.replace("- Merge order: any.", "- Merge order: any.\n- Merge order: first.")
+        repeated = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + twice))
+        assert str(repeated.message).startswith("comment_rules=section_line_repeated: ")
+        # a Markdown-only pull request answers the lines of a `Depends on` it shows
+        github.changed = httpx.Response(200, json=[DOC_FILE])
+        depends = DOCS_ONLY.replace("<details>", "## Depends on\n\nNothing.\n\n<details>")
+        docs = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + depends))
+        assert str(docs.message).startswith("comment_rules=section_line_missing: ")
+        assert "Production impact /" not in str(docs.message)
+        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
 
     with_github(store_dsn, github, body)
 
