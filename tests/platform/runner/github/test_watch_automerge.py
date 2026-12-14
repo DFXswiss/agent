@@ -26,6 +26,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.taskwipe import wipe
 
 from ..operations.kit import TASK, WG
+from . import light_answers
 from .conftest import REPO
 from .run10_kit import R10, run10
 from .test_keeper import SIGNED, guest
@@ -122,14 +123,20 @@ class World:
         world = self
 
         class Client:
-            """The merge account's client: the pull request as `github.merge`'s checks read it, and the merge."""
+            """The merge account's client: the pull request as `github.merge`'s checks read it, the green light check
+            of the head (`light_answers`), and the merge."""
 
             async def request(self, method: str, path: str, *, body: Any = None, **_: Any) -> Any:
                 if method == "GET":
-                    pull = {"state": "open", "head": {"sha": world.head}, "base": {"ref": "develop"}}
-                    return type("Answer", (), {"data": pull, "status": 200})()
+                    light = light_answers.answer(path)
+                    base = light_answers.base("develop", "develop", REPO)
+                    pull = {"state": "open", "head": {"sha": world.head}, "base": base}
+                    return type("Answer", (), {"data": pull if light is None else light, "status": 200})()
                 world.merges.append((method, path, body))
                 return type("Answer", (), {"data": {"merged": True}, "status": 200})()
+
+            async def items(self, path: str, *, key: str, **_: Any) -> list[Any]:
+                return list(light_answers.answer(path)[key])
 
         async def migration_refusal(*_args: Any, **_kwargs: Any) -> None:
             return None  # `github.merge`'s migration check passes (proved in `merge`'s own tests)
