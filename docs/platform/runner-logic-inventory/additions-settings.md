@@ -1,6 +1,7 @@
 # Runner logic inventory: additions for the runner settings
 
-Every runner setting (`agent_runner.config.NAMES`) is judged in the guard's allow-list. Sixty of them are named by an
+Every runner setting (`agent_runner.config.NAMES`) is judged in the guard's allow-list.
+Sixty of them are named by an
 item of an area file; the eight below were named by none.
 
 ## Modules

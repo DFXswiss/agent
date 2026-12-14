@@ -52,7 +52,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
-    "monitor": {"api": 1, "runs": [], "wakes": []},  # ADR-940
+    "monitor": {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []},  # ADR-940 (notices, turns: P3)
     "restore_reports": True,  # agent_hub.contexts.start_failures
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
     # ADR-072 addendum 2026-12-12: api 2, the restore outcome from git; what a checkpoint leaves out (no pictures)

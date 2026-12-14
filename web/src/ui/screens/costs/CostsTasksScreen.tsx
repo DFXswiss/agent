@@ -3,6 +3,7 @@
 // order (`tasks_sort`: computed or real costs, the task's number), with the period of the overview kept in the
 // address and a search by number and person in the rows the page holds (the hub reads no title). Each task names its
 // responsible person and leads to its tab "Consumption" where the caller reads it.
+import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
 import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';

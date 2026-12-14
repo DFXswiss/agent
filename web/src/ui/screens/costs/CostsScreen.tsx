@@ -5,6 +5,7 @@
 // then, closed until asked for (C6), "By cost type" with the hub's shares as bars, by model (the first five, the rest
 // on `/o/:org/costs/models`) and the quantities, and the course per bucket stacked by type. Every figure is the hub's answer for the period of the address (`useCosts.ts`). The subscription quotas
 // are shares of a flat fee, not costs: one quiet link leads to "Who used how much" for them.
+import '../../../core/i18n/lazy/costs';
 import { Link, useParams } from 'react-router-dom';
 import { Disclosure } from '../../calm/Disclosure';
 import { Overview, OverviewList } from '../../calm/Overview';

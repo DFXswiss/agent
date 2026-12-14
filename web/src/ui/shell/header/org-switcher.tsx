@@ -33,7 +33,7 @@ function CreateDialogState({ children, onClose }: { readonly children: ReactNode
         onClick={onClose}
         data-testid="org-switcher.create.chunk.cancel"
       >
-        {t('members.cancel')}
+        {t('orgs.create.cancel')}
       </button>
     </Sheet>
   );

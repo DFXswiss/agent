@@ -36,10 +36,23 @@ FILE: dict[str, Any] = {
         "workspace_usage": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "cost_monitoring": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "multi_agent": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "task_handling": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "direct_messages": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "milestones": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
 ALL = frozenset(
-    {"work_management", "device_retirement", "repo_overview", "workspace_usage", "cost_monitoring", "multi_agent"}
+    {
+        "work_management",
+        "device_retirement",
+        "repo_overview",
+        "workspace_usage",
+        "cost_monitoring",
+        "multi_agent",
+        "task_handling",
+        "direct_messages",
+        "milestones",
+    }
 )
 """The features on in `dev` and for a hub outside the three environments."""
 DEV_AND_LOCAL = {"dev": True, "stg": False, "prd": False, "local": True}
@@ -72,11 +85,14 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
         features.WORKSPACE_USAGE,
         features.COST_MONITORING,
         features.MULTI_AGENT,
+        features.TASK_HANDLING,
+        features.DIRECT_MESSAGES,
+        features.MILESTONES,
     ],
 )
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
-    """The decisions of ADR-906 section 11, ADR-1006, ADR-896 section 8 and ADR-1010 section 6: DEV on, STG off,
-    production off; a hub outside the three is on."""
+    """The decisions of ADR-906 section 11, ADR-1006, ADR-896 section 8, ADR-1010 section 6 and ADR-1012 section 6: DEV
+    on, STG off, production off; a hub outside the three is on."""
     found = features.load()
     assert json.loads(features.PATH.read_text(encoding="utf-8")) == FILE
     assert found.switches == dict.fromkeys(ALL, DEV_AND_LOCAL)
@@ -106,9 +122,20 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
         "workspace_usage",
         "cost_monitoring",
         "multi_agent",
+        "task_handling",
+        "direct_messages",
+        "milestones",
     )
     assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+
+
+def test_the_versioned_file_switches_direct_messages_on_in_dev_and_locally_only() -> None:
+    """ADR-1050 C1: direct messages are on in DEV and for a local hub, off in STG and production; the message is no
+    sealed event kind."""
+    assert features.DIRECT_MESSAGES == "direct_messages"
+    assert features.load().switches["direct_messages"] == DEV_AND_LOCAL
+    assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
 
 
 def test_switches_of_an_environment() -> None:
@@ -121,14 +148,7 @@ def test_switches_of_an_environment() -> None:
     assert not on.enabled("unknown")
     assert features.OFF.published() == PUBLISHED_OFF
     one = features.parse(changed(("features", "device_retirement", "environments", "dev"), False)).of("dev")
-    assert one.published() == {
-        "work_management": True,
-        "device_retirement": False,
-        "repo_overview": True,
-        "workspace_usage": True,
-        "cost_monitoring": True,
-        "multi_agent": True,
-    }
+    assert one.published() == {**PUBLISHED_ON, "device_retirement": False}
     with pytest.raises(FeaturesInvalid, match="'qa' is no environment"):
         found.of("qa")
 
@@ -143,14 +163,17 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: cost_monitoring, device_retirement, multi_agent, repo_overview, work_management, "
-            "workspace_usage",
+            "features misses keys: cost_monitoring, device_retirement, direct_messages, milestones, multi_agent,"
+            " repo_overview, task_handling, work_management, workspace_usage",
         ),
+        (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
         (changed(("features", "workspace_usage"), drop=True), "features misses keys: workspace_usage"),
         (changed(("features", "cost_monitoring"), drop=True), "features misses keys: cost_monitoring"),
         (changed(("features", "multi_agent"), drop=True), "features misses keys: multi_agent"),
+        (changed(("features", "task_handling"), drop=True), "features misses keys: task_handling"),
         (changed(("features", "other"), {}), "features has unknown keys: other"),
         (changed(("features", "work_management"), True), "features.work_management must be an object"),
         (changed(("features", "work_management", "orgs"), []), "features.work_management has unknown keys: orgs"),
@@ -234,7 +257,19 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
     path = tmp_path / "features.json"
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "local"), False)), "utf-8")
     assert load_config(hub_environ(), features_path=path).features == Switches(
-        "local", frozenset({"device_retirement", "repo_overview", "workspace_usage", "cost_monitoring", "multi_agent"})
+        "local",
+        frozenset(
+            {
+                "device_retirement",
+                "repo_overview",
+                "workspace_usage",
+                "cost_monitoring",
+                "multi_agent",
+                "task_handling",
+                "direct_messages",
+                "milestones",
+            }
+        ),
     )
 
 
@@ -262,6 +297,7 @@ def test_a_configuration_built_without_the_file_has_every_feature_off(hub_config
     )
     assert built.features is features.OFF
     assert not built.features.enabled(features.WORK_MANAGEMENT)
+    assert not built.features.enabled(features.TASK_HANDLING)
 
 
 # ------------------------------------------------------------------------------------------------- GET /v1/config

@@ -400,6 +400,100 @@ def test_an_unpushed_commit_is_named_and_counts_against_its_tree(rig: Rig) -> No
     run(rig, body)
 
 
+def test_a_pushed_commit_whose_parent_had_no_recorded_tree_is_held_by_git(rig: Rig) -> None:
+    """Review 2 of #1042 at b3ccd0dc: the parent of a commit is the branch head at GitHub - here a branch whose head
+    the session never checked out. Its tree comes from GitHub's listing (`parent_files`), so after the push the
+    checkpoint finds git holding the workspace (`git`), and the note names the session's branch, nothing lost."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        changed = b"def changed():\n    return 'on feature'\n"
+        work = {f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()}
+        work[f"{REPO_DIR}/src/module_0.py"] = changed
+        ck.guest.archives[sid] = archive(work=work)
+        listed = {**dict(base().files), "docs/only_on_feature.md": gitobj.blob_sha(b"feature\n")}
+        made: list[dict[str, Any]] = [
+            {"path": "src/module_0.py", "mode": "100644", "type": "blob", "sha": gitobj.blob_sha(changed)},
+            {"path": "docs/only_on_feature.md", "mode": "100644", "type": "blob", "sha": None},
+        ]
+        async with ck.pk.env.pool.connection() as conn:  # each operation in its own transaction, as in the runner
+            await gittree.record_checkout(conn, sid, base())
+        async with ck.pk.env.pool.connection() as conn:
+            assert not await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent="9" * 40,
+                commit=SECOND, entries=made,
+            )  # fmt: skip
+            assert await gittree.record_commit(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", parent="9" * 40,
+                commit=SECOND, entries=made, parent_files=listed,
+            )  # fmt: skip
+        async with ck.pk.env.pool.connection() as conn:
+            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
+        object_id = await checkpoint_object(ck, sid)
+        found = entries(uploaded(ck, object_id))
+        [repo] = json.loads(found["git.json"] or b"")["repos"]
+        assert (repo["branch"], repo["commit"], repo["head"]) == ("feature", SECOND, None)
+        unsaved = json.loads(found["context.json"] or b"")["unsaved"]
+        assert (unsaved["changed"], unsaved["deleted"], unsaved["paths"]) == (0, 0, [])
+        assert await checkpoint_state(ck, sid) == "git"
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        note = (await start(ck))["restore"]["note"]
+        assert f"{REPO_DIR}: github.checkout of example-org/example-repo ref feature (it held {SECOND}" in note
+        assert "Git held all of your work at the checkpoint." in note
+        assert "Lost because" not in note
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("no_workspace", [False, True])
+def test_a_pushed_commit_with_an_unknown_tree_is_uncounted_never_lost(rig: Rig, no_workspace: bool) -> None:
+    """Review 2 of #1042 at b3ccd0dc: when the runner can learn no tree of a commit (`gittree.record_unknown`), the
+    commit is still the directory's reference after its push. A checkpoint counts nothing then - an older guest's
+    workspace is not counted against it, a guest without workspace gets no trees - and the note names the session's
+    branch and says the count was not possible; never are the pushed files named as lost."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        if no_workspace:
+            await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+            head_json = json.dumps(
+                context_json(workspace="omitted_too_large", workspace_files=0, workspace_bytes=0)
+            ).encode()
+            ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        else:
+            ck.guest.archives[sid] = archive(work={f"{REPO_DIR}/{path}": data for path, data in COMMITTED.items()})
+        async with ck.pk.env.pool.connection() as conn:  # each operation in its own transaction, as in the runner
+            await gittree.record_checkout(conn, sid, base())
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_unknown(
+                conn, sid, directory=REPO_DIR, repo="example-org/example-repo", branch="feature", commit=SECOND
+            )
+        async with ck.pk.env.pool.connection() as conn:
+            [unpushed] = await gittree.tips(conn, sid)
+            assert (unpushed.head is not None and unpushed.head.commit, unpushed.known) == (SECOND, False)
+            assert await gittree.record_push(conn, sid, "feature", SECOND) == 1
+        object_id = await checkpoint_object(ck, sid)
+        assert ck.guest.trees[sid] is None
+        found = entries(uploaded(ck, object_id))
+        [repo] = json.loads(found["git.json"] or b"")["repos"]
+        assert (repo["branch"], repo["commit"], repo["head"]) == ("feature", SECOND, None)
+        head = json.loads(found["context.json"] or b"")
+        assert (head["workspace"], "unsaved" in head) == ("none", False)
+        assert await checkpoint_state(ck, sid) == "git_unsaved"
+        assert any(f"checkpoint_uncounted session_id={sid} repos=1 reason=unknown" in line for line in ck.lines)
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        note = (await start(ck))["restore"]["note"]
+        assert f"{REPO_DIR}: github.checkout of example-org/example-repo ref feature (it held {SECOND}" in note
+        assert "could not be counted" in note
+        assert "Lost because" not in note
+
+    run(rig, body)
+
+
 def test_a_checkpoint_keeps_the_rows_it_names_from_the_prune(rig: Rig) -> None:
     """Review 2 of #1042: `gittree.prune` drops rows untouched for `KEEP_DAYS`; a living session that made no git
     operation for longer must not lose its reference. Every checkpoint refreshes the rows it names (base and unpushed
