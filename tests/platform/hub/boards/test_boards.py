@@ -127,6 +127,7 @@ def test_the_statuses_a_board_shows_are_judged(desk: Desk) -> None:
     assert put(column(first, gone)) == pointer("/columns/0/statuses/0")
     assert put(column(first, new_id())) == pointer("/columns/0/statuses/0")
     assert put(column(first, "nope")) == pointer("/columns/0/statuses/0")
+    assert put(column(first, "x" * 36)) == pointer("/columns/0/statuses/0")
     assert put(column(first, "todo"), column(first, "completed")) == pointer("/columns/1/column_id")
     assert put(column(first, archived=True)) == pointer("/columns/0/archived")
     assert put(column(first, "todo", archived=True)) == pointer("/columns/0/archived")
@@ -189,7 +190,9 @@ def test_a_board_of_another_organization_is_unknown(desk: Desk) -> None:
     assert desk.scene.admin.browser.post(f"/v1/orgs/{desk.org}/boards/{board}/archive", json={}).status_code == 404
 
 
-@pytest.mark.parametrize("path", ["/boards/nope", "/boards/default-nope", f"/boards/default-{'0' * 40}", "/boards/" + "x" * 300])
+@pytest.mark.parametrize(
+    "path", ["/boards/nope", "/boards/default-", "/boards/default-nope", f"/boards/default-{'0' * 40}", "/boards/" + "x" * 300]
+)
 def test_a_board_address_out_of_form_is_unknown(desk: Desk, path: str) -> None:
     assert get(desk, path).status_code == 404
 

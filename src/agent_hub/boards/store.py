@@ -147,11 +147,9 @@ def parse_board(text: str) -> BoardRef:
         raise HubError("not_found")
     topic = text.startswith(DEFAULT)
     try:
-        found = parse_uuid(text[len(DEFAULT) :] if topic else text)
+        found = cast(UUID, parse_uuid(text[len(DEFAULT) :] if topic else text))
     except ValueError:
         raise HubError("not_found") from None
-    if found is None:
-        raise HubError("not_found")
     return BoardRef(topic=found) if topic else BoardRef(board=found)
 
 

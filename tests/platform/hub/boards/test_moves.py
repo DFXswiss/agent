@@ -169,7 +169,9 @@ def test_tasks_of_two_organizations_are_not_moved_together(desk: Desk) -> None:
         other_org_task,
         task,
     )
-    assert refusal(rank_many(desk, [task, other_org_task], before=task))[:2] == (400, "request_invalid")
+    (anchor,) = _tasks(desk, 1)
+    answer = rank_many(desk, [task, other_org_task], before=anchor)
+    assert refusal(answer) == (400, "request_invalid", {"pointers": ["/task_ids"]})
 
 
 def test_a_gap_too_narrow_is_widened_by_a_spread_of_the_neighbours(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -186,6 +188,34 @@ def test_a_gap_too_narrow_is_widened_by_a_spread_of_the_neighbours(desk: Desk, m
     assert {entry[3]["cause"] for entry in spread} == {"spread"}
     assert {entry[2] for entry in spread} <= {first, second}
     assert spread
+
+
+def _deep(desk: Desk, count: int) -> list[str]:
+    """`count` tasks whose ranks are the longest ones and next to each other: no midpoint fits between two of them."""
+    tasks = _tasks(desk, count)
+    for index, task in enumerate(tasks):
+        desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" * (rank.MAX - 1) + rank.DIGITS[index + 1], task)
+    return tasks
+
+
+def test_a_spread_widens_until_its_ranks_fit(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    deep = _deep(desk, 6)
+    (mover,) = _tasks(desk, 1)
+    monkeypatch.setattr(ranks, "SPREAD_START", 1)
+    assert move(desk, mover, after=deep[2]).status_code == 200
+    assert order(desk, [*deep, mover]) == [*deep[:3], mover, *deep[3:]]
+    assert all(len(rank_of(desk, task)) <= rank.MAX for task in (*deep, mover))
+    assert {entry[2] for entry in audited(desk, "task.rank")} <= set(deep)
+
+
+def test_a_spread_before_the_first_task(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    mover, first, second = _tasks(desk, 3)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "0" * (rank.MAX - 1) + "1", first)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "0" * (rank.MAX - 1) + "2", second)
+    monkeypatch.setattr(ranks, "SPREAD_START", 1)
+    assert move(desk, mover, before=first).status_code == 200
+    assert order(desk, [mover, first, second]) == [mover, first, second]
+    assert all(len(rank_of(desk, task)) <= rank.MAX for task in (mover, first, second))
 
 
 def test_a_gap_without_room_is_refused_and_nothing_moves(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

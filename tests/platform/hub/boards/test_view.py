@@ -183,9 +183,33 @@ def test_the_query_filters_every_figure(desk: Desk) -> None:
     assert (found["summary"]["total"], _ids(found["columns"][0]["cards"])) == (1, [second])
     cards = ok(get(desk, f"/boards/default-{topic_id}/columns/todo/cards", query=tree, tz="Europe/Zurich"))
     assert _ids(cards["tasks"]) == [second]
-    ordered = json.dumps({"where": {"field": "priority", "op": "=", "value": "urgent"}, "order": [{"field": "created"}]})
-    assert refusal(get(desk, f"/boards/default-{topic_id}/view", query=ordered))[:2] == (400, "request_invalid")
+    ordered = json.dumps({"order": [{"field": "status_changed", "dir": "asc"}]})
+    assert refusal(get(desk, f"/boards/default-{topic_id}/view", query=ordered)) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/query/order"]},
+    )
     assert first
+
+
+def test_an_archived_column_and_an_empty_board(desk: Desk) -> None:
+    topic_id = topic(desk)
+    first, second = new_id(), new_id()
+    board, _found = board_of(desk, topic_id, column(first, "todo"), column(second, "completed"))
+    response = desk.scene.admin.browser.put(
+        f"/v1/orgs/{desk.org}/boards/{board}",
+        json={
+            "expected_version": 1,
+            "mode": "kanban",
+            "swimlane": "none",
+            "columns": [column(first, "todo"), column(second, archived=True)],
+        },
+    )
+    assert response.status_code == 200, response.text
+    found = ok(get(desk, f"/boards/{board}/view"))
+    assert [entry["column_id"] for entry in found["columns"]] == [first]
+    assert (found["columns"][0]["cards"], found["readers"], found["summary"]["total"]) == ([], [], 0)
+    assert get(desk, f"/boards/{board}/columns/{second}/cards").status_code == 404
 
 
 def test_reading_needs_a_member(desk: Desk) -> None:
