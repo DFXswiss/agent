@@ -36,6 +36,7 @@ for pull requests linked to tasks.
 
 The hub cannot read GitHub (it holds no credential, rule [E-62](../KONZEPT.md#e-62)) and stores no repository, commit, pull request number or
 text in the clear (04-crypto.md section 7; ADR-608 for links, ADR-798 A1.3a for webhook deliveries).
+Changed by rule E-83 (2026-12-14) for the core repositories: the hub reads their pull requests itself and keeps them in the clear (ADR-1137).
 The central
 executor holds the credentials, the workgroup keys of the organizations it serves and the platform key the webhook
 deliveries are sealed for (ADR-538, ADR-798 addendum 1).
@@ -263,6 +264,7 @@ that file in its own pull request.
 ## Rejected alternatives
 
 - **The hub reads GitHub itself**: the hub holds no credential (rule [E-62](../KONZEPT.md#e-62)) and must not see repositories in the clear.
+  Chosen after all by the owner's decision of 2026-12-14 (rule E-83, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)) for the core repositories.
 - **One sealed snapshot per repository**: the hub could not count, total or filter (the client would compute figures,
   E-58), and every change would store the whole repository again (some 30 KB each, several hundred times a day per
   busy repository, kept forever by E-66).

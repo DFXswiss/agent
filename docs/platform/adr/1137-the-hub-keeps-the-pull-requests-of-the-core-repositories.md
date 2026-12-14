@@ -3,7 +3,7 @@
 Status: Proposed (2026-12-14)
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
-- Deviates from DESIGN.md: yes, stated in "Rules this decision changes"
+- Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")
 - Summary: The hub reads the pull requests of every core repository of `docs/a38.md` itself, with a read-only GitHub App of its own, on GitHub's webhook deliveries and in a reconciliation every 60 seconds.
   It keeps the current state of every pull request in the clear in its own tables, with every change append-only, and answers counts, conflicts, the ones ready to merge (`merge_ready`) and the full list in one indexed query (p95 below 100 ms at the hub).
   No runner, executor or other device reads GitHub for it.
@@ -12,7 +12,7 @@ Status: Proposed (2026-12-14)
 
 Amends:
 
-- [ADR-1035](1035-central-repository-overview.md): replaces its sections 1 to 5 and 9, replaces class 6 `ready` of its section 6 by `merge_ready` (section 5), keeps the counting rule, the other classes and the page
+- [ADR-1035](1035-central-repository-overview.md): retires sections 1 to 5, 9 and 10 of ADR-1035; replaces parts of sections 6 to 8 as section 9 lists
 - [ADR-538](538-a-runner-is-only-hardware.md): one credential function on the hub
 - [ADR-798](798-github-limit-never-holds-up-work.md) addendum 1: the hub uses the deliveries of the core repositories itself
 - [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md): a clear task link for core repositories
@@ -156,16 +156,22 @@ The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
 
 One migration (`<timestamp>_core_pulls`, created with `scripts/new_migration.py hub core_pulls`) adds these tables; every overwritten row is copied by `hub.keep_row()` (E-66), and `src/agent_hub/storage/history.py` names each as kept.
 
+This list is the complete set of columns; section 8 and 04-crypto.md section 7 name the same.
+
 - `hub.core_repo`: ID, organization, `full_name` (lower case), alias, GitHub's repository ID, `private`, default branch, `listed_at`, `unlisted_at`, `read_at`, `read_error`, `open_issues`, the reader's state.
-- `hub.core_branch`: per repository and listed branch its head SHA, its CI state and counts (below), `read_at`.
+- `hub.core_branch`: per repository and listed branch its name, head SHA, its CI state and counts per conclusion, `read_at`.
 - `hub.core_pull`: one current row per repository and number.
-  - GitHub's facts: title (300 characters at most), author login, `draft` (`isDraft`), `labels` (their names), `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`, and GitHub's `review_decision` (`reviewDecision`, stored for display only, no rule reads it).
-  - The merge state of section 3 (`mergeable`); the CI of the head (`ci` from GitHub's `statusCheckRollup` state: `success`, `failure`, `pending`, `none`, and the counts per conclusion); the A38 review state (section 5); `comments`, the newest comment's ID, author and time.
-  - Computed at write time: `release`, `counted`, `merge_ready` (section 5) and the class (section 5); `read_at` and the delivery or reconciliation that wrote it.
-- `hub.core_check`: one row per check run or commit status of a head that is or was the head of a pull request or a listed branch: kind, name, workflow, status, conclusion, GitHub's ID, `started_at`, `completed_at`, and for a release pull request whether it is a heavy suite of the repository's row.
-- `hub.core_review`: one row per A38 review comment (section 5): comment ID, pull request, run, the head it names, the result, author and time.
-- `hub.core_pull_change`: append-only, one row per change the hub writes (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), with the field's old and new value and the delivery or read that caused it.
-- `hub.core_pull_task`: the task of a pull request (section 6).
+  - GitHub's facts: number, title (300 characters at most), author login, `draft` (`isDraft`), `labels` (their names), `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`, and GitHub's `review_decision` (`reviewDecision`, stored for display only, no rule reads it).
+  - The merge state of section 3: `mergeable`, `mergeable_for` (the head and base SHA), `mergeable_current`, `mergeable_pending_since`.
+  - The CI of the head: `ci` (`success`, `failure`, `pending`, `none`, recomputed from `hub.core_check`, confirmed by GitHub's `statusCheckRollup`) and the counts per conclusion.
+  - The A38 review state (section 5): `review1` and `review2`, each the count, the newest result, the head it names and `on_head`.
+  - `comments`, the newest comment's ID, author and time.
+  - Computed at write time: `release`, `counted`, `merge_ready` and the class (section 5); `read_at` and the delivery (its `seq`) or reconciliation that wrote it.
+- `hub.core_check`: one row per check suite, check run or commit status of a head that is or was the head of a pull request or a listed branch.
+  Its columns: head SHA, kind (`check_suite`, `check_run`, `status`), name (the suite's app or workflow name, the run's name, the status's context), workflow, status, conclusion, GitHub's ID, `started_at`, `completed_at`, `updated_at`, and for a release pull request whether it is a heavy suite of the repository's row.
+- `hub.core_review`: one row per A38 review comment (section 5): comment ID, pull request, run, the head it names, the result and the number of defects, its author and its time.
+- `hub.core_pull_change`: append-only, one row per change the hub writes (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), with the field's old and new value, its time and the delivery or read that caused it.
+- `hub.core_pull_task`: per pull request and source its task, session, operation, role, source (`operation`, `title`) and time (section 6).
 
 Not kept, because GitHub holds them and no answer needs them (E-67): the body of a pull request, the text of comments and reviews, diffs, file contents and the logs of check runs.
 
@@ -225,7 +231,15 @@ Privacy effect: for the core repositories only, the hub sees which task worked o
 ### 8. Clear and sealed
 
 The owner's decision is the authority: the state of the core repositories' pull requests lies in the hub's database, in the clear, so the hub can answer it within 100 ms.
-In the clear: the repository's name (also of a private core repository), number, title, author, the names of its labels, branches, SHAs, states, GitHub's review decision (`reviewDecision`), times, who merged, the names and states of checks, the A38 review results, the newest comment's author and time, the task link of section 6.
+In the clear, every column of section 4:
+
+- per repository: its name (also of a private core repository), alias, GitHub's ID, whether it is private, its default branch, the times it was listed and unlisted, the time, error and reader state of its newest read, the count of open issues;
+- per listed branch: its name, head SHA, CI state and counts;
+- per pull request: number, title, author, the names of its labels, draft, state, base and head branch, head SHA, who merged it, GitHub's times, GitHub's review decision (`reviewDecision`);
+  the merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state, the count of comments and the newest comment's ID, author and time, `release`, `counted`, `merge_ready`, the class, and what wrote the row when;
+- per check suite, check run and commit status of such a head: head SHA, kind, name, workflow, status, conclusion, GitHub's ID, times, whether it is a heavy suite;
+- per A38 review comment: its ID, pull request, run, the head it names, the result and number of defects, its author and its time;
+- every change with its old and new value, time and cause, and the task link of section 6 (task, session, operation, role, source, time).
 Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.
 Not stored at all: the texts of section 4.
 Everything else stays as 04-crypto.md section 7 says, also every repository that is not a core repository.
@@ -263,8 +277,15 @@ Section 10 (the owner's checklist): retired as a whole; `agent-platform repo wat
 - **[ADR-798](798-github-limit-never-holds-up-work.md) addendum 1**: the event `pull_request_review_comment` is added, and the hub hands the routed fields of a core repository's delivery to its own reader besides the feed.
   The owner's option A of 2026-12-09 ("the hub stores no repository, SHA, number or state in plaintext", A1.3a) stays for the stored deliveries and for every other repository; for the core repositories the decision of 2026-12-14 is the younger one ([E-01](../KONZEPT.md#e-01)).
 - **[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)** and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md): a device's involvement row of a core repository carries the repository and number in the clear.
-- **DESIGN.md** (the hub holds no credential and no repository in the clear): deviation stated here, for the core repositories only.
-
+- **[A25](../KONZEPT.md#a-25)** ("die Hub-Anwendung bleibt blind ..., bis der Auftraggeber anders entscheidet") and [§5 Punkt 2](../KONZEPT.md#k-5-b2): the owner decided otherwise for the pull requests of the core repositories.
+  A25 carries the note "Geändert durch E-83"; §5 Punkt 2 belongs to Part A, whose wording stays as the owner wrote it (`tests/platform/test_konzept.py`), so E-83's "Bezug" records its change.
+- **key-model.md KM-36** (the hub never holds a credential value, its operator settings aside): the private key of the read-only GitHub App is named as an exception beside the database credentials and the log store login of ADR-775; the row of [E-78](../KONZEPT.md#e-78) in key-model.md and its section on what the hub sees carry the same note.
+- **[ADR-003](003-zero-knowledge-hub.md)** (zero-knowledge hub; GitHub is called only from the execution device): a second exception beside ADR-775.
+- **PLATFORM-DESIGN.md** section 1 and **spec/00-overview.md** (the picture, HUB in section 2, boundary B6 and the trust statement of section 3, the term "Hub"): the same second exception.
+- Every other statement that the hub holds no credential, stays blind or never sees a repository in the clear carries a note naming E-83 and this ADR:
+  - **CONTRIBUTING.md** (the hub application stays blind), **CUTOVER.md** (zero knowledge in production), the runbook **hub-operation.md** section 1, **spec/02-data-model.md** (`github_delivery`);
+  - [ADR-084](084-fix-conflicts-by-merge-commit.md), [ADR-094](094-rights-profiles-and-agent-roles.md), [ADR-107](107-captured-tasks.md), [ADR-387](387-tasks-the-system-books-as-completed.md), [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md);
+  - [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md), ADR-1035 (context and rejected alternative) and `runner-logic-inventory/credentials.md`.
 The documents of these rules are changed with this ADR (pull request #1137): `KONZEPT.md` rule [E-83](../KONZEPT.md#e-83) with the decision's text and notes under E-62 and E-67, `04-crypto.md` section 7, the amendment lines of ADR-538 and ADR-798, the runbook `hub-operation.md` section 2.1, `spec/01-requirements.md` and `key-model.md`.
 
 ## Coordination with open pull requests

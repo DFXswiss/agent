@@ -96,6 +96,7 @@ request, `adr/README.md`.)
     context and the personal harness rules (`sessions/harness.py`, `rules/session_request.py`).
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)): it must not
   take these functions over in its own process.
+  Changed by rule E-83 (2026-12-14) for one function: the hub reads the pull requests of the core repositories itself with a read-only GitHub App ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 ## Decision
 
@@ -156,6 +157,7 @@ sentence names devices of an organization itself, that sentence holds.
   The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
   rights and metadata only.
+  Changed by rule E-83 (2026-12-14): the hub application also holds the key of a read-only GitHub App and keeps the pull requests of the core repositories in the clear ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 ### 2. What moves where
 
