@@ -62,7 +62,10 @@
       "reason": null,
       "actor": "hub",
       "referral": {
-        "invite_id": "AAAAAAAAAAAAAAAAAAAAAA"
+        "invite_ids": [
+          "AAAAAAAAAAAAAAAAAAAAAQ",
+          "BBBBBBBBBBBBBBBBBBBBBQ"
+        ]
       }
     },
     {

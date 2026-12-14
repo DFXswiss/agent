@@ -62,7 +62,9 @@
       "reason": null,
       "actor": "hub",
       "referral": {
-        "invite_id": "short"
+        "invite_ids": [
+          "short"
+        ]
       }
     }
   ],

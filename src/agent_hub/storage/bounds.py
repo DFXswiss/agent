@@ -463,7 +463,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "referral": ("entity", "one per private organization created through a platform invitation (ADR-1104)"),
         "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
         "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
-        "referral_credit": ("record", "one per referral credit, keyed by its source charge (append-only, ADR-1104)"),
+        "referral_credit": ("record", "one per earning of a referrer, unique per source (append-only, ADR-1104)"),
+        "referral_booking": ("record", "one per booked earning, naming its credit entry (append-only, ADR-1104)"),
         "charge_daily": ("record", "charges per org and day"),
         "charge_person_daily": ("record", "charges per person and day"),
     }

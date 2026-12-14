@@ -669,6 +669,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** präzisiert [Idee 47](#k-idee-47) („nach Aufladung“ = nach einer Gutschrift des Betreibers) und
   [Idee 46](#k-idee-46); die Ergänzung beantwortet die offene Frage F1 aus
   [ADR-079](adr/079-no-approval-as-precondition.md) (Startguthaben statt Freigabe): kein Startguthaben.
+  Ergänzt durch [E-84](#e-84) (Empfehlungsguthaben; gekauftes Guthaben trägt der Betreiber als Art `purchase` ein).
 - **Umsetzung:** gebaut – [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) (KOR-31); die Einstellung
   Startguthaben bleibt 0 (Voreinstellung), vor dem Einschalten der Abrechnung verteilt der Betreiber Guthaben an die
   bestehenden Organisationen ([Runbook](runbooks/credit.md), DOC-05).
@@ -3567,7 +3568,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Rückwirkend gibt es nichts: gezählt werden nur Belastungen ab der Einführung.
 - **Wortlaut:** „wir zahlen 10% Refferal“ und „10% auf jeden umsatz, unbefristet, als guthaben“
 - **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
-- **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11), an in `dev`; den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
+- **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`); den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

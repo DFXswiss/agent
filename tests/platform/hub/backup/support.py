@@ -68,6 +68,8 @@ class Estate:
     session: str
     charge: str = "01930028-0000-7000-8000-0000000000c1"
     """The ID of the estate's charge (KOR-31)."""
+    referral_credit: str = "01930028-0000-7000-8000-0000000000d1"
+    """The ID of the estate's referral earning and its booking (ADR-1104)."""
     subscription: str = "01930028-0000-7000-8000-0000000000c2"
     """The ID of the writer's further subscription (KOR-69)."""
     mailbox: str = "01930028-0000-7000-8000-0000000000c3"
@@ -1096,7 +1098,7 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.credit_origin (org_id, purchased_micro_usd, other_micro_usd, deficit_micro_usd,"
-                " entry_n, updated_at) VALUES (%s, 0, 5000000, 0, 1, %s)",
+                " deficit_runtime_micro_usd, entry_n, updated_at) VALUES (%s, 0, 5000000, 0, 0, 1, %s)",
                 (org, now),
             ),
             (
@@ -1105,9 +1107,13 @@ class Estate:
                 (new_id(), org, now),
             ),
             (
-                "INSERT INTO hub.referral_credit (charge_id, org_id, invite_id, purchased_micro_usd, rate_percent,"
-                " amount_micro_usd, entry_n, at) VALUES (%s, %s, %s, 1000, 10, 100, 1, %s)",
-                (new_id(), org, "B" * 21 + "Q", now),
+                "INSERT INTO hub.referral_credit (id, org_id, invite_id, referred_org_id, charge_id, paid_entry_n,"
+                " earning_micro_usd, rate_percent, at) VALUES (%s, %s, %s, %s, %s, NULL, 1000, 10, %s)",
+                (self.referral_credit, org, "B" * 21 + "Q", new_id(), new_id(), now),
+            ),
+            (
+                "INSERT INTO hub.referral_booking (credit_id, org_id, entry_n, at) VALUES (%s, %s, 1, %s)",
+                (self.referral_credit, org, now),
             ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (

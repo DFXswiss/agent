@@ -50,9 +50,9 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
             "balance_micro_usd": 12_340_000,
             "reason": None,
             "actor": "hub",
-            "referral": {"invite_id": "A" * 21 + "Q"},
+            "referral": {"invite_ids": ["A" * 21 + "Q", 7]},
         },
-        {"at": "2026-11-25T07:00:00.000Z", "kind": "referral", "referral": {"invite_id": 7}},
+        {"at": "2026-11-25T07:00:00.000Z", "kind": "referral", "referral": {"invite_ids": [7]}},
         {"at": "2026-11-25T06:00:00.000Z", "kind": "referral", "referral": "x"},
         {
             "at": "2026-11-24T08:00:00.000Z",
@@ -96,9 +96,9 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
         ("grant", "welcome"),
         ("start", None),
     ]
-    # a referral credit names the invitation the hub sent (ADR-1104); a malformed one names none
-    assert [row.get("referral_invite_id") for row in shown["credits"][:3]] == ["A" * 21 + "Q", None, None]
-    assert "referral_invite_id" not in shown["credits"][3]
+    # a referral credit names the invitations the hub sent (ADR-1104); malformed ones name none
+    assert [row.get("referral_invite_ids") for row in shown["credits"][:3]] == [["A" * 21 + "Q"], None, None]
+    assert "referral_invite_ids" not in shown["credits"][3]
     assert shown["days"] == [
         {"day": "2026-11-24", **consumption(1200, 3400, 900, 60_000), "total_micro_usd": 4600},
     ]

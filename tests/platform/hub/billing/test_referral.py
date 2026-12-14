@@ -1,12 +1,15 @@
 """U-HUB-billing (referral credit, rule E-84, ADR-1104, 12-billing.md section 11): 10 % of the purchased part of every
-VM charge of a referred organization, credited once per source charge to the referrer; nothing for token charges,
-for charges covered by operator or referral credit (no loop, also along a chain), while the feature is off, while
-billing is inactive or for charges before the relation; the split of every charge, the purchased and other credit of
-an organization, the operator's purchase and what the referrer sees."""
+VM charge of a referred organization, earned once per source charge and booked by the referrer's own settle as one
+entry per pass, rounding the sum; a purchase that pays earning runtime deficit earns too; nothing for token charges or
+token deficit, for charges covered by operator or referral credit (no loop, also along a chain), while the feature is
+off, while billing is inactive or for charges before the relation; the settle of a referred organization never locks
+the referrer's account; a replay changes nothing; the split of every charge, the purchased and other credit of an
+organization, the operator's purchase and what the referrer sees."""
 
 from __future__ import annotations
 
 import re
+from argparse import Namespace
 from dataclasses import replace
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -17,7 +20,7 @@ from uuid import UUID
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.billing import binding, credit, referral
+from agent_hub.billing import binding, cli, credit, referral
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import REFERRAL, Switches
 from tests.platform.hub.billing.support import FLASH, Bill
@@ -26,6 +29,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 INVITE = "A" * 21 + "Q"
+OTHER_INVITE = "B" * 21 + "Q"
 TOKENS = {"input_tokens": 1_000_000, "output_tokens": 100_000, "cache_read_tokens": 0, "cache_write_tokens": 0}
 MIGRATION = (
     Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261214090514_referral_credit.sql"
@@ -46,37 +50,40 @@ def _relate(bill: Bill, org: str, referrer: str, *, since: datetime | None = Non
 
 def _charge(bill: Bill, org: str, amount: int, *, kind: str = "runtime", at: datetime | None = None) -> str:
     """A booked charge of `org` waiting for its settle (as `agent_hub.billing.outbox.book` leaves it)."""
+    return _charges(bill, org, [amount], kind=kind, at=at)[0]
+
+
+def _charges(
+    bill: Bill, org: str, amounts: list[int], *, kind: str = "runtime", at: datetime | None = None
+) -> list[str]:
     moment = at or bill.hub.clock()
-    charge = str(uuid7(int(moment.timestamp() * 1000)))
-    bill.execute(
-        "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, part, kind, at,"
-        " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, %s, %s, 1, %s)",
-        charge,
-        org,
-        new_id(),
-        new_id(),
-        new_id(),
-        new_id(),
-        1,
-        kind,
-        moment,
-        amount,
-        Jsonb({}),
-    )
-    bill.execute(
-        "INSERT INTO hub.charge_pending (charge_id, org_id, amount_micro_usd) VALUES (%s, %s, %s)", charge, org, amount
-    )
-    return charge
+    ids = [str(uuid7(int(moment.timestamp() * 1000))) for _amount in amounts]
+    device = new_id()
+    with bill.hub.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, part, kind, at,"
+            " amount_micro_usd, price_version, quantity) VALUES (%s, %s, %s, %s, %s, %s, %s, 0, %s, %s, %s, 1, %s)",
+            [
+                (charge, org, new_id(), new_id(), new_id(), device, seq, kind, moment, amount, Jsonb({}))
+                for seq, (charge, amount) in enumerate(zip(ids, amounts, strict=True), start=1)
+            ],
+        )
+        cursor.executemany(
+            "INSERT INTO hub.charge_pending (charge_id, org_id, amount_micro_usd) VALUES (%s, %s, %s)",
+            [(charge, org, amount) for charge, amount in zip(ids, amounts, strict=True)],
+        )
+    return ids
 
 
 def _bind(bill: Bill, on: bool) -> None:
     binding.bind(replace(bill.hub.config, features=Switches("local", frozenset({REFERRAL}) if on else frozenset())))
 
 
-def _settle(bill: Bill, org: str, *, on: bool = True) -> None:
+def _settle(bill: Bill, *orgs: str, on: bool = True) -> None:
     _bind(bill, on)
-    with bill.hub.pool.connection() as connection, connection.transaction():
-        credit.settle(connection, org, bill.hub.clock())
+    for org in orgs:
+        with bill.hub.pool.connection() as connection, connection.transaction():
+            credit.settle(connection, org, bill.hub.clock())
 
 
 def _purchase(bill: Bill, org: str, usd: str) -> None:
@@ -89,12 +96,18 @@ def _grant(bill: Bill, org: str, usd: str) -> None:
         credit.grant(connection, org, Decimal(usd), "operator", bill.hub.clock())
 
 
-def _credits(bill: Bill, org: str) -> list[tuple[Any, ...]]:
+def _earnings(bill: Bill, org: str) -> list[tuple[Any, ...]]:
+    """`(charge_id, paid_entry_n, invite_id, earning, rate, booked entry or None)` of a referrer's earnings."""
     return bill.rows(
-        "SELECT charge_id::text, invite_id, purchased_micro_usd, rate_percent, amount_micro_usd, entry_n"
-        " FROM hub.referral_credit WHERE org_id = %s ORDER BY entry_n",
+        "SELECT c.charge_id::text, c.paid_entry_n, c.invite_id, c.earning_micro_usd, c.rate_percent, b.entry_n"
+        " FROM hub.referral_credit c LEFT JOIN hub.referral_booking b ON b.credit_id = c.id WHERE c.org_id = %s"
+        " ORDER BY c.at, c.paid_entry_n NULLS FIRST, c.charge_id",
         org,
     )
+
+
+def _referrals(bill: Bill, org: str) -> list[tuple[Any, ...]]:
+    return [entry for entry in bill.entries(org) if entry[0] == "referral"]
 
 
 def _cover(bill: Bill, charge: str) -> tuple[int, int, int]:
@@ -105,13 +118,27 @@ def _cover(bill: Bill, charge: str) -> tuple[int, int, int]:
     return int(row[0]), int(row[1]), int(row[2])
 
 
-def _origin(bill: Bill, org: str) -> tuple[int, int, int, int]:
+def _origin(bill: Bill, org: str) -> tuple[int, int, int, int, int]:
     [row] = bill.rows(
-        "SELECT purchased_micro_usd, other_micro_usd, deficit_micro_usd, entry_n FROM hub.credit_origin"
-        " WHERE org_id = %s",
+        "SELECT purchased_micro_usd, other_micro_usd, deficit_micro_usd, deficit_runtime_micro_usd, entry_n"
+        " FROM hub.credit_origin WHERE org_id = %s",
         org,
     )
-    return int(row[0]), int(row[1]), int(row[2]), int(row[3])
+    return int(row[0]), int(row[1]), int(row[2]), int(row[3]), int(row[4])
+
+
+def _org(bill: Bill) -> str:
+    """An organization row of its own (the scene has one), for the commands that visit every organization."""
+    org = new_id()
+    bill.execute(
+        "INSERT INTO hub.org (id, private, platform_access, default_wg, created_by, created_at, log_head_seq,"
+        " log_head_hash, rotation_pending) VALUES (%s, true, true, %s, %s, %s, 0, 'h', '[]')",
+        org,
+        new_id(),
+        new_id(),
+        bill.hub.clock(),
+    )
+    return org
 
 
 # ------------------------------------------------------------------------------------------------- the rule itself
@@ -135,36 +162,44 @@ def test_the_rate_is_ten_percent_rounded_half_to_even() -> None:
 
 
 def test_the_origin_of_credit_is_kept_in_a_fixed_order() -> None:
-    """A positive entry pays the deficit first; a purchase adds to `purchased`, every other kind to `other`; a negative
-    entry takes `other` first, then `purchased`, then becomes deficit; a charge takes `purchased` first, then `other`,
-    then becomes deficit (ADR-1104 section 2)."""
-    origin = referral.Origin(purchased=0, other=0, deficit=0, entry_n=0)
-    assert origin.cover(100) == (0, 0, 100)
-    origin.add("purchase", 150)  # 100 pay the deficit
-    assert (origin.purchased, origin.other, origin.deficit) == (50, 0, 0)
+    """A positive entry pays the deficit first, its earning runtime part first; a purchase adds to `purchased`, every
+    other kind to `other`; a negative entry takes `other` first, then `purchased`, then becomes deficit; a charge is
+    split into `purchased` first, then `other`, then uncovered, and only `take` applies it (ADR-1104 section 2)."""
+    origin = referral.Origin(purchased=0, other=0, deficit=0, deficit_runtime=0, entry_n=0)
+    parts = origin.split(100)
+    assert parts == (0, 0, 100)
+    assert (origin.purchased, origin.other, origin.deficit) == (0, 0, 0)  # split alone changes nothing
+    origin.take(parts, earning=True)
+    origin.take(origin.split(40), earning=False)
+    assert (origin.deficit, origin.deficit_runtime) == (140, 100)
+    assert origin.add("grant", 30) == 0  # pays 30 of the runtime deficit without earning
+    assert (origin.deficit, origin.deficit_runtime) == (110, 70)
+    assert origin.add("purchase", 150) == 70  # pays the earning runtime deficit first, then the rest
+    assert (origin.purchased, origin.other, origin.deficit, origin.deficit_runtime) == (40, 0, 0, 0)
     origin.add("grant", 30)
     origin.add("referral", 20)
-    origin.add("set", 0)
-    assert (origin.purchased, origin.other, origin.deficit) == (50, 50, 0)
-    assert origin.cover(60) == (50, 10, 0)
-    origin.add("grant", -30)
+    assert origin.add("set", 0) == 0
+    assert (origin.purchased, origin.other) == (40, 50)
+    assert origin.split(60) == (40, 20, 0)
+    origin.take(origin.split(60), earning=True)
+    origin.add("grant", -20)
     assert (origin.purchased, origin.other, origin.deficit) == (0, 10, 0)
     origin.add("purchase", 40)
     origin.add("manual", -45)  # other 10, then purchased 35
     assert (origin.purchased, origin.other, origin.deficit) == (5, 0, 0)
-    origin.add("set", -8)  # purchased 5, then 3 deficit
-    assert (origin.purchased, origin.other, origin.deficit) == (0, 0, 3)
-    origin.add("start", 2)
-    assert (origin.purchased, origin.other, origin.deficit) == (0, 0, 1)
+    origin.add("set", -8)  # purchased 5, then 3 deficit that is no runtime deficit
+    assert (origin.purchased, origin.other, origin.deficit, origin.deficit_runtime) == (0, 0, 3, 0)
+    assert origin.add("purchase", 2) == 0
+    assert (origin.purchased, origin.deficit) == (0, 1)
 
 
 # ------------------------------------------------------------------------------------------------- end to end
 
 
 def test_a_vm_charge_paid_by_purchased_credit_credits_the_referrer_once(bill: Bill) -> None:
-    """A real `runtime` push of a referred organization that bought credit: 10 % of the charge to the referrer, one
-    credit entry of kind `referral` with its CHF equivalent and audit row, one `referral_credit` row keyed by the
-    charge; a second settle and a replay of the settle's bookkeeping book nothing again."""
+    """A real `runtime` push of a referred organization that bought credit: its settle records the earning, the
+    referrer's own settle books it as one entry of kind `referral` with its CHF equivalent and audit row; further
+    passes and a replay of the referred organization's bookkeeping book and change nothing."""
     referrer = new_id()
     bill.platform()
     bill.add_prices()
@@ -174,10 +209,13 @@ def test_a_vm_charge_paid_by_purchased_credit_credits_the_referrer_once(bill: Bi
     _task, session = bill.meter.session("platform")
     assert bill.runtime(session, 30_000) == ("ok", None)  # 0.36 USD per hour: 3000 micro-USD
     [(charge,)] = bill.rows("SELECT id::text FROM hub.charge WHERE org_id = %s", bill.org)
-    bill.settle()
+    bill.settle()  # the referred organization records the earning, never the referrer's account
+    assert bill.account(referrer) is None
+    assert _earnings(bill, referrer) == [(charge, None, INVITE, 3000, 10, None)]
+    bill.settle()  # the referrer is due and books it
     bill.settle()
     assert _cover(bill, charge) == (3000, 0, 0)
-    assert _credits(bill, referrer) == [(charge, INVITE, 3000, 10, 300, 2)]
+    assert _earnings(bill, referrer) == [(charge, None, INVITE, 3000, 10, 2)]
     assert bill.entries(referrer) == [
         ("start", 5_000_000, 5_000_000, None, "hub"),
         ("referral", 300, 5_000_300, None, "hub"),
@@ -191,19 +229,98 @@ def test_a_vm_charge_paid_by_purchased_credit_credits_the_referrer_once(bill: Bi
         "amount_micro_usd": 300,
         "balance_micro_usd": 5_000_300,
         "actor": "hub",
-        "charge_id": charge,
+        "sources": 1,
     }
-    # the referred organization: its start credit, its purchase, its charge from the purchased part
     assert [entry[0] for entry in bill.entries()] == ["start", "purchase"]
-    assert _origin(bill, bill.org) == (10_000_000 - 3000, 5_000_000, 0, 2)
-    # a replay of the bookkeeping for the same charge names nothing (the cover row exists)
+    before = _origin(bill, bill.org)
+    assert before == (10_000_000 - 3000, 5_000_000, 0, 0, 2)
+    # a replay of the bookkeeping for the same charge changes nothing: neither the credit nor the earnings
     with bill.hub.pool.connection() as connection, connection.transaction():
-        assert referral.settled(connection, bill.org, [UUID(charge)], bill.hub.clock(), earning=True) == []
-    assert len(_credits(bill, referrer)) == 1
+        referral.settled(connection, bill.org, [UUID(charge)], bill.hub.clock(), earning=True)
+    assert _origin(bill, bill.org) == before
+    assert len(_earnings(bill, referrer)) == 1
 
 
-def test_token_charges_earn_nothing(bill: Bill) -> None:
-    """Tokens are passed on without margin (ADR-1104 section 1): their purchased part is recorded, nothing credited."""
+def test_a_thousand_small_charges_are_one_entry_rounded_once(bill: Bill) -> None:
+    """1000 charges of 15 micro-USD: 1000 earnings, one credit entry of share(15 000) = 1500 (rounding each charge
+    would book 2000); the history grows by one entry per pass of the referrer, not per charge."""
+    referrer = new_id()
+    bill.add_prices()
+    _relate(bill, bill.org, referrer)
+    _purchase(bill, bill.org, "1")
+    _charges(bill, bill.org, [15] * 1000)
+    _settle(bill, bill.org, referrer)
+    assert len(_earnings(bill, referrer)) == 1000
+    assert {row[5] for row in _earnings(bill, referrer)} == {2}
+    assert bill.entries(referrer) == [
+        ("start", 5_000_000, 5_000_000, None, "hub"),
+        ("referral", 1500, 5_001_500, None, "hub"),
+    ]
+    details = [row[3] for row in audit_rows(bill.meter.desk, "credit.changed") if row[2] == referrer]
+    assert details[-1]["sources"] == 1000
+    # the next pass rounds the cumulative sum: 3 more charges of 15 add share(15 045) - 1500 = 4 (not 3 x 2)
+    _charges(bill, bill.org, [15] * 3)
+    _settle(bill, bill.org, referrer)
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [1500, 4]
+
+
+def test_earnings_that_round_to_nothing_more_stay_pending(bill: Bill) -> None:
+    referrer = new_id()
+    bill.add_prices()
+    _relate(bill, bill.org, referrer)
+    _purchase(bill, bill.org, "1")
+    _charge(bill, bill.org, 4)  # 0.4 micro-USD
+    _settle(bill, bill.org, referrer)
+    assert _referrals(bill, referrer) == []
+    assert [row[5] for row in _earnings(bill, referrer)] == [None]
+    with bill.hub.pool.connection() as connection:
+        assert referrer in credit.due(connection, bill.hub.clock())
+    _charge(bill, bill.org, 2)  # 0.6 micro-USD together: 1
+    _settle(bill, bill.org, referrer)
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [1]
+    assert [row[5] for row in _earnings(bill, referrer)] == [2, 2]
+
+
+def test_the_settle_of_a_referred_organization_never_waits_for_the_referrer(bill: Bill) -> None:
+    """Deadlock-free by construction: while another transaction holds the referrer's account row, the referred
+    organization's settle finishes (it locks only its own account); the referrer books later in its own settle."""
+    referrer = new_id()
+    bill.add_prices()
+    _relate(bill, bill.org, referrer)
+    _purchase(bill, bill.org, "1")
+    _settle(bill, referrer)  # the referrer's account exists
+    _charge(bill, bill.org, 10_000)
+    with bill.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.credit_account WHERE org_id = %s FOR UPDATE", (referrer,))
+        with bill.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL lock_timeout = '2s'")
+            credit.settle(connection, bill.org, bill.hub.clock())
+    assert _referrals(bill, referrer) == []
+    _settle(bill, referrer)
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [1000]
+
+
+def test_the_all_orgs_command_books_through_the_referrers_own_settle(bill: Bill) -> None:
+    """`agent-hub billing credit --all-orgs`: every organization is settled in turn, none touches another's account;
+    an earning recorded during the run is booked by the referrer's next settle, once."""
+    referrer = _org(bill)
+    bill.add_prices()
+    bill.set_rate("2026-11-01", 90_000_000)
+    _bind(bill, True)
+    _relate(bill, bill.org, referrer)
+    _purchase(bill, bill.org, "1")
+    _charge(bill, bill.org, 20_000)
+    args = Namespace(all_orgs=True, org=None, add=Decimal("0.000001"), set=None, purchase=None, reason="all")
+    for _run in range(2):
+        with bill.hub.pool.connection() as connection, connection.transaction():
+            cli.credit_change(connection, args, bill.hub.clock())
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [2000]
+    assert len(_earnings(bill, referrer)) == 1
+
+
+def test_token_charges_and_token_deficit_earn_nothing(bill: Bill) -> None:
+    """Tokens are passed on without margin (ADR-1104 section 1): their purchased part and a purchase that pays their
+    deficit earn nothing."""
     referrer = new_id()
     bill.platform()
     bill.add_prices()
@@ -214,8 +331,48 @@ def test_token_charges_earn_nothing(bill: Bill) -> None:
     [(charge,)] = bill.rows("SELECT id::text FROM hub.charge WHERE org_id = %s", bill.org)
     bill.settle()
     assert _cover(bill, charge) == (445_200, 0, 0)
-    assert _credits(bill, referrer) == []
-    assert bill.account(referrer) is None
+    tokens = _charge(bill, bill.org, 20_000_000, kind="tokens")
+    _settle(bill, bill.org)
+    assert _cover(bill, tokens)[2] > 0
+    _purchase(bill, bill.org, "20")
+    _settle(bill, bill.org, referrer)
+    assert _earnings(bill, referrer) == []
+    assert _referrals(bill, referrer) == []
+
+
+@pytest.mark.parametrize("start_credit", ["0"])
+def test_a_purchase_that_pays_runtime_deficit_earns_on_that_part(bill: Bill) -> None:
+    """Decision of the coordinator on „10% auf jeden umsatz“ (ADR-1104 section 2): the runtime part of a deficit that
+    purchased money pays earns 10 %; the token deficit and what operator credit pays earn nothing."""
+    referrer = new_id()
+    bill.add_prices()
+    _relate(bill, bill.org, referrer)
+    _purchase(bill, bill.org, "0.001")  # 1000
+    runtime = _charge(bill, bill.org, 3000)
+    _settle(bill, bill.org)
+    assert _cover(bill, runtime) == (1000, 0, 2000)
+    tokens = _charge(bill, bill.org, 500, kind="tokens")
+    _settle(bill, bill.org)
+    assert _cover(bill, tokens) == (0, 0, 500)
+    assert _origin(bill, bill.org)[:4] == (0, 0, 2500, 2000)
+    _grant(bill, bill.org, "0.0001")  # 100 of the runtime deficit, no earning
+    _purchase(bill, bill.org, "0.003")  # pays 2400 of deficit: 1900 runtime earns, 500 tokens does not
+    _settle(bill, bill.org, referrer)
+    [purchase_n] = [n for (n,) in bill.rows("SELECT max(n) FROM hub.credit_entry WHERE org_id = %s", bill.org)]
+    assert _earnings(bill, referrer) == [(runtime, None, INVITE, 1000, 10, 2), (None, purchase_n, INVITE, 1900, 10, 2)]
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [290]
+    assert _origin(bill, bill.org)[:4] == (600, 0, 0, 0)
+    assert bill.account() == (600, 600)
+    # a replay of the purchase entry earns nothing twice
+    bill.execute("UPDATE hub.credit_origin SET entry_n = entry_n - 1 WHERE org_id = %s", bill.org)
+    bill.execute(
+        "UPDATE hub.credit_origin SET deficit_micro_usd = 2400, deficit_runtime_micro_usd = 1900,"
+        " purchased_micro_usd = 0 WHERE org_id = %s",
+        bill.org,
+    )
+    _settle(bill, bill.org, referrer)
+    assert len(_earnings(bill, referrer)) == 2
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [290]
 
 
 @pytest.mark.parametrize("start_credit", ["0"])
@@ -225,76 +382,53 @@ def test_operator_and_referral_credit_earn_nothing_along_a_chain(bill: Bill) -> 
     a, b, c = new_id(), bill.org, new_id()
     bill.add_prices()
     _relate(bill, b, a)
-    _relate(bill, c, b, invite="B" * 21 + "Q")
+    _relate(bill, c, b, invite=OTHER_INVITE)
     _purchase(bill, c, "1")
     from_c = _charge(bill, c, 50_000)
-    _settle(bill, c)
-    assert _credits(bill, b) == [(from_c, "B" * 21 + "Q", 50_000, 10, 5000, 2)]
+    _settle(bill, c, b)
+    assert _earnings(bill, b) == [(from_c, None, OTHER_INVITE, 50_000, 10, 2)]
+    assert [entry[1] for entry in _referrals(bill, b)] == [5000]
     # B spends exactly its referral credit, then operator credit
     from_b = _charge(bill, b, 5000)
     _settle(bill, b)
     assert _cover(bill, from_b) == (0, 5000, 0)
     _grant(bill, b, "1")
     second = _charge(bill, b, 7000)
-    _settle(bill, b)
+    _settle(bill, b, a)
     assert _cover(bill, second) == (0, 7000, 0)
-    assert _credits(bill, a) == []
-    assert bill.account(a) is None
-    assert _origin(bill, b) == (0, 1_000_000 - 7000, 0, 3)
-
-
-@pytest.mark.parametrize("start_credit", ["0"])
-def test_a_charge_is_split_into_purchased_other_and_uncovered(bill: Bill) -> None:
-    """The split of every charge is recorded once; only the purchased part earns; a later purchase pays the deficit
-    first; purchased + other - deficit is the settled balance."""
-    referrer = new_id()
-    bill.add_prices()
-    _relate(bill, bill.org, referrer)
-    _purchase(bill, bill.org, "0.001")
-    _grant(bill, bill.org, "0.0005")
-    first = _charge(bill, bill.org, 2000)
-    _settle(bill, bill.org)
-    assert _cover(bill, first) == (1000, 500, 500)
-    assert _credits(bill, referrer)[0][2:5] == (1000, 10, 100)
-    assert _origin(bill, bill.org)[:3] == (0, 0, 500)
-    _purchase(bill, bill.org, "0.001")  # 500 pay the deficit
-    _grant(bill, bill.org, "-0.0002")  # takes from the purchased credit: no other credit is left
-    second = _charge(bill, bill.org, 300)
-    _settle(bill, bill.org)
-    assert _cover(bill, second) == (300, 0, 0)
-    assert [row[2:5] for row in _credits(bill, referrer)] == [(1000, 10, 100), (300, 10, 30)]
-    purchased, other, deficit, _n = _origin(bill, bill.org)
-    assert (purchased, other, deficit) == (0, 0, 0)
-    assert bill.account() == (purchased + other - deficit, purchased + other - deficit)
+    assert _earnings(bill, a) == []
+    assert bill.entries(a) == [("start", 0, 0, None, "hub")]
 
 
 def test_nothing_while_the_feature_is_off_and_nothing_afterwards_for_those_charges(bill: Bill) -> None:
-    """Off (staging and production): the split is recorded, nothing is credited; switched on later, only charges
-    settled from then on earn, never the earlier ones."""
+    """Off: the split is recorded, nothing is earned; switched on later, only charges settled from then on earn, never
+    the earlier ones."""
     referrer = new_id()
     bill.add_prices()
     _relate(bill, bill.org, referrer)
     _purchase(bill, bill.org, "1")
     before = _charge(bill, bill.org, 4000)
-    _settle(bill, bill.org, on=False)
+    _settle(bill, bill.org, referrer, on=False)
     assert _cover(bill, before) == (4000, 0, 0)
-    assert _credits(bill, referrer) == []
+    assert _earnings(bill, referrer) == []
     after = _charge(bill, bill.org, 6000)
-    _settle(bill, bill.org, on=True)
-    assert [row[0] for row in _credits(bill, referrer)] == [after]
+    _settle(bill, bill.org, referrer, on=True)
+    assert [row[0] for row in _earnings(bill, referrer)] == [after]
     binding.unbind()
     assert binding.referral_on() is False
 
 
 def test_nothing_while_billing_is_inactive(bill: Bill) -> None:
-    """Without a price list in force nothing is credited (charges then exist only in a restored copy)."""
+    """Without a price list in force nothing is earned or booked (charges then exist only in a restored copy)."""
     referrer = new_id()
     _relate(bill, bill.org, referrer)
     _purchase(bill, bill.org, "1")
     charge = _charge(bill, bill.org, 4000)
-    _settle(bill, bill.org)
+    _settle(bill, bill.org, referrer)
     assert _cover(bill, charge) == (4000, 0, 0)
-    assert _credits(bill, referrer) == []
+    assert _earnings(bill, referrer) == []
+    with bill.hub.pool.connection() as connection:
+        assert referrer not in credit.due(connection, bill.hub.clock())
 
 
 def test_charges_before_the_relation_earn_nothing(bill: Bill) -> None:
@@ -308,48 +442,46 @@ def test_charges_before_the_relation_earn_nothing(bill: Bill) -> None:
     new = _charge(bill, bill.org, 5000, at=now)
     _settle(bill, bill.org)
     assert _cover(bill, old) == (4000, 0, 0)
-    assert [row[0] for row in _credits(bill, referrer)] == [new]
+    assert [row[0] for row in _earnings(bill, referrer)] == [new]
 
 
-def test_an_unrelated_organization_and_a_tiny_charge_earn_nothing(bill: Bill) -> None:
+def test_an_unrelated_organization_earns_nothing(bill: Bill) -> None:
     bill.add_prices()
     _purchase(bill, bill.org, "1")
     unrelated = _charge(bill, bill.org, 4000)
     _settle(bill, bill.org)
     assert _cover(bill, unrelated) == (4000, 0, 0)
     assert bill.rows("SELECT count(*) FROM hub.referral_credit") == [(0,)]
-    referrer = new_id()
-    _relate(bill, bill.org, referrer)
-    tiny = _charge(bill, bill.org, 4)  # 0.4 micro-USD rounds to nothing
-    _settle(bill, bill.org)
-    assert _cover(bill, tiny) == (4, 0, 0)
-    assert _credits(bill, referrer) == []
 
 
-def test_the_referrer_sees_the_invitation_and_nothing_of_the_referred_organization(bill: Bill) -> None:
-    """Visibility (ADR-1104 section 5): the receiving organization's credit history names the invitation its user
-    created, never the referred organization; the answer keeps its contract."""
-    referred = new_id()
+def test_the_referrer_sees_the_invitations_and_nothing_of_the_referred_organizations(bill: Bill) -> None:
+    """Visibility (ADR-1104 section 5): the receiving organization's credit history names the invitations its user
+    created, sorted and once each, never the referred organizations; the answer keeps its contract."""
+    first, second = new_id(), new_id()
     bill.add_prices()
-    _relate(bill, referred, bill.org)
-    _purchase(bill, referred, "1")
-    charge = _charge(bill, referred, 10_000)
-    _settle(bill, referred)
+    _relate(bill, first, bill.org, invite=OTHER_INVITE)
+    _relate(bill, second, bill.org, invite=INVITE)
+    charges = []
+    for referred in (first, second):
+        _purchase(bill, referred, "1")
+        charges += [_charge(bill, referred, 10_000), _charge(bill, referred, 10_000)]
+    _settle(bill, first, second, bill.org)
     body = bill.scene.reader.browser.get(f"/v1/orgs/{bill.org}/billing").json()
     contracts_registry().validate("api/org-billing.response.json", body)
     assert body["credits"][0] == {
         "at": body["credits"][0]["at"],
         "kind": "referral",
-        "amount_micro_usd": 1000,
-        "balance_micro_usd": 5_001_000,
+        "amount_micro_usd": 4000,
+        "balance_micro_usd": 5_004_000,
         "reason": None,
         "actor": "hub",
-        "referral": {"invite_id": INVITE},
+        "referral": {"invite_ids": [INVITE, OTHER_INVITE]},
     }
     assert "referral" not in body["credits"][1]
     text = str(body)
-    assert referred not in text
-    assert charge not in text
+    assert first not in text
+    assert second not in text
+    assert not [charge for charge in charges if charge in text]
 
 
 def test_the_operator_records_a_purchase(bill: Bill) -> None:
@@ -374,13 +506,17 @@ def _statement(table: str) -> str:
 
 def test_the_migration_takes_existing_accounts_as_credit_that_was_not_purchased(bill: Bill) -> None:
     """Existing customers: their booked balance counts as other credit (no purchase existed, E-14), with the newest
-    entry included; a negative balance is a deficit."""
+    entry included; a negative balance is a deficit that earns nothing."""
     other = new_id()
     bill.add_prices()
     bill.settle()  # the account with the start credit
     bill.execute(
         "INSERT INTO hub.credit_account (org_id, balance_micro_usd, booked_micro_usd) VALUES (%s, -7, -7)", other
     )
-    rows = {str(row[0]): row[1:5] for row in bill.rows(_statement("credit_origin"))}
-    assert rows[bill.org] == (0, 5_000_000, 0, 1)
-    assert rows[other] == (0, 0, 7, 0)
+    rows = {str(row[0]): row[1:6] for row in bill.rows(_statement("credit_origin"))}
+    assert rows[bill.org] == (0, 5_000_000, 0, 0, 1)
+    assert rows[other] == (0, 0, 7, 0, 0)
+
+
+def test_the_migration_names_what_it_requires() -> None:
+    assert MIGRATION.splitlines()[1:3] == ["-- requires: 0001_hub", "-- requires: 0014_billing"]

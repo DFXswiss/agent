@@ -61,7 +61,9 @@
       "balance_micro_usd": 12376000,
       "reason": null,
       "actor": "hub",
-      "referral": {}
+      "referral": {
+        "invite_ids": []
+      }
     }
   ],
   "days": [

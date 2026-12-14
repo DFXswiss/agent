@@ -263,29 +263,34 @@ sessions on own access there are never touched.
 
 ## 11. Referral credit (rule E-84, ADR-1104)
 Whoever brought a customer to the platform receives `RATE_PERCENT` (10) % of the part of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit (`agent_hub.billing.referral`).
-Behind the feature switch `referral` (on in `dev` and `local`).
+Behind the feature switch `referral` (`src/agent_hub/features.json`).
 
 - **Relation:** the genesis of a private organization through a platform user invitation records `hub.referral` (`org_id` the new organization, `referrer_org_id` the private organization of the invitation's creator, `invite_id`, `since`); an invitation of the operator or of a user without a private organization records none.
   The migration takes the relations of existing organizations from their invitations with `since` = its own time.
 - **Purchased and other credit:** `agent-hub billing credit --org ID --purchase USD --reason TEXT` records bought credit (kind `purchase`); every other kind is other credit.
-  The settle of an organization first takes its new credit entries in their order into `hub.credit_origin`: a positive amount pays the deficit first, then adds to purchased or other credit; a negative amount takes other, then purchased credit, the rest is deficit.
-  Then it takes its settled charges, oldest first: purchased credit first, then other credit, the rest is deficit; each split is recorded once in `hub.charge_cover`.
+  The settle of an organization first takes its new credit entries in their order into `hub.credit_origin`: a positive amount pays the deficit first, its earning runtime part first, then adds to purchased or other credit; a negative amount takes other, then purchased credit, the rest is deficit.
+  Then it takes its settled charges, oldest first: purchased credit first, then other credit, the rest is deficit (for an earning charge also earning runtime deficit); each split is recorded once in `hub.charge_cover`, and only a stored split changes the credit.
   This runs whatever the switch.
-- **Booking:** while the switch is on and billing is active, a `runtime` charge of a referred organization at or after `since` books `round_half_even(purchased part × RATE_PERCENT / 100)` micro-USD (nothing when 0) to the referrer.
-  It is a credit entry of kind `referral` (actor `hub`, CHF equivalent as section 10), the audit row `credit.changed` with `charge_id`, and `hub.referral_credit` keyed by the source charge (exactly once per charge).
-  Token charges, operator credit and referral credit earn nothing.
-- **Shown:** the credit history of `GET /v1/orgs/{org}/billing` names the invitation of a referral entry as `referral.invite_id`; the web page "Credit and usage" shows the kind, `agent-platform billing --org` also `referral_invite_id`.
-  Nothing of the referred organization is shown.
+- **Earning:** while the switch is on and billing is active, the settle of a referred organization records for its referrer the purchased part of each `runtime` charge at or after `since`, and the earning runtime deficit a purchase pays; one row of `hub.referral_credit` per source, not yet booked.
+  It touches no other account.
+  Token charges and token deficit, operator credit and referral credit earn nothing.
+- **Booking:** the referrer's own settle (the job visits referrers with earnings not yet booked) books them as one credit entry of kind `referral`: `round_half_even(all earnings × RATE_PERCENT / 100)` minus all referral credit booked before; while that adds nothing they stay pending.
+  The entry has actor `hub`, its CHF equivalent as section 10 and the audit row `credit.changed` with `sources`; each booked earning gets a row of `hub.referral_booking`.
+- **Shown:** the credit history of `GET /v1/orgs/{org}/billing` names the invitations of a referral entry as `referral.invite_ids`; the web page "Credit and usage" shows the kind, `agent-platform billing --org` also `referral_invite_ids`.
+  Nothing of the referred organizations is shown.
 
 - Table: `hub.referral` [AO]
   - Columns: `org_id` uuid PK, `referrer_org_id` uuid, `invite_id` text UNIQUE, `since` timestamptz, `created_at` timestamptz
   - Notes: CHECK `referrer_org_id <> org_id`; index (`referrer_org_id`)
 - Table: `hub.credit_origin`
-  - Columns: `org_id` uuid PK, `purchased_micro_usd` ≥ 0, `other_micro_usd` ≥ 0, `deficit_micro_usd` ≥ 0, `entry_n` ≥ 0, `updated_at`
+  - Columns: `org_id` uuid PK, `purchased_micro_usd` ≥ 0, `other_micro_usd` ≥ 0, `deficit_micro_usd` ≥ 0, `deficit_runtime_micro_usd` ≥ 0 (≤ deficit), `entry_n` ≥ 0, `updated_at`
   - Notes: updated by the settle only; purchased + other − deficit = the settled balance
 - Table: `hub.charge_cover` [AO]
   - Columns: `charge_id` uuid PK, `org_id`, `at`, `amount_micro_usd`, `purchased_micro_usd`, `other_micro_usd`, `uncovered_micro_usd` (each ≥ 0)
   - Notes: CHECK the three parts sum to the amount; index (`org_id`, `at`)
 - Table: `hub.referral_credit` [AO]
-  - Columns: `charge_id` uuid PK (the source charge), `org_id` (the referrer), `invite_id`, `purchased_micro_usd` > 0, `rate_percent`, `amount_micro_usd` > 0, `entry_n`, `at`
-  - Notes: UNIQUE (`org_id`, `entry_n`): one per credit entry
+  - Columns: `id` uuid PK, `org_id` (the referrer), `invite_id`, `referred_org_id`, `charge_id` NULL UNIQUE, `paid_entry_n` NULL, `earning_micro_usd` > 0, `rate_percent`, `at`
+  - Notes: one earning per source: UNIQUE (`charge_id`), UNIQUE (`referred_org_id`, `paid_entry_n`), exactly one of the two set; index (`org_id`)
+- Table: `hub.referral_booking` [AO]
+  - Columns: `credit_id` uuid PK (the earning), `org_id` (the referrer), `entry_n` (its credit entry), `at`
+  - Notes: an earning without a row is not booked yet; one entry books many earnings; index (`org_id`, `entry_n`)

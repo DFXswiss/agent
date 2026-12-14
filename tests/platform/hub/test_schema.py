@@ -1814,6 +1814,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("purchased_micro_usd", BI),
         ("other_micro_usd", BI),
         ("deficit_micro_usd", BI),
+        ("deficit_runtime_micro_usd", BI),
         ("entry_n", INT),
         ("updated_at", TS),
     ],
@@ -1827,15 +1828,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("uncovered_micro_usd", BI),
     ],
     "referral_credit": [
-        ("charge_id", U),
+        ("id", U),
         ("org_id", U),
         ("invite_id", T),
-        ("purchased_micro_usd", BI),
+        ("referred_org_id", U),
+        ("charge_id", U),
+        ("paid_entry_n", INT),
+        ("earning_micro_usd", BI),
         ("rate_percent", INT),
-        ("amount_micro_usd", BI),
-        ("entry_n", INT),
         ("at", TS),
     ],
+    "referral_booking": [("credit_id", U), ("org_id", U), ("entry_n", INT), ("at", TS)],
     "charge_daily": [
         ("org_id", U),
         ("day", "date"),
@@ -2073,6 +2076,7 @@ APPEND_ONLY = (
     "referral",
     "charge_cover",
     "referral_credit",
+    "referral_booking",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
     # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
     # 20261211141501_monitor)
@@ -2325,7 +2329,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("invite", "registered_user"),
         ("charge", "device_id, origin_seq, part"),
         ("referral", "invite_id"),  # ADR-1104: one referred org per invitation
-        ("referral_credit", "org_id, entry_n"),  # ADR-1104: one referral credit per credit entry
+        ("referral_credit", "charge_id"),  # ADR-1104: one earning per source charge
+        ("referral_credit", "referred_org_id, paid_entry_n"),  # ADR-1104: one earning per purchase paying deficit
         ("dfx_key", "key_ref"),
         ("dfx_key", "org_id, device_id) WHERE (revoked_at IS NULL"),
         ("task", "org_id, number"),  # KOR-52

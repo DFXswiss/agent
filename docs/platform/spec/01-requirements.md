@@ -1757,7 +1757,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-84](../KONZEPT.md#e-84)
   - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
   - Status: gebaut
-  - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral`, on in dev
+  - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

@@ -104,14 +104,19 @@
           },
           "referral": {
             "type": "object",
-            "description": "present only on an entry of kind referral (ADR-1104): the referred customer as the platform user invitation the receiving organization's user created",
+            "description": "present only on an entry of kind referral (ADR-1104): the referred customers whose earnings the entry booked, as the platform user invitations the receiving organization's user created, sorted and distinct",
             "properties": {
-              "invite_id": {
-                "$ref": "../common.json#/$defs/invite_id"
+              "invite_ids": {
+                "type": "array",
+                "items": {
+                  "$ref": "../common.json#/$defs/invite_id"
+                },
+                "minItems": 1,
+                "uniqueItems": true
               }
             },
             "required": [
-              "invite_id"
+              "invite_ids"
             ],
             "additionalProperties": false
           }

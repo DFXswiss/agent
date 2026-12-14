@@ -8,9 +8,9 @@
 - `GET /v1/workgroups/{wg}/charges` (`wg:read`): charges per task of the last 30 days;
 - `GET /v1/tasks/{task}/charges` (`task:read`): charges per session and per person (`people`) of the task.
 
-A credit entry of kind `referral` (ADR-1104) names the referred customer as `referral.invite_id`: the platform user
-invitation the receiving organization's user created and sees in the own list of invitations - never the referred
-organization, its members or its consumption.
+A credit entry of kind `referral` (ADR-1104) names the referred customers whose earnings it booked as
+`referral.invite_ids`: the platform user invitations the receiving organization's user created and sees in the own
+list of invitations - never the referred organizations, their members or their consumption.
 
 `people` (KOR-46, ADR-083 section 2) is the consumption per person whose instruction caused it (the consumption item's
 `triggered_by`), largest amount first; unattributed consumption is one entry with `user_id` null. Charges stay booked to
@@ -105,9 +105,10 @@ def org_billing(connection: Any, org: UUID, now: datetime) -> dict[str, Any]:
     version = prices.in_force(connection, now)
     first = utc_day(since(now))
     credits = connection.execute(
-        "SELECT e.at, e.kind, e.amount_micro_usd, e.balance_micro_usd, e.reason, e.actor, r.invite_id"
-        " FROM hub.credit_entry e LEFT JOIN hub.referral_credit r ON r.org_id = e.org_id AND r.entry_n = e.n"
-        " WHERE e.org_id = %s ORDER BY e.n DESC LIMIT %s",
+        "SELECT e.at, e.kind, e.amount_micro_usd, e.balance_micro_usd, e.reason, e.actor,"
+        " (SELECT array_agg(DISTINCT c.invite_id ORDER BY c.invite_id) FROM hub.referral_booking b"
+        " JOIN hub.referral_credit c ON c.id = b.credit_id WHERE b.org_id = e.org_id AND b.entry_n = e.n)"
+        " FROM hub.credit_entry e WHERE e.org_id = %s ORDER BY e.n DESC LIMIT %s",
         (org, CREDITS + 1),
     ).fetchall()
     credits, cut = paging.cut(credits, CREDITS)
@@ -146,9 +147,9 @@ def org_billing(connection: Any, org: UUID, now: datetime) -> dict[str, Any]:
                 "balance_micro_usd": int(after),
                 "reason": reason,
                 "actor": actor,
-                **({} if invite is None else {"referral": {"invite_id": invite}}),
+                **({} if invites is None else {"referral": {"invite_ids": list(invites)}}),
             }
-            for at, kind, amount, after, reason, actor, invite in credits
+            for at, kind, amount, after, reason, actor, invites in credits
         ],
         "days": [{"day": day.isoformat(), **sums(row)} for day, *row in days],
         "workgroups": [{"wg_id": str(wg), **sums(row)} for wg, *row in wgs],

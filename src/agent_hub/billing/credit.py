@@ -15,9 +15,10 @@ transaction. A hand-set value is therefore never lost, never doubled and always 
 - **Exhausted**: billing active and balance <= 0.
 - Every history entry keeps its CHF equivalent at the rate of its day (`agent_hub.billing.fx`).
 - **Origin and referral** (rule E-84, ADR-1104): the settle also keeps the org's purchased and other credit and the
-  split of every charge it took (`agent_hub.billing.referral.settled`) and books the referral credits they earn to the
-  referrer while the feature `referral` is on and billing is active (`_referral_credit`). Credit the organization
-  bought is recorded by the operator as kind `purchase` (`purchase`).
+  split of every charge it took, and records what they earn for its referrer (`agent_hub.billing.referral.settled`);
+  it never touches another org's account. While billing is active it books the org's own earnings not yet booked as
+  one credit entry of kind `referral` (`agent_hub.billing.referral.pending`). Credit the organization bought is
+  recorded by the operator as kind `purchase` (`purchase`).
 """
 
 from __future__ import annotations
@@ -104,10 +105,10 @@ def _entry(
     balance_after: int,
     reason: str | None,
     actor: str,
-    charge_id: UUID | None = None,
+    sources: int | None = None,
 ) -> int:
-    """One history entry with its CHF equivalent and its audit row (`charge_id`: the source charge of a referral
-    credit); its number `n`."""
+    """One history entry with its CHF equivalent and its audit row (`sources`: the number of earnings a referral
+    credit books); its number `n`."""
     row = cast(
         tuple[int],
         connection.execute(
@@ -123,8 +124,8 @@ def _entry(
         "balance_micro_usd": balance_after,
         "actor": actor,
     }
-    if charge_id is not None:
-        detail["charge_id"] = str(charge_id)
+    if sources is not None:
+        detail["sources"] = sources
     append_audit(
         connection,
         AuditRow(
@@ -190,43 +191,30 @@ def settle(connection: Connection, org_id: UUID | str, now: datetime) -> Account
         "DELETE FROM hub.charge_pending WHERE org_id = %s RETURNING charge_id, amount_micro_usd", (org_id,)
     ).fetchall()
     settled = current - sum(int(amount) for _charge, amount in taken)
+    billing_active = active(connection, now)
+    earning = binding.referral_on() and billing_active
+    referral.settled(connection, org_id, [charge for charge, _amount in taken], now, earning=earning)
+    found = referral.pending(connection, org_id) if billing_active else None
+    after = settled if found is None else settled + found.amount
     connection.execute(
         "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s"
         " WHERE org_id = %s",
-        (settled, settled, now, org_id),
+        (after, after, now, org_id),
     )
-    earning = binding.referral_on() and active(connection, now)
-    for due in referral.settled(connection, org_id, [charge for charge, _amount in taken], now, earning=earning):
-        _referral_credit(connection, due, now)
-    return Account(UUID(str(row[0])), settled, settled)
-
-
-def _referral_credit(connection: Connection, due: referral.Due, now: datetime) -> None:
-    """Book a referral credit to the referrer's account (`agent_hub.billing.referral`): both columns move, as for every
-    booking of the platform; its history entry names the source charge. The account row is locked by the update; the
-    referrer is never the organization being settled (`hub.referral` refuses it), and a referrer was created before
-    every organization it refers, so two settles never wait for each other in a circle."""
-    ensure(connection, due.referrer, now)
-    after = cast(
-        tuple[int],
-        connection.execute(
-            "UPDATE hub.credit_account SET balance_micro_usd = balance_micro_usd + %s,"
-            " booked_micro_usd = booked_micro_usd + %s, updated_at = %s WHERE org_id = %s RETURNING balance_micro_usd",
-            (due.amount, due.amount, now, due.referrer),
-        ).fetchone(),
-    )
-    n = _entry(
-        connection,
-        due.referrer,
-        now,
-        kind="referral",
-        amount=due.amount,
-        balance_after=int(after[0]),
-        reason=None,
-        actor="hub",
-        charge_id=due.charge_id,
-    )
-    referral.booked(connection, due, n, now)
+    if found is not None:
+        n = _entry(
+            connection,
+            org_id,
+            now,
+            kind="referral",
+            amount=found.amount,
+            balance_after=after,
+            reason=None,
+            actor="hub",
+            sources=len(found.ids),
+        )
+        referral.booked(connection, org_id, found, n, now)
+    return Account(UUID(str(row[0])), after, after)
 
 
 def _reason(reason: str) -> str:
@@ -292,9 +280,9 @@ def set_balance(connection: Connection, org_id: UUID | str, usd: Decimal, reason
 
 
 def due(connection: Connection, now: datetime) -> list[str]:
-    """The orgs the settle job must visit: hand-set balances always; while billing is active also pending charges and
-    orgs without an account (charges are only booked while it is active, so pending rows outside it are only those of
-    a restored copy, which a restored hub must not change)."""
+    """The orgs the settle job must visit: hand-set balances always; while billing is active also pending charges,
+    orgs without an account and referrers with earnings not yet booked (charges are only booked while it is active,
+    so pending rows outside it are only those of a restored copy, which a restored hub must not change)."""
     found = {
         str(org)
         for (org,) in connection.execute(
@@ -309,4 +297,5 @@ def due(connection: Connection, now: datetime) -> list[str]:
                 " WHERE NOT EXISTS (SELECT 1 FROM hub.credit_account a WHERE a.org_id = o.id)"
             ).fetchall()
         )
+        found.update(referral.due(connection))
     return sorted(found)
