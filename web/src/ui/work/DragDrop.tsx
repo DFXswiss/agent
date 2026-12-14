@@ -22,6 +22,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useReducer,
@@ -79,21 +80,31 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
   // the move came from - the handle, or "Move to …" for a move from the menu - takes it again at its new place, once
   // after each step of the move (drop, the hub's answer, a refusal, its dismissal, a cancel), and whenever it is
   // mounted anew while the focus is lost. A control the person moved the focus to on purpose keeps it.
+  // The two halves have their own jobs: the effect acts after each step on the control as it is mounted then (a step
+  // that leaves it in place but loses the focus, as "Dismiss" going away); the ref of a control acts once, when it is
+  // mounted - also a render after the step, as an item that is shown only later (a collapsed group, a list window).
+  // Each control's ref is the same function in every render, so React calls it only when the control mounts or goes.
   const controls = useRef(new Map<string, HTMLElement>());
   const wanted = useRef<string | null>(null);
-  const control = (kind: ControlKind, item: string) => (node: HTMLElement | null) => {
+  const [refs] = useState(() => new Map<string, (node: HTMLElement | null) => void>());
+  const control = (kind: ControlKind, item: string) => {
     const key = `${kind} ${item}`;
-    if (node === null) {
-      controls.current.delete(key);
-      return;
-    }
-    controls.current.set(key, node);
-    if (wanted.current === key && focusLost()) node.focus();
+    const known = refs.get(key);
+    if (known !== undefined) return known;
+    const ref = (node: HTMLElement | null) => {
+      if (node === null) {
+        controls.current.delete(key);
+        return;
+      }
+      controls.current.set(key, node);
+      if (wanted.current === key && focusLost()) node.focus();
+    };
+    refs.set(key, ref);
+    return ref;
   };
   useEffect(() => {
     const key = wanted.current;
     if (key === null) return;
-    // the control is not mounted while its item is not shown (a collapsed group): it takes the focus when it mounts
     if (focusLost()) controls.current.get(key)?.focus();
     if (state.phase === 'idle') wanted.current = null;
   }, [state]);
@@ -205,7 +216,7 @@ export function DragHandle({
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === ' ' || event.key === 'Enter') {
       event.preventDefault();
-      if (busy) return;
+      // while a move waits nothing is lifted, and `lift` refuses: the waiting handle ignores the key
       if (lifted) drag.drop();
       else drag.lift(item, from);
     } else if (lifted && (event.key === 'ArrowDown' || event.key === 'ArrowRight')) {
@@ -306,6 +317,14 @@ export function MoveMenu({
   const choices = drag.options.targets.filter((target) => target !== from);
   const busy = drag.state.phase === 'pending';
   const register = drag.control('menu', item);
+  // one function while the control is the same: React calls it only when the button mounts or goes (the focus rule)
+  const attach = useCallback(
+    (node: HTMLButtonElement | null) => {
+      button.current = node;
+      register(node);
+    },
+    [register],
+  );
   const close = (focus: boolean) => {
     setOpen(false);
     if (focus) button.current?.focus();
@@ -328,10 +347,7 @@ export function MoveMenu({
   return (
     <span className="relative inline-flex">
       <button
-        ref={(node) => {
-          button.current = node;
-          register(node);
-        }}
+        ref={attach}
         type="button"
         className="min-h-11 rounded px-2 text-sm text-theme-accent-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:opacity-50 aria-disabled:opacity-50"
         aria-haspopup="menu"

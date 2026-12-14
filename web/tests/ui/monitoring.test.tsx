@@ -1179,6 +1179,45 @@ describe('monitoring tree volume', () => {
     put('e-3', 'whiteboard.entry', {});
     expect(select(w.store.getState())).toBe(titled);
   });
+
+  it("follows the organization's log in a task's key: the handle without it, the key with it (WM-06)", async () => {
+    const w = await orgWorld();
+    const wg = w.world.defaultWg;
+    setSwitch(w.store, true);
+    putSealed(w.store, w.org, workNames(w.org));
+    putTasks(w.store, [
+      taskRow(
+        { org: w.org, wg, me: w.me },
+        { task_id: TASK, number: 7, key: { topic_id: WORK_TOPIC, number: 12 } },
+      ) as TaskRow,
+    ]);
+    putEvents(w.store, wg, [
+      {
+        org: w.org,
+        scopeId: wg,
+        scopeSeq: 1,
+        receivedAt: null,
+        event: {},
+        status: 'verified',
+        code: null,
+        header: { kind: 'task.meta', id: 'title-1', task: TASK },
+        body: { title: 'Build it' },
+      },
+    ]);
+    const select = selectTitles([{ session_id: S1, task_id: TASK, wg_id: wg } as MonitoredSession]);
+    expect(select(w.store.getState()).get(TASK)).toBe('SEC-12 Build it');
+    const log = w.store.getState().orgs.byId[w.org]!.log;
+    const withLog = (value: typeof log) =>
+      w.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [w.org]: { ...orgs.byId[w.org]!, log: value } },
+      }));
+    // without the log no reader can open the names: the handle (invariant 16), not the text cached before
+    withLog(null);
+    expect(select(w.store.getState()).get(TASK)).toBe('#7 Build it');
+    withLog(log);
+    expect(select(w.store.getState()).get(TASK)).toBe('SEC-12 Build it');
+  });
 });
 
 describe('monitoring tree rows', () => {

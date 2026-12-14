@@ -22,13 +22,15 @@ import { mountWork, workWorld, wrapperOf } from './world';
 const TARGETS = ['todo', 'inProgress', 'completed'];
 const NAMES: Record<string, string> = { todo: 'To do', inProgress: 'Begun', completed: 'Completed' };
 
-/** A place with two items in three targets; `home` is where the hub has each item. */
+/** A place with two items in three targets; `home` is where the hub has each item; `hidden`: targets that show none. */
 function Board({
   home,
   onMove,
+  hidden = [],
 }: {
   readonly home: Record<string, string>;
   readonly onMove: (item: string, to: string) => Promise<void>;
+  readonly hidden?: readonly string[];
 }) {
   const drag: DragDrop = useDragDrop({
     targets: TARGETS,
@@ -43,7 +45,7 @@ function Board({
         <DropTarget key={target} drag={drag} target={target}>
           <section data-testid={`zone.${target}`}>
             {Object.keys(home)
-              .filter((item) => placeOf(drag.state, item, home[item]!) === target)
+              .filter((item) => !hidden.includes(target) && placeOf(drag.state, item, home[item]!) === target)
               .map((item) => (
                 <div key={item} data-testid={`item.${item}`}>
                   <DragHandle drag={drag} item={item} from={home[item]!} testId={`handle.${item}`} />
@@ -153,6 +155,23 @@ describe('the focus rule (the keyboard stays with the moved item)', () => {
       configurable: true,
     });
     fireEvent.pointerUp(handle, { clientX: 9, clientY: 9 });
+    expect(document.activeElement).toBe(inZone('completed', 'handle.a'));
+  });
+
+  it('gives the focus to a handle that is mounted only a render after the drop (an item the place shows later)', async () => {
+    const t = await workWorld();
+    const { onMove } = held();
+    const view = mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} hidden={['completed']} />);
+    const handle = screen.getByTestId('handle.a');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    // the drop place shows the item not yet: no control of it is mounted, the focus is on the page's body
+    expect(focused()).toBe('BODY');
+    // the place shows it a render later, with no step of the move in between: its handle takes the focus as it mounts
+    view.update(<Board home={{ a: 'todo' }} onMove={onMove} />);
     expect(document.activeElement).toBe(inZone('completed', 'handle.a'));
   });
 
