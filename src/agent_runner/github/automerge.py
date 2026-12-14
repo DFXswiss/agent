@@ -323,7 +323,9 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    if attempt is ... or paths is None or bases is None or checks is None:
+    # the contract knows only `by_class: true` (absent otherwise)
+    by_class_out_of_form = "by_class" in value and value["by_class"] is not True
+    if attempt is ... or paths is None or bases is None or checks is None or by_class_out_of_form:
         return None
     ordered = attempt_of(attempt)
     if attempt is not None and (ordered is None or identity is None):
@@ -333,8 +335,6 @@ def order_of(value: object) -> Order | None:
         pending = pending_of(value["pending_attempt"])
         if pending is None or ordered is not None:
             return None
-    if "by_class" in value and value["by_class"] is not True:
-        return None  # the contract knows only `by_class: true` (absent otherwise)
     return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value)
 
 
@@ -1490,6 +1490,7 @@ async def _carried(
     order: Order,
     attempt: Attempt,
     reader: Callable[[], Awaitable[Read | None]],
+    *,
     seen: list[Read] | None = None,
 ) -> tuple[str, str | None]:
     """The attempt under `github.merge`'s lock of the repository and base (`merge.serialised`, ADR-855 section 1): the
@@ -1533,7 +1534,7 @@ async def carry_out(
     reader = read or (lambda: facts_of(env, target, order))
     seen: list[Read] = []
     try:
-        outcome, code = await _carried(env, target, order, attempt, reader, seen)
+        outcome, code = await _carried(env, target, order, attempt, reader, seen=seen)
     except ops.NotConnected:
         outcome, code = REFUSED, "github_not_connected"
     except Exception:

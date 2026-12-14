@@ -1590,9 +1590,7 @@ def test_a_head_in_a_class_waits_and_merges_like_any_candidate(checkpoints: Chec
         ("ordered", None, change),
         ("merged", None, change),
     ]
-    assert {row[0] for row in desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT)} == {
-        task
-    }
+    assert {row[0] for row in desk.rows("SELECT task_id::text FROM hub.audit WHERE action = %s", store.AUDIT)} == {task}
 
 
 def test_a_class_lifts_no_condition_and_a_new_head_is_classed_anew(checkpoints: Checkpoints) -> None:

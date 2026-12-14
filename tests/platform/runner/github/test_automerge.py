@@ -2628,7 +2628,9 @@ def test_the_class_of_a_head_needs_every_path_in_one_class(paths: list[str] | No
 
 
 def test_a_class_the_file_does_not_name_takes_nothing() -> None:
-    only_tests = automerge.parse_classes(json.dumps({"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["**"]}}}))
+    only_tests = automerge.parse_classes(
+        json.dumps({"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["**"]}}})
+    )
     assert automerge.change_class(["README.md"], only_tests) == "tests"  # the repository's own patterns decide
     assert automerge.change_class(["README.md"], {}) == "none"
     markdown_only = automerge.parse_classes(
@@ -2658,7 +2660,7 @@ def test_a_class_the_file_does_not_name_takes_nothing() -> None:
     ],
 )
 def test_a_classes_file_out_of_form_has_no_class(data: Any) -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"\w"):
         automerge.parse_classes(json.dumps(data))
     client = FakeClient({CLASSES_ROUTE: contents(data)})
     assert asyncio.run(automerge.classes_of(client, REPO, "develop")) == {}
@@ -2676,8 +2678,10 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
     own = automerge.parse_classes((root / ".github/auto-merge.json").read_text(encoding="utf-8"))
     assert set(own) == {"markdown", "tests"}
     assert automerge.change_class(["docs/platform/runbooks/auto-merge.md"], own) == "markdown"
-    assert automerge.change_class(["tests/platform/hub/automerge/test_decision.py", "web/tests/a.test.ts"], own) == "tests"
-    for path in ("CONTRIBUTING.md", "src/agent_platform/guide.md", "images/harness/RULES.md", "tests/platform/pytest.ini"):
+    both = ["tests/platform/hub/automerge/test_decision.py", "web/tests/a.test.ts"]
+    assert automerge.change_class(both, own) == "tests"
+    gate = ("CONTRIBUTING.md", "src/agent_platform/guide.md", "images/harness/RULES.md", "tests/platform/pytest.ini")
+    for path in gate:
         assert automerge.change_class([path], own) == "none", path
     assert automerge.change_class(["src/agent_hub/automerge/store.py", "tests/platform/x.py"], own) == "none"
 
@@ -2788,7 +2792,9 @@ def test_a_head_of_a_class_that_moved_while_the_facts_were_read_is_no_facts() ->
 COMMENTING = ("github.comment", ())
 
 
-def test_a_merge_of_the_classes_reports_itself_on_the_pull_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_merge_of_the_classes_reports_itself_on_the_pull_request(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     merger = Merger()
     merger.client.routes[("POST", f"/repos/{REPO}/issues/5/comments")] = {"id": 1}
     merger.install(monkeypatch)
@@ -2805,7 +2811,8 @@ def test_a_merge_of_the_classes_reports_itself_on_the_pull_request(store_dsn: st
         [(method, path, sent)] = [call for call in merger.client.calls if call[0] == "POST"]
         assert (method, path) == ("POST", f"/repos/{REPO}/issues/5/comments")
         assert sent == {"body": automerge.merge_comment("tests", HEAD)}
-        assert "tests-only" in sent["body"] and HEAD in sent["body"]
+        assert "tests-only" in sent["body"]
+        assert HEAD in sent["body"]
         assert automerge.merge_comment("markdown", HEAD).startswith("Merged automatically as a Markdown-only")
 
     with_env(store_dsn, body)
