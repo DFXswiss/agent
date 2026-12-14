@@ -330,7 +330,7 @@ SPEC_TOOLS = {
     # workvm_exec names the size its script declared (contracts/changes/ADR-390.md); vault items of the job (ADR-904
     # stage S1c, contracts/changes/ADR-904.md) and its SSH keys (stage S1d)
     "workvm_exec": (
-        "target command cwd env stdin timeout_seconds wait_seconds sync vault ssh_keys",
+        "target cpus command cwd env stdin timeout_seconds wait_seconds sync vault ssh_keys",
         "job_id command state exit_code output output_start output_bytes duration_ms synced resources"
         " workvm_id started_at queue_position message",
     ),
@@ -345,7 +345,7 @@ SPEC_TOOLS = {
     "workvm_status": ("target", "mac workvm jobs=job_id,command,state,exit_code,started_at,duration_ms"),
     "workvm_sync": ("target direction path", "direction path files bytes deleted skipped"),
     "workvm_browse": (
-        "url action selector text wait_ms path",
+        "cpus url action selector text wait_ms path",
         # the starting answer is shared with workvm_exec, whose start names its size (ADR-390)
         "url final_url status title text screenshot job_id workvm_id state started_at queue_position message resources",
     ),
@@ -820,9 +820,10 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "task.complete": ("result", "", "", None),
     # ADR-098 section 3 (contracts/changes/KOR-75.md)
     "task.mode": ("mode on quote", "mode on", "", None),
-    # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
+    # 13-work-vm.md section 2 (contracts/changes/KOR-29.md; the VM packages: `cpus` instead of `size`, a result keeps
+    # `size` for history only, contracts/changes/VM-PACKAGES.md)
     "workvm.request": (
-        "size scope command cwd",
+        "cpus scope command cwd",
         "workvm_id state scope size cpus memory_mib disk_gib created ready_ms resources",
         "",
         None,
@@ -830,7 +831,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds size vault",
+        "kind command cwd timeout_seconds cpus vault",
         "run_id state exit_code duration_ms ready_ms summary log tail reason resources",
         "",
         None,
@@ -1304,6 +1305,7 @@ def test_data_files_are_not_schemas() -> None:
         "ops/dedupe-fields.json",
         "ops/rules.json",
         "model-catalog.example.json",
+        "vm/packages.json",
     ):
         document = json.loads(Path(CONTRACTS / name).read_text(encoding="utf-8"))
         assert isinstance(document, dict), name

@@ -745,6 +745,8 @@ covers that.
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/config.py` `_INTEGERS` (142-144), `load_config` (444-446); used in `vm/pool.py` (199-201), `vm/cli.py` (151-153), `vm/capacity.py` (162-177), `billing/meter.py` (99-116), `enroll/org.py` (332), `enroll/platform.py` (152)
   - Decides: The CPUs, memory and disk of every new workgroup VM (`VM_CPUS` 4, `VM_MEMORY_MIB` 8192, `VM_DISK_GIB` 20, or whatever the device's `runner.env` says).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`), memory is 2048 MiB and disk 15 GiB per core (in place of `VM_DISK_GIB`),
+    and the device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair that is no package stops the runner.
   - Package: WP-00
 - ID: MI-02
   - Risk: high
@@ -766,6 +768,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/config.py` `_workvm` (542-544), `WORKVM_SIZES` (193), `_INTEGERS` `WORKVM_DISK_QUOTA_GIB` (155); used in `workvm/service.py` (706, 712)
   - Decides: Which work VM sizes the device accepts (`standard`, `large`, `xlarge`; default up to `large`) and how much disk all work VMs may hold together (0 = no quota).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D7) the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
   - Package: WP-00
 - ID: MI-07
   - Risk: high
@@ -1192,6 +1195,7 @@ covers that.
   - Kind: choose, local-state, threshold
   - Where: `src/agent_runner/vm/pool.py` `VmSettings` (182), `VmSettings.current_size` (208), `Provisioner._provision` (577); `src/agent_runner/vm/lifecycle.py` `idle_pass` (1647), `_from_stopped_or_new` (869)
   - Decides: CPUs, memory and disk of every new VM (`AGENT_RUNNER_VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB`), and that a VM of another size takes no new session, is replaced or is stopped once empty.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the cores of a new session VM come from the hub with each placement (`vm_cpus`); the device setting is only `VM_POOL_CPUS` for the pool and the golden image.
   - Package: WP-01
 - ID: VM-17
   - Risk: high
@@ -1262,6 +1266,7 @@ covers that.
   - Kind: admit, threshold, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.check_new` (1200), `WorkVms.size_for` (1126), `sizes_fit` (4389); `service.py` `workvms_for` (706)
   - Decides: refuses (`limit_exceeded` / `params_invalid`) every VM above the device's configured largest size.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) the largest size is a number of cores (`WORKVM_MAX_CPUS`, default 8), and a size that is not in the table of the device's class is refused with `vm_size_invalid`.
   - Package: WP-03
 - ID: WV-06
   - Risk: high
@@ -2748,6 +2753,8 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/workvm/manager.py` module constants (144-152), `WorkVms.request` (1075), `WorkVms._row` (1786), `WorkVms._sets` (1818); `testrun.py` `TestRuns.execute` (268); `browser.py` `Browsers._create` (580)
   - Decides: what `standard`, `large` and `xlarge` mean in CPU, RAM and disk, and that a request without `size`, every browser VM, every login VM and every implicit VM is `standard`.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores from the table of the device's class (M6: 1, 2, 4, 8, 12 with 2 GiB and 15 GiB disk per core, 12 cores with all the device's VM memory; M5: 1, 2, 4, 8, 16),
+    every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
   - Package: WP-03
 - ID: WV-03
   - Risk: medium
@@ -2755,6 +2762,7 @@ covers that.
   - Kind: choose, policy-check
   - Where: `src/agent_runner/workvm/resources.py` `declared` (916), `_Resolver` (616), `choose` (934), `smallest` (925); `manager.py` `WorkVms._declared` (1167), `WorkVms._call` (3385); `testrun.py` `TestRuns._choice` (320)
   - Decides: which script a command runs, what it declares and the smallest size that gives it; an invalid declaration refuses the call.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D8) a declaration names `cpus=N` (memory, if named, exactly 2·N GiB), the larger of the declared and the requested cores counts, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
   - Package: WP-19
 - ID: WV-04
   - Risk: medium
@@ -4842,6 +4850,8 @@ covers that.
   - Items: EC-01, EC-02
 - Module: `src/agent_guest/transcript.py`
   - Items: AG-04, GU-26
+- Module: `src/agent_guest/vmsize.py`
+  - Items: none - checks the cores a tool call names against the package catalogue (rule E-84)
 - Module: `src/agent_guest/waiting.py`
   - Items: GU-23
 - Module: `src/agent_guest/wires.py`
@@ -6207,6 +6217,8 @@ covers that.
   - Items: VM-15
 - Module: `src/agent_runner/vm/demand.py`
   - Items: VM-31
+- Module: `src/agent_runner/vm/device_class.py`
+  - Items: none - keeps the class the hub names for the device and restarts the daemon to size every VM with it
 - Module: `src/agent_runner/vm/extensions.py`
   - Items: VM-39
 - Module: `src/agent_runner/vm/golden.py`
@@ -6239,6 +6251,8 @@ covers that.
   - Items: VM-24, VM-25, VM-31, VM-37
 - Module: `src/agent_runner/vm/uninstall.py`
   - Items: none - operator removes instances
+- Module: `src/agent_runner/vm_size.py`
+  - Items: none - the copy of the package catalogue and its device classes (rule E-84)
 - Module: `src/agent_runner/vnc/__init__.py`
   - Items: none - docstring only
 - Module: `src/agent_runner/vnc/requests.py`

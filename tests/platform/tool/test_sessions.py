@@ -177,7 +177,7 @@ def test_there_is_no_terminal_command(tool: Tool, hub: HubFake, account: User) -
 
 def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     org, wg, device = assign_device(tool, hub, account)
-    second = tool.run("wg", "create", "--org", org, "--name", "Ops")[1]["wg_id"]
+    second = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Ops")[1]["wg_id"]
     first_task = new_task(tool, wg, "Fix the login bug")
     other_task = new_task(tool, second, "Deploy the app")
     device_event(hub, account, device, "task.meta", {"title": "Login bug, renamed"}, wg=wg, task=first_task)
@@ -252,7 +252,7 @@ def test_task_overview_mine_is_the_hubs_filter(tool: Tool, hub: HubFake, account
     assert asked("/tasks/counts") == {"mine": "1"}
     assert not [request for request in hub.requests if account.id in json.dumps(request.query)]
     # over several organizations the hub's one count takes it as well
-    tool.run("org", "create", "--name", "Acme")
+    tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")
     across = tool.run("task", "overview", "--mine")[1]
     assert (across["counts"]["total"], asked("/v1/me/tasks/counts")) == (2, {"mine": "1"})
     # the tool decides nothing: what the hub lists for `mine=1` is "My tasks", whoever signed a task
@@ -272,7 +272,7 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
     organization keeps its own route; without an organization nothing is listed and nothing counted."""
     org, wg, _device = assign_device(tool, hub, account)
     new_task(tool, wg)
-    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    second = str(tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["org_id"])
     counted = tool.run("task", "overview")[1]
     assert sorted(counted["organizations"]) == sorted([org, second])
     assert counted["counts"]["total"] == 1

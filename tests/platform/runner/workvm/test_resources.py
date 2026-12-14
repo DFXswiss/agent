@@ -1,6 +1,7 @@
 """Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390): the format in every
 place (script header, `package.json`, Makefile), strict errors naming file and line, the resolution of the command
-and its wrappers, and the choice of the size. Pure: the workspace is a dictionary."""
+and its wrappers, and the choice of the cores (`agent_runner.vm_size`: 1-12 cores, RAM twice the cores in GiB). Pure:
+the workspace is a dictionary."""
 
 from __future__ import annotations
 
@@ -10,8 +11,8 @@ from collections.abc import Mapping, Sequence
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.workvm import resources
-from agent_runner.workvm.manager import SIZE_ORDER, SIZES
 from agent_runner.workvm.resources import Choice, DeclarationError, Need, TooLarge
 
 SCRIPT = b"#!/bin/bash\n# agent-resources: cpus=8 memory=16GiB\nset -e\n"
@@ -34,38 +35,44 @@ def declared(command: str, files: Mapping[str, bytes], cwd: str = "/workspace") 
     return asyncio.run(resources.declared(command, cwd, Workspace(files).read))
 
 
-def need(cpus: int, memory_mib: int, *sources: str, disk: int | None = None) -> Need:
-    return Need(cpus, memory_mib, disk, tuple(sources))
+def need(cpus: int, *sources: str, disk: int | None = None) -> Need:
+    """The need of a declaration of `cpus` cores: its RAM is always twice the cores in GiB."""
+    return Need(cpus, 2048 * cpus, disk, tuple(sources))
 
 
 # -- the format --------------------------------------------------------------------------------------------------------
 
 
 def test_parse_reads_every_key_and_unit() -> None:
-    assert resources.parse("cpus=8 memory=16GiB disk=100GiB", "a.sh", 3) == need(8, 16384, "a.sh:3", disk=100)
-    assert resources.parse("  memory=512MiB   cpus=1 ", "a.sh", 1) == need(1, 512, "a.sh:1")
+    assert resources.parse("cpus=8 memory=16GiB disk=120GiB", "a.sh", 3) == need(8, "a.sh:3", disk=120)
+    assert resources.parse("  memory=2048MiB   cpus=1 ", "a.sh", 1) == need(1, "a.sh:1")
+    # the RAM is optional: it follows the cores
+    assert resources.parse("cpus=12", "a.sh", 2) == need(12, "a.sh:2")
+    assert resources.parse("disk=180GiB cpus=12", "a.sh", 2) == need(12, "a.sh:2", disk=180)
+
+
+@pytest.mark.parametrize("cpus", vm_size.CLASSES[vm_size.M6].cpus)
+def test_every_size_of_the_class_sold_is_accepted(cpus: int) -> None:
+    declared = Need(cpus, 2048 * cpus, None, ("a.sh:1",), 2048 * cpus)
+    assert resources.parse(f"cpus={cpus} memory={2 * cpus}GiB", "a.sh", 1) == declared
+    assert resources.parse(f"cpus={cpus} memory={2048 * cpus}MiB", "a.sh", 1) == declared
+    assert resources.parse(f"cpus={cpus}", "a.sh", 1) == need(cpus, "a.sh:1")
 
 
 @pytest.mark.parametrize(
     ("text", "detail"),
     [
-        ("", "it names no value; write cpus=<n> memory=<n>GiB"),
-        ("cpus=8", "memory is missing"),
-        ("memory=8GiB", "cpus is missing"),
-        ("cpus=8 memory=16GiB GiB", "'GiB' is not key=value (cpus=8, memory=16GiB, disk=100GiB)"),
-        ("cpus: 8", "'cpus:' is not key=value (cpus=8, memory=16GiB, disk=100GiB)"),
-        ("cpus=8 cpus=4 memory=1GiB", "cpus is given twice"),
-        ("cpus=8 memory=1GiB gpus=1", "unknown key gpus (allowed: cpus, memory, disk)"),
-        ("cpus=8x memory=1GiB", "cpus must be a whole number from 1 to 256"),
-        ("cpus=0 memory=1GiB", "cpus must be a whole number from 1 to 256"),
-        ("cpus=257 memory=1GiB", "cpus must be a whole number from 1 to 256"),
+        ("", "it names no value; write cpus=<n>"),
+        ("cpus=8 memory=16GiB GiB", "'GiB' is not key=value (cpus=8, memory=16GiB, disk=120GiB)"),
+        ("cpus: 8", "'cpus:' is not key=value (cpus=8, memory=16GiB, disk=120GiB)"),
+        ("cpus=8 cpus=4 memory=16GiB", "cpus is given twice"),
+        ("cpus=8 memory=16GiB gpus=1", "unknown key gpus (allowed: cpus, memory, disk)"),
+        ("size=standard", "'size=standard' is not key=value (cpus=8, memory=16GiB, disk=120GiB)"),
+        ("cpus=8x memory=16GiB", "cpus is a whole number without a unit (cpus=8)"),
         ("cpus=8 memory=16", "memory needs the unit MiB or GiB (memory=16GiB)"),
         ("cpus=8 memory=16gb", "memory needs the unit MiB or GiB (memory=16GiB)"),
-        ("cpus=8 memory=0MiB", "memory must be from 1MiB to 4096GiB"),
-        ("cpus=8 memory=4097GiB", "memory must be from 1MiB to 4096GiB"),
-        ("cpus=8 memory=1GiB disk=100", "disk must be from 1GiB to 65536GiB (disk=100GiB)"),
-        ("cpus=8 memory=1GiB disk=0GiB", "disk must be from 1GiB to 65536GiB (disk=100GiB)"),
-        ("cpus=8 memory=1GiB disk=65537GiB", "disk must be from 1GiB to 65536GiB (disk=100GiB)"),
+        ("cpus=8 disk=120", "disk needs the unit GiB (disk=120GiB)"),
+        ("cpus=8 disk=120MiB", "disk needs the unit GiB (disk=120GiB)"),
         # a number far too long for every bound (and for `int`) is an error, not a crash
         ("cpus=" + "9" * 5000 + " memory=1GiB", "the number of cpus is too large"),
         ("cpus=8 memory=1" + "0" * 13 + "GiB", "the number of memory is too large"),
@@ -76,6 +83,41 @@ def test_an_invalid_declaration_names_the_file_and_the_line(text: str, detail: s
         resources.parse(text, "scripts/ci.sh", 4)
     assert str(caught.value) == f"Invalid resource declaration in scripts/ci.sh:4: {detail}"
     assert (caught.value.path, caught.value.line, caught.value.detail) == ("scripts/ci.sh", 4, detail)
+    assert caught.value.code == "params_invalid"
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("memory=8GiB", "cores missing"),
+        ("disk=60GiB", "cores missing"),
+        ("cpus=0", "cores not offered: 0"),
+        ("cpus=0 memory=0GiB", "cores not offered: 0"),
+        ("cpus=3", "cores not offered: 3"),
+        ("cpus=13", "cores not offered: 13"),
+        ("cpus=13 memory=26GiB", "cores not offered: 13"),
+        ("cpus=16 memory=32GiB", "RAM 32GiB does not follow from the cores"),  # M5's 16 cores have 48 GiB
+        ("cpus=8 memory=8GiB", "RAM 8GiB does not follow from the cores"),
+        ("cpus=4 memory=16GiB", "RAM 16GiB does not follow from the cores"),
+        ("cpus=1 memory=1GiB", "RAM 1GiB does not follow from the cores"),
+        ("cpus=2 memory=4095MiB", "RAM 4095MiB does not follow from the cores"),
+        ("cpus=8 disk=0GiB", "disk 0GiB does not follow from the cores"),
+        ("cpus=4 disk=55GiB", "disk 55GiB does not follow from the cores"),
+        ("cpus=4 disk=61GiB", "disk 61GiB does not follow from the cores"),
+        ("cpus=1 memory=2GiB disk=20GiB", "disk 20GiB does not follow from the cores"),
+        ("memory=24GiB cpus=12 disk=180GiB memory=24GiB", ""),
+    ],
+)
+def test_a_size_that_is_no_package_is_vm_size_invalid(text: str, reason: str) -> None:
+    if not reason:  # a key twice stays a format error, whatever the values
+        with pytest.raises(DeclarationError, match="memory is given twice"):
+            resources.parse(text, "scripts/ci.sh", 4)
+        return
+    with pytest.raises(DeclarationError) as caught:
+        resources.parse(text, "scripts/ci.sh", 4)
+    assert caught.value.code == "vm_size_invalid"
+    assert caught.value.detail == reason
+    assert str(caught.value) == f"{vm_size.SENTENCE} {reason}. Resource declaration scripts/ci.sh:4."
 
 
 @pytest.mark.parametrize(
@@ -98,7 +140,7 @@ def test_an_invalid_declaration_names_the_file_and_the_line(text: str, detail: s
 )
 def test_a_header_comment_declares_in_every_comment_style(line: str) -> None:
     data = f"#!/usr/bin/env thing\n{line}\nbody\n".encode()
-    assert resources.header("x", data) == need(8, 16384, "x:2")
+    assert resources.header("x", data) == need(8, "x:2")
 
 
 @pytest.mark.parametrize(
@@ -132,17 +174,18 @@ def test_a_declaration_written_wrongly_is_an_error(data: bytes) -> None:
 
 def test_a_byte_order_mark_does_not_hide_the_first_line() -> None:
     data = b"\xef\xbb\xbf# agent-resources: cpus=8 memory=16GiB\n"
-    assert resources.header("x", data) == need(8, 16384, "x:1")
+    assert resources.header("x", data) == need(8, "x:1")
 
 
 def test_only_the_first_lines_are_read_and_two_declarations_are_an_error() -> None:
     late = b"\n" * resources.HEADER_LINES + b"# agent-resources: cpus=8 memory=16GiB\n"
     assert resources.header("x", late) is None
-    twice = b"# agent-resources: cpus=8 memory=16GiB\n# agent-resources: cpus=2 memory=2GiB\n"
+    twice = b"# agent-resources: cpus=8 memory=16GiB\n# agent-resources: cpus=2 memory=4GiB\n"
     with pytest.raises(DeclarationError, match=r"x:2: a second declaration \(the first is line 1\)"):
         resources.header("x", twice)
-    with pytest.raises(DeclarationError, match=r"x:1: memory is missing"):
-        resources.header("x", b"# agent-resources: cpus=8\n")
+    assert resources.header("x", b"# agent-resources: cpus=8\n") == need(8, "x:1")  # the RAM follows the cores
+    with pytest.raises(DeclarationError, match=r"cores missing\. Resource declaration x:1\."):
+        resources.header("x", b"# agent-resources: memory=16GiB\n")
 
 
 def package_json(**document: object) -> bytes:
@@ -184,9 +227,11 @@ def test_invalid_package_json_entries_are_errors() -> None:
     with pytest.raises(DeclarationError, match=r"p:3: the entry \"test\" must be a text"):
         resources.package("p", package_json(**{"agent-resources": {"test": 8}}), "test")
     # every entry is checked, also one of another script
-    with pytest.raises(DeclarationError, match=r"p:4: memory is missing"):
+    with pytest.raises(DeclarationError, match=r"RAM 4GiB does not follow from the cores\. Resource declaration p:4\."):
         resources.package(
-            "p", package_json(**{"agent-resources": {"test": "cpus=1 memory=1GiB", "e2e": "cpus=4"}}), "test"
+            "p",
+            package_json(**{"agent-resources": {"test": "cpus=1 memory=2GiB", "e2e": "cpus=4 memory=4GiB"}}),
+            "test",
         )
 
 
@@ -197,7 +242,7 @@ def test_line_of_falls_back_to_the_start() -> None:
 MAKEFILE = b"""# agent-resources: cpus=2 memory=4GiB
 .PHONY: test lint
 
-# agent-resources: cpus=16 memory=32GiB disk=200GiB
+# agent-resources: cpus=12 memory=24GiB disk=180GiB
 test-heavy: build
 \tpytest -n 16
 
@@ -205,45 +250,45 @@ lint:
 \truff check .
 # agent-resources: cpus=8 memory=16GiB
 test:
-\t# agent-resources: cpus=64 memory=1GiB
+\t# agent-resources: cpus=12 memory=24GiB
 \tpytest
 """
 
 
 def test_makefile_declaration_above_the_target_or_the_files_own() -> None:
-    assert resources.makefile("Makefile", MAKEFILE, ["test-heavy"]) == need(16, 32768, "Makefile:4", disk=200)
-    assert resources.makefile("Makefile", MAKEFILE, ["test"]) == need(8, 16384, "Makefile:10")
-    assert resources.makefile("Makefile", MAKEFILE, ["lint"]) == need(2, 4096, "Makefile:1")
-    assert resources.makefile("Makefile", MAKEFILE, ["generated"]) == need(2, 4096, "Makefile:1")
+    assert resources.makefile("Makefile", MAKEFILE, ["test-heavy"]) == need(12, "Makefile:4", disk=180)
+    assert resources.makefile("Makefile", MAKEFILE, ["test"]) == need(8, "Makefile:10")
+    assert resources.makefile("Makefile", MAKEFILE, ["lint"]) == need(2, "Makefile:1")
+    assert resources.makefile("Makefile", MAKEFILE, ["generated"]) == need(2, "Makefile:1")
     merged = resources.makefile("Makefile", MAKEFILE, ["lint", "test"])
-    assert merged == need(8, 16384, "Makefile:1", "Makefile:10")
+    assert merged == need(8, "Makefile:1", "Makefile:10")
 
 
 def test_makefile_default_goal() -> None:
-    assert resources.makefile("Makefile", MAKEFILE, []) == need(16, 32768, "Makefile:4", disk=200)
+    assert resources.makefile("Makefile", MAKEFILE, []) == need(12, "Makefile:4", disk=180)
     goal = b".DEFAULT_GOAL := test\n" + MAKEFILE
-    assert resources.makefile("Makefile", goal, []) == need(8, 16384, "Makefile:11")
+    assert resources.makefile("Makefile", goal, []) == need(8, "Makefile:11")
     patterns = b"%.o: %.c\n\tcc $<\n# agent-resources: cpus=4 memory=8GiB\nall:\n\ttrue\n"
-    assert resources.makefile("Makefile", patterns, []) == need(4, 8192, "Makefile:3")
+    assert resources.makefile("Makefile", patterns, []) == need(4, "Makefile:3")
 
 
 def test_makefile_without_rules_or_declarations() -> None:
     assert resources.makefile("Makefile", b"# agent-resources: cpus=4 memory=8GiB\nX := 1\n", []) == need(
-        4, 8192, "Makefile:1"
+        4, "Makefile:1"
     )
     assert resources.makefile("Makefile", b"all:\n\ttrue\n", ["all"]) is None
     # the header declaration sits directly above a rule: it is that rule's, not the file's
-    attached = b"# agent-resources: cpus=16 memory=32GiB\ntest:\n\ttrue\nlint:\n\ttrue\n"
+    attached = b"# agent-resources: cpus=12 memory=24GiB\ntest:\n\ttrue\nlint:\n\ttrue\n"
     assert resources.makefile("Makefile", attached, ["lint"]) is None
     # a variable assignment with colons is no rule: the default goal stays `test`
     assigned = b"VAR ::= 1\nOTHER := 2\n# agent-resources: cpus=4 memory=8GiB\ntest:\n\ttrue\n"
-    assert resources.makefile("Makefile", assigned, []) == need(4, 8192, "Makefile:3")
+    assert resources.makefile("Makefile", assigned, []) == need(4, "Makefile:3")
     # a comment in the recipe of `build` is shell, not the block above `test`
-    recipe = b"build:\n\tmake deps\n\t# agent-resources: cpus=16 memory=32GiB\ntest:\n\tpytest\n"
+    recipe = b"build:\n\tmake deps\n\t# agent-resources: cpus=12 memory=24GiB\ntest:\n\tpytest\n"
     assert resources.makefile("Makefile", recipe, ["test"]) is None
     with pytest.raises(DeclarationError, match=r"Makefile:2: a second declaration"):
         resources.makefile(
-            "Makefile", b"# agent-resources: cpus=1 memory=1GiB\n# agent-resources: cpus=1 memory=1GiB\nt:\n", ["t"]
+            "Makefile", b"# agent-resources: cpus=1 memory=2GiB\n# agent-resources: cpus=1 memory=2GiB\nt:\n", ["t"]
         )
 
 
@@ -304,19 +349,19 @@ def test_a_script_named_by_its_interpreter_or_its_path() -> None:
         "./ci.sh",
     ):
         assert declared(command, files) == LARGE, command
-    assert declared("python3 tools/run.py", files) == need(4, 8192, "tools/run.py:1")
+    assert declared("python3 tools/run.py", files) == need(4, "tools/run.py:1")
     # an interpreter's word without an extension or a `/` names a directory or a module: it is not read
-    workspace = Workspace({"app": b"", "tools/app": b"# agent-resources: cpus=2 memory=2GiB\n"})
+    workspace = Workspace({"app": b"", "tools/app": b"# agent-resources: cpus=2 memory=4GiB\n"})
     for command in ("python app", "bash app", "python tools/app", "node ./server", "python src/app"):
         assert asyncio.run(resources.declared(command, "/workspace", workspace.read)) is None, command
     assert workspace.reads == []
     # a shell cannot run a directory: its script with a `/` is read without an extension
-    assert declared("bash tools/app", workspace.files) == need(2, 2048, "tools/app:1")
-    assert declared("python -u -W ignore tools/run.py --flag", files) == need(4, 8192, "tools/run.py:1")
+    assert declared("bash tools/app", workspace.files) == need(2, "tools/app:1")
+    assert declared("python -u -W ignore tools/run.py --flag", files) == need(4, "tools/run.py:1")
     # `-I` (isolated mode) takes no argument; `-X` and `-W` take one
-    assert declared("python3 -I tools/run.py", files) == need(4, 8192, "tools/run.py:1")
-    assert declared("python -I -X dev -W error tools/run.py", files) == need(4, 8192, "tools/run.py:1")
-    assert declared("/workspace/tools/run.py", files, cwd="/workspace/x") == need(4, 8192, "tools/run.py:1")
+    assert declared("python3 -I tools/run.py", files) == need(4, "tools/run.py:1")
+    assert declared("python -I -X dev -W error tools/run.py", files) == need(4, "tools/run.py:1")
+    assert declared("/workspace/tools/run.py", files, cwd="/workspace/x") == need(4, "tools/run.py:1")
 
 
 def test_commands_without_a_resolvable_script_have_no_declaration() -> None:
@@ -353,7 +398,7 @@ def test_bash_c_resolves_its_text_and_depth_is_bounded() -> None:
 
 def test_interpreters() -> None:
     files = {"a.ts": b"// agent-resources: cpus=4 memory=8GiB\n"}
-    found = need(4, 8192, "a.ts:1")
+    found = need(4, "a.ts:1")
     for command in (
         "deno run --allow-all a.ts",
         "bun run a.ts",
@@ -365,29 +410,29 @@ def test_interpreters() -> None:
 
 
 def test_operators_cd_subshells_and_redirections() -> None:
-    files = {"repo/ci.sh": SCRIPT, "other/x.sh": b"# agent-resources: cpus=2 memory=32GiB disk=100GiB\n"}
-    assert declared("cd repo && bash ci.sh > out.log 2>&1", files) == need(8, 16384, "repo/ci.sh:2")
-    assert declared("cd repo; ./ci.sh | tee log", files) == need(8, 16384, "repo/ci.sh:2")
+    files = {"repo/ci.sh": SCRIPT, "other/x.sh": b"# agent-resources: cpus=6 disk=90GiB\n"}
+    assert declared("cd repo && bash ci.sh > out.log 2>&1", files) == need(8, "repo/ci.sh:2")
+    assert declared("cd repo; ./ci.sh | tee log", files) == need(8, "repo/ci.sh:2")
     assert declared("(cd other && bash x.sh) && cd repo && bash ci.sh", files) == Need(
-        8, 32768, 100, ("other/x.sh:1", "repo/ci.sh:2")
+        8, 16384, 90, ("other/x.sh:1", "repo/ci.sh:2")
     )
-    assert declared("(cd other) && bash ci.sh", files, cwd="/workspace/repo") == need(8, 16384, "repo/ci.sh:2")
+    assert declared("(cd other) && bash ci.sh", files, cwd="/workspace/repo") == need(8, "repo/ci.sh:2")
     assert declared("cd && bash repo/ci.sh", files) is None  # the home directory: unknown
-    assert declared("pushd repo\nbash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
+    assert declared("pushd repo\nbash ci.sh", files) == need(8, "repo/ci.sh:2")
     assert declared("bash ci.sh < input", files, cwd="/tmp") is None
-    assert declared("bash ci.sh)", files, cwd="/workspace/repo") == need(8, 16384, "repo/ci.sh:2")
+    assert declared("bash ci.sh)", files, cwd="/workspace/repo") == need(8, "repo/ci.sh:2")
     # an absolute path inside the workspace does not need the working directory
-    assert declared("bash /workspace/repo/ci.sh", files, cwd="/tmp") == need(8, 16384, "repo/ci.sh:2")
-    assert declared("cd /workspace/repo && ./ci.sh", files, cwd="/tmp") == need(8, 16384, "repo/ci.sh:2")
+    assert declared("bash /workspace/repo/ci.sh", files, cwd="/tmp") == need(8, "repo/ci.sh:2")
+    assert declared("cd /workspace/repo && ./ci.sh", files, cwd="/tmp") == need(8, "repo/ci.sh:2")
     # popd and cd - go back
-    both = Need(8, 32768, 100, ("other/x.sh:1", "repo/ci.sh:2"))
+    both = Need(8, 16384, 90, ("other/x.sh:1", "repo/ci.sh:2"))
     assert declared("pushd other; bash x.sh; popd; cd repo; bash ci.sh", files) == both
-    assert declared("cd other && cd repo && cd - && bash x.sh", files) == need(2, 32768, "other/x.sh:1", disk=100)
+    assert declared("cd other && cd repo && cd - && bash x.sh", files) == need(6, "other/x.sh:1", disk=90)
     assert declared("popd; bash repo/ci.sh", files) is None  # an empty stack: unknown
     # a brace group and a compound command keep the directory of the shell
-    assert declared("{ cd repo && bash ci.sh; }", files) == need(8, 16384, "repo/ci.sh:2")
-    assert declared("{ cd repo; } && bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
-    assert declared("if true; then cd repo; fi; bash ci.sh", files) == need(8, 16384, "repo/ci.sh:2")
+    assert declared("{ cd repo && bash ci.sh; }", files) == need(8, "repo/ci.sh:2")
+    assert declared("{ cd repo; } && bash ci.sh", files) == need(8, "repo/ci.sh:2")
+    assert declared("if true; then cd repo; fi; bash ci.sh", files) == need(8, "repo/ci.sh:2")
     # the options of cd and pushd are no directory; a number is a directory unless it is a redirection's descriptor
     for command in (
         "cd -P repo && ./ci.sh",
@@ -395,15 +440,15 @@ def test_operators_cd_subshells_and_redirections() -> None:
         "cd -L -P -- repo && ./ci.sh",
         "pushd -n repo; ./ci.sh",
     ):
-        assert declared(command, files) == need(8, 16384, "repo/ci.sh:2"), command
+        assert declared(command, files) == need(8, "repo/ci.sh:2"), command
     dated = {"2024/ci.sh": SCRIPT}
-    assert declared("cd 2024 >/dev/null && ./ci.sh", dated) == need(8, 16384, "2024/ci.sh:2")
-    assert declared("cd 2024 2>/dev/null && ./ci.sh", dated) == need(8, 16384, "2024/ci.sh:2")
-    assert declared("cd 2024 2>/dev/null&& ./ci.sh", dated) == need(8, 16384, "2024/ci.sh:2")
+    assert declared("cd 2024 >/dev/null && ./ci.sh", dated) == need(8, "2024/ci.sh:2")
+    assert declared("cd 2024 2>/dev/null && ./ci.sh", dated) == need(8, "2024/ci.sh:2")
+    assert declared("cd 2024 2>/dev/null&& ./ci.sh", dated) == need(8, "2024/ci.sh:2")
 
 
 def test_comments_line_continuations_and_here_documents() -> None:
-    files = {"ci.sh": SCRIPT, "big.sh": b"# agent-resources: cpus=16 memory=32GiB\n"}
+    files = {"ci.sh": SCRIPT, "big.sh": b"# agent-resources: cpus=12 memory=24GiB\n"}
     for command in (
         "# run the tests\n./ci.sh",
         "echo $# && ./ci.sh",
@@ -477,12 +522,12 @@ def test_prefixes_are_skipped() -> None:
 
 
 def test_npm_yarn_and_pnpm_scripts() -> None:
-    entry = {"agent-resources": {"test": "cpus=8 memory=16GiB", "e2e": "cpus=16 memory=32GiB"}}
+    entry = {"agent-resources": {"test": "cpus=8 memory=16GiB", "e2e": "cpus=12 memory=24GiB"}}
     files = {
         "web/package.json": package_json(scripts={"test": "vitest", "e2e": "playwright", "ci": "bash ci.sh"}, **entry),
         "web/ci.sh": b"# agent-resources: cpus=4 memory=8GiB\n",
     }
-    test = need(8, 16384, "web/package.json:8")
+    test = need(8, "web/package.json:8")
     for command in (
         "cd web && npm test",
         "cd web && npm t",
@@ -503,8 +548,8 @@ def test_npm_yarn_and_pnpm_scripts() -> None:
         "cd web && yarn --network-timeout 100000 test",
     ):
         assert declared(command, files) == test, command
-    assert declared("cd web && yarn e2e", files) == need(16, 32768, "web/package.json:9")
-    assert declared("cd web && npm run ci", files) == need(4, 8192, "web/ci.sh:1")  # the script's own command
+    assert declared("cd web && yarn e2e", files) == need(12, "web/package.json:9")
+    assert declared("cd web && npm run ci", files) == need(4, "web/ci.sh:1")  # the script's own command
 
 
 def test_package_commands_without_a_declaration() -> None:
@@ -531,18 +576,18 @@ def test_make_targets_and_options() -> None:
         "sub/GNUmakefile": b"# agent-resources: cpus=4 memory=8GiB\nall:\n",
         "mk/ci.mk": MAKEFILE,
     }
-    heavy = need(16, 32768, "Makefile:4", disk=200)
+    heavy = need(12, "Makefile:4", disk=180)
     assert declared("make test-heavy", files) == heavy
     assert declared("make -j 8 -o build V=1 test-heavy", files) == heavy
     assert declared("make --jobs 8 test-heavy", files) == heavy
-    assert declared("make -C sub", files) == need(4, 8192, "sub/GNUmakefile:1")
-    assert declared("make -Csub", files) == need(4, 8192, "sub/GNUmakefile:1")
-    assert declared("make --directory=sub", files) == need(4, 8192, "sub/GNUmakefile:1")
-    assert declared("make --directory sub", files) == need(4, 8192, "sub/GNUmakefile:1")
-    assert declared("make -f mk/ci.mk test", files) == need(8, 16384, "mk/ci.mk:10")
-    assert declared("make -fmk/ci.mk test", files) == need(8, 16384, "mk/ci.mk:10")
-    assert declared("make --file=mk/ci.mk test", files) == need(8, 16384, "mk/ci.mk:10")
-    assert declared("make --makefile mk/ci.mk lint", files) == need(2, 4096, "mk/ci.mk:1")
+    assert declared("make -C sub", files) == need(4, "sub/GNUmakefile:1")
+    assert declared("make -Csub", files) == need(4, "sub/GNUmakefile:1")
+    assert declared("make --directory=sub", files) == need(4, "sub/GNUmakefile:1")
+    assert declared("make --directory sub", files) == need(4, "sub/GNUmakefile:1")
+    assert declared("make -f mk/ci.mk test", files) == need(8, "mk/ci.mk:10")
+    assert declared("make -fmk/ci.mk test", files) == need(8, "mk/ci.mk:10")
+    assert declared("make --file=mk/ci.mk test", files) == need(8, "mk/ci.mk:10")
+    assert declared("make --makefile mk/ci.mk lint", files) == need(2, "mk/ci.mk:1")
     assert declared("make -C missing all", files) is None
     assert declared("make -C ../.. all", files) is None
 
@@ -553,16 +598,16 @@ def test_pytest_configuration_files() -> None:
         "pyproject.toml": header + b"[tool.pytest.ini_options]\naddopts = '-q'\n",
         "pkg/pyproject.toml": b"[project]\nname = 'pkg'\n",  # no pytest section: pytest looks further up
         "ci/pytest.ini": b"; agent-resources: cpus=4 memory=8GiB\n[pytest]\n",
-        "t/tox.ini": b"# agent-resources: cpus=2 memory=2GiB\n[pytest]\n",
-        "s/setup.cfg": b"# agent-resources: cpus=1 memory=1GiB\n[tool:pytest]\n",
+        "t/tox.ini": b"# agent-resources: cpus=2 memory=4GiB\n[pytest]\n",
+        "s/setup.cfg": b"# agent-resources: cpus=1 memory=2GiB\n[tool:pytest]\n",
         "n/tox.ini": b"[tox]\n",
     }
-    assert declared("pytest -q", files, cwd="/workspace/pkg/src") == need(8, 16384, "pyproject.toml:1")
-    assert declared("python -m pytest tests", files) == need(8, 16384, "pyproject.toml:1")
-    assert declared("pytest -c ci/pytest.ini", files) == need(4, 8192, "ci/pytest.ini:1")
-    assert declared("py.test --config-file=ci/pytest.ini", files) == need(4, 8192, "ci/pytest.ini:1")
-    assert declared("pytest", files, cwd="/workspace/t") == need(2, 2048, "t/tox.ini:1")
-    assert declared("pytest", files, cwd="/workspace/s") == need(1, 1024, "s/setup.cfg:1")
+    assert declared("pytest -q", files, cwd="/workspace/pkg/src") == need(8, "pyproject.toml:1")
+    assert declared("python -m pytest tests", files) == need(8, "pyproject.toml:1")
+    assert declared("pytest -c ci/pytest.ini", files) == need(4, "ci/pytest.ini:1")
+    assert declared("py.test --config-file=ci/pytest.ini", files) == need(4, "ci/pytest.ini:1")
+    assert declared("pytest", files, cwd="/workspace/t") == need(2, "t/tox.ini:1")
+    assert declared("pytest", files, cwd="/workspace/s") == need(1, "s/setup.cfg:1")
     assert declared("pytest -c", files) is None
     assert declared("pytest", files, cwd="/tmp") is None
     assert declared("pytest", {"n/tox.ini": b"[tox]\n"}, cwd="/workspace/n") is None
@@ -571,10 +616,10 @@ def test_pytest_configuration_files() -> None:
 def test_pytest_starts_from_its_path_arguments_like_pytest() -> None:
     files = {
         "repos/x/pytest.ini": b"# agent-resources: cpus=4 memory=8GiB\n[pytest]\n",
-        "repos/y/pytest.ini": b"# agent-resources: cpus=2 memory=2GiB\n[pytest]\n",
-        "pytest.ini": b"# agent-resources: cpus=1 memory=1GiB\n[pytest]\n",
+        "repos/y/pytest.ini": b"# agent-resources: cpus=2 memory=4GiB\n[pytest]\n",
+        "pytest.ini": b"# agent-resources: cpus=1 memory=2GiB\n[pytest]\n",
     }
-    x = need(4, 8192, "repos/x/pytest.ini:1")
+    x = need(4, "repos/x/pytest.ini:1")
     assert declared("pytest repos/x/tests", files) == x
     assert declared("pytest -k slow -m 'not live' repos/x/tests/test_a.py::test_b", files) == x
     assert declared("pytest -n 4 --tb short repos/x/tests repos/x/more", files) == x
@@ -582,22 +627,22 @@ def test_pytest_starts_from_its_path_arguments_like_pytest() -> None:
     assert declared("pytest --reruns 3 --html report.html repos/x/tests", files) == x
     assert declared("pytest --html reports/r.html repos/x/tests/", files) == x
     assert declared("pytest --cov-config repos/.coveragerc repos/x/tests", files) == x
-    assert declared("pytest tests", files) == need(1, 1024, "pytest.ini:1")  # tests/ has none: upwards
-    assert declared("pytest repos/x repos/y", files) == need(1, 1024, "pytest.ini:1")  # their common ancestor
-    assert declared("pytest repos/x .", files) == need(1, 1024, "pytest.ini:1")
+    assert declared("pytest tests", files) == need(1, "pytest.ini:1")  # tests/ has none: upwards
+    assert declared("pytest repos/x repos/y", files) == need(1, "pytest.ini:1")  # their common ancestor
+    assert declared("pytest repos/x .", files) == need(1, "pytest.ini:1")
     # `--rootdir` sets the rootdir, not the configuration file (as pytest)
     assert declared("pytest --rootdir repos/y repos/x", files) == x
-    assert declared("pytest --rootdir=repos/y", files) == need(1, 1024, "pytest.ini:1")
-    assert declared("pytest --rootdir", files) == need(1, 1024, "pytest.ini:1")
+    assert declared("pytest --rootdir=repos/y", files) == need(1, "pytest.ini:1")
+    assert declared("pytest --rootdir", files) == need(1, "pytest.ini:1")
     assert declared("pytest /tmp/tests", files) is None
     assert declared("pytest ../outside", files) is None
     # a bare name is a path when nothing looks more like one (pytest takes every argument that exists)
     bare = {**files, "tests/pytest.ini": b"# agent-resources: cpus=8 memory=16GiB\n[pytest]\n"}
-    assert declared("pytest tests", bare) == need(8, 16384, "tests/pytest.ini:1")
-    assert declared("python -I -m pytest -q tests", bare) == need(8, 16384, "tests/pytest.ini:1")
+    assert declared("pytest tests", bare) == need(8, "tests/pytest.ini:1")
+    assert declared("python -I -m pytest -q tests", bare) == need(8, "tests/pytest.ini:1")
     assert declared("pytest tests repos/x/t", bare) == x  # a word that looks like a path wins
-    assert declared("pytest --reruns 3 tests", bare) == need(8, 16384, "tests/pytest.ini:1")  # a number is none
-    assert declared("pytest -p no:cacheprovider tests k=v", bare) == need(8, 16384, "tests/pytest.ini:1")
+    assert declared("pytest --reruns 3 tests", bare) == need(8, "tests/pytest.ini:1")  # a number is none
+    assert declared("pytest -p no:cacheprovider tests k=v", bare) == need(8, "tests/pytest.ini:1")
 
 
 def test_one_read_per_wrapper_level() -> None:
@@ -609,80 +654,132 @@ def test_one_read_per_wrapper_level() -> None:
 
 
 def test_an_invalid_declaration_of_a_wrapped_script_is_raised() -> None:
-    with pytest.raises(DeclarationError, match=r"ci.sh:1: cpus is missing"):
-        declared("cd /workspace && bash ci.sh", {"ci.sh": b"# agent-resources: memory=1GiB\n"})
+    with pytest.raises(DeclarationError, match=r"cores missing\. Resource declaration ci.sh:1\.") as caught:
+        declared("cd /workspace && bash ci.sh", {"ci.sh": b"# agent-resources: memory=2GiB\n"})
+    assert caught.value.code == "vm_size_invalid"
 
 
 # -- the size ----------------------------------------------------------------------------------------------------------
 
 
-def choose(need: Need | None, max_size: str = "xlarge", floor: str | None = None) -> Choice:
-    return resources.choose(need, SIZES, SIZE_ORDER, max_size=max_size, floor=floor)
+def choose(need: Need | None, requested: int | None = None, max_cpus: int = 12) -> Choice | None:
+    return resources.choose(need, requested, max_cpus=max_cpus)
 
 
-def test_the_smallest_size_that_gives_every_value() -> None:
-    assert choose(need(4, 8192, "a:1")).size == "standard"
-    assert choose(need(5, 1024, "a:1")).size == "large"
-    assert choose(need(1, 8193, "a:1")).size == "large"
-    assert choose(need(1, 1024, "a:1", disk=101)).size == "xlarge"
-    assert choose(need(16, 32768, "a:1", disk=200)).size == "xlarge"
-    assert resources.smallest(need(17, 1, "a:1"), SIZES, SIZE_ORDER) is None
+@pytest.mark.parametrize("cpus", vm_size.CLASSES[vm_size.M6].cpus)
+def test_every_size_is_chosen_with_twice_its_cores_in_ram(cpus: int) -> None:
+    declared_only = choose(need(cpus, "a:1"))
+    assert declared_only is not None
+    assert (declared_only.cpus, declared_only.memory_mib, declared_only.reason) == (cpus, 2048 * cpus, "declared")
+    requested_only = choose(None, cpus)
+    assert requested_only is not None
+    assert (requested_only.cpus, requested_only.memory_mib, requested_only.reason) == (
+        cpus,
+        2048 * cpus,
+        "requested",
+    )
 
 
-def test_no_declaration_is_standard_and_shown() -> None:
-    choice = choose(None)
-    assert (choice.size, choice.reason) == ("standard", "not_declared")
+def test_neither_a_request_nor_a_declaration_is_no_choice() -> None:
+    assert choose(None) is None  # the caller refuses `vm_size_invalid`: there is no default size
+
+
+def test_the_larger_of_request_and_declaration() -> None:
+    """ADR-1085 D8: with both the larger counts and is recorded with its reason - `requested` when the request's
+    cores chose it, `declared` when the declaration did (also when both name the same)."""
+    choice = choose(LARGE, 12)
+    assert choice is not None
+    assert (choice.cpus, choice.reason) == (12, "requested")  # never smaller than what was asked for
+    choice = choose(LARGE, 2)
+    assert choice is not None
+    assert (choice.cpus, choice.reason, choice.previous) == (8, "declared", None)  # the request named fewer cores
+    assert choice.message() == "Resource declaration ci.sh:2: cpus=8 memory=16GiB - 8 CPU / 16 GiB."
+    same = choose(LARGE, 8)
+    assert same is not None
+    assert (same.cpus, same.reason) == (8, "declared")
+
+
+def test_a_request_without_declaration_is_shown() -> None:
+    choice = choose(None, 4)
+    assert choice is not None
     assert choice.body() == {
         "declared": None,
-        "size": "standard",
-        "reason": "not_declared",
-        "message": "No resource declaration - standard 4 CPU / 8 GiB.",
+        "cpus": 4,
+        "reason": "requested",
+        "message": "No resource declaration - 4 CPU / 8 GiB.",
     }
-    assert choose(None, floor="large").message() == "No resource declaration - large 8 CPU / 16 GiB."
 
 
-def test_a_declared_choice_and_its_floor() -> None:
+def test_a_declared_choice() -> None:
     choice = choose(LARGE)
+    assert choice is not None
     assert choice.body() == {
         "declared": {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]},
-        "size": "large",
+        "cpus": 8,
         "reason": "declared",
-        "message": "Resource declaration ci.sh:2: cpus=8 memory=16GiB - large 8 CPU / 16 GiB.",
+        "message": "Resource declaration ci.sh:2: cpus=8 memory=16GiB - 8 CPU / 16 GiB.",
     }
-    assert choose(LARGE, floor="xlarge").size == "xlarge"  # never smaller than what was asked for
-    assert choose(LARGE, floor="standard").size == "large"
 
 
 def test_an_enlarged_choice_names_the_vm_that_was_too_small() -> None:
-    choice = resources.enlarged(choose(LARGE), "standard")
-    assert choice.reason == "enlarged"
-    assert choice.message() == (
-        "Resource declaration ci.sh:2: cpus=8 memory=16GiB - the standard work VM was too small;"
-        " a large 8 CPU / 16 GiB VM is used instead."
+    choice = choose(LARGE)
+    assert choice is not None
+    enlarged = resources.enlarged(choice, 4)
+    assert (enlarged.reason, enlarged.cpus, enlarged.previous) == ("enlarged", 8, 4)
+    assert enlarged.message() == (
+        "Resource declaration ci.sh:2: cpus=8 memory=16GiB - the 4 CPU work VM was too small;"
+        " a 8 CPU / 16 GiB VM is used instead."
     )
 
 
-def test_a_declaration_larger_than_the_device_fails_loud() -> None:
+def test_more_cores_than_the_device_gives_fail_loud() -> None:
     with pytest.raises(TooLarge) as caught:
-        choose(need(16, 1024, "big.sh:2"), max_size="large")
+        choose(need(12, "big.sh:2"), max_cpus=8)
     assert str(caught.value) == (
-        "The resource declaration big.sh:2 (cpus=16 memory=1GiB) needs more than its largest work VM,"
-        " large (8 CPU / 16 GiB / 100 GiB disk)."
+        "The resource declaration big.sh:2 (cpus=12 memory=24GiB) needs 12 CPU / 24 GiB, more than the largest work"
+        " VM of the device, 8 CPU / 16 GiB."
     )
-    with pytest.raises(TooLarge, match=r"\(cpus=64 memory=1000MiB disk=300GiB\)"):
-        choose(need(64, 1000, "x:1", disk=300))
+    with pytest.raises(TooLarge) as requested:
+        choose(None, 12, max_cpus=8)
+    assert (
+        str(requested.value) == "It needs 12 CPU / 24 GiB, more than the largest work VM of the device, 8 CPU / 16 GiB."
+    )
+    assert choose(None, 8, max_cpus=8) is not None
+
+
+def test_a_declaration_on_an_m5_device_is_shown_with_the_ram_of_m5() -> None:
+    """Review 2 of 856ae74: a declaration that names only the cores stands for the RAM of its row in the device's
+    class - `cpus=16` on M5 is 48 GiB, never the 32 GiB of 2 GiB per core; a declared RAM is echoed as it was
+    written."""
+    choice = resources.choose(need(16, "big.sh:2"), None, max_cpus=16, vm_class=vm_size.M5)
+    assert choice is not None
+    assert (choice.cpus, choice.memory_mib) == (16, 49152)
+    assert choice.need is not None
+    assert choice.body()["declared"]["memory_mib"] == 49152
+    assert choice.message() == "Resource declaration big.sh:2: cpus=16 memory=48GiB - 16 CPU / 48 GiB."
+    written = Need(8, 2048 * 8, None, ("ci.sh:2",), 16384)
+    assert written.text() == "cpus=8 memory=16GiB"
+    on_m5 = resources.choose(written, None, max_cpus=16, vm_class=vm_size.M5)
+    assert on_m5 is not None
+    assert on_m5.message() == "Resource declaration ci.sh:2: cpus=8 memory=16GiB - 8 CPU / 16 GiB."
+
+
+def test_a_job_on_a_vm_records_its_cores() -> None:
+    older = resources.on_vm(LARGE, 16, 32768)  # a VM from before the sizes in cores
+    assert (older.cpus, older.reason, older.memory_mib) == (16, "declared", 32768)
+    assert older.message() == "Resource declaration ci.sh:2: cpus=8 memory=16GiB - 16 CPU / 32 GiB."
+    assert resources.on_vm(None, 4, 8192).reason == "requested"
+    odd = resources.on_vm(None, 1, 1536)
+    assert odd.message() == "No resource declaration - 1 CPU / 1.5 GiB."
 
 
 def test_merge_text_and_messages() -> None:
-    merged = need(2, 1024, "a:1", disk=10).merge(need(1, 2048, "b:1", "a:1"))
-    assert merged == Need(2, 2048, 10, ("a:1", "b:1"))
-    assert need(1, 1536, "a:1").text() == "cpus=1 memory=1536MiB"
-    odd = Choice("standard", "declared", need(1, 1536, "a:1"), 4, 1536)
-    assert odd.message() == "Resource declaration a:1: cpus=1 memory=1536MiB - standard 4 CPU / 1.5 GiB."
-    many = need(1, 1, *(f"s{index}:1" for index in range(20)))
+    merged = need(2, "a:1", disk=10).merge(need(1, "b:1", "a:1"))
+    assert merged == Need(2, 4096, 10, ("a:1", "b:1"))
+    assert need(1, "a:1").text() == "cpus=1 memory=2GiB"
+    assert need(12, "a:1", disk=180).text() == "cpus=12 memory=24GiB disk=180GiB"
+    many = need(1, *(f"s{index}:1" for index in range(20)))
     assert len(many.merge(many).sources) == resources.MAX_SOURCES
-    assert resources.larger("large", "standard", SIZE_ORDER)
-    assert not resources.larger("standard", "standard", SIZE_ORDER)
 
 
 def test_printable() -> None:

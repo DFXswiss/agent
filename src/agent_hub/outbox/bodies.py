@@ -143,6 +143,7 @@ OPERATION_ERROR_CODES = (
     "device_short",
     "host_offline",
     "label_forbidden",
+    "vm_size_invalid",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -229,6 +230,7 @@ OperationErrorCode = Literal[
     "device_short",
     "host_offline",
     "label_forbidden",
+    "vm_size_invalid",
 ]
 
 
@@ -459,17 +461,33 @@ class UsageBody(Strict):
     subscription record, absent from an older runner."""
 
 
-class RuntimeBody(Strict):
-    """`runtime` (KOR-31, ADR-062, ADR-477 section 7): the time a VM was held for one session, from every device of
-    billing api 2 (a platform device's item is also charged; the reserved capacity of every device is recorded for the
-    USD equivalent)."""
+BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}
+"""The id field each bearer kind of a `runtime` item names, and only that one (`contracts/outbox/objects.json`)."""
 
-    session_id: Uuid7
+
+class RuntimeBody(Strict):
+    """`runtime` (KOR-31, ADR-062, ADR-477 section 7): the time a VM was held, from every device of billing api 2, and
+    who bore it (`bearer_kind`, default `session`): a session (a platform device's item is also charged), a workgroup
+    whose VM no session held, the pushing device for a VM no workgroup held (the warm pool), or a dedicated Mac no
+    session held. The reserved capacity of every item is recorded for the USD equivalent (owner decision of
+    2026-12-14: every consumption is computed)."""
+
+    bearer_kind: Literal["session", "workgroup", "device", "mac"] = "session"
+    session_id: Uuid7 | None = None
+    wg_id: Uuid7 | None = None
+    device_id: Uuid7 | None = None
+    mac_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")] | None = None
+    vm_class: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9]{0,15}$")] | None = None
+    """The device's class as the runner reported it, a name of the form of a class (`agent_hub.vm_size.CLASS_FORMAT`,
+    ADR-1085 D16); the hub reads it nowhere: it prices, charges and records by `hub.device.vm_class` (E-76)."""
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
     vm_kind: Literal["session", "work", "ci", "mac"]
-    """`ci`: a CI VM (spec 16 section 17), priced by its size like a work VM and booked to the session's task; `mac`:
-    a dedicated Mac (ADR-325)."""
-    size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+    """`ci`: a CI VM (spec 16 section 17), priced by its packages like a work VM and booked to the session's task;
+    `mac`: a dedicated Mac (ADR-325)."""
+    size: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None = None
+    """The size name of an item of an older runner (history, `agent_hub.vm_size.OLD_NAMES`); a runner of the VM
+    packages names the capacity (`cpus`, `memory_mib`, `disk_gib`) instead and leaves it out. Never null; an item
+    names the one or the other."""
     from_: Time = Field(alias="from")
     to: Time
     runtime_ms: Annotated[int, Field(ge=1, le=3_600_000)]
@@ -484,8 +502,27 @@ class RuntimeBody(Strict):
 
     @model_validator(mode="after")
     def _optional(self) -> RuntimeBody:
-        _absent_not_null(self, ("cpus", "memory_mib", "disk_gib"))
+        optional = ("bearer_kind", *BEARER_IDS.values(), "vm_class", "size", "cpus", "memory_mib", "disk_gib")
+        _absent_not_null(self, optional)
+        if self.size is None and self.cpus is None:
+            raise ValueError("a runtime item names its size or its capacity")
+        named = {kind for kind, field in BEARER_IDS.items() if getattr(self, field) is not None}
+        if named != {self.bearer_kind}:
+            raise ValueError("a runtime item names exactly the id of its bearer")
+        if self.bearer_kind != "session" and "triggered_by" in self.model_fields_set:
+            raise ValueError("only a session bearer names triggered_by")
+        if self.bearer_kind == "mac" and (self.vm_kind != "mac" or self.mac_id != self.vm_id):
+            raise ValueError("a Mac bearer is the item's dedicated Mac")
+        if self.bearer_kind in ("workgroup", "device") and self.vm_kind == "mac":
+            raise ValueError("a dedicated Mac no session held is borne by the Mac")
+        if self.bearer_kind == "workgroup" and self.vm_kind != "session":
+            raise ValueError("a workgroup bears only its workgroup VM")
         return self
+
+    @property
+    def bearer_id(self) -> str:
+        """The id of the item's bearer (the field `BEARER_IDS` names)."""
+        return str(getattr(self, BEARER_IDS[self.bearer_kind]))
 
 
 class QuotaWindow(Strict):
@@ -1138,11 +1175,22 @@ class CiJob(Strict):
     basis: Literal["pull_request", "commit_pull_request", "repository_task"] | None
     reason: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,63}$")] | None
     result: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")] | None
-    size: Literal["standard", "large", "xlarge"] | None
+    size: Literal["standard", "large", "xlarge"] | None = None
+    """The size name of a row of an older runner (history); a runner of the VM packages leaves it out (or sends null)
+    and sends `cpus`."""
     duration_ms: Count | None
     workvm_id: Annotated[str, StringConstraints(pattern=r"^wvm-[0-9a-f]{8}$")] | None
     job_id: Annotated[str, StringConstraints(pattern=r"^j-[0-9a-f]{12}$")] | None = None
     """The check's job in its work VM (JOB-TIMELINE: its timeline); absent from older runners."""
+    cpus: Annotated[int, Field(ge=1, le=16)] | None = None
+    """The cores of the check's VM, a size of its device's class (16 on M5; 13-work-vm.md section 2); absent from older
+    runners and where `size` is null for
+    another reason (no VM yet), never null."""
+
+    @model_validator(mode="after")
+    def _optional(self) -> CiJob:
+        _absent_not_null(self, ("cpus",))
+        return self
 
 
 class PrMissing(Strict):

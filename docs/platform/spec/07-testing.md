@@ -311,7 +311,7 @@ and the agent tool.
   - Name: Work VM on request (KOR-29, ADR-059)
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of one); the session checks out a repository through the platform, gets a work VM, runs the failing tests as root, fixes the code, runs them green and opens a draft pull request; a follow-up prompt starts a web service in the same VM and reads its page with the VM's browser;
-    a VM above the device's size limit is requested (`limit_exceeded`); the task is closed
+    a VM with more cores than the device's `WORKVM_MAX_CPUS` is requested (`limit_exceeded`), and a request without `cpus` or with a size that is not in the table of the device's class (M6: 1, 2, 4, 8, 12) is refused (`vm_size_invalid`, ADR-1085); the task is closed
   - Asserted outcomes: Pool entry assigned (start time measured, cold start of the pool entry measured); `workvm.run` items in the chat with exit codes 1 then 0; draft PR #1 on the double; the page text in the answer; `limit_exceeded` named in the answer; one VM per task;
     after closing the task the VM row is `deleted` with `task_closed` (KOR-43: the device state names the task closed and the runner deletes its VMs before its sessions stop); no plaintext at the hub.
     Deviation from the egress rule: connections of a work VM's host agent are recorded, not refused (a work VM has internet by design, ADR-059); the scenario itself needs none.
@@ -539,6 +539,7 @@ Measured on 2026-11-24 with PERF-06 in the exclusive measuring mode on a test ru
 session answers one question and stays open (`idle`, its Claude Code process in its sandbox).
 A capacity statement,
 not a target (KONZEPT E-02); raw data in the PERF-06 output and `perf-perf06-*.csv` of each run.
+The settings below are those of the measurement; since [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) `VM_MEMORY_MIB` is gone, and the VMs of 8, 4 and 2 GiB are the packages of 4, 2 and 1 cores.
 
 - Dimension: Sessions in one workgroup VM
   - Setting: `VM_MEMORY_MIB` 8192
@@ -753,7 +754,8 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
-- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown; each visit prints a `PAGE-BUDGET …` line.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown.
+  A visit that reads nothing from the hub, or a request without `Server-Timing`, fails as well; each visit prints a `PAGE-BUDGET …` line.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
@@ -924,6 +926,7 @@ tests of every test file on one shard, the files dealt out by their measured sec
 at most 7)
 and the job after them at most 2, and a newer run of the same pull request (a newer head) or of the
 same branch cancels the older run in the same workflow, because only the newest state counts.
+A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
 The guard keeps at most one waiting run per pr group: one group per pull request, keyed by its number, and a fallback group keyed by head repository and branch for a completed run that names no pull request (docs/a38-guard.md).
 This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.

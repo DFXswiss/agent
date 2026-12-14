@@ -39,6 +39,7 @@
             "name": "mcp__platform__workvm_exec",
             "input": {
               "command": "python3 --version",
+              "cpus": 4,
               "sync": "none",
               "wait_seconds": 30
             }
@@ -60,6 +61,7 @@
               "type": "test.run",
               "params": {
                 "kind": "unit",
+                "cpus": 4,
                 "command": "cd repos/octo-org/calc && seq 1 50000 | sed 's/^/kz60-log-v3b7n1m5 line /' && python3 test_calc.py"
               }
             }
@@ -99,6 +101,7 @@
               "type": "test.run",
               "params": {
                 "kind": "unit",
+                "cpus": 4,
                 "command": "cd repos/octo-org/calc && python3 test_calc.py"
               }
             }

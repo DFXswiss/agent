@@ -20,7 +20,7 @@ from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.features import MAC_BOOKING, Switches
 from agent_hub.macbooking import device_state, registration, store
 from agent_hub.scheduler import load
-from tests.platform.hub.billing.support import Bill, price_list
+from tests.platform.hub.billing.support import Bill, package_list, price_list
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -183,6 +183,33 @@ def test_an_item_across_the_end_of_the_minimum_is_charged_only_after_it(bill: Bi
     bill.hub.clock.advance(24 * 3600 + 1800)
     assert mac_item(bill, session, 3_600_000) == ("ok", None)
     assert [amount for amount, _q in charges(bill)] == [MINIMUM, HOUR // 2]
+
+
+def test_a_booked_mac_is_never_charged_a_second_minimum_by_the_package_list(bill: Bill, ops: Ops) -> None:
+    """ADR-1085 D11 with ADR-1106: under a list of the package form with `mac_minimum_hours` (the list of 2026-12-14:
+    24 hours) the booking's minimum is the only minimum - the runtime handler hands every item of a booked Mac to
+    `agent_hub.billing.mac.charged_as_booking` before the per-assignment minimum of `mac.request`
+    (`agent_hub.billing.outbox.mac_minimum`) is asked, so the Mac's hours are never charged twice."""
+    scene(bill, prices=False)
+    runtime = {"per_package_hour": {"M6": 0.072}, "mac_packages": 12, "mac_minimum_hours": 24}
+    bill.add_prices(package_list(runtime=runtime))
+    _task, session = bill.meter.session()
+    operation, _answer = ask(ops, session, 1800)
+    ops.finish(operation)
+    [(started,)] = bill.rows("SELECT started_at FROM hub.mac_booking")
+    for hour in range(26):
+        begin, end = started + timedelta(hours=hour), started + timedelta(hours=hour + 1)
+        bill.meter.until(end)
+        assert mac_item(bill, session, 3_600_000, to=format_time(end), extra={"from": format_time(begin)}) == (
+            "ok",
+            None,
+        )
+    found = charges(bill)
+    # the booking's minimum once (24 hours at 12 x 0.072 = 0.864 USD), then the two hours after it - no second minimum
+    assert [amount for amount, _q in found] == [MINIMUM, HOUR, HOUR]
+    assert found[0][1]["minimum"] is True
+    assert all("mac_request" not in quantity for _amount, quantity in found)
+    assert sum(amount for amount, _q in found) == MINIMUM + 2 * HOUR
 
 
 def test_a_move_between_sessions_of_the_workgroup_needs_no_new_minimum(bill: Bill, ops: Ops) -> None:

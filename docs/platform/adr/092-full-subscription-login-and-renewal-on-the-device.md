@@ -137,8 +137,8 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
 
 ### 4. Tool and overview
 `agent-platform subscriptions list` shows `expires_at`, `plan` (`subscription_type`, `rate_limit_tier`) and the
-status `relogin` (with `next`: `subscriptions login --id …`) for a record the device could not renew; `not_readable`
-also names `next`.
+status `relogin` (with `next`: `subscriptions login --id …`) for a record the device could not renew; for a further
+record, `not_logged_in`, `login_needed` and `check_needed` also name `next`.
 The web overview (KOR-68) shows a record without token as "not logged in" with "Log in now".
 
 ### 5. Addendum (HOT-26): a session survives the renewal of its access

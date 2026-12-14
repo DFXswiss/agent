@@ -100,5 +100,6 @@
     }
   ],
   "platform_invite_id": "R0dHR0dHR0dHR0dHR0dHRw",
-  "unexpected_field": 1
+  "unexpected_field": 1,
+  "session_vm_cpus": 4
 }

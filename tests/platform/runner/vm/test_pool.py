@@ -27,7 +27,7 @@ from agent_runner.spawner import SpawnRefused
 from agent_runner.vm import pool as pool_module
 from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import SELFTEST_SCRIPT, SELFTEST_SET, VmSettings, format_time, scrub_param
+from agent_runner.vm.pool import SELFTEST_SCRIPT, SELFTEST_SET, VmSettings, format_time, has_size, scrub_param
 from agent_runner.vm.records import GoldenRef, VmRow
 
 from .conftest import recorded
@@ -40,9 +40,11 @@ def test_format_time_and_settings_from_config() -> None:
     assert format_time(datetime(2026, 11, 21, 12, 0, 1, 234567, tzinfo=UTC)) == "2026-11-21T12:00:01.234Z"
 
     class Config:
-        vm_cpus, vm_memory_mib, vm_disk_gib, memory_reserve_mib, vm_idle_seconds = 2, 4096, 30, 1024, 60
+        # the session-VM pool of 2 packages (`VM_POOL_CPUS`): 4 GiB RAM, 30 GiB disk (ADR-1085)
+        vm_pool_cpus, vm_pool_memory_mib, vm_disk_gib, memory_reserve_mib, vm_idle_seconds = 2, 4096, 30, 1024, 60
         pool_size = POOL_SIZE  # `Config.pool_size`: fixed, no setting (ADR-009 addendum)
         guest_operator_root = True  # ADR-465 addendum
+        vm_class = "M6"  # the device's class (`vm.device_class`)
 
     settings = VmSettings.from_config(Config())  # type: ignore[arg-type]
     assert settings == VmSettings(
@@ -52,9 +54,12 @@ def test_format_time_and_settings_from_config() -> None:
     assert SETTINGS.operator_root is False
     assert settings.pool_size == POOL_SIZE == 1
 
-    # a VM of another size than a new one (HOT-32: it keeps its sessions and takes no new one)
+    # a pool VM of another size than the pool's is replaced (HOT-32)
     assert SETTINGS.current_size(SimpleNamespace(cpus=4, memory_mib=8192))  # type: ignore[arg-type]
     assert not SETTINGS.current_size(SimpleNamespace(cpus=8, memory_mib=16384))  # type: ignore[arg-type]
+    # a VM has a size of the packages only with RAM twice its cores in GiB (`has_size`, a placement's `vm_cpus`)
+    assert has_size(SimpleNamespace(cpus=8, memory_mib=16384), 8)  # type: ignore[arg-type]
+    assert not has_size(SimpleNamespace(cpus=4, memory_mib=16384), 4)  # type: ignore[arg-type]
 
 
 def test_selftest_provisioning_is_a_valid_yq_append() -> None:
@@ -101,7 +106,8 @@ def test_fill_one_pool_vm(harness: Harness) -> None:
     clone = next(argv for argv, _ in harness.fake.calls if argv[0] == "clone")
     assert clone[:2] == ["clone", "--tty=false"]
     assert clone[-2:] == [GOLDEN_REF.lima_name, row.lima_name]
-    assert [clone[i] for i in (3, 5, 7)] == [".cpus = 4", '.memory = "8GiB"', SELFTEST_SET]
+    # cores, RAM and disk of the pool's package size (ADR-1085 D3: 15 GiB per core, grown from the golden's)
+    assert [clone[i] for i in (3, 5, 7, 9)] == [".cpus = 4", '.memory = "8GiB"', '.disk = "60GiB"', SELFTEST_SET]
     start = next(argv for argv, _ in harness.fake.calls if argv[0] == "start")
     token = harness.tokens_dir.joinpath(f"{row.id}.token").read_text(encoding="ascii")
     assert start == ["start", "-y", "--set", f'.param.AGENT_GUEST_CONTROL_TOKEN="{token}"', row.lima_name]
