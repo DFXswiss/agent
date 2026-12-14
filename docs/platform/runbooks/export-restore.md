@@ -17,10 +17,12 @@ JSON Lines `agent-hub-export-v1` of one organization: header line, membership-lo
 reference, wraps, events with `scope_seq` and `received_at`, credential metadata and records of the members,
 task/session/operation metadata – **ciphertext and the metadata of 04 §7 only, never plaintext**.
 Besides the
-org's own rows, **every export holds the hub-wide data complete**: the platform log, the platform roles, the platform
+org's own rows, **every self-contained export holds the hub-wide data complete**: the platform log, the platform roles, the platform
 invitations and platform devices, the request nonces, the rollup cursor and the whole audit chain with its
 checkpoints – including the audit rows and platform-log entries of every other organization (both are single hash chains; a part could neither be
 verified nor continued, DR-01 decision 1).
+In the split form (section 1a) the hub-wide file holds the tables of `HUB_WIDE` (among them the platform log, the platform roles, the rollup cursor and the whole audit chain) once and complete, and the org files leave them out.
+The platform invitations, the platform devices and the hub's own request nonces are selected by rules of their own and stay in every org file, also in the split form.
 An org export is therefore an operator backup, not a data takeout: never
 hand it to an organization's members.
 The file is sensitive (metadata of all orgs, member IDs): store it encrypted
@@ -33,18 +35,22 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   `inbox_drained`, live and in its kept rows, as a platform device drains other orgs' workgroups and the column is
   read only while a connection lasts) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
-- the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every export);
+- the anonymous UI health counters (`ui_health_daily`, hub-wide: complete in every self-contained export; in the
+  split form, in the hub-wide file);
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
   tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
-  (the community, the platform's invitations) in every export;
+  (the community, the platform's invitations) in every export, also in every org file of the split form
+  (`row_history` is no hub-wide table);
 - the archives `*_removed` (checkpoints and logs, attachments by the org; their chunks by the archived object;
   receipts, samples and rollups by device; the request nonces, live and archived, by the owner of their key: device keys
   with the device's org, agent and session keys with their user's orgs, an orchestrator pairing's key with its
-  session's org, the platform root's in every export, a key of no owner or of no known form in none);
+  session's org, the platform root's in every export and every org file of the split form, a key of no owner or of no
+  known form in none);
 - the passkey ceremonies of the org's users (`ceremony`) without their secrets: the challenge replaced by 32 zero
   bytes, `hub_value` a zero placeholder where it was set, `expires_at` at most the export time and `used_at`
   untouched, so a restored ceremony can never complete; a ceremony without a user goes with the user of its
-  pairing or the org of its invitation (a platform invitation's into every export), otherwise into no export;
+  pairing or the org of its invitation (a platform invitation's into every export, also every org file of the split
+  form), otherwise into no export;
 - rows with no owner at all (an anonymous agent pairing with its network address, its ceremonies and nonces; in
   `row_history` kind `none`) stay in the hub database only and go into no export (KONZEPT part D, E-66 (f)).
 
@@ -53,13 +59,20 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
 A backup of every organization does not need the hub-wide tables once per organization.
 The split form writes them once:
 
-- `agent-hub export --hub-wide --out <file>` writes the hub-wide file `agent-hub-export-hub-wide-v1`: header, the rows of every table whose rule selects all rows, and a signed trailer with its own row count and digest.
+- `agent-hub export --hub-wide --out <file>` writes the hub-wide file `agent-hub-export-hub-wide-v1`: header, the rows of every table whose rule selects all rows, and a signed trailer with its own row count, the SHA-256 of the header line and the digest of the file.
   These tables are `HUB_WIDE` in `src/agent_hub/backup/tables.py`: the whole audit chain with its checkpoints, the platform log, the platform roles, keys and certificates, the community, the price lists and the other hub-wide tables.
 - `agent-hub export --org <org id> --hub-wide-file <file> --out <file>` writes the organization's file without those tables.
   Its header names the hub-wide file it belongs to: the member `hub_wide` with the digest and row count of that file's trailer, covered by the org file's own digest and signature.
 - `--hub-wide-file` is the hub-wide file itself or a file of just its first and last line (header and trailer), so the hub-wide file may be compressed before the org exports run.
-  The export refuses it (`failed hub_wide`) unless the hub key signed it and it names the schema, platform-log head and audit head of the export's own snapshot: the files of one backup are of one state of the hub.
+  The signature of the trailer covers the SHA-256 of the header line, so the two lines are authenticated on their own; given the whole file, the export also recomputes its digest and row count.
+  The export refuses it (`failed hub_wide`) unless all of this holds and it names the schema, platform-log head and audit head of the export's own snapshot: the files of one backup are of one state of the hub.
 - Without `--hub-wide-file` the organization's file is self-contained, exactly as before; the caller chooses the form per call.
+
+**One state of the hub.**
+An org export with `--hub-wide-file` refuses as soon as an audit row or a platform-log entry was written after the hub-wide file, and so does each further org export of the same backup.
+The split form therefore needs the hub's writes stopped from the hub-wide export to the last org export.
+A backup that runs while the hub serves requests keeps the self-contained form (`--org` without `--hub-wide-file`), or falls back to it for the whole backup once an org export of the split form refuses.
+The same condition holds for a restore of several self-contained files, which refuses files of different audit heads (`failed conflict`, section 2): the split form makes a moved state visible at export time instead of at restore time.
 
 Nothing is deleted or left out: the split backup holds every row of the self-contained files, each hub-wide row once instead of once per organization.
 The audit chain stays complete in one file, from `seq` 1 to its head with every checkpoint, so it is verified and continued as a whole (DR-01 decision 1, rule [E-66](../KONZEPT.md#e-66)).

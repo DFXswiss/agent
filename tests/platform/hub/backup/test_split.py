@@ -5,11 +5,13 @@ refusals of files that do not belong together, and the commands `agent-hub expor
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import io
 import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -73,11 +75,12 @@ def resign_hub_wide(data: bytes, estate: Estate, change: Change) -> bytes:
     body = lines(data)[:-1]
     change(body)
     raw = b"".join(line(item) for item in body)
-    digest = hashlib.sha256(raw).hexdigest()
+    digest, header = hashlib.sha256(raw).hexdigest(), hashlib.sha256(line(body[0])).hexdigest()
     count = len(body) - 1
     signer = estate.hub.config.signer()
-    signature = signer.sign(hub_wide_signed_text(signer.key_id, count, digest))
-    return raw + line({"trailer": HUB_WIDE_FORMAT, "rows": count, "sha256": digest, "signature": signature})
+    signature = signer.sign(hub_wide_signed_text(signer.key_id, count, header, digest))
+    trailer = {"trailer": HUB_WIDE_FORMAT, "rows": count, "header": header, "sha256": digest, "signature": signature}
+    return raw + line(trailer)
 
 
 def run(target: HubDatabase, files: Sequence[Source], **environ: str) -> str:
@@ -129,6 +132,7 @@ def test_the_hub_wide_tables_are_written_once(estate: Estate, backup: tuple[byte
     header, trailer = lines(shared)[0], lines(shared)[-1]
     assert trailer["rows"] == len(lines(shared)) - 2
     assert trailer["sha256"] == hashlib.sha256(shared[: shared.rindex(b'{"trailer"')]).hexdigest()
+    assert trailer["header"] == hashlib.sha256(shared[: shared.index(b"\n") + 1]).hexdigest()
     named = {"sha256": trailer["sha256"], "rows": trailer["rows"]}
     assert lines(first)[0] == {**lines(full)[0], "hub_wide": named}
     assert lines(second)[0] == {**lines(other_full)[0], "hub_wide": named}
@@ -199,6 +203,77 @@ def test_a_hub_wide_file_that_is_not_the_named_one_is_refused(
     assert run(target, [split(estate, estate.org, newer), split(estate, estate.other_org, newer), newer]).startswith(
         "restored "
     )
+
+
+def _export_with(estate: Estate, named: HubWideRef) -> bytes:
+    out = io.BytesIO()
+    with estate.hub.pool.connection() as connection:
+        connection.autocommit = True
+        signer, now = estate.hub.config.signer(), estate.hub.clock()
+        write_export(connection, UUID(estate.org), signer, out, now, hub_wide=named)
+    return out.getvalue()
+
+
+def test_the_export_binds_only_to_the_schema_and_both_heads_of_its_snapshot(
+    estate: Estate, backup: tuple[bytes, bytes, bytes]
+) -> None:
+    """Each of schema, platform-log head and audit head alone makes a hub-wide file one of another state."""
+    named = reference(estate, backup[2])
+    assert _export_with(estate, named) == backup[0]
+    assert named.platform_head is not None
+    assert named.audit_head is not None
+    for other in (
+        dataclasses.replace(named, schema=[*named.schema, "0" * 64]),
+        dataclasses.replace(named, schema=named.schema[:-1]),
+        dataclasses.replace(named, platform_head={**named.platform_head, "hash": "x"}),
+        dataclasses.replace(named, audit_head={**named.audit_head, "seq": cast(int, named.audit_head["seq"]) - 1}),
+    ):
+        with pytest.raises(HubWideMismatch):
+            _export_with(estate, other)
+
+
+def test_header_and_trailer_of_different_hub_wide_files_are_refused(
+    estate: Estate, backup: tuple[bytes, bytes, bytes], target: HubDatabase
+) -> None:
+    """The trailer signs the SHA-256 of its header line: the header of a newer hub-wide file with the trailer of the
+    older one is refused as two lines (by the export) and as a whole file (by the restore)."""
+    first, second, older = backup
+    estate.hub.clock.advance(60)
+    append_audit_row(estate)
+    newer = hub_wide(estate)
+    old_lines, new_lines = lines(older), lines(newer)
+    assert new_lines[0] != old_lines[0]
+    with pytest.raises(RestoreFailed) as failure:
+        split(estate, estate.org, line(new_lines[0]) + line(old_lines[-1]))
+    assert failure.value.step == "file:digest"
+    # the trailer's header digest set to the newer header: the signature, which covers it, no longer verifies
+    renamed = {**old_lines[-1], "header": hashlib.sha256(line(new_lines[0])).hexdigest()}
+    with pytest.raises(RestoreFailed) as failure:
+        split(estate, estate.org, line(new_lines[0]) + line(renamed))
+    assert failure.value.step == "signature"
+    mixed = b"".join(line(item) for item in [new_lines[0], *old_lines[1:]])
+    assert run(target, [first, second, mixed]) == "failed file:digest"
+    assert empty(target)
+
+
+def test_a_whole_hub_wide_file_with_a_changed_row_is_refused(
+    estate: Estate, backup: tuple[bytes, bytes, bytes]
+) -> None:
+    """Given the whole hub-wide file, the export recomputes its digest: one changed byte in a row is refused, while the
+    first and last line alone still verify."""
+    shared = backup[2]
+    position = shared.index(b'"action":"') + len(b'"action":"')
+    changed = shared[:position] + bytes([shared[position] ^ 1]) + shared[position + 1 :]
+    assert lines(changed)[0] == lines(shared)[0]
+    assert lines(changed)[-1] == lines(shared)[-1]
+    with pytest.raises(RestoreFailed) as failure:
+        reference(estate, changed)
+    assert failure.value.step == "file:digest"
+    raw = lines(shared)
+    shorter = b"".join(line(item) for item in [*raw[:-2], raw[-1]])  # a row left out
+    with pytest.raises(RestoreFailed) as failure:
+        reference(estate, shorter)
+    assert failure.value.step == "file:digest"
 
 
 def test_the_hub_wide_file_is_staged_once(

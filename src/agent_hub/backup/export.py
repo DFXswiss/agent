@@ -17,8 +17,10 @@ without spaces, ASCII only, members in a fixed order), every line ending in `\\n
 Split form (one backup of every org): the tables every export selects completely (`agent_hub.backup.tables.HUB_WIDE`,
 the audit chain above all) are written once, into the hub-wide file `agent-hub-export-hub-wide-v1`
 (`write_hub_wide`): the header `{"format","exported_at","hub_key_id","schema","platform_head","audit_head"}`, the rows
-of those tables in the same line form, and the trailer `{"trailer","rows","sha256","signature"}` (`trailer` its format
-name, the signature over `agent-hub-export-hub-wide-v1\\n<hub key id>\\n<rows>\\n<sha256>`). An org file of the split
+of those tables in the same line form, and the trailer `{"trailer","rows","header","sha256","signature"}` (`trailer`
+its format name, `header` the SHA-256 of the header line with its newline, the signature over
+`agent-hub-export-hub-wide-v1\\n<hub key id>\\n<rows>\\n<header>\\n<sha256>`): its first and last line are
+authenticated on their own, and the whole file by its digest. An org file of the split
 form (`write_export` with `hub_wide`) holds every line of its self-contained form but the rows of those tables, and its
 header ends with the member `hub_wide` `{"sha256","rows"}`: the digest and row count of the trailer of the hub-wide
 file it belongs to, covered by its own digest and signature. The export refuses a hub-wide file whose signature, schema
@@ -81,6 +83,8 @@ HEADER_ORDER = (
     "audit_head",
 )
 TRAILER_ORDER = ("trailer", "rows", "sha256", "signature")
+HUB_WIDE_TRAILER_ORDER = ("trailer", "rows", "header", "sha256", "signature")
+"""The trailer of the hub-wide file: `header` is the SHA-256 of its header line (module docstring)."""
 HUB_WIDE_FORMAT = "agent-hub-export-hub-wide-v1"
 """The format of the hub-wide file of a split backup (module docstring)."""
 HUB_WIDE_HEADER_ORDER = ("format", "exported_at", "hub_key_id", "schema", "platform_head", "audit_head")
@@ -124,9 +128,10 @@ def signed_text(hub_key_id: str, org_id: str, rows: int, digest: str) -> bytes:
     return "\n".join([FORMAT, hub_key_id, org_id, str(rows), digest]).encode("ascii")
 
 
-def hub_wide_signed_text(hub_key_id: str, rows: int, digest: str) -> bytes:
-    """The text the trailer signature of a hub-wide file covers."""
-    return "\n".join([HUB_WIDE_FORMAT, hub_key_id, str(rows), digest]).encode("ascii")
+def hub_wide_signed_text(hub_key_id: str, rows: int, header_digest: str, digest: str) -> bytes:
+    """The text the trailer signature of a hub-wide file covers: also the SHA-256 of its header line, so header and
+    trailer are authenticated on their own (`agent_hub.backup.restore.hub_wide_reference`)."""
+    return "\n".join([HUB_WIDE_FORMAT, hub_key_id, str(rows), header_digest, digest]).encode("ascii")
 
 
 @dataclass(frozen=True)
@@ -313,12 +318,21 @@ def write_hub_wide(connection: Connection, signer: HubSigner, out: BinaryIO, now
     body = _Body(out)
     with connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        body.emit(hub_wide_header(connection, signer.key_id, now))
+        first = hub_wide_header(connection, signer.key_id, now)
+        header_sha256 = hashlib.sha256(line(first)).hexdigest()
+        body.emit(first)
         nobody = Selection(org=NIL, wgs=[], users=[], devices=[])  # `ALL_ROWS` reads none of its sets
         for table in export_tables(connection):
             if table.name in HUB_WIDE:
                 body.table(connection, table, nobody, now)
     sha256 = body.sha256()
-    signature = signer.sign(hub_wide_signed_text(signer.key_id, body.rows, sha256))
-    out.write(line({"trailer": HUB_WIDE_FORMAT, "rows": body.rows, "sha256": sha256, "signature": signature}))
+    signature = signer.sign(hub_wide_signed_text(signer.key_id, body.rows, header_sha256, sha256))
+    values: dict[str, object] = {
+        "trailer": HUB_WIDE_FORMAT,
+        "rows": body.rows,
+        "header": header_sha256,
+        "sha256": sha256,
+        "signature": signature,
+    }
+    out.write(line(values))
     return body.rows

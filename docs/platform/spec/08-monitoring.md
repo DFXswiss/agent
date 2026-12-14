@@ -781,8 +781,8 @@ Nothing about the sender is
 stored (no user, org, device, address); only the version the hub serves (its own, the web client's `config.version`)
 is kept by name, every other version (a tab of an older build, an invented one) counts as `other`; the reports of a
 day are added under an advisory lock of that day; the rows are kept (rule [E-66](../KONZEPT.md#e-66): no job deletes
-them, and the trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing) and every org export
-carries them complete (hub-wide);
+them, and the trigger `ui_health_daily_kept` turns a delete of the previous hub code into nothing) and every
+self-contained org export carries them complete (hub-wide; in the split form of a backup, the hub-wide file);
 the read below still covers at most 90 days; the anonymous rate limit (30/min per source: an IPv4 address or an IPv6 /64 network) applies.
 With very few users a day's counter may in practice belong to one
 person; it still names no person, task or content.

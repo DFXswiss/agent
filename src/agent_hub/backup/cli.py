@@ -9,7 +9,8 @@
   `agent-hub export --hub-wide [--out <file>]` writes the hub-wide file, and `agent-hub export --org <id>
   --hub-wide-file <file> [--out <file>]` the org's file without the hub-wide tables, bound to that hub-wide file. The
   `--hub-wide-file` is the hub-wide file or a file of its first and last line; the export refuses it (`failed
-  hub_wide`) unless the hub key signed it and it names the schema and heads of the export's own snapshot. Without
+  hub_wide`) unless the hub key signed its trailer and the SHA-256 of its header line, its whole file (when given)
+  hashes to that trailer, and it names the schema and heads of the export's own snapshot. Without
   `--hub-wide-file` the org's file is self-contained, as before. Output and file handling are the same for all forms.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
   `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never

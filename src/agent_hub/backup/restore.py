@@ -87,6 +87,7 @@ from agent_hub.backup.export import (
     HUB_WIDE_FORMAT,
     HUB_WIDE_HEADER_ORDER,
     HUB_WIDE_REF_ORDER,
+    HUB_WIDE_TRAILER_ORDER,
     NIL,
     SPLIT_HEADER_ORDER,
     TRAILER_ORDER,
@@ -434,18 +435,41 @@ def _check_part(kind: str, table: str) -> None:
         raise _file_invalid("part")
 
 
+def _ends(stream: BinaryIO) -> tuple[bytes, Row, str, Row, int]:
+    """The header line, header, kind and trailer of a file and where its trailer starts. `file:trailer` for a trailer
+    of another form than its header names; `file:digest` when the trailer of a hub-wide file names another SHA-256 of
+    the header line (the signature covers it, so header and trailer are authenticated on their own)."""
+    trailer_start, size = _trailer_start(stream)
+    stream.seek(0)
+    first = stream.readline()
+    header, kind = _header(_object(first[:-1]))
+    stream.seek(trailer_start)
+    trailer = _object(stream.read(size - trailer_start)[:-1])
+    order = HUB_WIDE_TRAILER_ORDER if kind == HUB_PART else TRAILER_ORDER
+    if tuple(trailer) != order or trailer["trailer"] != header["format"]:
+        raise _file_invalid("trailer")
+    if kind == HUB_PART and trailer["header"] != hashlib.sha256(first).hexdigest():
+        raise _file_invalid("digest")
+    return first, header, kind, trailer, trailer_start
+
+
+def _body_matches(stream: BinaryIO, trailer_start: int, trailer: Row) -> bool:
+    """Every byte before the trailer hashes to its `sha256`, and the lines between header and trailer are its rows."""
+    stream.seek(0)
+    digest, offset, lines = hashlib.sha256(), 0, -1
+    while offset < trailer_start:
+        raw = stream.readline()
+        offset += len(raw)
+        digest.update(raw)
+        lines += 1
+    return bool(digest.hexdigest() == trailer["sha256"] and lines == trailer["rows"])
+
+
 def read_file(connection: Connection, source: Source, file_index: int, tables: Mapping[str, Table]) -> ExportFile:
     """Check the form of one file (step `file`) while its rows are copied into the staging tables; the signature is
     checked by `check_signature`. Holds one line at a time."""
     with _open(source) as stream:
-        trailer_start, size = _trailer_start(stream)
-        stream.seek(0)
-        first = stream.readline()
-        header, kind = _header(_object(first[:-1]))
-        stream.seek(trailer_start)
-        trailer = _object(stream.read(size - trailer_start)[:-1])
-        if tuple(trailer) != TRAILER_ORDER or trailer["trailer"] != header["format"]:
-            raise _file_invalid("trailer")
+        first, header, kind, trailer, trailer_start = _ends(stream)
         digest = hashlib.sha256(first)
         order = {rule.table: index for index, rule in enumerate(RULES)}
         heads = _Heads()
@@ -509,28 +533,26 @@ def _belongs(part: ExportFile, hub: ExportFile) -> bool:
 def _signed(parsed: ExportFile) -> bytes:
     header, trailer = parsed.header, parsed.trailer
     if parsed.kind == HUB_PART:
-        return hub_wide_signed_text(header["hub_key_id"], trailer["rows"], trailer["sha256"])
+        return hub_wide_signed_text(header["hub_key_id"], trailer["rows"], trailer["header"], trailer["sha256"])
     return signed_text(header["hub_key_id"], header["org_id"], trailer["rows"], trailer["sha256"])
 
 
 def hub_wide_reference(source: Source, hub_key_id: str, public_key: bytes) -> HubWideRef:
     """What an org export of the split form needs of its hub-wide file (`agent-hub export --hub-wide-file`): read
-    from its first and last line only (the whole file, or a file of just those two lines), with the form of header and
-    trailer and the signature by the configured hub key checked; `RestoreFailed` otherwise."""
+    from its first and last line (the whole file, or a file of just those two lines): the form of header and trailer,
+    the SHA-256 of the header line the trailer names, and the signature by the configured hub key, which covers both.
+    Given the whole file, every byte before the trailer must also hash to the trailer's digest and its rows count
+    (`file:digest`). `RestoreFailed` otherwise."""
     with _open(source) as stream:
-        trailer_start, size = _trailer_start(stream)
-        stream.seek(0)
-        header, kind = _header(_object(stream.readline()[:-1]))
-        stream.seek(trailer_start)
-        trailer = _object(stream.read(size - trailer_start)[:-1])
-    if kind != HUB_PART:
-        raise _file_invalid("header")
-    if tuple(trailer) != TRAILER_ORDER or trailer["trailer"] != HUB_WIDE_FORMAT:
-        raise _file_invalid("trailer")
-    rows, digest = trailer["rows"], trailer["sha256"]
-    if not _reference_valid({"sha256": digest, "rows": rows}) or not isinstance(trailer["signature"], str):
-        raise _file_invalid("trailer")
-    check_signature(ExportFile(header=header, trailer=trailer, kind=kind), hub_key_id, public_key)
+        first, header, kind, trailer, trailer_start = _ends(stream)
+        if kind != HUB_PART:
+            raise _file_invalid("header")
+        rows, digest = trailer["rows"], trailer["sha256"]
+        if not _reference_valid({"sha256": digest, "rows": rows}) or not isinstance(trailer["signature"], str):
+            raise _file_invalid("trailer")
+        check_signature(ExportFile(header=header, trailer=trailer, kind=kind), hub_key_id, public_key)
+        if trailer_start > len(first) and not _body_matches(stream, trailer_start, trailer):
+            raise _file_invalid("digest")
     return HubWideRef(
         sha256=cast(str, digest),
         rows=cast(int, rows),
