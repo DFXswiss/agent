@@ -3,12 +3,12 @@ classes of `agent_hub.storage.classes`. One JSON line per figure on stdout:
 
 - `{"measure": "tables", "tables": [{table, heap, toast, indexes, total, rows}]}`: every hub table, largest first;
   `toast` with the TOAST index, `rows` the planner's estimate (`reltuples`, -1 before the first ANALYZE).
-- `{"measure": "chunks", "chunks": {table: {rows, live_bytes, file_bytes}}}`: `context_chunk` (its archive is dropped
-  since 2026-12-14) - `live_bytes` the stored bytes of the rows (`pg_column_size` of every column), `file_bytes` the
-  files with TOAST and indexes; the difference is free space inside the files (dead rows, slack).
-- `{"measure": "growth", "since", "growth": {table: [[day, rows, bytes]]}}`: the rows each keep table (the object
-  archives `*_removed` and `row_history`) took per UTC day in the last `GROWTH_DAYS` days, by `removed_at`
-  (`changed_at`).
+- `{"measure": "chunks", "chunks": {table: {rows, live_bytes, file_bytes}}}`: `context_chunk` and, where it exists, its
+  archive `context_chunk_removed` - `live_bytes` the stored bytes of the rows (`pg_column_size` of every column),
+  `file_bytes` the files with TOAST and indexes; the difference is free space inside the files (dead rows, slack).
+- `{"measure": "growth", "since", "growth": {table: [[day, rows, bytes]]}}`: the rows each keep table (`row_history`,
+  the object archives and, where they exist, the archives the cleanup classes read) took per UTC day in the last
+  `GROWTH_DAYS` days, by `removed_at` (`changed_at`). A table that does not exist on this hub is left out.
 - `{"measure": "history", "since", "history": [[day, table_name, rows, bytes]]}`: `row_history` per day and source
   table.
 - `{"measure": "events", "events": {kind: [events, sealed bytes]}}`: the stored events per kind.
@@ -29,12 +29,14 @@ import psycopg
 from psycopg import sql
 
 from agent_hub.storage import sizes
-from agent_hub.storage.classes import size_of
+from agent_hub.storage.classes import CLASSES, ArchiveClass, exists, size_of
 from agent_hub.storage.history import KEEP_TABLES
 
 Connection = psycopg.Connection[Any]
 GROWTH_DAYS = 14
-CHUNK_TABLES = ("context_chunk",)
+CHUNK_TABLES = ("context_chunk", "context_chunk_removed")
+ARCHIVES = tuple(dict.fromkeys(item.table for item in CLASSES if isinstance(item, ArchiveClass)))
+"""The archives the cleanup classes read (each only where it exists)."""
 
 
 def tables(connection: Connection) -> list[dict[str, Any]]:
@@ -52,6 +54,8 @@ def tables(connection: Connection) -> list[dict[str, Any]]:
 def chunks(connection: Connection) -> dict[str, dict[str, int]]:
     found: dict[str, dict[str, int]] = {}
     for table in CHUNK_TABLES:
+        if not exists(connection, table):
+            continue
         query = sql.SQL(
             "SELECT count(*), COALESCE(sum({}), 0), pg_catalog.pg_total_relation_size(%s::regclass) FROM {} t"
         )
@@ -65,7 +69,9 @@ def chunks(connection: Connection) -> dict[str, dict[str, int]]:
 
 def growth(connection: Connection, since: datetime) -> dict[str, list[list[Any]]]:
     found: dict[str, list[list[Any]]] = {}
-    for table in KEEP_TABLES:
+    for table in dict.fromkeys((*KEEP_TABLES, *ARCHIVES)):
+        if not exists(connection, table):
+            continue
         column = "changed_at" if table == "row_history" else "removed_at"
         query = sql.SQL(
             "SELECT (date_trunc('day', t.{column} AT TIME ZONE 'UTC'))::date::text, count(*), COALESCE(sum({size}), 0)"

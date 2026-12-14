@@ -5,18 +5,25 @@ manual step, and each one is the owner's decision: the command only measures a c
 names it with `--apply --class <name>`. A class names its table, its reason and a predicate that a second run finds
 empty (idempotent), and it never touches a row outside its predicate.
 
-The archives of the chunks, receipts, samples, rollups and nonces have no class: the owner's decision of 2026-12-14
-dropped them (migration `20261214104832_drop_unneeded_archives`, `agent_hub.storage.history.DELETED`), and their
-retention jobs delete without a copy again.
+**The archive classes follow the owner's decision of 2026-12-14** (it replaces the earlier one that dropped the
+archives with migration `20261214104832_drop_unneeded_archives`; task 01a2739a, pull request #1154, reverts that drop
+and writes the narrower migration for new rows). Delete: checkpoint chunks superseded within the same session, outbox
+receipts including `dfx_key_state`, request nonces, metric samples that have a rollup. Keep: the last checkpoint of each
+session, attachments, rollups, metric samples without a rollup for 90 days. These classes clean the rows that already
+sit in the archives `hub.<table>_removed`; no class deletes attachments or rollups. An archive class works on whichever
+schema the hub has: when a table it reads is missing (develop with the drop, before #1154), it finds and removes
+nothing and says why (`blocked`).
 
-The history classes delete from `hub.row_history` (migration `20261210092540_row_history`), an append-only table whose
-trigger `row_history_no_change` refuses every UPDATE and DELETE, for every role (ENABLE ALWAYS). Each batch runs as the
-owner in one transaction: `ALTER TABLE ... DISABLE TRIGGER row_history_no_change`, the delete, `ALTER TABLE ... ENABLE
-ALWAYS TRIGGER row_history_no_change`, commit. DDL is transactional in PostgreSQL, so a batch that fails anywhere rolls
-the disabling back with the delete; after every batch, failed or not, the trigger's state is read from `pg_trigger` and
-must be `A` (enabled always) - otherwise it is enabled again and the run stops (`TriggerNotRestored`). `ALTER TABLE ...
-TRIGGER` holds a SHARE ROW EXCLUSIVE lock on the table until the commit: every kept update of a table with a
-`hub.keep_row()` trigger waits for the batch. The lock is awaited at most `lock_timeout_ms`; a busy table is skipped and
+The archives and `hub.row_history` (migrations `20261210092541_removed_archives`, `20261210092540_row_history`) are
+append-only tables whose trigger `<table>_no_change` refuses every UPDATE and DELETE, for every role (ENABLE ALWAYS).
+Each batch runs as the owner in one transaction: `ALTER TABLE ... DISABLE TRIGGER <table>_no_change`, the delete,
+`ALTER TABLE ... ENABLE ALWAYS TRIGGER <table>_no_change`, commit (an archive without that trigger is deleted from
+directly). DDL is transactional in PostgreSQL, so a batch that fails anywhere rolls the disabling back with the delete;
+after every batch, failed or not, the trigger's state is read from `pg_trigger` and must be `A` (enabled always) -
+otherwise it is enabled again and the run stops (`TriggerNotRestored`). `ALTER TABLE ... TRIGGER` holds a SHARE ROW
+EXCLUSIVE lock on the table until the commit: the hub's own moves into that archive (and, for `row_history`, every kept
+update of a table with a `hub.keep_row()` trigger) wait for the batch. The batches are therefore short (`CHUNK_BATCH`
+caps the chunk rows of up to 2 MB) and the lock is awaited at most `lock_timeout_ms`; a busy table is skipped and
 reported (`LockNotAvailable`), never queued behind.
 
 `bytes` of a class is the sum of `pg_column_size` of every column of the rows it removes: the stored bytes (compressed
@@ -26,6 +33,19 @@ classes report the dry run that way too; their apply reports the sealed bytes th
 
 The classes, in the order a run takes them:
 
+- `checkpoint-superseded`: the archived chunks (`context_chunk_removed`) of a complete context checkpoint
+  (`context_object_removed`, kind `context`, not live any more) when a newer complete context checkpoint of the same
+  session exists, live or archived (object IDs are UUIDv7 chosen by the session's device, ADR-072): the owner's
+  "superseded within the same session". The newest checkpoint of each session is never taken. The owner's wording
+  sets no further condition, so the class takes such a checkpoint whatever conversation it held (a `/clear` or a
+  resume under a new ID within the session) and also when it was sealed before 2026-12-12. The object's row stays.
+- `receipt-archive`: every archived outbox receipt (`outbox_receipt_removed`), `dfx_key_state` included.
+- `nonce-archive`: every archived request nonce (`request_nonce_removed`); the replay check reads the live table only.
+- `sample-archive`: archived raw samples (`metric_sample_removed`) that a rollup of their 5-minute bucket (live or
+  archived) took in: samples that count for a rollup (`agent_hub.monitoring.rollup.RAN`) and arrived while the rollup of
+  their bucket was still recomputed (`FOLDED_WITHIN_SECONDS` after the bucket's start).
+- `sample-unrolled-expired`: archived raw samples no rollup took in, taken more than `UNROLLED_KEEP` (90 days) ago. The
+  owner's "metric samples without a rollup for 90 days" is read as a retention: they are kept 90 days, then they go.
 - `history-queue-jitter`: versions of `device_vm_queue` in `row_history` that changed nothing but the entries' `since`
   by less than `SINCE_JITTER` (the lag of a runner before task 01a2699c, `agent_hub.outbox.handlers_metrics`).
 - `history-capacity-measured`: versions of `device` in `row_history` whose `capacity` differs from the next kept version
@@ -50,7 +70,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -58,6 +78,7 @@ from psycopg import sql
 from psycopg_pool import ConnectionPool
 
 from agent_hub.capacity.room import _readable_time
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, ran
 from agent_hub.outbox.handlers_metrics import SINCE_JITTER
 from agent_hub.storage import terminal
 from agent_hub.storage.counts import Pruned
@@ -65,6 +86,16 @@ from agent_hub.storage.counts import Pruned
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[psycopg.Connection[Any]]
 DEFAULT_LOCK_TIMEOUT_MS = 2000
+FOLDED_WITHIN_SECONDS = 6 * 3600
+"""A raw sample counts as taken into its bucket's rollup when it arrived within this time after the bucket's start: the
+rollup pass recomputes a bucket while it starts within the raw retention (7 h, `agent_hub.monitoring.rollup`), and the
+pass runs every 5 minutes - an hour of margin."""
+UNROLLED_KEEP = timedelta(days=90)
+"""How long an archived raw sample no rollup took in is kept (the owner's decision of 2026-12-14, read as a
+retention)."""
+CHUNK_BATCH = 20
+"""Chunk rows per batch at most, whatever `--batch` says: 20 rows of up to 2 MB, about 20,000 TOAST rows deleted while
+the archive is locked."""
 ALWAYS = "A"
 """`pg_trigger.tgenabled` of a trigger enabled with ENABLE ALWAYS."""
 
@@ -111,6 +142,23 @@ def trigger_state(connection: Connection, table: str, trigger: str) -> str:
     return str(row[0])
 
 
+def exists(connection: Connection, table: str) -> bool:
+    """Whether `hub.<table>` exists (an archive may be dropped, `20261214104832_drop_unneeded_archives`)."""
+    row = connection.execute("SELECT pg_catalog.to_regclass(%s) IS NOT NULL", (f"hub.{table}",)).fetchone()
+    assert row is not None  # one row always
+    return bool(row[0])
+
+
+def guarded(connection: Connection, table: str) -> bool:
+    """Whether `hub.<table>` has its refuse-change trigger `<table>_no_change`."""
+    row = connection.execute(
+        "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger WHERE tgrelid = %s::regclass AND tgname = %s)",
+        (f"hub.{table}", guard(table)),
+    ).fetchone()
+    assert row is not None  # one row always
+    return bool(row[0])
+
+
 def guard(table: str) -> str:
     """The refuse-change trigger of an append-only keep table."""
     return f"{table}_no_change"
@@ -145,8 +193,10 @@ def delete_batch(
     *,
     batches: Batches,
     name: str,
+    refused: bool = True,
 ) -> list[tuple[Any, ...]]:
-    """One batch on an append-only keep table (module docstring): the rows `delete` returns."""
+    """One batch on an append-only keep table (module docstring): the rows `delete` returns. `refused` False: the
+    table has no refuse-change trigger, the delete needs no lifting."""
     hub_table = sql.Identifier("hub", table)
     trigger = sql.Identifier(guard(table))
     try:
@@ -154,14 +204,19 @@ def delete_batch(
             timeout = f"{batches.lock_timeout_ms}ms"
             connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, true)", (timeout,))
             started = time.monotonic()
-            connection.execute(sql.SQL(DISABLE).format(hub_table, trigger))
+            if refused:
+                connection.execute(sql.SQL(DISABLE).format(hub_table, trigger))
             rows: list[tuple[Any, ...]] = list(connection.execute(delete, params).fetchall())
             batches.fault(name)
-            connection.execute(sql.SQL(ENABLE).format(hub_table, trigger))
+            if refused:
+                connection.execute(sql.SQL(ENABLE).format(hub_table, trigger))
         batches.timings.append(time.monotonic() - started)
         batches.sizes.append(len(rows))
     finally:
-        restore(connection, table)
+        if refused:
+            restore(connection, table)
+        elif connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+            connection.rollback()
     return rows
 
 
@@ -173,6 +228,10 @@ class Class:
     table: str
     reason: str
 
+    def blocked(self, connection: Connection) -> str | None:
+        """Why the class cannot run on this schema (it then finds and removes nothing), None when it can."""
+        return None
+
     def found(self, connection: Connection, now: datetime) -> Pruned:
         """What the class would remove now: rows and bytes (the dry run, read only)."""
         raise NotImplementedError
@@ -180,6 +239,87 @@ class Class:
     def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
         """Remove what the class names, batch by batch (owner role); rows and bytes removed."""
         raise NotImplementedError
+
+
+@dataclass(frozen=True)
+class ArchiveClass(Class):
+    """Rows of an archive `hub.<table>_removed` that match `where` (an SQL condition on the row `t`; `%(now)s` is the
+    hub clock). `variants` gives conditions for schemas with more tables: `(table, condition)`, the first whose table
+    exists wins (the archive of the rollups, when it exists, also counts as a rollup)."""
+
+    where: str = "true"
+    reads: tuple[str, ...] = ()
+    """Further tables the condition reads, besides `table`: missing ones block the class."""
+    variants: tuple[tuple[str, str], ...] = ()
+    max_batch: int = 100_000
+    """At most this many rows per batch whatever `--batch` says (`CHUNK_BATCH` for the chunk rows)."""
+
+    def blocked(self, connection: Connection) -> str | None:
+        missing = [f"hub.{table}" for table in (self.table, *self.reads) if not exists(connection, table)]
+        if not missing:
+            return None
+        return (
+            f"finds nothing: {', '.join(missing)} does not exist on this hub (dropped by"
+            " 20261214104832_drop_unneeded_archives; pull request #1154 of task 01a2739a brings the archives back)"
+        )
+
+    def condition(self, connection: Connection) -> sql.SQL:
+        for table, where in self.variants:
+            if exists(connection, table):
+                return sql.SQL(where)
+        return sql.SQL(self.where)
+
+    def found(self, connection: Connection, now: datetime) -> Pruned:
+        if self.blocked(connection):
+            return Pruned()
+        query = sql.SQL("SELECT count(*), COALESCE(sum({}), 0) FROM {} t WHERE {}").format(
+            size_of(connection, self.table, "t"), sql.Identifier("hub", self.table), self.condition(connection)
+        )
+        row = connection.execute(query, {"now": now}).fetchone()
+        assert row is not None  # an aggregate returns one row
+        return Pruned(int(row[0]), int(row[1]))
+
+    def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
+        """The keys of the class are read once, in one snapshot and one set-based scan (as the dry run counts them),
+        through a server-side cursor on one connection; the other connection deletes them batch by batch, in the order
+        of removal (`removed_seq`), each batch only by its keys. The rows of an archive never change and what a class
+        names does not depend on the rows any class removes, so a key found stays one to remove; a key gone meanwhile is
+        simply not counted. (Searching each batch anew under its lock cost about 10 s a batch on 50,000 chunks.)"""
+        batch = min(batches.batch, self.max_batch)
+        total = Pruned()
+        table = sql.Identifier("hub", self.table)
+        with pool.connection() as reader, pool.connection() as writer:
+            if self.blocked(writer):
+                writer.commit()
+                return total
+            size = size_of(writer, self.table, "t")
+            refused = guarded(writer, self.table)
+            search = sql.SQL("SELECT t.removed_seq FROM {} t WHERE {} ORDER BY t.removed_seq").format(
+                table, self.condition(writer)
+            )
+            writer.commit()
+            delete = sql.SQL("DELETE FROM {} t WHERE t.removed_seq = ANY(%(keys)s) RETURNING {}").format(table, size)
+
+            def remove_keys(keys: list[int]) -> Pruned:
+                rows = delete_batch(
+                    writer, self.table, delete, {"keys": keys}, batches=batches, name=self.name, refused=refused
+                )
+                return Pruned(len(rows), sum(int(row[0]) for row in rows))
+
+            with reader.transaction(), reader.cursor(name=f"storage_cleanup_{self.table}") as cursor:
+                reader.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                cursor.itersize = 10_000
+                cursor.execute(search, {"now": now})
+                keys: list[int] = []
+                for row in cursor:
+                    keys.append(int(row[0]))
+                    if len(keys) == batch:
+                        total += remove_keys(keys)
+                        keys = []
+                        batches.pause()
+                if keys:
+                    total += remove_keys(keys)
+        return total
 
 
 def _same_queue(newer: Any, older: Any) -> bool:
@@ -300,7 +440,77 @@ class EventClass(Class):
         return terminal.prune_all(pool, now, batches.batch, self.kind, pause=batches.pause)
 
 
+_SAME_SESSION = " n.session_id = r.session_id AND n.kind = 'context' AND n.state = 'complete' AND n.id > r.id"
+SUPERSEDED = (
+    "EXISTS (SELECT 1 FROM hub.context_object_removed r WHERE r.id = t.object_id AND r.kind = 'context'"
+    " AND r.state = 'complete' AND r.session_id IS NOT NULL"
+    " AND NOT EXISTS (SELECT 1 FROM hub.context_object o WHERE o.id = r.id)"
+    f" AND (EXISTS (SELECT 1 FROM hub.context_object n WHERE{_SAME_SESSION})"
+    f" OR EXISTS (SELECT 1 FROM hub.context_object_removed n WHERE{_SAME_SESSION})))"
+)
+BUCKET = f"to_timestamp(floor(extract(epoch FROM t.ts) / {BUCKET_SECONDS}) * {BUCKET_SECONDS})"
+
+
+def _rollup(table: str) -> str:
+    return (
+        f"EXISTS (SELECT 1 FROM hub.{table} r WHERE r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id"
+        f" AND r.ts = {BUCKET})"
+    )
+
+
+def folded(rollups: tuple[str, ...]) -> str:
+    """The raw sample `t` was taken into the rollup of its bucket: it counts for a rollup, arrived while the rollup was
+    recomputed, and a rollup of its bucket exists in one of `rollups`."""
+    any_rollup = " OR ".join(_rollup(table) for table in rollups)
+    return (
+        f"(t.received_at < {BUCKET} + make_interval(secs => {FOLDED_WITHIN_SECONDS}) AND {ran('t')} AND ({any_rollup}))"
+    )
+
+
+def unrolled_expired(rollups: tuple[str, ...]) -> str:
+    """The raw sample `t` was taken into no rollup and was taken more than `UNROLLED_KEEP` before the hub clock."""
+    days = UNROLLED_KEEP.days
+    return f"t.ts < %(now)s - make_interval(days => {days}) AND NOT COALESCE({folded(rollups)}, false)"
+
+
+LIVE_ROLLUPS = ("metric_rollup",)
+ALL_ROLLUPS = ("metric_rollup", "metric_rollup_removed")
+
 CLASSES: tuple[Class, ...] = (
+    ArchiveClass(
+        "checkpoint-superseded",
+        "context_chunk_removed",
+        "the chunks of a checkpoint superseded within the same session (a newer complete checkpoint of that session"
+        " exists, live or archived); the newest checkpoint of each session always stays, the object's row stays",
+        SUPERSEDED,
+        reads=("context_object_removed",),
+        max_batch=CHUNK_BATCH,
+    ),
+    ArchiveClass(
+        "receipt-archive",
+        "outbox_receipt_removed",
+        "an archived outbox receipt, dfx_key_state included; the resend check reads the live table only",
+    ),
+    ArchiveClass(
+        "nonce-archive",
+        "request_nonce_removed",
+        "an archived request nonce; the replay check reads the live table only",
+    ),
+    ArchiveClass(
+        "sample-archive",
+        "metric_sample_removed",
+        "an archived raw sample that the rollup of its 5-minute bucket took in; the rollup stays",
+        folded(LIVE_ROLLUPS),
+        variants=(("metric_rollup_removed", folded(ALL_ROLLUPS)),),
+    ),
+    ArchiveClass(
+        "sample-unrolled-expired",
+        "metric_sample_removed",
+        "an archived raw sample no rollup took in, older than 90 days (the owner's 'without a rollup for 90 days' read"
+        " as a retention)",
+        unrolled_expired(LIVE_ROLLUPS),
+        variants=(("metric_rollup_removed", unrolled_expired(ALL_ROLLUPS)),),
+    ),
     HistoryClass(
         "history-queue-jitter",
         "row_history",

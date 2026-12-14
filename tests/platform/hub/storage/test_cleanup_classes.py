@@ -2,18 +2,26 @@
 hub with synthetic rows. Every class: the dry run counts exactly its rows and bytes and removes nothing, `--apply` of
 that class removes exactly those rows and nothing else in any table the classes read, a second run finds nothing, and
 the refuse-change trigger of every keep table is enabled always afterwards - also when a batch fails or does not get
-its lock. The archives of the chunks, receipts, samples, rollups and nonces are dropped since 2026-12-14
-(`20261214104832_drop_unneeded_archives`): no class names them, and checkpoints are no class."""
+its lock.
+
+The archive classes follow the owner's decision of 2026-12-14 (delete superseded checkpoint chunks of the same session,
+receipts, nonces, samples with a rollup; keep the last checkpoint of each session, attachments, rollups, samples without
+a rollup for 90 days). The test hub is migrated from develop, where `20261214104832_drop_unneeded_archives` dropped the
+archives; `with_archives` creates them again from `20261210092541_removed_archives`, as the revert of pull request #1154
+(task 01a2739a) brings them back. Without them every archive class finds nothing and says why."""
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
+import re
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -31,21 +39,69 @@ from agent_hub.db.pool import open_pool
 from agent_hub.storage import classes, cleanup, cli
 from agent_hub.storage.counts import Pruned
 from agent_hub.storage.history import KEEP_TABLES
-from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.conftest import HubDatabase, hub_environ, uuid7
 from tests.platform.hub.storage.support import DEVICE, ORG, WG, Store
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
+
+ARCHIVES = (
+    "context_chunk_removed",
+    "outbox_receipt_removed",
+    "request_nonce_removed",
+    "metric_sample_removed",
+    "metric_rollup_removed",
+)
+"""The archives the classes read (the rollups' archive only as a rollup that exists)."""
+MIGRATION = (
+    Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261210092541_removed_archives.sql"
+).read_text(encoding="utf-8")
+ARCHIVE_CLASSES = tuple(item.name for item in classes.CLASSES if isinstance(item, classes.ArchiveClass))
 
 SNAPSHOT = {
     "context_object": "id::text",
     "context_chunk": "object_id::text || ':' || chunk_index",
     "context_object_removed": "removed_seq::text",
+    "context_chunk_removed": "removed_seq::text",
     "request_nonce": "key_id || ':' || nonce",
+    "request_nonce_removed": "removed_seq::text",
+    "outbox_receipt_removed": "removed_seq::text",
+    "metric_sample_removed": "removed_seq::text",
+    "metric_rollup": "entity_id || ':' || ts::text",
+    "metric_rollup_removed": "removed_seq::text",
     "row_history": "id::text",
     "event": "scope_id::text || ':' || scope_seq",
 }
-"""Every table the classes read or remove from, and the kept checkpoint and nonce tables next to them, with a key of
-each row."""
+"""Every table the classes read or remove from, and the kept tables next to them, with a key of each row (a table
+missing on the hub is left out)."""
+
+
+def with_archives(owner: psycopg.Connection[Any], writer_role: str, tables: tuple[str, ...] = ARCHIVES) -> None:
+    """The archives as `20261210092541_removed_archives` created them (table, refuse-change trigger, the writer's
+    SELECT), each only where it is missing - as after the revert of the drop (pull request #1154)."""
+    for table in tables:
+        if classes.exists(owner, table):
+            continue
+        create = re.search(rf"CREATE TABLE hub\.{table} \(.*?\n\);", MIGRATION, re.DOTALL)
+        assert create is not None, table
+        owner.execute(create.group(0))
+        owner.execute(
+            f"CREATE TRIGGER {table}_no_change BEFORE UPDATE OR DELETE ON hub.{table}"
+            " FOR EACH ROW EXECUTE FUNCTION hub.refuse_change()"
+        )
+        owner.execute(f"ALTER TABLE hub.{table} ENABLE ALWAYS TRIGGER {table}_no_change")
+        owner.execute(
+            sql.SQL("GRANT SELECT ON {} TO {}").format(sql.Identifier("hub", table), sql.Identifier(writer_role))
+        )
+
+
+def without_archives(owner: psycopg.Connection[Any]) -> None:
+    """The schema of develop with `20261214104832_drop_unneeded_archives`: the archives are gone."""
+    for table in ARCHIVES:
+        owner.execute(f"DROP TABLE IF EXISTS hub.{table} CASCADE")
+
+
+def keep_tables(owner: psycopg.Connection[Any]) -> tuple[str, ...]:
+    return tuple(table for table in dict.fromkeys((*KEEP_TABLES, *ARCHIVES)) if classes.exists(owner, table))
 
 
 @pytest.fixture
@@ -72,6 +128,46 @@ class Scene:
 
     def expect(self, name: str, table: str, key: str) -> None:
         self.expected[name].add((table, key))
+
+    def archived_object(
+        self, object_id: UUID, session: UUID | None, *, state: str = "complete", kind: str = "context"
+    ) -> None:
+        self.owner.execute(
+            "INSERT INTO hub.context_object_removed (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
+            " size, kind) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 10, %s)",
+            (object_id, ORG, WG, uuid4(), session, DEVICE, state, kind),
+        )
+
+    def archived_chunk(self, object_id: UUID, index: int = 0, content: bytes = b"chunk", *, name: str = "") -> int:
+        seq = int(
+            self.one(
+                "INSERT INTO hub.context_chunk_removed (object_id, chunk_index, ct, sha256) VALUES (%s, %s, %s, %s)"
+                " RETURNING removed_seq",
+                object_id,
+                index,
+                content * 50,
+                hashlib.sha256(content).digest(),
+            )
+        )
+        if name:
+            self.expect(name, "context_chunk_removed", str(seq))
+        return seq
+
+    def sample(
+        self, kind: str, entity_id: str, ts: datetime, received: datetime | None, state: str | None = None
+    ) -> str:
+        return str(
+            self.one(
+                "INSERT INTO hub.metric_sample_removed (entity_kind, entity_id, ts, device_id, received_at, state)"
+                " VALUES (%s, %s, %s, %s, %s, %s) RETURNING removed_seq",
+                kind,
+                entity_id,
+                ts,
+                DEVICE,
+                received,
+                state,
+            )
+        )
 
     def version(
         self, source: str, key: str, row: str, old_values: dict[str, Any], at: datetime, *, op: str = "update"
@@ -104,28 +200,135 @@ def capacity(total: int, used: int, free: int) -> dict[str, Any]:
     }
 
 
-def build(store: Store, owner: psycopg.Connection[Any]) -> Scene:
+def build(store: Store, owner: psycopg.Connection[Any], writer_role: str) -> Scene:
     """The synthetic hub of the module docstring: for every class rows it removes and rows next to them it keeps."""
+    with_archives(owner, writer_role)
     scene = Scene(store, owner)
-    for part in (kept_rows, queue_history, capacity_history, events):
+    for part in (checkpoints, receipts_and_nonces, samples, queue_history, capacity_history, events):
         part(scene)
     return scene
 
 
-def kept_rows(scene: Scene) -> None:
-    """Rows no class touches: live checkpoints, an archived checkpoint's metadata, a live nonce."""
-    store, owner = scene.store, scene.owner
-    session = store.session()
-    store.checkpoint(session)
-    store.checkpoint(session)
-    owner.execute(
-        "INSERT INTO hub.context_object_removed (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
-        " size, kind) VALUES (%s, %s, %s, %s, %s, %s, 'complete', 1, 10, 'context')",
-        (uuid4(), ORG, WG, uuid4(), session, DEVICE),
+def checkpoints(scene: Scene) -> None:
+    store, now = scene.store, scene.store.now()
+    # checkpoint-superseded: A and C archived, B live and newer, all of session S1 -> the chunks of A and C go
+    s1 = store.session()
+    a, c = uuid7(now - timedelta(seconds=10)), uuid7(now - timedelta(seconds=5))
+    for found in (a, c):
+        scene.archived_object(found, s1)
+    scene.archived_chunk(a, 0, name="checkpoint-superseded")
+    scene.archived_chunk(a, 1, b"other", name="checkpoint-superseded")
+    scene.archived_chunk(c, 0, name="checkpoint-superseded")
+    store.checkpoint(s1)  # B, live: the newest of S1
+    # superseded by a newer archived checkpoint of the same session, which is the newest of that session and stays;
+    # the owner's "within the same session" sets no condition on the date or the conversation
+    s7 = UUID(int=7)
+    p, q = uuid7(datetime(2026, 12, 1, tzinfo=UTC)), uuid7(datetime(2026, 12, 13, tzinfo=UTC))
+    for found in (p, q):
+        scene.archived_object(found, s7)
+    scene.archived_chunk(p, 0, name="checkpoint-superseded")
+    scene.archived_chunk(q)
+    # kept: the newest archived checkpoint of S2 (and a second copy of its chunk: no class takes duplicates), an older
+    # log of S2, a checkpoint whose newer one only uploads, one whose newer complete checkpoint is another session's,
+    # an upload never committed, and an archived copy of a checkpoint that is live again
+    s2, s3, s4, s5 = (UUID(int=index) for index in range(2, 6))
+    d, e = uuid7(now - timedelta(seconds=20)), uuid7(now - timedelta(seconds=30))
+    scene.archived_object(d, s2)
+    scene.archived_object(e, s2, kind="log")
+    scene.archived_chunk(d)
+    scene.archived_chunk(d)
+    scene.archived_chunk(e)
+    g, h = uuid7(now - timedelta(seconds=40)), uuid7(now - timedelta(seconds=35))
+    scene.archived_object(g, s3)
+    scene.archived_object(h, s3, state="uploading")
+    scene.archived_chunk(g)
+    scene.archived_chunk(h)
+    j, k = uuid7(now - timedelta(seconds=50)), uuid7(now - timedelta(seconds=45))
+    scene.archived_object(j, s4)
+    scene.archived_object(k, s5)
+    scene.archived_chunk(j)
+    scene.archived_chunk(k)
+    s6 = store.session()
+    again = store.checkpoint(s6)
+    store.checkpoint(s6)
+    scene.archived_object(again, s6)
+    scene.archived_chunk(again)
+
+
+def receipts_and_nonces(scene: Scene) -> None:
+    owner, now = scene.owner, scene.store.now()
+    # nonce-archive: every archived nonce; the live one stays
+    for index in range(3):
+        seq = scene.one(
+            "INSERT INTO hub.request_nonce_removed (key_id, nonce, seen_at, owner_kind) VALUES ('platform-root', %s,"
+            " %s, 'hub') RETURNING removed_seq",
+            f"n{index}",
+            now,
+        )
+        scene.expect("nonce-archive", "request_nonce_removed", str(seq))
+    owner.execute("INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'live', %s)", (now,))
+    # receipt-archive: every archived receipt, dfx_key_state included
+    for index, kind in enumerate(("usage", "usage", "metrics", "dfx_key_state")):
+        seq = scene.one(
+            "INSERT INTO hub.outbox_receipt_removed (device_id, origin_seq, item_kind, item_sha256, status,"
+            " received_at) VALUES (%s, %s, %s, %s, 'ok', %s) RETURNING removed_seq",
+            DEVICE,
+            index,
+            kind,
+            bytes(32),
+            now,
+        )
+        scene.expect("receipt-archive", "outbox_receipt_removed", str(seq))
+
+
+def bucket_of(moment: datetime) -> datetime:
+    return datetime.fromtimestamp(int(moment.timestamp()) // 300 * 300, UTC)
+
+
+def rollup(scene: Scene, entity_kind: str, entity_id: str, bucket: datetime, *, archived: bool = False) -> None:
+    if archived:
+        scene.owner.execute(
+            "INSERT INTO hub.metric_rollup_removed (entity_kind, entity_id, ts, device_id, samples)"
+            " VALUES (%s, %s, %s, %s, 1)",
+            (entity_kind, entity_id, bucket, DEVICE),
+        )
+        return
+    scene.owner.execute(
+        "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state)"
+        " VALUES (%s, %s, %s, %s, 1, true, 'running')",
+        (entity_kind, entity_id, bucket, DEVICE),
     )
-    owner.execute(
-        "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'live', %s)", (store.now(),)
-    )
+
+
+def samples(scene: Scene) -> None:
+    now = scene.store.now()
+    entity = str(DEVICE)
+    # sample-archive: a bucket with a live rollup, one with an archived rollup; kept: no rollup, arrived late, a work
+    # VM sample that does not count, a sample of another entity in a bucket with a rollup of the first
+    bucket = bucket_of(now - timedelta(days=2))
+    rollup(scene, "device", entity, bucket)
+    rollup(scene, "device", entity, bucket + timedelta(minutes=5), archived=True)
+    rollup(scene, "workvm", "wvm-1", bucket, archived=True)
+    for ts in (bucket + timedelta(seconds=15), bucket + timedelta(minutes=5, seconds=30)):
+        scene.expect("sample-archive", "metric_sample_removed", scene.sample("device", entity, ts, ts))
+    scene.sample("device", entity, bucket + timedelta(minutes=11), bucket + timedelta(minutes=11))
+    scene.sample("device", entity, bucket + timedelta(seconds=30), bucket + timedelta(hours=7))
+    scene.sample("workvm", "wvm-1", bucket + timedelta(seconds=45), bucket + timedelta(seconds=45), "stopped")
+    scene.sample("device", str(UUID(int=10)), bucket + timedelta(seconds=15), bucket + timedelta(seconds=15))
+    # sample-unrolled-expired: older than 90 days and taken into no rollup - none at all, a late arrival in a bucket
+    # with a rollup, a work VM sample that does not count; kept: one of 89 days, and one with a rollup (sample-archive)
+    old = bucket_of(now - timedelta(days=100))
+    rollup(scene, "device", entity, old)
+    scene.expect("sample-archive", "metric_sample_removed", scene.sample("device", entity, old, old))
+    for ts, received, kind, state in (
+        (old + timedelta(minutes=20), old + timedelta(minutes=20), "device", None),
+        (old + timedelta(seconds=30), old + timedelta(hours=8), "device", None),
+        (old + timedelta(seconds=45), old + timedelta(seconds=45), "workvm", "stopped"),
+    ):
+        found = scene.sample(kind, entity if kind == "device" else "wvm-1", ts, received, state)
+        scene.expect("sample-unrolled-expired", "metric_sample_removed", found)
+    young = now - timedelta(days=89)
+    scene.sample("device", entity, young, young)
 
 
 def queue_history(scene: Scene) -> None:
@@ -233,6 +436,8 @@ def events(scene: Scene) -> None:
 def snapshot(owner: psycopg.Connection[Any]) -> set[tuple[str, str]]:
     found: set[tuple[str, str]] = set()
     for table, key in SNAPSHOT.items():
+        if not classes.exists(owner, table):
+            continue
         found |= {(table, str(row[0])) for row in owner.execute(f"SELECT {key} FROM hub.{table}").fetchall()}
     return found
 
@@ -256,7 +461,11 @@ def column_bytes(owner: psycopg.Connection[Any], table: str, keys: set[str]) -> 
 
 
 def triggers_always(owner: psycopg.Connection[Any]) -> dict[str, str]:
-    return {table: classes.trigger_state(owner, table, classes.guard(table)) for table in KEEP_TABLES}
+    return {table: classes.trigger_state(owner, table, classes.guard(table)) for table in keep_tables(owner)}
+
+
+def always(owner: psycopg.Connection[Any]) -> dict[str, str]:
+    return dict.fromkeys(keep_tables(owner), classes.ALWAYS)
 
 
 def run_of(pool: Pool, store: Store, out: io.StringIO, **settings: Any) -> cleanup.Run:
@@ -267,15 +476,26 @@ def records(out: io.StringIO) -> list[dict[str, Any]]:
     return [json.loads(line) for line in out.getvalue().splitlines()]
 
 
-ALWAYS = dict.fromkeys(KEEP_TABLES, classes.ALWAYS)
 EVENT_CLASSES = {"terminal", "browser-pictures"}
 
 
-def test_no_class_names_a_dropped_archive() -> None:
-    """The owner's decision of 2026-12-14 dropped the archives of the chunks, receipts, samples, rollups and nonces;
-    every class works on a table that exists (`row_history` or `event`)."""
-    assert {item.table for item in classes.CLASSES} == {"row_history", "event"}
-    assert classes.NAMES == ("history-queue-jitter", "history-capacity-measured", "browser-pictures", "terminal")
+def test_the_classes_follow_the_owners_decision_of_2026_12_14() -> None:
+    """Delete: superseded chunks of the same session, receipts, nonces, samples with a rollup (and those without one
+    after 90 days); no class for attachments or rollups."""
+    assert classes.NAMES == (
+        "checkpoint-superseded",
+        "receipt-archive",
+        "nonce-archive",
+        "sample-archive",
+        "sample-unrolled-expired",
+        "history-queue-jitter",
+        "history-capacity-measured",
+        "browser-pictures",
+        "terminal",
+    )
+    tables = {item.table for item in classes.CLASSES}
+    assert not {table for table in tables if "attachment" in table or "rollup" in table}
+    assert timedelta(days=90) == classes.UNROLLED_KEEP
 
 
 @pytest.mark.parametrize("name", classes.NAMES)
@@ -283,7 +503,7 @@ def test_each_class_counts_and_removes_exactly_its_rows(
     name: str, store: Store, migrated_db: HubDatabase, owner_pool: Pool
 ) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        scene = build(store, owner)
+        scene = build(store, owner, migrated_db.writer_role)
         before = snapshot(owner)
         wanted = scene.expected[name]
         assert wanted
@@ -324,64 +544,141 @@ def test_each_class_counts_and_removes_exactly_its_rows(
         lines = records(out)
         assert [list(lines[0]), list(lines[-1])] == [["before"], ["after"]]
         assert (lines[1]["class"], lines[1]["removed"]) == (name, len(wanted))
-        assert triggers_always(owner) == ALWAYS
+        assert triggers_always(owner) == always(owner)
 
         # idempotent: nothing left for the class, a second apply removes nothing
         assert cleanup.dry_run(run_of(store.hub.pool, store, io.StringIO()), (name,)) == {name: Pruned()}
         again, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), (name,))
         assert again == {name: Pruned()}
         assert before - snapshot(owner) == wanted
-        assert triggers_always(owner) == ALWAYS
+        assert triggers_always(owner) == always(owner)
+
+
+def test_without_the_archives_the_archive_classes_find_nothing_and_say_why(
+    store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """The schema of develop with `20261214104832_drop_unneeded_archives`: 0 rows, the reason, nothing removed - and
+    the other classes work as before."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        without_archives(owner)
+        scene = Scene(store, owner)
+        events(scene)
+        before = snapshot(owner)
+        out = io.StringIO()
+        found = cleanup.dry_run(run_of(store.hub.pool, store, out))
+        assert {name: found[name] for name in ARCHIVE_CLASSES} == dict.fromkeys(ARCHIVE_CLASSES, Pruned())
+        lines = {line["class"]: line for line in records(out)[1:]}
+        for name in ARCHIVE_CLASSES:
+            item = classes.BY_NAME[name]
+            assert f"hub.{item.table} does not exist" in lines[name]["blocked"]
+            assert "#1154" in lines[name]["blocked"]
+        assert "blocked" not in lines["terminal"]
+        out = io.StringIO()
+        done, skipped = cleanup.apply(run_of(owner_pool, store, out), (*ARCHIVE_CLASSES, "terminal"))
+        assert skipped == 0
+        assert {name: done[name] for name in ARCHIVE_CLASSES} == dict.fromkeys(ARCHIVE_CLASSES, Pruned())
+        assert all("blocked" in line for line in records(out)[1:-1] if line["class"] in ARCHIVE_CLASSES)
+        assert before - snapshot(owner) == scene.expected["terminal"]
+        # a checkpoint archive with its objects but no chunk archive, and the reverse: blocked as well
+        with_archives(owner, migrated_db.writer_role, ("context_chunk_removed",))
+        owner.execute("ALTER TABLE hub.context_object_removed RENAME TO context_object_removed_aside")
+        with owner_pool.connection() as connection:
+            reason = classes.BY_NAME["checkpoint-superseded"].blocked(connection)
+        owner.execute("ALTER TABLE hub.context_object_removed_aside RENAME TO context_object_removed")
+        assert reason is not None
+        assert "hub.context_object_removed does not exist" in reason
+
+
+def test_samples_count_live_rollups_when_the_rollup_archive_is_missing(
+    store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """A narrower migration may keep the rollups without an archive: then only the live rollups count."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        without_archives(owner)
+        with_archives(owner, migrated_db.writer_role, ("metric_sample_removed",))
+        scene = Scene(store, owner)
+        bucket = bucket_of(store.now() - timedelta(days=2))
+        rollup(scene, "device", str(DEVICE), bucket)
+        scene.sample("device", str(DEVICE), bucket + timedelta(seconds=5), bucket + timedelta(seconds=5))
+        unrolled = scene.sample("device", str(DEVICE), bucket + timedelta(minutes=5), bucket + timedelta(minutes=5))
+        out = io.StringIO()
+        done, _ = cleanup.apply(run_of(owner_pool, store, out), ("sample-archive",))
+        assert done["sample-archive"].events == 1
+        assert "blocked" not in records(out)[1]
+        left = {str(row[0]) for row in owner.execute("SELECT removed_seq FROM hub.metric_sample_removed")}
+        assert left == {unrolled}
 
 
 def test_apply_removes_only_the_named_classes_in_batches(
     store: Store, migrated_db: HubDatabase, owner_pool: Pool
 ) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        scene = build(store, owner)
+        scene = build(store, owner, migrated_db.writer_role)
         before = snapshot(owner)
         pauses: list[float] = []
         run = cleanup.Run(
             owner_pool, store.now(), cleanup.Settings(batch=1, pause_ms=7), io.StringIO(), sleep=pauses.append
         )
-        names = ("history-queue-jitter", "history-capacity-measured")
+        names = ("receipt-archive", "history-queue-jitter")
         done, skipped = cleanup.apply(run, names)
         assert (set(done), skipped) == (set(names), 0)
         assert before - snapshot(owner) == scene.expected[names[0]] | scene.expected[names[1]]
-        # one batch per version: 4 and 2, a pause between batches of a class
-        assert [run.sizes[name] for name in names] == [[1, 1, 1, 1], [1, 1]]
-        assert [len(run.timings[name]) for name in names] == [4, 2]
-        assert pauses == [0.007] * 4
+        # one row a batch: 4 receipts and 4 versions, a pause after each full archive batch and between history batches
+        assert [run.sizes[name] for name in names] == [[1, 1, 1, 1], [1, 1, 1, 1]]
+        assert pauses == [0.007] * 7
         with pytest.raises(ValueError, match="at least one"):
             cleanup.apply(run, ())
+
+
+def test_the_chunk_class_deletes_at_most_its_cap_per_batch(
+    store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """`--batch` above `CHUNK_BATCH` still deletes at most `CHUNK_BATCH` chunk rows a batch (each up to 2 MB)."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        with_archives(owner, migrated_db.writer_role)
+        scene = Scene(store, owner)
+        older, newer = uuid7(store.now() - timedelta(seconds=10)), uuid7(store.now())
+        for found in (older, newer):
+            scene.archived_object(found, UUID(int=50))
+        for index in range(45):
+            scene.archived_chunk(older, index)
+        run = run_of(owner_pool, store, io.StringIO(), batch=1000)
+        done, _skipped = cleanup.apply(run, ("checkpoint-superseded",))
+        assert done["checkpoint-superseded"].events == 45
+        assert run.sizes["checkpoint-superseded"] == [classes.CHUNK_BATCH, classes.CHUNK_BATCH, 5]
+        assert triggers_always(owner) == always(owner)
 
 
 @pytest.mark.parametrize(("batch", "sizes"), [(3, [3, 3, 3, 1]), (4, [4, 4, 2]), (25, [10])])
 def test_a_history_class_deletes_at_most_batch_rows_a_batch(
     batch: int, sizes: list[int], store: Store, migrated_db: HubDatabase, owner_pool: Pool
 ) -> None:
-    """The cap of the batch classes: `--batch` rows a batch at most, the lock of `row_history` held per batch only."""
+    """The cap of the history classes: `--batch` rows a batch at most, the lock of `row_history` held per batch only."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         scene = Scene(store, owner)
         device, t0 = str(UUID(int=30)), store.now() - timedelta(hours=1)
         for minute in range(11):  # 11 versions within 1 s of each other: the newest stays, 10 go
             since = f"2026-11-21T09:00:00.{minute * 10:03d}Z"
             scene.version(
-                "device_vm_queue", "device_id", device, {"entries": entries(("t", since))}, t0 + timedelta(minutes=minute)
+                "device_vm_queue",
+                "device_id",
+                device,
+                {"entries": entries(("t", since))},
+                t0 + timedelta(minutes=minute),
             )
         run = run_of(owner_pool, store, io.StringIO(), batch=batch)
         done, _skipped = cleanup.apply(run, ("history-queue-jitter",))
         assert done["history-queue-jitter"].events == 10
         assert run.sizes["history-queue-jitter"] == sizes
-        assert triggers_always(owner) == ALWAYS
+        assert triggers_always(owner) == always(owner)
 
 
-@pytest.mark.parametrize("name", ["history-queue-jitter", "history-capacity-measured"])
+@pytest.mark.parametrize("name", ["nonce-archive", "checkpoint-superseded", "history-capacity-measured"])
 def test_a_failing_batch_restores_the_trigger_and_keeps_the_rows(
     name: str, store: Store, migrated_db: HubDatabase, owner_pool: Pool
 ) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        build(store, owner)
+        build(store, owner, migrated_db.writer_role)
         before = snapshot(owner)
 
         def fail(_name: str) -> None:
@@ -392,7 +689,20 @@ def test_a_failing_batch_restores_the_trigger_and_keeps_the_rows(
         with pytest.raises(RuntimeError, match="batch failed"):
             cleanup.apply(run, (name,))
         assert snapshot(owner) == before
-        assert triggers_always(owner) == ALWAYS
+        assert triggers_always(owner) == always(owner)
+
+
+def test_an_archive_without_its_trigger_is_deleted_from_directly(
+    store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """A narrower migration may bring an archive back without the refuse-change trigger: no ALTER TABLE then."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        scene = build(store, owner, migrated_db.writer_role)
+        owner.execute("DROP TRIGGER request_nonce_removed_no_change ON hub.request_nonce_removed")
+        before = snapshot(owner)
+        done, _ = cleanup.apply(run_of(owner_pool, store, io.StringIO()), ("nonce-archive",))
+        assert done["nonce-archive"].events == 3
+        assert before - snapshot(owner) == scene.expected["nonce-archive"]
 
 
 def test_a_trigger_left_disabled_is_enabled_again_and_stops_the_run(
@@ -401,13 +711,13 @@ def test_a_trigger_left_disabled_is_enabled_again_and_stops_the_run(
     """The check after a batch: a trigger that is not enabled always (here: enabled only for the origin role, which a
     `session_replication_role = replica` would skip) is enabled always again and the run stops."""
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        build(store, owner)
-        for table in KEEP_TABLES:
+        build(store, owner, migrated_db.writer_role)
+        for table in keep_tables(owner):
             owner.execute(f"ALTER TABLE hub.{table} ENABLE TRIGGER {classes.guard(table)}")
             assert classes.trigger_state(owner, table, classes.guard(table)) == "O"
             with owner_pool.connection() as connection, pytest.raises(classes.TriggerNotRestored, match=table):
                 classes.restore(connection, table)
-        assert triggers_always(owner) == ALWAYS
+        assert triggers_always(owner) == always(owner)
         # and a batch whose own enabling is not ENABLE ALWAYS is caught the same way
         with owner_pool.connection() as connection:
             weak = classes.Batches(batch=10)
@@ -425,20 +735,20 @@ def test_a_trigger_left_disabled_is_enabled_again_and_stops_the_run(
                     )
             finally:
                 classes.ENABLE = original
-        assert triggers_always(owner) == ALWAYS
+        assert triggers_always(owner) == always(owner)
 
 
-def test_a_busy_history_is_skipped(store: Store, migrated_db: HubDatabase, owner_pool: Pool) -> None:
+def test_a_busy_table_is_skipped(store: Store, migrated_db: HubDatabase, owner_pool: Pool) -> None:
     holding, release = threading.Event(), threading.Event()
 
     def hold() -> None:
         with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction():
-            connection.execute("LOCK TABLE hub.row_history IN ROW EXCLUSIVE MODE")
+            connection.execute("LOCK TABLE hub.request_nonce_removed IN ROW EXCLUSIVE MODE")
             holding.set()
             release.wait(20)
 
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        scene = build(store, owner)
+        scene = build(store, owner, migrated_db.writer_role)
         before = snapshot(owner)
         thread = threading.Thread(target=hold)
         thread.start()
@@ -446,49 +756,54 @@ def test_a_busy_history_is_skipped(store: Store, migrated_db: HubDatabase, owner
             assert holding.wait(20)
             out = io.StringIO()
             done, skipped = cleanup.apply(
-                run_of(owner_pool, store, out, lock_timeout_ms=100), ("history-queue-jitter", "terminal")
+                run_of(owner_pool, store, out, lock_timeout_ms=100), ("nonce-archive", "receipt-archive")
             )
         finally:
             release.set()
             thread.join(20)
         assert skipped == 1
-        assert set(done) == {"terminal"}
-        assert {"class": "history-queue-jitter", "table": "row_history", "skipped": "lock_timeout"} in records(out)
-        assert before - snapshot(owner) == scene.expected["terminal"]
-        assert triggers_always(owner) == ALWAYS
+        assert set(done) == {"receipt-archive"}
+        assert {"class": "nonce-archive", "table": "request_nonce_removed", "skipped": "lock_timeout"} in records(out)
+        assert before - snapshot(owner) == scene.expected["receipt-archive"]
+        assert triggers_always(owner) == always(owner)
 
 
 def test_measure_prints_the_figures(store: Store, migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        build(store, owner)
-        chunks = int(owner.execute("SELECT count(*) FROM hub.context_chunk").fetchone()[0])  # type: ignore[index]
+        build(store, owner, migrated_db.writer_role)
+        chunks = int(owner.execute("SELECT count(*) FROM hub.context_chunk_removed").fetchone()[0])  # type: ignore[index]
     cli.CLOCK[0] = store.hub.clock
     try:
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(os, "environ", hub_environ(migrated_db))
             assert main(["storage-cleanup", "--measure"]) == 0
+            with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+                without_archives(owner)
+            assert main(["storage-cleanup", "--measure"]) == 0
     finally:
         cli.CLOCK[0] = system_clock
-    lines = {line["measure"]: line for line in map(json.loads, capsys.readouterr().out.splitlines())}
-    assert list(lines) == ["tables", "chunks", "growth", "history", "events", "audit", "indexes"]
-    by_table = {item["table"]: item for item in lines["tables"]["tables"]}
-    assert set(by_table["context_chunk"]) == {"table", "heap", "toast", "indexes", "total", "rows"}
-    assert by_table["context_chunk"]["total"] >= by_table["context_chunk"]["heap"]
-    assert set(lines["chunks"]["chunks"]) == {"context_chunk"}
-    assert lines["chunks"]["chunks"]["context_chunk"]["rows"] == chunks > 0
-    assert lines["chunks"]["chunks"]["context_chunk"]["live_bytes"] > 0
-    assert set(lines["growth"]["growth"]) == set(KEEP_TABLES)
-    assert sum(rows for _day, rows, _bytes in lines["growth"]["growth"]["context_object_removed"]) == 1
-    assert {table for _day, table, _rows, _bytes in lines["history"]["history"]} >= {"device", "device_vm_queue"}
-    assert lines["events"]["events"]["browser.action"] == [3, 1500]
-    assert any(item["index"] == "context_object_removed_export" for item in lines["indexes"]["indexes"])
+    out = capsys.readouterr().out.splitlines()
+    first = {line["measure"]: line for line in map(json.loads, out[:7])}
+    assert list(first) == ["tables", "chunks", "growth", "history", "events", "audit", "indexes"]
+    by_table = {item["table"]: item for item in first["tables"]["tables"]}
+    assert set(by_table["context_chunk_removed"]) == {"table", "heap", "toast", "indexes", "total", "rows"}
+    assert first["chunks"]["chunks"]["context_chunk_removed"]["rows"] == chunks
+    assert first["chunks"]["chunks"]["context_chunk"]["rows"] > 0
+    assert set(first["growth"]["growth"]) >= {*KEEP_TABLES, "context_chunk_removed", "metric_sample_removed"}
+    assert sum(rows for _day, rows, _bytes in first["growth"]["growth"]["context_chunk_removed"]) == chunks
+    assert {table for _day, table, _rows, _bytes in first["history"]["history"]} >= {"device", "device_vm_queue"}
+    assert first["events"]["events"]["browser.action"] == [3, 1500]
+    # without the archives the same figures, the archives left out
+    second = {line["measure"]: line for line in map(json.loads, out[7:])}
+    assert set(second["chunks"]["chunks"]) == {"context_chunk"}
+    assert set(second["growth"]["growth"]) == set(KEEP_TABLES)
 
 
 def test_the_cleanup_command_dry_run_apply_and_refusals(
     store: Store, migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
-        scene = build(store, owner)
+        scene = build(store, owner, migrated_db.writer_role)
         before = snapshot(owner)
         cli.CLOCK[0] = store.hub.clock
         try:
@@ -501,7 +816,7 @@ def test_the_cleanup_command_dry_run_apply_and_refusals(
                 # --apply needs a class, the owner's connection string and no --measure
                 assert main(["storage-cleanup", "--apply"]) == cli.EXIT_CONFIG
                 assert "--class" in capsys.readouterr().err
-                assert main(["storage-cleanup", "--apply", "--class", "terminal"]) == cli.EXIT_CONFIG
+                assert main(["storage-cleanup", "--apply", "--class", "nonce-archive"]) == cli.EXIT_CONFIG
                 assert OWNER_VARIABLE in capsys.readouterr().err
                 patch.setattr(os, "environ", {OWNER_VARIABLE: migrated_db.owner_url})
                 assert main(["storage-cleanup", "--apply", "--measure", "--class", "terminal"]) == cli.EXIT_CONFIG
@@ -510,7 +825,7 @@ def test_the_cleanup_command_dry_run_apply_and_refusals(
                     "storage-cleanup",
                     "--apply",
                     "--class",
-                    "history-capacity-measured",
+                    "nonce-archive",
                     "--phase",
                     "terminal",
                     "--pause-ms",
@@ -520,6 +835,6 @@ def test_the_cleanup_command_dry_run_apply_and_refusals(
         finally:
             cli.CLOCK[0] = system_clock
         lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-        assert [line.get("class") for line in lines] == [None, "history-capacity-measured", "terminal", None]
-        assert before - snapshot(owner) == scene.expected["history-capacity-measured"] | scene.expected["terminal"]
-        assert triggers_always(owner) == ALWAYS
+        assert [line.get("class") for line in lines] == [None, "nonce-archive", "terminal", None]
+        assert before - snapshot(owner) == scene.expected["nonce-archive"] | scene.expected["terminal"]
+        assert triggers_always(owner) == always(owner)

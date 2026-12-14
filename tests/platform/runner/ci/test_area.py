@@ -5,6 +5,7 @@ rows (spec 16 section 18.1). Real PostgreSQL, fake Lima and job helper (`tests/p
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import io
 import stat
@@ -20,8 +21,9 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
+from agent_hub.capacity import ci_retry
 from agent_runner.admission import CI
-from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
+from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of, schedule_of
 from agent_runner.ci.build import IMAGE_PATH
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
@@ -209,6 +211,64 @@ def test_the_controller_names_the_app_whose_statuses_count(world: World) -> None
     _run(world, body)
 
 
+HUB_SCHEDULE = {"api": 1, "attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]}
+
+
+def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> None:
+    """Op `retry` (contracts/changes/CI-RETRY.md): the field `ci_retry` of the hub's latest device state, as it came,
+    once its shape fits the contract; None without it (an older hub, no session environment); `not_ready` while the
+    runner has no device state yet (after its start)."""
+    env = SimpleNamespace(desired={"ci_retry": dict(HUB_SCHEDULE)})
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[Any]:
+        found = [(await area.handle("retry", {}))["retry"]]
+        env.desired = {"state": "active"}
+        found.append((await area.handle("retry", {}))["retry"])
+        env.desired = None  # a runner that started and has no device state yet: not known, never "none"
+        with pytest.raises(LinkRefused, match=NOT_READY):
+            await area.handle("retry", {})
+        return found
+
+    assert _run(world, body, env=env) == [
+        {"attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]},
+        None,
+    ]
+
+    async def bare(area: Area, _audits: list[Mapping[str, Any]]) -> Any:
+        return (await area.handle("retry", {}))["retry"]
+
+    assert _run(world, bare) is None  # an area without the session environment
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"api": 2},
+        {"attempts": 0},
+        {"attempts": 11},
+        {"attempts": True},
+        {"backoff_s": []},
+        {"backoff_s": [3601]},
+        {"backoff_s": [-1]},
+        {"backoff_s": "60"},
+        {"reasons": []},
+        {"reasons": ["Vm Lost"]},
+        {"reasons": ["_vm_lost"]},  # the contract's pattern: a reason starts with a letter
+        {"reasons": ["vm_lost", "9_lost"]},
+        {"reasons": [5]},
+        {"reasons": "vm_lost"},
+    ],
+)
+def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) -> None:
+    assert schedule_of({**HUB_SCHEDULE, **change}) is None
+    assert schedule_of([HUB_SCHEDULE]) is None
+    assert schedule_of(HUB_SCHEDULE) == {
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": ["vm_lost", "workvm_unavailable"],
+    }
+
+
 def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_over(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         # pull request 7 was opened on GitHub; a session's request only found it open
@@ -301,11 +361,6 @@ def test_review_answers_whether_the_defect_free_review_1_comment_of_the_head_was
 
 def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(world: World, spool: Path) -> None:
     world.scripts[PASSING] = (TAIL, "exited", 0)
-    logs: list[tuple[str, str, int, str]] = []
-
-    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
-        logs.append((identity.task_id, job_id, total, ref))
-        return {"log_ref": "lg-1", "bytes": total}
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
@@ -320,14 +375,14 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
         assert await records.delete_reason(area.db, vm_id) == "ci_ended"
         return answer
 
-    answer = _run(world, body, spool=spool, capture=capture)
+    answer = _run(world, body, spool=spool)
     assert answer["state"] == "passed"
     assert answer["exit_code"] == 0
     assert answer["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
-    assert answer["log"] == {"log_ref": "lg-1", "bytes": len(TAIL)}
+    # the complete output goes with the VM: the hub stores no full log (ADR-080, addendum of 2026-12-12)
+    assert answer["log"] == {"bytes": len(TAIL), "kept": "nowhere"}
     assert answer["reason"] is None
     # JOB-TIMELINE: the answer names the check's job, whose timeline the controller's audit row carries on
-    assert answer["job_id"] == logs[0][1]
     assert answer["job_id"].startswith("j-")
     assert world.browser.uploads == [
         ("/workspace", {"example-repo-aaaaaaa/README.md": b"hello", "example-repo-aaaaaaa/app.py": b"x = 1\n"})
@@ -335,16 +390,13 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     started = world.started[-1]
     assert (started["command"], started["cwd"], started["timeout"]) == (PASSING, "/workspace/service", "600")
     assert started["env"] == {}  # a controller that names no head (before ADR-817)
-    assert [(task, total) for task, _job, total, _ref in logs] == [(PR_TASK, len(TAIL))]
-    assert logs[0][3] == logs[0][1]  # the log's ref is its job ID (04-crypto.md section 4.12), like a work VM job's
-    assert logs[0][3].startswith("j-")
     assert any(line.startswith("runner.ci check_ended") and "state=passed" in line for line in world.logs)
     assert not any(PASSING in line or REPO in line for line in world.logs)
 
 
-def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, spool: Path) -> None:
-    """JOB-TIMELINE: the timeline's window is the job's own start and end on the runner's clock, never moved by a log
-    capture that took minutes (the VM's own times then lie outside the window's slack and would be dropped)."""
+def test_the_check_s_timeline_is_the_job_s_own_window(world: World, spool: Path) -> None:
+    """JOB-TIMELINE: the timeline's window is the job's own start and end on the runner's clock (the VM's own times
+    lie outside the window's slack and would be dropped)."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     world.reported = []
     world.timelines["*"] = {
@@ -358,15 +410,11 @@ def test_a_slow_log_capture_does_not_shift_the_check_s_timeline(world: World, sp
     }
     world.now = START
 
-    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
-        world.now = START + timedelta(minutes=5)  # the capture of a large log
-        return {"log_ref": "lg-1", "bytes": total}
-
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         check_id = (await area.handle("check", request()))["check_id"]
         return await _ended(area, check_id)
 
-    answer = _run(world, body, spool=spool, capture=capture)
+    answer = _run(world, body, spool=spool)
     [item] = world.reported
     assert item["job_id"] == answer["job_id"]
     assert (item["started_at"], item["ended_at"]) == (format_time(START), format_time(START))
@@ -386,18 +434,27 @@ def test_a_check_whose_vm_raised_its_alarm_is_not_asked_for_the_timeline(world: 
         "oom_kills": 0,
         "samples": [[0, 1024, 8192, 0, 0, 0]],
     }
-    areas: list[Area] = []
-
-    async def capture(vm: Any, identity: Any, job_id: str, total: int, ref: str) -> dict[str, Any]:
-        areas[0].workvms.alerted.add(vm.id)  # the alarm rose while the check ran
-        return {"log_ref": "lg-1", "bytes": total}
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        areas.append(area)
+        original = area.workvms.deps.shell_for
+
+        def shell_for(vm: Any) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> Any:
+                answer = await call(argv, **kwargs)
+                if argv[3] == "wait":  # the alarm rose while the check ran
+                    area.workvms.alerted.add(vm.id)
+                return answer
+
+            return wrapped
+
+        area.workvms.deps.shell_for = shell_for
+        area.workvms.heard = lambda vm: None  # type: ignore[method-assign]  # an answer does not end the alarm here
         check_id = (await area.handle("check", request()))["check_id"]
         return await _ended(area, check_id)
 
-    answer = _run(world, body, spool=spool, capture=capture)
+    answer = _run(world, body, spool=spool)
     assert answer["state"] == "passed"
     assert world.reported == []
     assert f"runner.workvm job_memory_missing job_id={answer['job_id']} reason=unresponsive" in world.logs
@@ -552,6 +609,20 @@ def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool
     _run(world, body, spool=spool)
 
 
+def test_two_overlapping_checks_of_one_key_start_one_check(world: World, spool: Path) -> None:
+    """A second `check` of a key that arrives while the first is still being decided (`Area._locked`) waits for the
+    key and joins the same check; the key is released once both are done."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        first, second = await asyncio.gather(area.handle("check", request()), area.handle("check", request()))
+        assert first["check_id"] == second["check_id"]
+        assert area._keys == {}
+        await _ended(area, first["check_id"])
+
+    _run(world, body, spool=spool)
+
+
 def test_a_check_the_controller_superseded_runs_anew_when_it_is_asked_for_again(world: World, spool: Path) -> None:
     """A head or a definition of the base that comes back asks again for a check the controller cancelled as
     `superseded`: it runs anew instead of answering `cancelled`. A check cancelled for another reason is joined."""
@@ -624,7 +695,8 @@ def test_the_state_follows_the_job(  # noqa: PLR0917 - the fixtures and the para
 
     answer = _run(world, body, spool=spool)
     assert (answer["state"], answer["exit_code"], answer["reason"]) == (state, exit_code, reason)
-    assert answer["log"] is None  # no capture configured
+    # a log reference only for a job with output, kept nowhere (ADR-080, addendum of 2026-12-12)
+    assert answer["log"] == ({"bytes": len(script[0]), "kept": "nowhere"} if script[0] else None)
 
 
 def test_a_check_over_its_time_is_killed_on_the_host_clock(world: World, spool: Path) -> None:
@@ -865,20 +937,6 @@ def test_a_silent_poll_ends_the_check_at_once_when_waiting_cannot_help(
     assert not any("runner.ci unresponsive" in line for line in world.logs)
 
 
-def test_a_failed_capture_keeps_the_state(world: World, spool: Path) -> None:
-    world.scripts[PASSING] = (TAIL, "exited", 0)
-
-    async def capture(*_args: Any) -> dict[str, Any]:
-        raise RuntimeError("store down")
-
-    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        return await _ended(area, (await area.handle("check", request()))["check_id"])
-
-    answer = _run(world, body, spool=spool, capture=capture)
-    assert (answer["state"], answer["log"]) == ("passed", None)
-    assert "runner.ci capture_failed" in "\n".join(world.logs)
-
-
 def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, spool: Path) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[Any]:
         found = []
@@ -894,19 +952,111 @@ def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, sp
     assert _run(world, body, spool=spool) == [
         ("error", "credit_exhausted", None),
         ("error", "limit_exceeded", None),
-        ("error", "workvm_unavailable", None),
+        ("error", "upstream_error", None),  # a start Lima failed is no missing VM: never `workvm_unavailable`
     ]
 
 
-def test_an_unknown_refusal_of_the_work_vms_is_workvm_unavailable(world: World, spool: Path) -> None:
+@pytest.mark.parametrize("code", ["device_short", "upstream_error", "timeout", "workvm_unavailable", "params_invalid"])
+def test_every_refusal_of_the_work_vms_ends_the_check_with_its_own_code(world: World, spool: Path, code: str) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         async def refuse(*_args: Any, **_kwargs: Any) -> Any:
-            raise OperationFailed("params_invalid", message="x")
+            raise OperationFailed(code, message="x")
 
         area.workvms.obtain = refuse  # type: ignore[method-assign]
         return await _ended(area, (await area.handle("check", request()))["check_id"])
 
-    assert _run(world, body, spool=spool)["reason"] == "workvm_unavailable"
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"]) == ("error", code)
+    assert any(line.startswith("runner.ci vm_refused ") and line.endswith(f" code={code}") for line in world.logs)
+
+
+def test_a_task_volume_that_did_not_open_ends_the_check_volume_failed(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        world.helper_fail["crypt"] = ShellResult(1, b"", False)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"], found["workvm_id"]) == ("error", "volume_failed", None)
+
+
+async def _no_boundary(world: World, _area: Area) -> None:
+    world.boundary = False  # the network boundary does not hold: no work VM may start (`NO_BOUNDARY`)
+
+
+async def _start_fails(world: World, _area: Area) -> None:
+    world.fail.add("start")  # Lima's start fails (`upstream_error`, HOT-42)
+
+
+async def _session_leaves(_world: World, area: Area) -> None:
+    area.workvms.deps.moves.leaving[PR_SESSION] = PR_TASK  # the owner's session leaves the device (ADR-631)
+
+
+async def _volume_fails(world: World, _area: Area) -> None:
+    world.helper_fail["crypt"] = ShellResult(1, b"", False)  # the task volume does not open
+
+
+async def _no_slot(_world: World, area: Area) -> None:
+    # the one slot is held by a test run's VM (it never gives way) and the queue time is 0 s
+    await area.workvms.obtain(bearer(Owner(ORG, WG, PR_TASK, PR_SESSION), START), scope="run", size="standard")
+
+
+async def _job_unknown(world: World, _area: Area) -> None:
+    world.helper_fail["wait"] = ShellResult(1, b"", False)  # the VM no longer answers for the job
+
+
+async def _transfer_fails(world: World, _area: Area) -> None:
+    world.browser.upload_result = ShellResult(2, b"", False)  # the head archive does not go in
+
+
+async def _start_job_fails(world: World, _area: Area) -> None:
+    world.helper_fail["start"] = ShellResult(1, b"", False)  # the command's job does not start
+
+
+PRODUCERS: dict[str, Callable[[World, Area], Awaitable[None]]] = {
+    "workvm_unavailable": _no_boundary,
+    "upstream_error": _start_fails,
+    "device_short": _session_leaves,
+    "volume_failed": _volume_fails,
+    "timeout": _no_slot,
+    "vm_lost": _job_unknown,
+    "transfer_failed": _transfer_fails,
+    "start_failed": _start_job_fails,
+}
+"""How the area really ends a check with each reason of the hub's retry schedule; `runner_restarted` is the
+controller's (`test_again.py`, the runner answers `not_found`)."""
+
+
+def test_a_reason_the_contract_allows_is_handed_on() -> None:
+    """Review 1 round 5 of #1061: the area checks a reason with exactly the contract's pattern - a digit is allowed, so
+    a schedule with a reason like `http_502` is handed on, not dropped whole."""
+    found = schedule_of({**HUB_SCHEDULE, "reasons": ["vm_lost", "http_502"]})
+    assert found is not None
+    assert found["reasons"] == ["vm_lost", "http_502"]
+
+
+def test_every_reason_of_the_hubs_schedule_has_a_producer() -> None:
+    """A reason no producer writes would be dead weight on the hub's list (Review 1 of #1061)."""
+    assert {*PRODUCERS, "runner_restarted"} == set(ci_retry.REASONS)
+
+
+@pytest.mark.parametrize("reason", sorted(PRODUCERS))
+def test_the_area_ends_a_check_with_each_reason_of_the_hubs_schedule(world: World, spool: Path, reason: str) -> None:
+    if reason == "timeout":
+        world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        await PRODUCERS[reason](world, area)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool, lost_s=0.0)
+    assert (found["state"], found["reason"]) == ("error", reason)
+
+
+def test_the_cause_of_a_refusal_is_never_its_operation_error() -> None:
+    plain = OperationFailed("workvm_unavailable", message="x")
+    assert (plain.code, plain.cause) == ("workvm_unavailable", None)
+    caused = OperationFailed("workvm_unavailable", message="x", cause="volume_failed")
+    assert (caused.code, caused.cause, str(caused)) == ("workvm_unavailable", "volume_failed", "workvm_unavailable")
 
 
 def test_a_check_waiting_for_its_vm_is_cancelled_without_a_vm(world: World, spool: Path) -> None:
@@ -1183,12 +1333,8 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
 # -- the page of a head (ADR-691) ----------------------------------------------------------------------------------
 
 RUN = "0193000c-0000-7000-8000-0000000000aa"
-LOG = {
-    "object_id": "0193001e-0000-7000-8000-00000000004c",
-    "bytes": len(TAIL),
-    "stored_bytes": len(TAIL),
-    "truncated": False,
-}
+LOG = {"bytes": len(TAIL), "kept": "nowhere"}
+"""The log reference of a check with output: its size, kept nowhere (ADR-080, addendum of 2026-12-12)."""
 QUEUED = "2026-12-06T12:00:00.000Z"
 
 
@@ -1225,9 +1371,6 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     world.scripts[PASSING] = (TAIL, "exited", 0)
     events, emit = _emitter()
 
-    async def capture(*_args: Any) -> dict[str, Any]:
-        return dict(LOG)
-
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> str:
         assert await area.handle("report", report()) == {}
         check_id = str((await area.handle("check", request()))["check_id"])
@@ -1238,7 +1381,7 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
         await area.handle("report", report("passed", check_id=check_id))
         return check_id
 
-    check_id = _run(world, body, spool=spool, capture=capture, emit=emit)
+    check_id = _run(world, body, spool=spool, emit=emit)
     assert [(owner, run) for owner, run, _event in events] == [(owner_of(OWNER), RUN)] * 3
     held, running, passed = (event for _who, _ref, event in events)
     assert held == {
@@ -1267,8 +1410,8 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     assert TIME.fullmatch(running["started_at"])
     assert passed["check_id"] == check_id
     assert passed["job_id"] is not None
-    assert passed["job_id"].startswith("j-")  # the log's ref
-    assert running["job_id"] is None  # no log yet
+    assert passed["job_id"].startswith("j-")  # the job of the output the log reference names
+    assert running["job_id"] is None  # no log reference yet
     assert running["duration_ms"] is None  # no duration while it runs (not repeated, so it would stay at its start)
     assert (passed["exit_code"], passed["log"]) == (0, LOG)
     assert passed["summary"] == {"passed": 3, "failed": 0, "skipped": None, "errors": None}
@@ -1285,18 +1428,27 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     assert any(line.startswith(f"runner.ci reported run={RUN} state=passed") for line in world.logs)
 
 
-def test_a_final_report_waits_until_the_area_has_kept_the_log(world: World, spool: Path) -> None:
-    """`result` answers the final state while the area still stores the log: a final report then is `not_ready`, and
-    the one after the area ended the check carries the log."""
+def test_a_final_report_waits_until_the_area_has_ended_the_check(world: World, spool: Path) -> None:
+    """`result` answers the final state while the area still reads the summary: a final report then is `not_ready`,
+    and the one after the area ended the check carries the counts and the log reference."""
     world.scripts[PASSING] = (TAIL, "exited", 0)
     events, emit = _emitter()
     release = asyncio.Event()
 
-    async def capture(*_args: Any) -> dict[str, Any]:
-        await release.wait()
-        return dict(LOG)
-
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        original = area.workvms.deps.shell_for
+
+        def shell_for(vm: Any) -> Any:
+            call = original(vm)
+
+            async def wrapped(argv: Any, **kwargs: Any) -> Any:
+                if argv[3] == "wait" and argv[6] != "0":  # the read of the summary (a poll asks no bytes): held
+                    await release.wait()
+                return await call(argv, **kwargs)
+
+            return wrapped
+
+        area.workvms.deps.shell_for = shell_for
         check_id = str((await area.handle("check", request()))["check_id"])
         while (await area.handle("result", {"check_id": check_id}))["state"] != "passed":
             await asyncio.sleep(0)
@@ -1306,7 +1458,7 @@ def test_a_final_report_waits_until_the_area_has_kept_the_log(world: World, spoo
         await _ended(area, check_id)
         await area.handle("report", report("passed", check_id=check_id))
 
-    _run(world, body, spool=spool, capture=capture, emit=emit)
+    _run(world, body, spool=spool, emit=emit)
     [(_who, _ref, passed)] = events
     assert (passed["state"], passed["log"]) == ("passed", LOG)
     assert passed["job_id"] is not None

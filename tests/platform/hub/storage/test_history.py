@@ -770,6 +770,12 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
         "dfx_issuer",
         "personal_rules_use",
+        # ADR-1137 section 4: a re-read that changes nothing but its time and source (20261214110324_core_pulls)
+        "core_repo",
+        "core_branch",
+        "core_pull",
+        "core_check",
+        "core_review",
     }
 
 

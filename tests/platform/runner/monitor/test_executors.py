@@ -119,6 +119,9 @@ def test_a_check_that_cannot_be_published(
             assert (exists.code, exists.retryable) == ("upstream_error", True)
             off = await _fails(executors.set_check, ctx)
             assert (off.code, off.message) == ("not_found", executors.MODE_OFF)
+            # the hub refuses `monitor_off` for a mode that is off and for a closed task: the text names both
+            assert "mode monitor is off" in executors.MODE_OFF
+            assert "task is closed" in executors.MODE_OFF
             assert (await _fails(executors.set_check, ctx)).code == "upstream_error"
             assert (await _fails(executors.set_check, ctx)).code == "hub_unreachable"
             hub.queue("device-monitor-check-get", refused(503, "unavailable"), {**check_answer(), "sealed": "AAAA"})

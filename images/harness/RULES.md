@@ -127,8 +127,8 @@ starting services and containers are allowed there without asking.
    with `mcp__platform__workvm_output`, stop it with `mcp__platform__workvm_kill`, and see the VM and its jobs with
    `mcp__platform__workvm_status`.
 2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
-   of your workspace, and its state, summary, exit code and complete log are kept and visible to the user (the tail
-   of its output reaches only you).
+   of your workspace, and its state, summary, exit code and output size are kept and visible to the user (the tail
+   of its output reaches only you; the complete output goes with the run's VM).
    The command must
    install what it needs (`npm ci && npm test`, `pip install -e . && pytest`).
    When you changed files inside the
@@ -296,6 +296,10 @@ Operation types and parameter examples:
   A pull request text may also show, after its summary and before `<details>`, the sections
   `## Production impact` and `## Depends on` (or `## Depends on / conflicts with`), in either order, each once and at
   most six sentences or lines; no other heading.
+  Where the repository's CONTRIBUTING.md requires them (its lines `Title:` and `Required sections:`), the title
+  starts with the first eight characters of the session ID and ` - `, and both sections are required - a pull request
+  that changes only Markdown files shows `Production impact: none — docs only` instead; `github.merge` and auto-merge
+  refuse a pull request whose title or text breaks that rule, also after an edit on GitHub.
   A text that breaks them is refused with `params_invalid` and a
   message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again.
   Put the
@@ -362,7 +366,8 @@ Operation types and parameter examples:
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cwd`, `timeout_seconds` up to
   86400, `size` and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
-  part of the output (`tail`) and the complete log for the user; the answer may be `pending` first:
+  part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
+  be `pending` first:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:

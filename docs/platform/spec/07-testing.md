@@ -414,8 +414,9 @@ and the agent tool.
 - ID: E2E-62
   - Name: Test runs as platform operations (KOR-43, ADR-080)
   - Topology: T1
-  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user opens the red run's log in the browser and downloads it; the task is closed
-  - Asserted outcomes: Operation results `failed` (exit code 1, log over 1 MiB, not truncated) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; `test.run` events and chat cards for both runs; the log viewer shows the last line and the download has exactly the logged bytes; the implicit start wrote `starting` before `created`;
+  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user sees the red run's card; the task is closed
+  - Asserted outcomes: Operation results `failed` (exit code 1, a log reference over 1 MiB, kept nowhere) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; the hub holds no object of kind `log` or `workspace` of the task (ADR-080 and ADR-631, addenda of 2026-12-12); `test.run` events and chat cards for both runs;
+    the red card says "Full log not kept by the hub" without a viewer; the implicit start wrote `starting` before `created`;
     after closing the task the work VM is `deleted` with `task_closed`; run VM start times in the artefacts; no plaintext at the hub.
     Duplicates during a run, a restart in the middle of a run, the time limit, credit used up and the runtime charges of work and run VMs are covered by the runner's tests with real PostgreSQL
 - ID: E2E-63
@@ -452,7 +453,7 @@ and the agent tool.
     Second part: an org device that is the only device of its workgroup is killed while its session works and started again with its VMs; killed again during the next turn, its VMs deleted before it starts (a reboot)
   - Asserted outcomes: Before the deadline nothing moves and the prompt waits for the device; after it the lost session has `interrupted_at` and the audit `session.interrupted`, ends `stopped/device_failed`, its run `failed/device_failed`;
     the successor runs on B with `failover_of`, first transition `requested/device_failed`, the same Claude session (`--resume <id>`, recorded ID), the first turn and the failover notice with the cancelled run in the model request, the interrupted instruction first (the session repeats the run, it passes on B), then the waiting prompt; the task shows the failover line;
-    A back: no live session of the task on A, no transition or operation of the lost session after its end, the cancelled run unchanged at the hub, its log captured by A (`error/restart` with log, a complete log object of the lost session).
+    A back: no live session of the task on A, no transition or operation of the lost session after its end, the cancelled run unchanged at the hub, its record ended by A (`error/restart` with a log reference kept `nowhere`, no log object of the lost session at the hub, ADR-080 addendum of 2026-12-12).
     The interruption (kill to the successor's first `working`) is printed (`KOR58 interruption_ms=`).
     One device: the task is `scheduling/device_failed` (API), attention `blocked/device_failed`, the interrupted notice on the task, no move; after the restart the same session goes on (mark cleared, audit `session.interruption_ended`, the held answer arrives);
     after the reboot the lost session is `failed` (`device_shutdown`/`guest_unreachable`) and the successor on the same device (`failover_of`) continues the conversation with the interrupted instruction; plaintext scan clean
@@ -752,6 +753,7 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown; each visit prints a `PAGE-BUDGET …` line.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed

@@ -86,11 +86,19 @@ _WORKVM_ID = _pattern(r"wvm-[0-9a-f]{8}")
 _UUID = _pattern(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
+LOG_KEPT = ("machine", "nowhere")
+"""Where the complete output of a run or job is kept (`kept` of a log reference): on its machine while that lives, or
+nowhere - the hub stores no full log (ADR-080, addendum of 2026-12-12)."""
+
+
 def _log_ref(value: object) -> bool:
-    """`log_ref` of `contracts/ops/objects.json`: null or `{object_id, bytes, stored_bytes, truncated}` (the kept
-    bytes never more than the full output)."""
+    """`log_ref` of `contracts/ops/objects.json`: null, `{bytes, kept}` (since the ADR-080 addendum of 2026-12-12), or
+    `{object_id, bytes, stored_bytes, truncated}` of a log the hub stored before (the kept bytes never more than the
+    full output)."""
     if value is None:
         return True
+    if isinstance(value, dict) and "object_id" not in value:
+        return _matches(value, {"bytes": _COUNT, "kept": _one_of(*LOG_KEPT)})
     shape: Mapping[str, Check] = {
         "object_id": _UUID,
         "bytes": _COUNT,
