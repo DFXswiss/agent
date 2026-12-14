@@ -710,7 +710,8 @@ class _Export:
     path relative to the exported directory; neither sent nor listed (None: nothing is left out)."""
     excluded: int = 0
     """How many entries ``leave_out`` left out (the manifest's ``excluded``): a caller that needs the exact workspace
-    (the copy of a handed-over run) keeps its work local when it is above zero."""
+    keeps its work local when it is above zero (no runner orders such an export since the ADR-631 addendum of
+    2026-12-12, which withdrew the copy of a handed-over run)."""
 
     def count(self, more: int = 1) -> None:
         self.entries += more

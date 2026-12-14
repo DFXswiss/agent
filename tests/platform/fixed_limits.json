@@ -402,7 +402,6 @@
   },
   "src/agent_hub/contexts/store.py": {
    "LIST_MAX": "page",
-   "log_max_object_bytes": "size",
    "max_object_bytes": "size"
   },
   "src/agent_hub/contexts/watch.py": {
@@ -559,12 +558,6 @@
   },
   "src/agent_hub/github/routes.py": {
    "MAX_SAFE_INTEGER": "integer"
-  },
-  "src/agent_hub/handover/checks.py": {
-   "RUNNING_MAX": "time"
-  },
-  "src/agent_hub/handover/runs.py": {
-   "MEMORY_MAX_MIB": "integer"
   },
   "src/agent_hub/http/context.py": {
    "limiter": "rate"
@@ -1180,9 +1173,6 @@
   },
   "src/agent_runner/guestlink/errors.py": {
    "POINTERS_MAX": "answer"
-  },
-  "src/agent_runner/handover/objects.py": {
-   "SPEC_MAX": "size"
   },
   "src/agent_runner/hardware.py": {
    "NAME_MAX": "size",
@@ -1957,7 +1947,8 @@
    "MAX_COMMITS": "external",
    "MAX_APPROVALS": "external",
    "NAME_MAX": "size",
-   "MAX_FILES": "external"
+   "MAX_FILES": "external",
+   "MAX_CLASS_PATTERNS": "size"
   },
   "src/agent_runner/logrepeat.py": {
    "MAX_KEYS": "answer"
@@ -2315,12 +2306,6 @@
   "contracts/api/device-browser-live.response.json": {
    "/properties/kbps/maximum": "size"
   },
-  "contracts/api/device-ci-handovers-post.request.json": {
-   "/properties/memory_mib/maximum": "integer"
-  },
-  "contracts/api/device-ci-handovers-room.request.json": {
-   "/properties/memory_mib/maximum": "integer"
-  },
   "contracts/api/device-context-chunk-put.request.json": {
    "/properties/size/maximum": "integer"
   },
@@ -2333,9 +2318,7 @@
   "contracts/api/device-mailboxes-list.response.json": {
    "/properties/mailboxes/maxItems": "answer"
   },
-  "contracts/api/device-operations.request.json": {
-   "/oneOf/0/properties/workspace_copy/properties/memory_mib/maximum": "integer"
-  },
+  "contracts/api/device-operations.request.json": {},
   "contracts/api/device-outbox.request.json": {
    "/properties/items/maxItems": "answer"
   },
@@ -2374,8 +2357,6 @@
    "/oneOf/1/properties/central/properties/operations/maxItems": "answer",
    "/oneOf/1/properties/central/properties/routed/maxItems": "answer",
    "/oneOf/1/properties/subscriptions/properties/shared/items/properties/orgs/maxItems": "answer",
-   "/oneOf/1/properties/ci_handovers/maxItems": "answer",
-   "/oneOf/1/properties/ci_handovers_out/maxItems": "answer",
    "/oneOf/1/properties/credentials_changed/maxItems": "answer",
    "/oneOf/1/properties/delivered_prompt_event_ids/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/dfx_key_held/maxItems": "answer",
@@ -2385,8 +2366,6 @@
    "/oneOf/1/properties/failovers/maxItems": "answer",
    "/oneOf/1/properties/github_defaults/maxItems": "answer",
    "/oneOf/1/properties/github_enablement/maxItems": "answer",
-   "/oneOf/1/properties/handed_runs/maxItems": "answer",
-   "/oneOf/1/properties/handed_runs_out/maxItems": "answer",
    "/oneOf/1/properties/orchestrators/maxItems": "answer",
    "/oneOf/1/properties/orgs/maxItems": "answer",
    "/oneOf/1/properties/pending_prompts/maxItems": "answer",

@@ -669,6 +669,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** präzisiert [Idee 47](#k-idee-47) („nach Aufladung“ = nach einer Gutschrift des Betreibers) und
   [Idee 46](#k-idee-46); die Ergänzung beantwortet die offene Frage F1 aus
   [ADR-079](adr/079-no-approval-as-precondition.md) (Startguthaben statt Freigabe): kein Startguthaben.
+  Ergänzt durch [E-85](#e-85) (Empfehlungsguthaben; gekauftes Guthaben trägt der Betreiber als Art `purchase` ein).
 - **Umsetzung:** gebaut – [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) (KOR-31); die Einstellung
   Startguthaben bleibt 0 (Voreinstellung), vor dem Einschalten der Abrechnung verteilt der Betreiber Guthaben an die
   bestehenden Organisationen ([Runbook](runbooks/credit.md), DOC-05).
@@ -2601,8 +2602,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
   nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
   gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
-  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
-  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behielt seine eigene Grenze
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB), die seit dem Nachtrag zu ADR-080 vom 2026-12-12 nichts mehr begrenzt: der
+  Hub speichert kein Protokoll mehr.
 - **Geschärft am 2026-12-12 – der Hub speichert keine Kopien von Code, ohne Ausnahme:** Git (GitHub) hält den Code.
   Der
   Hub speichert keine Kopie von Code oder von Dateien eines Repositorys, in keiner Form, auch nicht verschlüsselt und
@@ -2630,10 +2632,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
     Arbeitsverzeichnis mehr, der Runner lässt jedes Mitglied `work/` aus dem Archiv eines älteren Gasts weg, bevor er
     etwas versiegelt; die fortgesetzte Session checkt ihre Branches mit `github.checkout` wieder aus.
-  - **Noch offen (widerspricht der Regel, wird entfernt, ist keine Erlaubnis):** Die Übergabe eines laufenden
-    `test.run` oder CI-Checks an ein anderes Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md)
-    §8) lädt noch eine versiegelte Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace`
-    hoch.
+  - **Entfernt (ADR-631, Nachtrag vom 2026-12-12):** Die Übergabe eines `test.run` oder CI-Checks an ein anderes
+    Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) §8) ist zurückgezogen; kein Gerät lädt mehr
+    eine Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace` hoch.
+    Früher gespeicherte Kopien bleiben (E-66), niemand liest sie.
 - **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
 
 <a id="e-68"></a>
@@ -3611,6 +3613,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
   Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
+
+<a id="e-85"></a>
+
+### E-85 – Wer einen Kunden bringt, erhält 10 % von dessen Umsatz als Guthaben, unbefristet
+
+- **Datum:** 2026-12-14
+- **Regel:** Wer einen Kunden auf die Plattform gebracht hat, erhält 10 % jedes Umsatzes dieses Kunden, ohne zeitliche Grenze, als Guthaben der Plattform ([E-14](#e-14)), nie als Geld.
+  Umsatz ist, was der Kunde für Kapazität wirklich bezahlt: der Teil seiner Belastungen für VM-Laufzeit und den dedizierten Mac, den gekauftes Guthaben deckt.
+  Token-Belastungen zählen nicht, weil sie ohne Marge weitergegeben werden; Guthaben vom Betreiber und Empfehlungsguthaben zählen nicht, damit keine Schleife entsteht.
+  Den Kunden bringt, wer die Plattform-Einladung erstellt hat, mit der dessen private Organization entstand; das Guthaben erhält die private Organization des Einladenden.
+  Rückwirkend gibt es nichts: gezählt werden nur Belastungen ab der Einführung.
+- **Wortlaut:** „wir zahlen 10% Refferal“ und „10% auf jeden umsatz, unbefristet, als guthaben“
+- **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
+- **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`); den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 

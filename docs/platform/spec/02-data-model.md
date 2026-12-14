@@ -438,45 +438,20 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 `failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
-A task that moves off a device short of room (ADR-631, hub migration `0103_task_move_marks`; a mark is set only while
-the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` - or, whatever the gate says, for a task whose work VM start is stuck
-(ADR-953 decision 4, its audit row `task.queue_wait` `moving` names the request) - off until implementation step 5 is merged; with the gate off an open
-mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move
-of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main
-session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the
-request; not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an
-answer within `RELEASE_TIMEOUT`, or at the end of the session; the mark is open while the first is set and the second
-is not), `release_target` (the device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request
-cuts a turn that waits for a work VM,
-ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut; CHECK
-`session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
-`session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts
-waiting in a VM start queue -, booked on the target while the mark is open and for the next session until it has a VM,
-also after the device withdrew the waiting start at a cut; CHECK `session_release_mark`: set exactly when
-`release_requested_at` is set, kept after the mark is cleared like `release_target`); on the next main session a move
-created, `moved_from` (the released session, unique: at most one next session per release) and, after a cut,
-`failover_of` = the cut session, read as `session_row.cut`; on the task, `task.moved_at` (its newest move to another
-device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`; a request answered `busy` or not answered starts
-none) and `task.move_after_turn` (set while a turn that could not be cut runs, ADR-631 §6 step 5).
-The reason with
-which the device ends a released session `stopping` and `stopped` is the session failure reason `device_short`
-(`contracts/enums/session-failure-reasons.json`), the reason of the request and of the audit row `task.moved` is
-`contracts/common.json#/$defs/move_reason`.
-The `release_*` columns hold only the newest request of the session, which
-the next request replaces; every request, answer, cut and clearing is kept for good in `session_release` [AO] (KONZEPT
-E-66, the hub does not delete; table above), and `moved_from` restricts the delete of the session it names (`ON DELETE
-RESTRICT`).
-A test run handed to a device with room (ADR-631 §8) is booked on the
-operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover`
-(migration `0105_handed_runs`, implementation step 5); a child placed on another device keeps its instructions in
-`child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4);
-the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
-`session.outside_claimed_at` (timestamptz NULL) and `session.outside_claim_position` (bigint NULL, ≥ 0; migration
-`0108_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the
-session outside the permitted model access (`POST /v1/device/loki/claim`) and, while that claim is open, the
-position of the device's outbox at it; the admission of a log query counts the session as outside while the
-position is set, and the hub clears it when it applies a transition of the session that changes its state, other than
-`resuming`, from a higher position.
+A task that moves off a device short of room (ADR-631, hub migration `0103_task_move_marks`; a mark is set only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` - or, whatever the gate says, for a task whose work VM start is stuck (ADR-953 decision 4, its audit row `task.queue_wait` `moving` names the request) - off until implementation step 5 is merged;
+with the gate off an open mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the request;
+not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an answer within `RELEASE_TIMEOUT`, or at the end of the session;
+the mark is open while the first is set and the second is not), `release_target` (the device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request cuts a turn that waits for a work VM, ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut;
+CHECK `session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item `session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts waiting in a VM start queue -, booked on the target while the mark is open and for the next session until it has a VM,
+also after the device withdrew the waiting start at a cut; CHECK `session_release_mark`: set exactly when `release_requested_at` is set, kept after the mark is cleared like `release_target`);
+on the next main session a move created, `moved_from` (the released session, unique: at most one next session per release) and, after a cut, `failover_of` = the cut session, read as `session_row.cut`; on the task, `task.moved_at` (its newest move to another device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`;
+a request answered `busy` or not answered starts none) and `task.move_after_turn` (set while a turn that could not be cut runs, ADR-631 §6 step 5).
+The reason with which the device ends a released session `stopping` and `stopped` is the session failure reason `device_short` (`contracts/enums/session-failure-reasons.json`), the reason of the request and of the audit row `task.moved` is `contracts/common.json#/$defs/move_reason`.
+The `release_*` columns hold only the newest request of the session, which the next request replaces; every request, answer, cut and clearing is kept for good in `session_release` [AO] (KONZEPT E-66, the hub does not delete; table above), and `moved_from` restricts the delete of the session it names (`ON DELETE RESTRICT`).
+A test run handed to a device with room was booked on the operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover` (migration `0105_handed_runs`); since the ADR-631 addendum of 2026-12-12 nothing is handed and nothing writes them, the rows written before stay (E-66);
+a child placed on another device keeps its instructions in `child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4); the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
+`session.outside_claimed_at` (timestamptz NULL) and `session.outside_claim_position` (bigint NULL, ≥ 0; migration `0108_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the session outside the permitted model access (`POST /v1/device/loki/claim`) and, while that claim is open, the position of the device's outbox at it;
+the admission of a log query counts the session as outside while the position is set, and the hub clears it when it applies a transition of the session that changes its state, other than `resuming`, from a higher position.
 
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),
@@ -498,14 +473,15 @@ main session failed and no retry is pending; `closed` only by user action.
 
 - Table: `context_object`
   - Columns: `id` uuid PK (UUIDv7 of the author device), `org_id`, `wg_id`, `task_id` → `task` **on delete cascade**, `session_id` (a main session), `author_id` (device), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `epoch` NULL, `digest` NULL, `manifest_text` NULL, `sig` bytea NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL,
-    `kind` CHECK in (`context`,`log`,`workspace`) default `context` (KOR-43: a log of a test run or work VM job, ADR-080 §3; listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; logs are pruned beyond `AGENT_HUB_LOG_KEEP` per task and have their own org quota;
-    `workspace` (ADR-631 §8, migration `0105_handed_runs`): the sealed copy of the workspace a `test.run` or the head archive and check a CI check is handed over with, never a checkpoint or a log, uploaded by the session's device for any session of its own and committed with a context manifest, counted in the log quota in a sum of its own while not released,
-    downloaded only by the device the open run or check that names it is handed to, never deleted (KONZEPT E-66): `released_at` NULL (migration `0105_handed_runs`) is set when that run or check ends, expires or fails over, or by `handover.expire` once no open run or check names it for `ORPHAN` (1 h) or its upload got no chunk for 6 h;
-    a released copy is no longer readable, takes no chunk and is refused at a registration, and neither `contexts.expire` nor `storage.context_retention` removes it; that device also stores the log of the run or check for the session)
+    `kind` CHECK in (`context`,`log`,`workspace`) default `context` (`context` a checkpoint, the only kind the hub takes; `log` - the output of a test run or work VM job, ADR-080 §3 - and `workspace` - the sealed copy of a workspace or head archive a handed test run or CI check carried, ADR-631 §8,
+    migration `0105_handed_runs` - were written until the addenda of ADR-080 and ADR-631 of 2026-12-12 only:
+    the hub stores no copy of code, refuses both kinds at the upload and completes no upload of them begun before;
+    the rows stay (KONZEPT E-66), a stored log is read by the members with `task:read`, a workspace copy by nobody;
+    listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; `released_at` was set until 2026-12-12 when no run or check used a workspace copy any more, and nothing sets it since; neither `contexts.expire` nor `storage.context_retention` removes a workspace copy)
   - Notes: `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set.
     Only complete objects are listed or downloaded.
     Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 1, `agent_hub.config.DEFAULT_CONTEXT_KEEP`; 3 before HOT-37 part 2;
-    each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08, a log `AGENT_HUB_LOG_MAX_OBJECT_BYTES`) they are deleted (the object moves to its archive, its chunks are deleted, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
+    each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08; no log is stored since 2026-12-12, ADR-080 addendum of 2026-12-12) they are deleted (the object moves to its archive, its chunks are deleted, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
     a checkpoint holds the transcript and a git reference (`git.json` v2: repository, branch, pushed and unpushed commit per repository directory) and no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; until then it held what git did not hold);
     the checkpoints and logs of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago leave the table by the job `storage.context_retention`; no bundle of `github.bundle` enters a checkpoint (ADR-111 addendum 2026-12-08, point C); uploads without a chunk for 6 h leave it by the job `contexts.expire`;
     since E-66 every such delete moves the object into `context_object_removed` (§2.10); its chunks go by cascade without a copy since 2026-12-14 (`context_chunk_removed` dropped, §2.10 class `deleted`).
@@ -533,7 +509,9 @@ main session failed and no retry is pending; `closed` only by user action.
 - Table: `pr_link_watch`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request; for a link whose first report was `checking`, that report), `polled_at` (the newest report at all;
     orders the assignment), `conflict_since` NULL, `told_key` text NULL, `told_at` NULL, `told_session_id` uuid NULL, `conflict_at` NULL (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it;
-    read as `GREATEST(conflict_at, conflict_since)`, so a `conflict_at` the previous hub code left behind never outlives a newer `conflict_since`), `reason` text NULL (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`, `handed`, `waiting`, `in_turn`, `keeper`; hub migration `20261212151132_pr_watch_bound`);
+    read as `GREATEST(conflict_at, conflict_since)`, so a `conflict_at` the previous hub code left behind never outlives a newer `conflict_since`), `reason` text NULL (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`, `handed`, `waiting`, `in_turn`, `keeper`; hub migration `20261212151132_pr_watch_bound`),
+    `text_codes` text[] NULL (the codes of the rules the pull request's title and text break under its repository's rule, empty when they keep it; the comment gate's codes)
+    and `text_at` NULL (the report that judged them; both or none; hub migration `20261214113029_pr_watch_text`, CONTRIBUTING.md "Pull request text");
     CHECK `conflict_key` and `conflict_since` exactly with `conflict`, the three `told_*` all or none
   - Notes: the merge state of a link as the device of its watching task's newest main session last read it (ADR-608, migration `0093_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over base tip, head and tag (`04-crypto.md` §4.11b), never a SHA;
     `told_*` is the conflict a session was told of (it counts for the watching task only while `told_session_id` is one of its sessions); `reason` why the device's last report did not read the link or did not tell its conflict (null when it gave none and for a settled state).
@@ -546,7 +524,8 @@ main session failed and no retry is pending; `closed` only by user action.
   - Notes: the auto-merge setting of a link (ADR-695 §10 point 1, hub migration `20261211124936_auto_merge`): set by a person with `wg:write` (`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`: the setting replaces the stored one; a request without `conditions` keeps the stored conditions, `{}` clears them);
     without a row `inherit` without extra conditions (the working mode `auto_merge` of the task decides); the extra conditions of decision D1 are the GitHub approvals the head needs, the names of checks that must be `success` and a quiet time after the head's commit
 - Table: `auto_merge_state`
-  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`waiting`, `merging`, `merged`, `stopped`), `reason` text NULL (`enums/auto-merge-reasons.json`), `head_key` text NULL, `facts_key` text NULL (43 b64u each), `attempt` uuid NULL, `refusals` int (0–3), `updated_at`, `restarted` bool (default false, `20261212055535_auto_merge_restarted`);
+  - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`waiting`, `merging`, `merged`, `stopped`), `reason` text NULL (`enums/auto-merge-reasons.json`), `head_key` text NULL, `facts_key` text NULL (43 b64u each), `attempt` uuid NULL, `refusals` int (0–3), `updated_at`, `restarted` bool (default false, `20261212055535_auto_merge_restarted`),
+    `classed` bool (default false, `20261214104512_auto_merge_classed`, ADR-695 addendum of 2026-12-14: decided on a head in a class of a link only its classes make a candidate);
     CHECK `attempt` exactly while `merging`, then with both keys; CHECK `restarted` only while `merging`
   - Notes: the hub's decision of auto-merge of a link (ADR-695 §10 points 4 and 6, `agent_hub.automerge.store.decide`, on `POST /v1/device/pr-watch`): the first missing condition while `waiting`, the ordered `attempt` while `merging`, `merged` after the merge, `stopped` after three refusals of one head (`refusals` counts those of `head_key`, a new head resets them);
     `head_key` and `facts_key` are the device's opaque keys under the workgroup key (`04-crypto.md` §4.11), never a SHA or a name; `facts_key` names the facts of the last ordered attempt (cleared when it was `outdated`) so the hub orders again only on new facts.
@@ -565,13 +544,15 @@ main session failed and no retry is pending; `closed` only by user action.
   - Content: the person whose instruction created the session: the author of the prompt a main session was created for, the triggering person of the `subagent.request` of a child
   - Notes: ID only; null for rows before KOR-46 or when unknown
 - Table / column: `operation.handed_to` NULL, `operation.handed_object` NULL, `operation.handed_mib` NULL
-  - Content: a `test.run` the hub handed to a device with room (migration `0105_handed_runs`, ADR-631 §8): that device, the `workspace` object of the copy and the RAM of the run's VM;
+  - Content: written until the ADR-631 addendum of 2026-12-12 only (nothing is handed since; the values stay, E-66):
+    a `test.run` the hub handed to a device with room (migration `0105_handed_runs`, ADR-631 §8): that device, the `workspace` object of the copy and the RAM of the run's VM;
     the run is booked on the device while `accepted` and, once `executing`, until a heartbeat or connect of the device came 15 s after `started_at` (ADR-631 addendum 6), the device reports its steps, events and log for the session, and the copy is released (kept, `context_object.released_at`) at its end; `handed_to` → `device` on delete restrict (KONZEPT E-66)
   - Notes: set at the registration under the audit lock (`agent_hub.handover`)
 - Table / column: `ci_handover`
   - Content: `id` uuid PK, `org_id`, `wg_id`, `task_id`, `session_id` → `session` on delete restrict (the owner's session), `source_id` / `target_id` → `device` on delete restrict, `object_id` (the `workspace` object), `memory_mib`, `state` CHECK in (`booked`,`running`,`ended`,`gone`), `cancel` NULL CHECK in (`superseded`,`closed`,`stopped`), `outcome` jsonb NULL (the metadata of the CI result:
     state, exit code, times, counts, log object, work VM; no output), `started_at` NULL (set when the target reports `running`; a started check is never taken back by its source, D-14), `created_at`, `updated_at` (migration `0105_handed_runs`, ADR-631 §8)
-  - Notes: a CI check a device short of room handed to a device with room; booked on the target while `booked` and, once `running`, until a heartbeat or connect of the target came 15 s after `started_at`; `handover.expire` ends one `booked` after 1 h or `running` without a report after 26 h as `gone`;
+  - Notes: written until the ADR-631 addendum of 2026-12-12 only (nothing is handed since; the rows stay, E-66):
+    a CI check a device short of room handed to a device with room; booked on the target while `booked` and, once `running`, until a heartbeat or connect of the target came 15 s after `started_at`; `handover.expire` ends one `booked` after 1 h or `running` without a report after 26 h as `gone`;
     a row is kept with its outcome after the check ended (KONZEPT E-66: the writer has no `DELETE`), and `ci_handovers_out` of the source lists it only while open or for an hour after it ended
 - Table / column: `operation.triggered_by` NULL
   - Content: the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess - none for a typed `subagent.request` or `subagent.instruct`, whose person a child would take over, ADR-636 point 5, ADR-631 §7), for the audit only:
@@ -1239,8 +1220,8 @@ plus `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY (the order 
 timestamptz NOT NULL default `now()`.
 The AFTER DELETE trigger `<table>_removed` on the live table runs the function
 `hub.<table>_removed()` and copies every deleted row - by a retention job (`storage.context_retention`, the bounds of
-`AGENT_HUB_CONTEXT_KEEP` / `AGENT_HUB_LOG_KEEP` at a commit, `contexts.expire`, `attachments.expire`), by the previous
-hub code or by `ON DELETE CASCADE`.
+`AGENT_HUB_CONTEXT_KEEP` at a commit (`AGENT_HUB_LOG_KEEP` until 2026-12-12), `contexts.expire`, `attachments.expire`),
+by the previous hub code or by `ON DELETE CASCADE`.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects).
 The bounds of the two object tables bound what readers load, not what is stored; for the tables of class `deleted` they
@@ -1281,7 +1262,9 @@ turns a delete of the previous hub code into nothing.
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration)
 - Class: `additive`
   - Meaning: an update only adds
-  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
+  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
+    `credit_origin` (every change is a `credit_entry` or a `charge_cover`, ADR-1104),
+    `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
     the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `deleted`
   - Meaning: deleted by the owner's decision of 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment): what the retention removes is read and needed by nothing

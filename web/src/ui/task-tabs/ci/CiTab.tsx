@@ -1,8 +1,8 @@
 // Tab "CI" of a task (ADR-691, 06-web.md section 5.6a): the checks of `.agent/ci.json` that the platform's own CI ran
 // for the pull request heads of this task - per head (one run) the repository, number and commit, and per check its
 // name, state (waiting for Review 1, queued, running, passed, failed, timed out, cancelled, error, superseded), start,
-// duration, exit code and test counts, and "Open log" once it ended (`ui/logs/LogView`: text only, one page at a
-// time) with the memory and CPU timeline of its job (JOB-TIMELINE, `OpenJobMemory`: the check's one place for it). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
+// duration, exit code and test counts, and "Open log" once it ended for a log stored before 2026-12-12 (`ui/logs/LogView`:
+// text only, one page at a time) or "Full log not kept by the hub" since then (ADR-080 addendum), with the memory and CPU timeline of its job (JOB-TIMELINE, `OpenJobMemory`: the check's one place for it). The runs are a windowed list (`task.ci`, ADR-086), newest first; the checks of one run are at most 20 (the
 // limit of `.agent/ci.json`). `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
 // commit status (`CiConfig.page`). Everything shown comes from verified, decrypted `ci.check` events checked against
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.

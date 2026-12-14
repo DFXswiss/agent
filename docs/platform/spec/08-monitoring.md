@@ -473,7 +473,7 @@ task tab "CI" opens the same timeline (06-web.md §5.6a), and by its audit row `
 `job_id`); `agent-platform test show <j-…> --task <task>` gives it with `job` null (a CI job has no `workvm.run`
 event).
 The runner's window of a test run's or CI check's job is the job's own start (when the helper started it, not
-when the run was requested) and its end, taken before the log capture.
+when the run was requested) and its end, taken before the VM is deleted.
 A timeline reaches the hub
 a few seconds after the job's end: the web reads a missing one again ("Reload", or when it is opened again).
 
