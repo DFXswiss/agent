@@ -390,10 +390,18 @@ def test_a_main_session_held_by_the_urgency_rule() -> None:
     assert derive.derive(_inputs("idle", main_held=True, **waiting)) == held
     # never the choice of DFX access: a hold never crosses to it (section 2 point 7)
     assert derive.derive(_inputs("idle", main_held=True, main_dfx_choice=True, **waiting)) == held
-    # held before the runner carried the order out, and before a question of the last turn
-    asked = [_op("human.question", "succeeded")]
+    # held before the runner carried the order out
     assert derive.derive(_inputs("working", main_state="working", main_held=True)) == held
-    assert derive.derive(_inputs("idle", main_state="idle", main_held=True, last_turn=asked)) == held
+    # an open question of the task (rule 3a) shows above the hold, as above a quota wait, held idle or suspended;
+    # the used-up credit of a held session stays above the question (`BEFORE_ANSWER`)
+    asked = _op("human.question", "succeeded")
+    question = Attention("needs_decision", "question", "operation", OP)
+    assert derive.derive(_inputs("idle", main_state="idle", main_held=True, asked=asked)) == question
+    assert derive.derive(_inputs("idle", main_held=True, asked=asked, **waiting)) == question
+    assert derive.derive(_inputs("idle", main_held=True, credit_exhausted=True, asked=asked, **waiting)) == credit
+    assert (
+        derive.derive(_inputs("idle", main_state="idle", main_held=True, credit_exhausted=True, asked=asked)) == credit
+    )
     # credit first (ADR-081 section 4 point 6): the hold shows the credit; a quota wait keeps its record (section 10)
     assert derive.derive(_inputs("idle", main_held=True, credit_exhausted=True, **waiting)) == credit
     assert derive.derive(_inputs("working", main_state="working", main_held=True, credit_exhausted=True)) == credit
