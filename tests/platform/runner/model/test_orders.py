@@ -30,7 +30,7 @@ from agent_runner.vm import records as vm_records
 from ..credentials.continued import continued_audits, continued_request, set_turn
 from ..credentials.kit import BOB
 from ..sessions.kit import ORG, desired, session_id, wire
-from .fallback_kit import AT, HOUR, FKit, fallback_kit, listed, on_file, order, state
+from .fallback_kit import AT, HOUR, T0, FKit, fallback_kit, listed, on_file, order, state
 from .kit import ALICE, API_KEY, FLASH, OPUS, TOKEN, api_key_body, model_env, store_record
 from .test_operator import pool_dir, put, token
 
@@ -1444,6 +1444,185 @@ def test_the_runner_reports_what_the_gateway_observed_and_marks_nothing(store_ds
         assert await found.limits() == 0
 
     case(store_dsn, tmp_path, body)
+
+
+def usage_at(found: FKit, sid: str, status: int, at: float) -> None:
+    """The gateway's `usage` record of one request answered with `status`, journaled at the wall time `at`."""
+    zero = dict.fromkeys(("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"), 0)
+    body = {
+        "request_id": "req_1",
+        "model": OPUS,
+        **zero,
+        "thinking_tokens": 0,
+        "context_window_tokens": 0,
+        "request_bytes": 10,
+        "response_bytes": 20,
+        "status": status,
+    }
+    found.guest.emit(sid, "usage", body, ts=time_text(at))
+
+
+def test_a_refusal_names_the_record_version_the_gateway_held(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-818 section 6, amendment 2026-12-14: a `401`, `403` or `402` of a further subscription names the version
+    of the record the session's gateway held when the guest journaled the answer - the version before a renewal's
+    provisioning for an answer journaled before it, the renewed one after it - so the hub can tell the refusal of a
+    token the renewal revoked from a refusal of the record of now. Only towards a hub that takes it, never with a
+    `429`, never for a token file; the device judges nothing."""
+
+    async def body(found: FKit) -> None:
+        pool = found.pool
+
+        async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+            return record == RECORD
+
+        monkeypatch.setattr(operator, "_shared_entry", read)
+        shared = {"api": 6, "shared": [{"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}]}
+        pool.shared[SHARED] = Entry((0, 0, 1, 0), SHARED_TOKEN, None)
+        pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+
+        def hub(given: dict[str, Any], api: int = orders.VERSION_API) -> None:
+            found.set_desired({**obeying(listed(1, given), subscriptions=shared), "model_fallback": {"api": api}})
+
+        sid = await started(found, 1, order())
+        # the owner's own record: no version of a further subscription is kept for it
+        assert orders.memory(found.context).versions == {}
+        hub(on_record(2))
+        found.wall.now = T0 + 100.0
+        await renew(found, sid)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 1, T0 + 100.0)}
+        # the renewal of the record: version 2 is provisioned at T0 + 200
+        pool.shared[SHARED] = Entry((0, 0, 2, 0), token(8), None)
+        found.wall.now = T0 + 200.0
+        await renew(found, sid)
+        assert secret(found.credentials()[-1][1]) == token(8)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 2, T0 + 200.0, 1, T0 + 100.0)}
+        # a provisioning of the version it holds changes nothing (a lost credential provisioned again)
+        found.wall.now = T0 + 250.0
+        await gateways.reprovision(found.kit.session_env, sid)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 2, T0 + 200.0, 1, T0 + 100.0)}
+        usage_at(found, sid, 401, T0 + 150.0)  # carried version 1: journaled before version 2 came
+        usage_at(found, sid, 403, T0 + 200.0)  # journaled when version 2 came: the gateway held it
+        usage_at(found, sid, 402, T0 + 260.0)
+        usage_at(found, sid, 429, T0 + 260.0)  # a limit names no version
+        usage_at(found, sid, 401, T0 + 50.0)  # before the gateway held this record at all: none is known
+        await found.consume()
+        hub(on_record(2), api=orders.WAIT_API)  # a hub before it would refuse the field
+        usage_at(found, sid, 401, T0 + 270.0)
+        await found.consume()
+        sent = [(item["status"], item.get("record_version")) for item in await found.kit.of_kind("access_observation")]
+        assert sent == [("401", 1), ("403", 2), ("402", 2), ("429", None), ("401", None), ("401", None)]
+        # a token file has no record version: nothing is kept, and its refusal names none
+        hub(on_file("a", 3))
+        await renew(found, sid)
+        assert found.pool.bindings == {sid: "a"}
+        assert orders.memory(found.context).versions == {}
+        usage_at(found, sid, 401, T0 + 300.0)
+        await found.consume()
+        last = (await found.kit.of_kind("access_observation"))[-1]
+        assert (last["seq"], last["status"], "record_version" in last) == (3, "401", False)
+        # the session ends: what was kept for it goes with it
+        orders.memory(found.context).versions[sid] = orders.Version(SHARED, 2, T0)
+        orders.forget(found.context, set())
+        assert orders.memory(found.context).versions == {}
+
+    case(store_dsn, tmp_path, body)
+
+
+def further(found: FKit, monkeypatch: pytest.MonkeyPatch, given: dict[str, Any]) -> None:
+    """The pool holds the further subscription `RECORD` in version 1, and the hub, which takes `record_version`,
+    orders `given` for session 1."""
+    pool = found.pool
+
+    async def read(_context: Any, _pool: Any, record: str, _owner: str) -> bool:
+        return record == RECORD
+
+    monkeypatch.setattr(operator, "_shared_entry", read)
+    shared = {"api": 6, "shared": [{"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}]}
+    pool.shared.setdefault(SHARED, Entry((0, 0, 1, 0), SHARED_TOKEN, None))
+    pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+    hub = {"model_fallback": {"api": orders.VERSION_API}}
+    found.set_desired({**obeying(listed(1, given), subscriptions=shared), **hub})
+
+
+def test_a_session_that_starts_on_a_further_subscription_names_the_record_version_of_its_start(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start's provisioning (`ordered._resolved`) keeps the version the gateway holds, as a renewal does: a `401`
+    journaled before the record's renewal names that version, one journaled after it the renewed one."""
+
+    async def body(found: FKit) -> None:
+        given = on_record()
+        further(found, monkeypatch, given)
+        found.wall.now = T0 + 100.0
+        assert (await found.start(1, access=orders.parse(given))).started
+        sid = session_id(1)
+        await found.state(sid, "working")
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 1, T0 + 100.0)}
+        found.pool.shared[SHARED] = Entry((0, 0, 2, 0), token(8), None)
+        found.wall.now = T0 + 200.0
+        await renew(found, sid)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 2, T0 + 200.0, 1, T0 + 100.0)}
+        usage_at(found, sid, 401, T0 + 150.0)
+        usage_at(found, sid, 401, T0 + 250.0)
+        await found.consume()
+        sent = [(item["status"], item.get("record_version")) for item in await found.kit.of_kind("access_observation")]
+        assert sent == [("401", 1), ("401", 2)]
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_reprovisioning_that_brings_the_renewed_record_keeps_its_version(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gateway that lost its credential after the record was renewed gets the renewed version from
+    `gateways.reprovision` before any renewal: that provisioning keeps the version and the former one."""
+
+    async def body(found: FKit) -> None:
+        sid = await started(found, 1, order())
+        further(found, monkeypatch, on_record(2))
+        found.wall.now = T0 + 100.0
+        await renew(found, sid)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 1, T0 + 100.0)}
+        found.pool.shared[SHARED] = Entry((0, 0, 2, 0), token(8), None)
+        found.wall.now = T0 + 200.0
+        await gateways.reprovision(found.kit.session_env, sid)
+        assert secret(found.credentials()[-1][1]) == token(8)
+        assert orders.memory(found.context).versions == {sid: orders.Version(SHARED, 2, T0 + 200.0, 1, T0 + 100.0)}
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_version_a_gateway_held_follows_its_provisionings() -> None:
+    """`orders.provisioned` and `orders.version_at` (module docstring): only a further subscription's entry with a
+    version the contract takes is kept; another record starts without a former version."""
+    context = SimpleNamespace()
+    other = orders.SHARED_PREFIX + "01930060-0000-7000-8000-000000000061"
+    orders.provisioned(context, "s1", (SHARED, (0, 0, 4, 0)), 10.0)
+    assert orders.version_at(context, "s1", 9.0) is None
+    assert orders.version_at(context, "s1", 10.0) == 4
+    orders.provisioned(context, "s1", (SHARED, (0, 0, 5, 0)), 20.0)
+    assert (orders.version_at(context, "s1", 19.9), orders.version_at(context, "s1", 20.0)) == (4, 5)
+    assert orders.version_at(context, "s1", 9.9) is None  # before the former version came
+    assert orders.version_at(context, "s1", 10.0) == 4  # when the former version came
+    # an identity of three parts still carries the version in its third
+    orders.provisioned(context, "s3", (SHARED, (0, 0, 7)), 1.0)
+    assert orders.version_at(context, "s3", 1.0) == 7
+    orders.provisioned(context, "s1", (other, (0, 0, 9, 0)), 30.0)
+    assert (orders.version_at(context, "s1", 29.0), orders.version_at(context, "s1", 31.0)) == (None, 9)
+    for nothing in (None, ("a", (1, 2, 3, 4)), (SHARED, (0, 0, 0, 0)), (SHARED, (0, 0, 2**31, 0)), (SHARED, ())):
+        orders.provisioned(context, "s1", nothing, 40.0)
+        assert orders.version_at(context, "s1", 41.0) is None
+    assert orders.version_at(context, "s2", 41.0) is None
+    at = "2026-12-14T12:00:00.000Z"
+    body = {"session_id": "s1", "seq": 1, "at": at}
+    assert orders.observation("s1", 1, {"status": 401}, at, version=3) == {**body, "status": "401", "record_version": 3}
+    assert orders.observation("s1", 1, {"status": 429}, at, version=3) == {**body, "status": "429"}
+    refused = {"status": 400, "refusal": "model_not_in_plan", "model": OPUS}
+    assert "record_version" not in (orders.observation("s1", 1, refused, at, version=3) or {})
+    # the gateway's own refusal stays no observation, also with a version (#1183)
+    assert orders.observation("s1", 1, {"status": 403, orders.GATEWAY_REFUSAL: True}, at, version=3) is None
 
 
 def test_the_gateways_own_refusal_is_no_observation(

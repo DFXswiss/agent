@@ -20,6 +20,7 @@ from agent_hub.pulls import handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.webhooks import store
 from tests.platform.hub.conftest import FIXED_NOW
 
 ORG = "01a274bd-0000-7000-8000-0000000000aa"
@@ -798,7 +799,7 @@ def test_a_count_that_fails_is_logged_and_never_fails_the_delivery(
         connection.execute("SELECT 1 / 0")
 
     monkeypatch.setitem(handoff.HANDLERS, "issues", broken)
-    monkeypatch.setattr(handoff.store, "count", count_fails)
+    monkeypatch.setattr(store, "count", count_fails)
     with writer.transaction():
         with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
             assert handoff.hand_off_safely(writer, "issues", gh.issues(double(), 1, "opened", 1), 6, FIXED_NOW) == []

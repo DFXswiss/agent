@@ -309,7 +309,8 @@ export async function removeModelCredential(context: RequestsContext, kind: Mode
 
 // --- check and subscription login on the central executor ---
 
-const SUBSCRIPTION_KINDS: readonly unknown[] = ['openai_subscription', 'google_subscription'];
+// only the held family's login: the second program's is `program.login` under `CK` (the owner decision of 2026-12-14)
+const SUBSCRIPTION_KINDS: readonly unknown[] = ['google_subscription'];
 const URL_RE = /^https:\/\/[!-~]{1,2040}$/;
 const USER_CODE_RE = /^[A-Za-z0-9-]{4,32}$/;
 const keysAre = (value: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []) =>
@@ -350,10 +351,8 @@ export function startModelCheck(context: RequestsContext, kind: ModelKind): Prom
   return start(context, 'model.check', { kind });
 }
 
-/** `model.login {kind}`: the subscription login of a family, run by the central executor in a login VM of its host. */
-export function startModelLogin(
-  context: RequestsContext,
-  kind: 'openai_subscription' | 'google_subscription',
-): Promise<PreparedRequest> {
+/** `model.login {kind}`: the subscription login of the held family, run by the central executor in a login VM of its
+ *  host; the hub refuses it with `owner_decision_open` until the owner decides (ADR-1027 section 12 b and c). */
+export function startModelLogin(context: RequestsContext, kind: 'google_subscription'): Promise<PreparedRequest> {
   return start(context, 'model.login', { kind });
 }

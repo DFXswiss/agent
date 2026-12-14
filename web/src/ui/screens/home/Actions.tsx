@@ -38,7 +38,9 @@ const LINK = 'flex min-h-11 items-center rounded border border-gray-300 px-4';
 
 type Status = { kind: 'idle' } | { kind: 'sending' } | { kind: 'sent' } | { kind: 'error'; code: string };
 
-function Question({ task, row }: { readonly task: TaskRow; readonly row: AttentionRow }) {
+/** The agent's question of a `question` / `approval` record, opened in the browser (also for readers of the task
+ *  page's head, who get no answer field: `ui/screens/task/glance/TaskGlance.tsx`). */
+export function Question({ task, row }: { readonly task: TaskRow; readonly row: AttentionRow }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [select] = useState(() => selectQuestion(task.wg_id, row));

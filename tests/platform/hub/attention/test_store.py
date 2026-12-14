@@ -16,6 +16,7 @@ import pytest
 from agent_hub import signals
 from agent_hub.attention import store
 from agent_hub.operations import jobs as operation_jobs
+from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import Audience, MemoryPublisher, Published
 from agent_hub.stream.sse import UNKNOWN, frame_wg
@@ -123,15 +124,135 @@ def test_another_question_while_waiting_is_a_new_occasion_in_the_same_group(
     assert len(occasions) == 2
 
 
-def test_an_agent_that_carries_on_after_asking_starts_a_new_turn(situation: Situation) -> None:
+def test_a_question_stays_open_through_the_turns_the_platform_starts(
+    situation: Situation, occasions: list[dict[str, Any]]
+) -> None:
+    """The case of 2026-12-14 (ADR-076 addendum 2026-12-14): the main session asked, went idle, and the platform woke it
+    because a subagent's turn ended (`working` with `platform_prompt`); nobody had answered, so the question stays the
+    task's open question while it works and after it went idle again, without a second notice."""
+    task, session = situation.working()
+    question = situation.ask(session)
+    situation.step(session, "idle")
+    asked = situation.record(task)
+    assert asked is not None
+    assert (asked.kind, asked.ref_id, asked.seq) == (("needs_decision", "question"), question, 2)
+    situation.step(session, "working", prompts.PLATFORM_TURN)  # a subagent's finish wakes it
+    working = situation.record(task)
+    assert working == asked
+    # a question of the turn it works in now shows once that turn ended; the open one stays until then
+    approval = situation.ask(session, "human.approval")
+    assert situation.record(task) == asked
+    situation.step(session, "idle")
+    again = situation.record(task)
+    assert again is not None
+    assert (again.kind, again.ref_id, again.seq, again.since) == (
+        ("needs_decision", "approval"),
+        approval,
+        3,
+        asked.since,
+    )
+    situation.step(session, "working", prompts.PLATFORM_TURN)
+    situation.step(session, "idle")
+    assert situation.record(task) == again
+    assert [item["reason"] for item in occasions] == ["question", "approval"]  # once per question
+    situation.prompt(task)  # the person's answer ends both
+    assert situation.kind(task) == ("done", "idle")
+
+
+def test_a_turn_a_person_typed_into_the_pane_answers_the_question(situation: Situation) -> None:
     task, session = situation.working()
     situation.ask(session)
     situation.step(session, "idle")
     assert situation.kind(task) == ("needs_decision", "question")
-    situation.step(session, "working")  # e.g. woken by a subagent's finish
+    situation.step(session, "working", prompts.TYPED_TURN)
     assert situation.kind(task) == ("working", "working")
     situation.step(session, "idle")
     assert situation.kind(task) == ("done", "idle")
+
+
+def test_a_report_after_a_typed_answer_books_the_task(situation: Situation) -> None:
+    """Review 1 of #1229: the record and the booking of a report read one definition of a person's input
+    (`store.person_input`), so a report of the turn a person typed into the pane books the task once it ends."""
+    task, session = situation.working()
+    situation.ask(session)
+    situation.step(session, "idle")
+    situation.step(session, "working", prompts.TYPED_TURN)
+    situation.succeeded(session, "task.complete")
+    situation.step(session, "idle")
+    assert situation.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
+    assert situation.kind(task) == ("done", "closed")
+
+
+def test_a_question_before_the_cut_off_counts_only_while_the_record_shows_it(
+    situation: Situation, occasions: list[dict[str, Any]]
+) -> None:
+    """Review 1 of #1229: the migration 20261214195512_open_questions stored `asked_since` for every task with a record,
+    so the deploy re-opens no question the earlier rule had closed and notifies nothing again; a question the record
+    shows at the deploy stays until a person answers it."""
+    task, session = situation.working()
+    shown = situation.ask(session)
+    situation.step(session, "idle")
+    asked = situation.record(task)
+    assert asked is not None
+    other, other_session = situation.working()
+    situation.ask(other_session)  # asked in the turn that works now: the record shows `working`
+    situation.hub.clock.advance(1)
+    situation.desk.execute("UPDATE hub.task_attention SET asked_since = %s", situation.hub.clock())
+    situation.step(session, "working", prompts.PLATFORM_TURN)
+    situation.step(session, "idle")
+    assert situation.record(task) == asked
+    assert asked.ref_id == shown
+    situation.step(other_session, "idle")
+    assert situation.kind(other) == ("done", "idle")
+    assert [item["task_id"] for item in occasions] == [task]
+
+
+def test_the_question_of_a_failed_main_session_stays_open_for_the_next_one(
+    situation: Situation, occasions: list[dict[str, Any]]
+) -> None:
+    """A failure of the session's own work is `blocked/session_failed` without a question; with an open question the
+    record keeps the question (a person's answer starts the next main session), also once a next main session of the
+    task works - until a person answered."""
+    task, session = situation.working()
+    question = situation.ask(session)
+    situation.step(session, "idle")
+    asked = situation.record(task)
+    situation.step(session, "failed", "oom")
+    assert situation.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("failed",)]
+    assert situation.record(task) == asked
+    situation.hub.clock.advance(1)
+    situation.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+        new_id(),
+        task,
+        situation.desk.org,
+        situation.desk.wg,
+        situation.scene.writer.id,
+        situation.scene.device.id,
+        situation.hub.clock(),
+    )
+    situation.desk.execute("UPDATE hub.task SET state = 'working' WHERE id = %s", task)
+    assert situation.refresh(task) is False
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.ref_id) == (("needs_decision", "question"), question)
+    assert [item["reason"] for item in occasions] == ["question"]
+
+
+def test_a_report_of_the_task_done_leaves_the_open_question_open(situation: Situation) -> None:
+    """`task.complete` in a later turn does not book the task while its question waits (`completion.agent_done`), and
+    the record keeps showing the question."""
+    task, session = situation.working()
+    question = situation.ask(session)
+    situation.step(session, "idle")
+    situation.step(session, "working", prompts.PLATFORM_TURN)
+    situation.succeeded(session, "task.complete")
+    situation.step(session, "idle")  # the end of the turn, where `agent_done` would book it
+    assert situation.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("idle",)]
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.ref_id) == (("needs_decision", "question"), question)
 
 
 def test_a_question_asked_a_moment_before_working_is_reported_counts(situation: Situation) -> None:
@@ -173,13 +294,23 @@ def test_a_refused_operation_counts_until_the_same_type_succeeds(situation: Situ
 
 def test_the_newest_operation_that_matters_decides(situation: Situation) -> None:
     task, session = situation.working()
-    situation.ask(session)
+    situation.refused(session, "github.push", "github_not_connected")
     refused = situation.refused(session, "github.commit", "branch_protected")
     situation.refused(session, "github.commit", "no_changes")  # the agent's own business
     situation.step(session, "idle")
     record = situation.record(task)
     assert record is not None
     assert (record.kind, record.ref_id) == (("blocked", "operation_refused"), refused)
+
+
+def test_an_open_question_comes_before_a_refused_operation(situation: Situation) -> None:
+    task, session = situation.working()
+    question = situation.ask(session)
+    situation.refused(session, "github.commit", "branch_protected")
+    situation.step(session, "idle")
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.ref_id) == (("needs_decision", "question"), question)
 
 
 def test_running_operations_and_their_steps_refresh_the_record(situation: Situation) -> None:
