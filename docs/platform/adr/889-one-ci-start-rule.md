@@ -282,7 +282,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    the ledger (`ended`): a restarted controller asks for that key, so the runner joins its result - a success after a
    retry stays a success; an `error` judged for good (the retry schedule's bound reached, its reason not listed, no
    schedule, a heavy check) is restored as ended with its status and starts nothing, until a new command runs it
-   anew (amendment of #1061).
+   anew; every ended run of a heavy or ordered check is kept too, so after a restart a new command for a check that
+   ended `failure` or `success` starts nothing, also when the runner no longer keeps its key (amendment of #1061).
    Every heavy check that has a run on a head gets
    its own status `agent/<name>`, in every setting of the repository's `statuses`, also `aggregate`
    (`controller.posts_check`).

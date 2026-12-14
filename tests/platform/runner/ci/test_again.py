@@ -402,7 +402,7 @@ def test_after_a_restart_a_light_check_whose_retry_passed_stays_a_success(tmp_pa
     clock2[0] += 10.0
     _tick(restarted, poll=False)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
-    assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]  # the key of the run that passed: joined
+    assert unit == []  # the success after the retry is restored as ended (round 6): never the error of the first key
     assert _statuses(github2, "agent/unit")[-1][0] == "success"
     assert not any(description.startswith("retry") for _state, description in _statuses(github2, "agent/unit"))
 
@@ -541,6 +541,39 @@ def test_after_a_restart_a_new_command_runs_a_heavy_error_check_anew(tmp_path: P
     _tick(restarted)
     assert [body["key"] for body in link2.ops("check")] == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
     assert _statuses(github2, "agent/unit")[-1] == ("pending", "running")
+
+
+@pytest.mark.parametrize("state", ["failed", "passed", "timed_out"])
+def test_after_a_restart_a_new_command_never_runs_a_heavy_check_that_ended_by_itself(
+    tmp_path: Path, state: str
+) -> None:
+    """Review 1 round 6 of #1061: a heavy check ended `failure` or `success` on its first key; the controller restarts
+    and the runner no longer keeps the key (more than an hour later, or a reboot). A person's new command must start
+    nothing - no check is sent and the status stays (ADR-889: never run again by a command after failure or
+    success)."""
+    control, link0, github, clock, orders = _ordered(tmp_path)
+    link0.finish("ck-000000000001", state)
+    link0.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control)
+    before = _statuses(github, "agent/unit")[-1]
+    assert before[0] in {"success", "failure"}
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)  # a runner that knows no key
+    github2.files["develop"] = HEAVY_DEFINITION
+    link2.next_check = 10
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    restarted.commands = commands
+    clock2[0] = clock[0] + 7200.0
+    _tick(restarted)
+    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    for _ in range(3):
+        clock2[0] += 400.0
+        _tick(restarted)
+    assert link2.ops("check") == []
+    assert _statuses(github2, "agent/unit")[-1] == before
 
 
 # -- a person's new command for a check that ended `error` -------------------------------------------------------
