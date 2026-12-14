@@ -50,12 +50,13 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    meanwhile), with
    request/response bytes and status; ``provider_outside_allowlist`` when OpenRouter named a provider outside the
    provisioned list (never blocked, 05 §10.2); ``gateway_refusal: true`` when the gateway answered the request itself
-   (refusals 3-6: ``_refuse``), so the runner never takes its status for an answer of the provider about the access. OpenRouter ``usage.cost`` is charged against the budget. An error
-   answer of the provider whose message says the subscription does not cover the model ("Usage credits are required
-   for this model", ``refusal_of``) adds ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer
-   whose message says the prompt is too long for the model's context window (``overflow_of``) is journaled as the fact
-   ``guest.error context_overflow``; the hub decides what follows (``agent_hub.sessions.overflow``). The first
-   accepted request of the agent's own loop after it - and after the process started - carries
+   (refusals 3-6: ``_refuse``), so the runner never takes its status for an answer of the provider about the access.
+   OpenRouter ``usage.cost`` is charged against the budget. An error answer of the provider whose message says the
+   subscription does not cover the model ("Usage credits are required for this model", ``refusal_of``) adds
+   ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer whose message says the prompt is too
+   long for the model's context window (``overflow_of``) is journaled as the fact ``guest.error context_overflow``;
+   the hub decides what follows (``agent_hub.sessions.overflow``). The first accepted request of the agent's own loop
+   after it - and after the process started - carries
    ``context_answered: true`` in its ``usage`` (``_journal_usage``): the conversation fit again. An error answer
    of the provider with a ``Retry-After`` of whole seconds adds them as ``retry_after`` (``provider_wait``; FIX-02
    amendment 2026-12-11: the runner continues a turn a rate limit ended not before that time).
@@ -135,8 +136,8 @@ REQUEST_ID_HEADERS = ("request-id", "x-request-id", "x-generation-id")
 ROUTING_FIELDS = frozenset({"models", "provider", "route", "transforms", "preset"})
 # The only query parameter forwarded to the provider (Claude Code sends `?beta=true`).
 FORWARDED_QUERY = frozenset({"beta"})
-# The `usage` field of a request the gateway answered itself (`Gateway._refuse`): its status is no answer of the provider
-# and says nothing about the access (guest change OWN-REFUSAL).
+# The `usage` field of a request the gateway answered itself (`Gateway._refuse`): its status is no answer of the
+# provider and says nothing about the access (guest change OWN-REFUSAL).
 GATEWAY_REFUSAL = "gateway_refusal"
 # Model requests may hold at most half the API process's handlers (hooks and MCP keep the rest); measured on the VM,
 # no fixed number (`capacity.model_requests`, HOT-42). A request holds its slot until its answer ended (`_Stream.slot`).

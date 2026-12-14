@@ -71,7 +71,8 @@ of DFX access for a task that has read production logs (ADR-775 section 3, `mode
 STATUSES = frozenset({401, 403, 429, 402})
 GATEWAY_REFUSAL = "gateway_refusal"
 """The field of a usage record the gateway answered itself (its turn gate, its budget, a missing credential, a model
-off the allow-list, a provider it could not reach; guest change OWN-REFUSAL): its status is no answer of the provider."""
+off the allow-list, a provider it could not reach; guest change OWN-REFUSAL): its status is no answer of the
+provider."""
 WAIT_API = 4
 """`model_fallback.api` of a hub that takes `retry_after` of a `429` in `access_observation` (FIX-02, 2026-12-11)."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
