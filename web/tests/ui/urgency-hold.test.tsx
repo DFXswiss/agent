@@ -1,0 +1,211 @@
+// U-WEB-ui-urgency-hold (ADR-1148 section 7): the pause of a task by its urgency in the web client - the line of the
+// task page beside the model switch (the hub's hold with its figure, or that none is measured), the line of "My
+// subscriptions" (the hub's count per organization, each a link to its paused tasks, and the thresholds), the state of
+// a held task on its card with the next step "urgency" - and nothing of it while the feature `urgency_quota_pause` is
+// off. Every number is the hub's.
+import { act, render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
+import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
+import { isAttentionRow } from '../../src/core/store/slices/attention';
+import { setConfig } from '../../src/core/store/slices/config';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { setPhase } from '../../src/core/store/slices/session';
+import { putUrgencyHold } from '../../src/core/store/slices/tasks';
+import { urgencyHolds } from '../../src/core/urgency/hold';
+import { I18nProvider } from '../../src/ui/i18n';
+import { Actions } from '../../src/ui/screens/home/Actions';
+import { AgentStateLine } from '../../src/ui/screens/home/AgentStateLine';
+import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { UrgencyHoldLine } from '../../src/ui/screens/task/UrgencyHoldLine';
+import { UrgencyHoldsLine } from '../../src/ui/subscriptions/UrgencyHolds';
+import { record } from '../core/attention/rows';
+import { credWorld } from '../core/credentials/world';
+import { T0 } from '../core/log/world';
+import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
+import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+import { MEASURED, servedHold, servedHolds } from '../core/urgency/served';
+import { mount } from './chat-world';
+
+// the hub's name of the switch (`src/agent_hub/features.json`), written out: the client must ask for exactly it
+const switched = (t: Pick<TaskWorld, 'store'>, on: boolean) =>
+  setConfig(t.store, { features: { urgency_quota_pause: on } } as unknown as PlatformConfig);
+
+const clock = (value: string) =>
+  formatClock(Date.parse(value), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
+
+describe('the line of the task page', () => {
+  it('names the hold the hub gives: urgency, figure with its time, threshold, and how the pause ends', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    switched(t, true);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t');
+    const line = screen.getByTestId('task.urgency-hold');
+    expect(line).toHaveTextContent(
+      `Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of ${clock(MEASURED)}), ` +
+        'below the threshold of 6%. It continues by itself once the figure is back at 6% or above; raising the ' +
+        'urgency lifts the pause.',
+    );
+    expect(line).toHaveAttribute('data-urgency', 'normal');
+    expect(line).toHaveAttribute('data-variant', 'general');
+    expect(line).toHaveAttribute('data-measured', 'true');
+    // without a measured figure it says so; a session on Fable is held by the Fable quota
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ figure: null, urgency: 'low', threshold: 10 })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Paused by its urgency “Low”: the organization's free subscription quota is not measured right now; the threshold is 10%\. It continues by itself once the figure is back at 10% or above/,
+    );
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-measured', 'false');
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ variant: 'fable', urgency: 'high', threshold: 3 })));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Paused by its urgency “High”: the organization's free Fable quota is 4\.5%/,
+    );
+    // a malformed hold is none; and none at all
+    act(() => putUrgencyHold(t.store, row.task_id, servedHold({ urgency: 'urgent' })));
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    act(() => putUrgencyHold(t.store, row.task_id, null));
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+  });
+
+  it('speaks German', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    switched(t, true);
+    putUrgencyHold(t.store, row.task_id, servedHold({ figure: null }));
+    mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t', 'de');
+    expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
+      /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert wieder bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause auf\.$/,
+    );
+  });
+
+  it('shows nothing while the feature is off, also when a hold is stored', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    mount(t, [{ path: '/t', element: <UrgencyHoldLine row={row} /> }], '/t');
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    act(() => switched(t, false));
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    act(() => switched(t, true));
+    expect(screen.getByTestId('task.urgency-hold')).toBeVisible();
+  });
+});
+
+const ORG = '0190f000-0000-7000-8000-0000000000e1';
+const OTHER = '0190f000-0000-7000-8000-0000000000e2';
+
+/** A verified `org.profile` with the organization's name (what the pulled profiles give). */
+const named = (org: string, name: string): EventEntry => ({
+  org,
+  scopeId: org,
+  scopeSeq: 1,
+  receivedAt: null,
+  event: { header: { kind: 'org.profile' } },
+  status: 'verified',
+  code: null,
+  header: { kind: 'org.profile' },
+  body: { name },
+});
+
+describe('the line of "My subscriptions"', () => {
+  it('shows the count per organization the hub gives, each a link to its paused tasks, and the thresholds', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    putEvents(t.store, ORG, [named(ORG, 'Acme')]);
+    const holds = urgencyHolds(
+      servedHolds({
+        orgs: [
+          { org_id: ORG, held: 2 },
+          { org_id: OTHER, held: 0 },
+        ],
+      }),
+    );
+    mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={holds} /> }], '/s');
+    const line = screen.getByTestId('subscriptions.urgency');
+    expect(line).toHaveTextContent(
+      "Tasks paused by their urgency now: Acme: 2 · Organization: 0 – A task pauses while its organization's free " +
+        'subscription quota is below 10% (urgency low), 6% (normal) or 3% (high); urgent tasks never pause.',
+    );
+    const links = screen.getAllByTestId('subscriptions.urgency.org');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      `/o/${ORG}?show=paused`,
+      `/o/${OTHER}?show=paused`,
+    ]);
+    expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['2', '0']);
+  });
+
+  it('says none when the hub counts no organization, in German too', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    mount(
+      t,
+      [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: [] }))} /> }],
+      '/s',
+      'de',
+    );
+    expect(screen.getByTestId('subscriptions.urgency')).toHaveTextContent(
+      'Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben: keine – Eine Aufgabe pausiert, solange das freie ' +
+        'Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; ' +
+        'dringende Aufgaben pausieren nie.',
+    );
+    expect(screen.queryByTestId('subscriptions.urgency.org')).toBeNull();
+  });
+
+  it('shows nothing while the feature is off or the hub names no holds', async () => {
+    const t = await taskWorld();
+    mount(t, [{ path: '/s', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds())} /> }], '/s');
+    expect(screen.queryByTestId('subscriptions.urgency')).toBeNull();
+    const u = await taskWorld();
+    switched(u, true);
+    mount(u, [{ path: '/n', element: <UrgencyHoldsLine holds={null} /> }], '/n');
+    expect(screen.queryByTestId('subscriptions.urgency')).toBeNull();
+  });
+
+  it('stands on the page with the summary that names the holds', async () => {
+    const t = await credWorld();
+    setPhase(t.store, 'unlocked');
+    switched(t, true);
+    const now = T0 + 10 * 60_000;
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], shared: [] }));
+    t.client.on(SUMMARY, () => ({ ...answer(now, variant(now, [])), urgency_holds: servedHolds() }));
+    mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.urgency')).toHaveTextContent(/now: Organization: 2 – /);
+  });
+});
+
+describe('the card of a held task', () => {
+  it('shows the state "Paused" with the reason, and the next step says how the pause ends', async () => {
+    const EN = createI18n('en');
+    const DE = createI18n('de');
+    const held = record('t', { category: 'blocked', reason: 'urgency_hold', ref_kind: 'session', ref_id: null });
+    expect(held.next_action).toBe('urgency');
+    // the hub's record is taken: its next step is one of the closed list
+    expect(isAttentionRow(held)).toBe(true);
+    render(
+      <I18nProvider value={EN}>
+        <AgentStateLine attention={held} now={Date.parse(MEASURED)} testId="card" />
+      </I18nProvider>,
+    );
+    expect(screen.getByTestId('card.state')).toHaveTextContent(
+      /Paused.*Paused by its urgency – the organization's free subscription quota is low/,
+    );
+    expect(DE.t('attention.reason.urgency_hold')).toBe(
+      'Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp',
+    );
+    const t = await taskWorld();
+    const row = taskRow(t);
+    mount(
+      t,
+      [{ path: '/a', element: <Actions org={t.org} task={row} row={held} action="urgency" assign={false} owner /> }],
+      '/a',
+    );
+    expect(screen.getByTestId('attention.urgency')).toHaveTextContent(
+      "The task continues by itself once the organization's free subscription quota is back at the threshold of its " +
+        'urgency. Raising its urgency on the task lifts the pause.',
+    );
+    expect(DE.t('attention.urgency.hint')).toBe(
+      'Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer ' +
+        'Dringlichkeit erreicht. Eine höhere Dringlichkeit in der Aufgabe hebt die Pause auf.',
+    );
+  });
+});

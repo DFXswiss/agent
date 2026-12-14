@@ -203,6 +203,9 @@ export interface TasksState {
   /** The newest model switch per task as the hub names it (`model_switch` of `GET /v1/tasks/{task}`, kept as received;
    * `core/credentials/switches.ts` reads it). */
   readonly modelSwitches: Readonly<Record<string, unknown>>;
+  /** The open hold by urgency per task as the hub names it (`urgency_hold` of `GET /v1/tasks/{task}`, kept as received;
+   * `core/urgency/hold.ts` reads it, ADR-1148). */
+  readonly urgencyHolds: Readonly<Record<string, unknown>>;
 }
 
 declare module '../store' {
@@ -213,7 +216,15 @@ declare module '../store' {
 
 export const slice: Slice<'tasks'> = {
   name: 'tasks',
-  initial: () => ({ tasks: {}, sessions: {}, lists: {}, launches: {}, hubOffsetMs: null, modelSwitches: {} }),
+  initial: () => ({
+    tasks: {},
+    sessions: {},
+    lists: {},
+    launches: {},
+    hubOffsetMs: null,
+    modelSwitches: {},
+    urgencyHolds: {},
+  }),
 };
 
 // --- validation of hub rows (malformed rows are ignored, never half-applied) ---
@@ -441,6 +452,14 @@ export function putModelSwitch(store: Store, task: string, found: unknown): void
     state.modelSwitches[task] === found
       ? state
       : { ...state, modelSwitches: { ...state.modelSwitches, [task]: found } },
+  );
+}
+
+/** Stores the hold by urgency the hub names for `task` (null: none; absent while the feature is off or from an older
+ *  hub: none). */
+export function putUrgencyHold(store: Store, task: string, found: unknown): void {
+  store.update('tasks', (state) =>
+    state.urgencyHolds[task] === found ? state : { ...state, urgencyHolds: { ...state.urgencyHolds, [task]: found } },
   );
 }
 

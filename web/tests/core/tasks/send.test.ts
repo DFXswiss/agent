@@ -578,6 +578,24 @@ describe('loadTask', () => {
     expect(t.store.getState().attention.rows[task]?.seq).toBe(2);
     expect(t.store.getState().tasks.modelSwitches[task]).toBeNull();
   });
+
+  it('keeps the hold by urgency the hub names, as received, and none from an answer without it (ADR-1148)', async () => {
+    const t = await taskWorld();
+    const task = taskRow(t).task_id;
+    const served = { session_id: 's', urgency: 'normal' };
+    let answer: Record<string, unknown> = { urgency_hold: served };
+    t.client.on(`GET /v1/tasks/${task}`, () => ({ task: taskRow(t), sessions: [], ...answer }));
+    await loadTask(t.context, task);
+    expect(t.store.getState().tasks.urgencyHolds[task]).toBe(served);
+    // the feature off (or an older hub): the answer names none, and none is kept
+    answer = {};
+    await loadTask(t.context, task);
+    expect(t.store.getState().tasks.urgencyHolds[task]).toBeNull();
+    // the same answer again leaves the slice as it is
+    const before = t.store.getState().tasks;
+    await loadTask(t.context, task);
+    expect(t.store.getState().tasks.urgencyHolds).toBe(before.urgencyHolds);
+  });
 });
 
 describe('follow-ups and Retry', () => {

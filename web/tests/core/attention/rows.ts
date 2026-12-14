@@ -40,6 +40,7 @@ const PAIRS: Readonly<Record<string, Served>> = {
   'blocked/no_capacity': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
   'blocked/vm_set_aside': served('failed', 'blocked', 'no_agent', 'stuck', 'retry'),
   'blocked/quota_wait': served('paused', 'paused', 'no_agent', 'paused'),
+  'blocked/urgency_hold': served('paused', 'paused', 'no_agent', 'paused', 'urgency'),
   'working/queued': served('starting', 'starting', 'working', 'working'),
   'working/starting': served('starting', 'starting', 'working', 'working'),
   'working/quota_wait': served('paused', 'paused', 'working', 'working'),

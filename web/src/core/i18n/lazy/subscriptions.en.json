@@ -1,5 +1,9 @@
 {
   "title": "My subscriptions",
+  "urgency.held": "Tasks paused by their urgency now:",
+  "urgency.org": "{org}: {n}",
+  "urgency.none": "none",
+  "urgency.thresholds": "A task pauses while its organization's free subscription quota is below {low} (urgency low), {normal} (normal) or {high} (high); urgent tasks never pause.",
   "intro": "Every model subscription of yours, measured centrally by the platform: how much of each window is still free (5 hours, week, week per model), when it resets and how old each measurement is.",
   "usage.link": "Who used how much",
   "usage.back": "Back to My subscriptions",

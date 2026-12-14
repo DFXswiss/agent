@@ -109,6 +109,14 @@ export const directMessagesOff = (state: StoreState): boolean => !directMessages
 /** The `handle` of every route of direct messages. */
 export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
 
+/** The pause of tasks by their urgency while the free subscription quota is low (ADR-1148 section 9): on, the task page
+ *  shows the hold the hub names (`UrgencyHoldLine`) and "My subscriptions" how many tasks it holds (`UrgencyHoldsLine`);
+ *  off, the hub names neither and the client shows nothing of it. */
+export const URGENCY_QUOTA_PAUSE = 'urgency_quota_pause';
+
+/** Whether this hub has the pause by urgency switched on. */
+export const urgencyQuotaPauseOn = (state: StoreState): boolean => featureOn(state.config.config, URGENCY_QUOTA_PAUSE);
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;

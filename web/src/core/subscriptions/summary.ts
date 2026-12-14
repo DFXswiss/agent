@@ -29,6 +29,7 @@ import type { ChartData, Range } from '../monitoring/series';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
+import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import {
   byName,
   operatorOrgs,
@@ -241,6 +242,9 @@ export interface Summary {
   readonly at: number;
   readonly general: Variant;
   readonly fable: Variant;
+  /** How many tasks the pause by urgency holds now per organization, with its thresholds (`urgency_holds`, ADR-1148
+   *  section 7.3, `core/urgency/hold.ts`); null while the feature is off (the hub names none) or malformed. */
+  readonly urgencyHolds: UrgencyHolds | null;
 }
 
 // --- the query ---
@@ -549,7 +553,12 @@ function variant(value: unknown): Variant {
 export function parseSummary(body: unknown): Summary {
   const at = isRecord(body) ? time(body.at) : null;
   if (!isRecord(body) || at === null) return unavailable();
-  return { at, general: variant(body.general), fable: variant(body.fable) };
+  return {
+    at,
+    general: variant(body.general),
+    fable: variant(body.fable),
+    urgencyHolds: urgencyHolds(body.urgency_holds),
+  };
 }
 
 // --- what the page shows ---

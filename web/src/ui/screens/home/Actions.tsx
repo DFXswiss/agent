@@ -12,7 +12,9 @@
 //   /v1/tasks/{task}/model-consent`) and, for the task's owner only, "Always" (the setting `fallback.own_to_dfx`);
 //   without an answer the task continues by itself on the own subscription at its release;
 // - `device_failed` offers nothing: the task continues on another computer by itself (rule E-78 point 6);
-// - `session_failed`, `guest_error`, `device_unreachable`, `no_capacity`: "Try again" (the newest prompt again).
+// - `session_failed`, `guest_error`, `device_unreachable`, `no_capacity`: "Try again" (the newest prompt again);
+// - `urgency_hold` (ADR-1148, next step `urgency`): that it continues by itself and that raising its urgency on the
+//   task lifts the pause.
 //
 // Prompts go through the chat's send code (the sealed prompt is kept for a retry after a lost answer). The entry
 // leaves its group when the hub's live frame says so.
@@ -237,6 +239,13 @@ export function Actions({
               </p>
             )}
           </>
+        )}
+        {action === 'urgency' && (
+          // held by its urgency (ADR-1148): nothing to press here – it continues by itself, and its urgency is raised
+          // on the task, which the entry's title links to
+          <p className="text-sm text-gray-700" data-testid="attention.urgency">
+            {t('attention.urgency.hint')}
+          </p>
         )}
         {action === 'retry' && (
           <button

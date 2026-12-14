@@ -1,5 +1,9 @@
 {
   "title": "Meine Abos",
+  "urgency.held": "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben:",
+  "urgency.org": "{org}: {n}",
+  "urgency.none": "keine",
+  "urgency.thresholds": "Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter {low} (Dringlichkeit niedrig), {normal} (normal) oder {high} (hoch) liegt; dringende Aufgaben pausieren nie.",
   "intro": "Alle deine Modell-Abos, zentral von der Plattform gemessen: wie viel jedes Fensters noch frei ist (5 Stunden, Woche, Woche je Modell), wann es zurückgesetzt wird und wie alt jede Messung ist.",
   "usage.link": "Wer hat wie viel genutzt",
   "usage.back": "Zurück zu Meine Abos",

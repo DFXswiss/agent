@@ -10,7 +10,7 @@
 // Below the header, how the current main session took over the context after a resume (ContextNotice, KOR-33), its
 // interruption by a device failure or its continuation after one (DeviceFailureNotice, ADR-087), its move off a device
 // that was short of room (TaskMoveNote, ADR-631 section 9), and the newest switch of the model access (ModelSwitchLine,
-// ADR-081 section 5).
+// ADR-081 section 5), and beside it the hold of the task by its urgency (UrgencyHoldLine, ADR-1148 section 7).
 // The send sequence of the home screen navigates here at once (WEB-04); the countdown is part of the chat. The header
 // names device and VM of the main session ("on <device> · vm-…", ADR-075 section 6). Below it the agent the task is
 // pinned to (`TaskCombination`, ADR-1027) with what is missing when it cannot run; a task of another agent program
@@ -48,6 +48,7 @@ import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
 import { ModelSwitchLine } from './ModelSwitchLine';
 import { TaskMoveNote } from './TaskMoveNote';
+import { UrgencyHoldLine } from './UrgencyHoldLine';
 import { TaskAgent } from './TaskAgent';
 import { TaskFields } from './TaskFields';
 import { activeTab, Tabs } from './Tabs';
@@ -313,6 +314,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
       <DeviceFailureNotice row={row} />
       <TaskMoveNote row={row} />
       <ModelSwitchLine row={row} />
+      <UrgencyHoldLine row={row} />
       <Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" activeId={selected} />
       {active.id === 'details' ? (
         // the tab holds the task's metadata (number, state, fields of the hub): the line stands above it, as above a

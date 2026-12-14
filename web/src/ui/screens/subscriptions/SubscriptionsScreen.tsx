@@ -13,7 +13,9 @@
 //   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
 //   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
 //   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
-//   the way to the full list beside it. `?charts=1` of older links is ignored.
+//   the way to the full list beside it. `?charts=1` of older links is ignored. Below the heading, while the hub has
+//   the pause by urgency on, one line with how many tasks it holds now per organization and its thresholds
+//   (`UrgencyHoldsLine`, ADR-1148 section 7.3).
 // - `/subscriptions/all` (`SubscriptionsAllScreen`), the full list in the shell of every full list (`FullListPage`
 //   with a body of its own: way back, heading, search over the names of the subscriptions and "Sort by" in the
 //   address): every subscription once (06-web.md section 12.3b, 2026-12-02), in two categories by its use ("DFX Workspace" – the ones sessions may use – and "View only" –
@@ -74,6 +76,7 @@ import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, useOwnerNames } from '../../subscriptions/ProviderList';
 import { overviewAttributes, type OverviewEntry, overviewKey, OverviewRow } from '../../subscriptions/SubscriptionRows';
 import { OwnerNames, TICK_MS, useTexts } from '../../subscriptions/texts';
+import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { useNamedSummary, useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
@@ -448,6 +451,8 @@ export function SubscriptionsScreen() {
         </div>
       </header>
       <SubscriptionsLoadState {...state.load} />
+      {/* how many tasks the pause by urgency holds now, per organization (ADR-1148 section 7.3) */}
+      <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
       {page !== null && page.entries.size === 0 && (
         <>
           <p className="text-gray-700" data-testid="subscriptions.empty">

@@ -98,6 +98,8 @@ export const NEXT_ACTIONS = [
   'consent',
   'automatic',
   'retry',
+  // raise the urgency of a task held by its urgency (ADR-1148 section 7)
+  'urgency',
 ] as const;
 export type NextAction = (typeof NEXT_ACTIONS)[number];
 

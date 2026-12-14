@@ -52,6 +52,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'skills_unavailable',
     // a merge conflict of its pull request stayed untold past the bound of ADR-608; the link says why
     'conflict_untold',
+    // the hub holds the task by its urgency while its organization's free subscription quota is below the threshold
+    // (ADR-1148): no agent works, it continues by itself; raising the urgency lifts the pause
+    'urgency_hold',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)

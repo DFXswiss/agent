@@ -56,6 +56,7 @@ import {
   putModelSwitch,
   putSession,
   putTasks,
+  putUrgencyHold,
   type TaskRow,
 } from '../store/slices/tasks';
 import type { Store } from '../store/store';
@@ -527,6 +528,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   putTasks(context.store, [body.task]);
   // the task's newest model switch (an older hub names none; `core/credentials/switches.ts` checks its form)
   putModelSwitch(context.store, body.task.task_id, body.model_switch ?? null);
+  // its open hold by urgency (ADR-1148; absent while the feature is off; `core/urgency/hold.ts` checks its form)
+  putUrgencyHold(context.store, body.task.task_id, body.urgency_hold ?? null);
   // a malformed record, or one of another task, is ignored (never half-applied)
   if (isAttentionRow(body.attention) && body.attention.task_id === body.task.task_id) {
     putAttention(context.store, body.task.org_id, body.attention);
