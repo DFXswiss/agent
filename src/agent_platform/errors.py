@@ -532,6 +532,22 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform: use `agent-platform billing --org <org_id>` and `agent-platform "
         "task usage --task <task_id>`, and run the command again once it is switched on."
     ),
+    ("hub_refused", "ai_value_off"): (
+        "The AI value overview is switched off on this hub, or the hub does not have it yet; nothing was read or "
+        "written. It is switched per environment by the platform, independent of cost monitoring: use `agent-platform "
+        "costs overview --org <org_id>` meanwhile, and run the command again once it is switched on."
+    ),
+    ("invalid_argument", "ai_value_setting_invalid"): (
+        "`costs value-settings` takes at least one entry, each tier and each subscription once (`option` names the "
+        "entry out of form): `--price TIER=USD` with a monthly price in USD of at most six decimals (`200`, `19.99`) "
+        "or `none`, `--tier SUBSCRIPTION=TIER` with a subscription ID and a tier or `none`. Nothing was sent."
+    ),
+    ("hub_refused", "ai_value_setting_refused"): (
+        "The hub refused an entry of the settings (`options` names it, `pointers` the hub's place): a tier of pro, "
+        "max_5x, max_20x, team_standard, team_premium or enterprise, a price of at most USD 1000000, a subscription "
+        "the organization counts (`agent-platform costs value --org <org_id>` lists them for an admin). Nothing was "
+        "changed; correct it and run the command again."
+    ),
     ("hub_refused", "direct_messages_off"): (
         "Direct messages are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
         "switched per environment by the platform, not by a setting of yours: write on a whiteboard instead "

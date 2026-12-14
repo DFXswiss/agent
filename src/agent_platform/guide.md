@@ -2104,6 +2104,11 @@ agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one
 agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
 agent-platform costs overview --org <org_id> --period 30d --all-people --people-sort real_desc --all-tasks --tasks-sort number_asc
 agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
+agent-platform costs value --org <org_id> --period 30d           # AI value: API value and subscription value, factor
+agent-platform costs value --org <org_id> --period range --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --bucket day --all-tasks --tasks-sort subscription_desc
+agent-platform costs value --org <org_id> --all-people --people-sort tokens_desc --models-sort api_asc
+agent-platform costs value-settings --org <org_id> --price max_20x=200 --price pro=none   # admins: monthly USD per tier
+agent-platform costs value-settings --org <org_id> --tier <subscription_id>=max_20x   # admins: the tier of a subscription
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
@@ -2280,6 +2285,22 @@ search by name or title on the hub (it reads neither): filter the printed rows.
 Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet.
 While
 the hub has the feature off the commands end with `hub_refused`, `reason` `cost_monitoring_off`.
+
+`costs value` is the AI value overview of an organization (ADR-1164), for every member: the tokens of a period valued twice.
+The **API value** (`api`) is what the tokens cost at API list prices (the computed token costs of `costs overview`, without any work-VM compute).
+The **subscription value** (`subscription`) is the subscription cost of the period (per counted subscription its tier's monthly price for the days it was active, a month being 30 days), spread over every token of the period at one price per token.
+Both are comparison values: nothing is charged, and they are never added.
+`labels` names both, `headline` shows both as USD text (display only); every amount, share and order is the hub's, in micro-USD, so the tool shows the same figures as the web page.
+The answer has `totals` (tokens, tasks, people), `api` and `subscription` (each with `value_micro_usd` and `per_million_micro_usd`) and `factor` (the API value divided by the subscription cost; null without tokens or subscription cost).
+`tiers` lists per tier its subscriptions, active days, the monthly price in force and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
+Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
+`subscriptions` (each counted subscription with its `label`, tier and cost) is in the answer of an admin only.
+The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.
+The sums over all tasks of an organization come from `costs value` and `costs overview`, not from `task list`, which reads per workgroup and stays bound to the workgroups you read; a task you cannot read is listed with `readable: false` and its figures only.
+`costs value-settings` (admins) sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable; the tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise`.
+Every change is kept with its time, and a price entered today also values the earlier days of a period.
+An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin`.
+While the hub has the AI value off (its own switch, independent of cost monitoring) both commands end with `hub_refused`, `reason` `ai_value_off`.
 
 A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
 (`--fallback-platform`, on by default).

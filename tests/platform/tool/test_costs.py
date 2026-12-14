@@ -374,7 +374,8 @@ def test_the_guide_examples_reach_the_hub_in_its_form(tool: Tool, on: HubFake, a
     overview = Served(on, f"/v1/orgs/{org}/costs", (200, overview_answer(org, [user], uuid7())))
     person = Served(on, f"/v1/orgs/{org}/costs/people/{user}", (200, person_answer(org, user, [uuid7()], None)))
     guide = (Path(costs.__file__).with_name("guide.md")).read_text(encoding="utf-8")
-    examples = [line.split("#")[0].split() for line in guide.splitlines() if line.startswith("agent-platform costs ")]
+    ours = ("agent-platform costs overview ", "agent-platform costs person ")  # `costs value`: test_aivalue.py
+    examples = [line.split("#")[0].split() for line in guide.splitlines() if line.startswith(ours)]
     assert len(examples) >= 4
     assert any("2026-12-01T00:00:00Z" in words for words in examples)
     for words in examples:

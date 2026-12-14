@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_platform import (
+    aivalue,
     alone,
     automerge,
     billing,
@@ -102,6 +103,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     billing.register,
     consumption.register,
     costs.register,
+    aivalue.register,  # after `costs`: `costs value` and `costs value-settings` join its group
     community.register,
     messages.register,
     alone.register,
