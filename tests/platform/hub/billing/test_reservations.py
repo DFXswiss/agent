@@ -265,8 +265,8 @@ def test_vms_no_session_held_are_computed_by_their_bearer(bill: Bill, vm_class: 
     with its USD equivalent by that bearer and charges nothing (no session bears it), on a platform device of either
     class."""
     now = bill.hub.clock()
-    for resource, usd in (("vcpu", "0.02290217"), ("memory", "0.003069707"), ("disk", "0.10"), ("mac", "0.65")):
-        _price(bill, resource, usd, now - timedelta(hours=2))
+    for resource, price in (("vcpu", "0.02290217"), ("memory", "0.003069707"), ("disk", "0.10"), ("mac", "0.65")):
+        _price(bill, resource, price, now - timedelta(hours=2))
     bill.platform()
     bill.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", vm_class, bill.device.id)
     bill.add_prices(package_list(), valid_from=now - timedelta(hours=2))
@@ -274,7 +274,7 @@ def test_vms_no_session_held_are_computed_by_their_bearer(bill: Bill, vm_class: 
     wg = str(bill.rows("SELECT wg_id FROM hub.session WHERE id = %s", session)[0][0])
     hour = {"from": format_time(now - timedelta(hours=1)), "to": format_time(now), "runtime_ms": 3_600_000}
     lima = {"cpus": 4, "memory_mib": vm_size.memory_mib(4, vm_class), "vm_class": vm_class}
-    items = {
+    items: dict[str, dict[str, Any]] = {
         "workgroup": {"bearer_kind": "workgroup", "wg_id": wg, "vm_id": "vm-0000abcd", "vm_kind": "session", **lima},
         "device": {"bearer_kind": "device", "device_id": bill.device.id, "vm_id": "wvm-0a1b2c3d", "vm_kind": "work"},
         "mac": {"bearer_kind": "mac", "mac_id": MAC, "vm_id": MAC, "vm_kind": "mac", "size": "mac"},

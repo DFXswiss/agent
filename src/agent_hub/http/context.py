@@ -21,6 +21,8 @@ from agent_hub.http.readlog import ReadLog
 PRINCIPAL_KEY = "agent_hub.principal"
 SIGNED_KEY = "agent_hub.signed"
 PENDING_KEY = "agent_hub.pending"
+ROUTE_AUTH_KEY = "agent_hub.route_auth"
+"""The authentication class of the matched route (`RouteSpec.auth`), set by the pipeline; absent when unrouted."""
 
 
 @dataclass(frozen=True)

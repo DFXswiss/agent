@@ -5,8 +5,9 @@ The envelope (`items` with `origin_seq`, `item_kind` and an object `body`) is ch
 is checked here when the item is processed (`parse`): a body that breaks its contract is a content refusal of that item
 (`rejected` with `request_invalid`), and the sequence continues (a poison item must not block the stream). The models
 are strict, refuse unknown fields and use the patterns of `contracts/common.json#/$defs`. Integers that land in
-`integer` columns (`vm.memory_mib`, `vm.disk_gib`, `metric_sample.free_vm_slots`) are capped at 2^31 - 1, below the
-contract's 2^53 - 1, so that a too large value is a refusal instead of a database error.
+`integer` columns (`vm.memory_mib`, `vm.disk_gib`, `metric_sample.free_vm_slots`,
+`access_observation.record_version`) are capped at 2^31 - 1, at or below the contract's maximum, so that a too large
+value is a refusal instead of a database error.
 
 `event` and `wrap` bodies keep their inner object as it is: the event rules (`agent_hub.events.store`) and the wrap
 rules (`agent_hub.wraps.rules`) check them, as they do for `POST /v1/events` and `POST /v1/device/wraps`.
@@ -681,15 +682,21 @@ class AccessObservationBody(Strict):
     model: ModelId | None = None
     retry_after: Annotated[int, Field(ge=0, le=999_999_999, strict=True)] | None = None
     """The provider's `Retry-After` of a `429` in seconds (FIX-02 amendment 2026-12-11), and only of a `429`."""
+    record_version: Annotated[int, Field(ge=1, le=MAX_INT4, strict=True)] | None = None
+    """The version of the subscription record the session's gateway was provisioned from, only with a `401`, `403`
+    or `402` (ADR-818 section 6, amendment 2026-12-14): at most the record's `integer` column, and a version the hub
+    does not hold blocks nothing (`agent_hub.models.limits`)."""
     at: Time
 
     @model_validator(mode="after")
     def _model_of_a_refused_model(self) -> AccessObservationBody:
-        _absent_not_null(self, ("model", "retry_after"))
+        _absent_not_null(self, ("model", "retry_after", "record_version"))
         if (self.model is not None) != (self.status == "model_not_in_plan"):
             raise ValueError("model names the model of a refused model, and only that")
         if self.retry_after is not None and self.status != "429":
             raise ValueError("retry_after is the provider's wait of a 429, and only of that")
+        if self.record_version is not None and self.status not in ("401", "403", "402"):
+            raise ValueError("record_version names the record of a refused credential, and only that")
         return self
 
 
