@@ -14,6 +14,18 @@ without spaces, ASCII only, members in a fixed order), every line ending in `\\n
    `agent-hub-export-v1\\n<hub key id>\\n<org id>\\n<rows>\\n<sha256>`. `agent-hub restore` refuses a file whose
    bytes or signature do not verify, so no line can be changed, added or removed unnoticed (decision DR-01 2).
 
+Split form (one backup of every org): the tables every export selects completely (`agent_hub.backup.tables.HUB_WIDE`,
+the audit chain above all) are written once, into the hub-wide file `agent-hub-export-hub-wide-v1`
+(`write_hub_wide`): the header `{"format","exported_at","hub_key_id","schema","platform_head","audit_head"}`, the rows
+of those tables in the same line form, and the trailer `{"trailer","rows","sha256","signature"}` (`trailer` its format
+name, the signature over `agent-hub-export-hub-wide-v1\\n<hub key id>\\n<rows>\\n<sha256>`). An org file of the split
+form (`write_export` with `hub_wide`) holds every line of its self-contained form but the rows of those tables, and its
+header ends with the member `hub_wide` `{"sha256","rows"}`: the digest and row count of the trailer of the hub-wide
+file it belongs to, covered by its own digest and signature. The export refuses a hub-wide file whose signature, schema
+or heads differ from its own snapshot (`HubWideMismatch`), and the restore refuses an org file of the split form
+without exactly that hub-wide file (`agent_hub.backup.restore`). Without `hub_wide` an org file keeps its
+self-contained form.
+
 The rows are read in one `REPEATABLE READ, READ ONLY` transaction of the writer role: the file is one consistent
 snapshot while the hub keeps running. The hub stores only ciphertext and the metadata of 04-crypto.md section 7
 (02-data-model.md section 1.1), and the export copies stored values unchanged, so the file holds no plaintext.
@@ -40,7 +52,15 @@ from uuid import UUID
 import psycopg
 
 from agent_core.signing import HubSigner
-from agent_hub.backup.tables import FORMAT, RULE_BY_TABLE, Table, encode_row, export_tables, format_timestamp
+from agent_hub.backup.tables import (
+    FORMAT,
+    HUB_WIDE,
+    RULE_BY_TABLE,
+    Table,
+    encode_row,
+    export_tables,
+    format_timestamp,
+)
 from agent_hub.db.blocks import blocks, size_sql
 
 Connection = psycopg.Connection[Any]
@@ -61,10 +81,37 @@ HEADER_ORDER = (
     "audit_head",
 )
 TRAILER_ORDER = ("trailer", "rows", "sha256", "signature")
+HUB_WIDE_FORMAT = "agent-hub-export-hub-wide-v1"
+"""The format of the hub-wide file of a split backup (module docstring)."""
+HUB_WIDE_HEADER_ORDER = ("format", "exported_at", "hub_key_id", "schema", "platform_head", "audit_head")
+SPLIT_HEADER_ORDER = (*HEADER_ORDER, "hub_wide")
+"""The header of an org file of the split form: the self-contained header and the reference to its hub-wide file."""
+HUB_WIDE_REF_ORDER = ("sha256", "rows")
+NIL = UUID(int=0)
 
 
 class OrgUnknown(LookupError):
     """No org with this ID exists."""
+
+
+class HubWideMismatch(ValueError):
+    """The hub-wide file names another schema, platform-log head or audit head than the org export's snapshot."""
+
+
+@dataclass(frozen=True)
+class HubWideRef:
+    """What an org file of the split form needs of its hub-wide file: the digest and row count of its trailer (the
+    reference), and the schema and heads of its header (checked against the org export's snapshot)."""
+
+    sha256: str
+    rows: int
+    schema: list[str]
+    platform_head: dict[str, object] | None
+    audit_head: dict[str, object] | None
+
+    def member(self) -> dict[str, object]:
+        """The header member `hub_wide` of the org file."""
+        return {"sha256": self.sha256, "rows": self.rows}
 
 
 def line(value: dict[str, Any]) -> bytes:
@@ -75,6 +122,11 @@ def line(value: dict[str, Any]) -> bytes:
 def signed_text(hub_key_id: str, org_id: str, rows: int, digest: str) -> bytes:
     """The text the trailer signature covers."""
     return "\n".join([FORMAT, hub_key_id, org_id, str(rows), digest]).encode("ascii")
+
+
+def hub_wide_signed_text(hub_key_id: str, rows: int, digest: str) -> bytes:
+    """The text the trailer signature of a hub-wide file covers."""
+    return "\n".join([HUB_WIDE_FORMAT, hub_key_id, str(rows), digest]).encode("ascii")
 
 
 @dataclass(frozen=True)
@@ -141,20 +193,34 @@ def header(connection: Connection, org: UUID, hub_key_id: str, now: datetime) ->
     found = connection.execute("SELECT log_head_seq, log_head_hash FROM hub.org WHERE id = %s", (org,)).fetchone()
     if found is None:
         raise OrgUnknown("unknown org")
-    schema = [row[0] for row in connection.execute("SELECT checksum FROM hub.schema_version ORDER BY version")]
-    platform = connection.execute("SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1")
-    audit = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")
     values: dict[str, object] = {
         "format": FORMAT,
         "org_id": str(org),
         "exported_at": format_timestamp(now),
         "hub_key_id": hub_key_id,
-        "schema": schema,
         "log_head": _head(found),
-        "platform_head": _head(platform.fetchone()),
-        "audit_head": _head(audit.fetchone()),
+        **_hub_state(connection),
     }
     return {name: values[name] for name in HEADER_ORDER}
+
+
+def _hub_state(connection: Connection) -> dict[str, object]:
+    """The applied migrations and the heads of the platform log and the audit chain (null while empty)."""
+    schema = [row[0] for row in connection.execute("SELECT checksum FROM hub.schema_version ORDER BY version")]
+    platform = connection.execute("SELECT seq, entry_hash FROM hub.platform_entry ORDER BY seq DESC LIMIT 1")
+    audit = connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1")
+    return {"schema": schema, "platform_head": _head(platform.fetchone()), "audit_head": _head(audit.fetchone())}
+
+
+def hub_wide_header(connection: Connection, hub_key_id: str, now: datetime) -> dict[str, object]:
+    """The header line of the hub-wide file."""
+    values: dict[str, object] = {
+        "format": HUB_WIDE_FORMAT,
+        "exported_at": format_timestamp(now),
+        "hub_key_id": hub_key_id,
+        **_hub_state(connection),
+    }
+    return {name: values[name] for name in HUB_WIDE_HEADER_ORDER}
 
 
 def _sizes(cursor: psycopg.ServerCursor[Any]) -> Iterator[int]:
@@ -186,25 +252,73 @@ def rows(connection: Connection, table: Table, selection: Selection, now: dateti
                 yield encode_row(table, record)
 
 
-def write_export(connection: Connection, org: UUID, signer: HubSigner, out: BinaryIO, now: datetime) -> int:
-    """Write the export of `org` to `out`; the number of rows. Runs its own snapshot transaction."""
-    digest = hashlib.sha256()
+class _Body:
+    """The lines before the trailer: written to `out` and hashed as they are formed, counted when they are rows."""
 
-    def emit(data: bytes) -> None:
-        digest.update(data)
-        out.write(data)
+    def __init__(self, out: BinaryIO) -> None:
+        self._out = out
+        self._digest = hashlib.sha256()
+        self.rows = 0
 
-    count = 0
+    def emit(self, value: dict[str, Any]) -> None:
+        data = line(value)
+        self._digest.update(data)
+        self._out.write(data)
+
+    def table(self, connection: Connection, table: Table, selection: Selection, now: datetime) -> None:
+        for row in rows(connection, table, selection, now):
+            self.emit({"table": table.name, "row": row})
+            self.rows += 1
+
+    def sha256(self) -> str:
+        return self._digest.hexdigest()
+
+
+def write_export(
+    connection: Connection,
+    org: UUID,
+    signer: HubSigner,
+    out: BinaryIO,
+    now: datetime,
+    *,
+    hub_wide: HubWideRef | None = None,
+) -> int:
+    """Write the export of `org` to `out`; the number of rows. Runs its own snapshot transaction. With `hub_wide` the
+    file has the split form (module docstring): without the rows of `HUB_WIDE`, with the reference to that hub-wide
+    file, and HubWideMismatch when its schema or heads are not those of the snapshot."""
+    body = _Body(out)
     with connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        emit(line(header(connection, org, signer.key_id, now)))
+        first = header(connection, org, signer.key_id, now)
+        if hub_wide is not None:
+            state = [hub_wide.schema, hub_wide.platform_head, hub_wide.audit_head]
+            if state != [first["schema"], first["platform_head"], first["audit_head"]]:
+                raise HubWideMismatch("the hub-wide file is of another state of the hub")
+            first["hub_wide"] = hub_wide.member()
+        body.emit(first)
         tables = export_tables(connection)
         selection = select(connection, org)
         for table in tables:
-            for row in rows(connection, table, selection, now):
-                emit(line({"table": table.name, "row": row}))
-                count += 1
-    sha256 = digest.hexdigest()
-    signature = signer.sign(signed_text(signer.key_id, str(org), count, sha256))
-    out.write(line({"trailer": FORMAT, "rows": count, "sha256": sha256, "signature": signature}))
-    return count
+            if hub_wide is None or table.name not in HUB_WIDE:
+                body.table(connection, table, selection, now)
+    sha256 = body.sha256()
+    signature = signer.sign(signed_text(signer.key_id, str(org), body.rows, sha256))
+    out.write(line({"trailer": FORMAT, "rows": body.rows, "sha256": sha256, "signature": signature}))
+    return body.rows
+
+
+def write_hub_wide(connection: Connection, signer: HubSigner, out: BinaryIO, now: datetime) -> int:
+    """Write the hub-wide file of a split backup to `out` (module docstring); the number of rows. Runs its own
+    snapshot transaction."""
+    body = _Body(out)
+    with connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        body.emit(hub_wide_header(connection, signer.key_id, now))
+        nobody = Selection(org=NIL, wgs=[], users=[], devices=[])  # `ALL_ROWS` reads none of its sets
+        for table in export_tables(connection):
+            if table.name in HUB_WIDE:
+                body.table(connection, table, nobody, now)
+    sha256 = body.sha256()
+    signature = signer.sign(hub_wide_signed_text(signer.key_id, body.rows, sha256))
+    out.write(line({"trailer": HUB_WIDE_FORMAT, "rows": body.rows, "sha256": sha256, "signature": signature}))
+    return body.rows

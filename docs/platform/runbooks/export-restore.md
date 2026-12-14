@@ -50,6 +50,32 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
 - rows with no owner at all (an anonymous agent pairing with its network address, its ceremonies and nonces; in
   `row_history` kind `none`) stay in the hub database only and go into no export (KONZEPT part D, E-66 (f)).
 
+### 1a. Split form: the hub-wide tables once per backup
+
+A backup of every organization does not need the hub-wide tables once per organization.
+The split form writes them once:
+
+- `agent-hub export --hub-wide --out <file>` writes the hub-wide file `agent-hub-export-hub-wide-v1`: header, the rows of every table whose rule selects all rows, and a signed trailer with its own row count and digest.
+  These tables are `HUB_WIDE` in `src/agent_hub/backup/tables.py`: the whole audit chain with its checkpoints, the platform log, the platform roles, keys and certificates, the community, the price lists and the other hub-wide tables.
+- `agent-hub export --org <org id> --hub-wide-file <file> --out <file>` writes the organization's file without those tables.
+  Its header names the hub-wide file it belongs to: the member `hub_wide` with the digest and row count of that file's trailer, covered by the org file's own digest and signature.
+- `--hub-wide-file` is the hub-wide file itself or a file of just its first and last line (header and trailer), so the hub-wide file may be compressed before the org exports run.
+  The export refuses it (`failed hub_wide`) unless the hub key signed it and it names the schema, platform-log head and audit head of the export's own snapshot: the files of one backup are of one state of the hub.
+- Without `--hub-wide-file` the organization's file is self-contained, exactly as before; the caller chooses the form per call.
+
+Nothing is deleted or left out: the split backup holds every row of the self-contained files, each hub-wide row once instead of once per organization.
+The audit chain stays complete in one file, from `seq` 1 to its head with every checkpoint, so it is verified and continued as a whole (DR-01 decision 1, rule [E-66](../KONZEPT.md#e-66)).
+The saving per full backup is (N - 1) times the compressed hub-wide part, where N is the number of organizations.
+
+Restore a split backup with all its files in one run (section 3): `agent-hub restore --in <org file> … --in <hub-wide file>`.
+The restore refuses, before it inserts anything:
+
+- an org file of the split form without exactly the hub-wide file it names, also one of another digest, row count, schema or heads (`failed file:hub_wide`);
+- a hub-wide file no org file names (`failed file:hub_wide`) and a second hub-wide file (`failed file:duplicate_hub_wide`);
+- a hub-wide row in an org file of the split form, or any other row in the hub-wide file (`failed file:part`).
+
+The hub-wide rows are staged once however many org files there are, and self-contained files restore as before, also together with split ones.
+
 The restore inserts a table with an identity column (`removed_seq` of the archives) with `OVERRIDING SYSTEM VALUE`, so
 the exported numbers stay, and then moves the column's sequence past the highest number (`setval`).
 
@@ -62,6 +88,7 @@ Output `exported <rows>`.
 Exit codes: 0 ok, 1 refused, 2 configuration error, 3 database unreachable.
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
 (the dump is the primary backup; the export is the verified, per-org portable form).
+For a backup of every organization use the split form (section 1a): the hub-wide file first, then each organization with `--hub-wide-file`.
 The files of one restore must
 come from one state of the hub: stop the hub, export every organization, then start the hub again.
 A restore of

@@ -18,6 +18,11 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 4. `file`: every file is in the writer's form (each line re-serialises to its own bytes; members, order and value
    forms as written; header, rows in table order, trailer), its `sha256` and row count match (the skipped rows count
    like every line), its rows are consistent with its header (the org's log head, the platform-log and audit heads);
+   a backup of the split form (`agent_hub.backup.export`) is its org files and their one hub-wide file: an org file of
+   that form holds no hub-wide row and the hub-wide file nothing else (`file:part`), every such org file names the
+   digest, row count, schema and heads of exactly that hub-wide file, which the run holds once (`file:hub_wide`,
+   `file:duplicate_hub_wide`, `check_parts`), so the hub-wide rows are staged once however many org files there are;
+   self-contained files restore as before, also next to split ones;
 5. `signature`: the trailer is signed by the configured hub key (`hub_key_id` equal to `AGENT_HUB_HUB_KEY_ID`);
 6. `not_empty`: every hub table except `schema_version` and the tables a migration seeds (`TableRule.seeded`: the
    rollup cursor, the market prices of ADR-477 and the start of the time matching of prompts and steps,
@@ -80,11 +85,26 @@ from agent_core.signing import b64url_decode
 from agent_hub.audit.chain import AuditRow, StoredAudit, verify_rows
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_signature_valid
 from agent_hub.backup import rebuild
-from agent_hub.backup.export import HEADER_ORDER, TRAILER_ORDER, Selection, line, select, signed_text
+from agent_hub.backup.export import (
+    HEADER_ORDER,
+    HUB_WIDE_FORMAT,
+    HUB_WIDE_HEADER_ORDER,
+    HUB_WIDE_REF_ORDER,
+    NIL,
+    SPLIT_HEADER_ORDER,
+    TRAILER_ORDER,
+    HubWideRef,
+    Selection,
+    hub_wide_signed_text,
+    line,
+    select,
+    signed_text,
+)
 from agent_hub.backup.tables import (
     DROPPED,
     EXCLUDED,
     FORMAT,
+    HUB_WIDE,
     OWN_ORG_ROWS,
     RULE_BY_TABLE,
     RULES,
@@ -133,6 +153,10 @@ READ_BYTES = 16 * 1024 * 1024
 """At most about this many stored bytes per block of a verifying read (a larger row alone)."""
 SIZE_ROWS = 10_000
 """Row sizes read per fetch of the size cursor."""
+FULL, ORG_PART, HUB_PART = "full", "org", "hub"
+"""The kinds of file a restore reads: a self-contained org file, an org file of the split form and the hub-wide file
+(`agent_hub.backup.export`)."""
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 STAGING_FILE, STAGING_LINE, STAGING_STAMP = "restore_file", "restore_line", "restore_stamp"
 """The columns a staging table adds to its hub table: the file's position in the run, the line in the file, and the
 file's `exported_at` (the newest export wins)."""
@@ -247,6 +271,8 @@ class ExportFile:
     header: Row
     trailer: Row
     skipped: dict[str, int] = field(default_factory=dict)
+    kind: str = FULL
+    """`FULL`, `ORG_PART` or `HUB_PART`."""
 
 
 def _refuse_constant(_name: str) -> object:
@@ -284,19 +310,44 @@ def _head_valid(value: object, *, nullable: bool) -> bool:
     )
 
 
-def _header(value: Row) -> Row:
-    if tuple(value) != HEADER_ORDER or value["format"] != FORMAT:
-        raise _file_invalid("header")
-    if not all(isinstance(value[name], str) for name in ("org_id", "exported_at", "hub_key_id")):
+def _reference_valid(value: object) -> bool:
+    """The header member `hub_wide` of an org file of the split form: `{"sha256","rows"}`."""
+    return (
+        isinstance(value, dict)
+        and tuple(value) == HUB_WIDE_REF_ORDER
+        and isinstance(value["sha256"], str)
+        and _SHA256.fullmatch(value["sha256"]) is not None
+        and isinstance(value["rows"], int)
+        and not isinstance(value["rows"], bool)
+    )
+
+
+def _kind(value: Row) -> str:
+    """The kind of file its header names; `file:header` for any other header."""
+    members = tuple(value)
+    if members == HEADER_ORDER and value["format"] == FORMAT:
+        return FULL
+    if members == SPLIT_HEADER_ORDER and value["format"] == FORMAT and _reference_valid(value["hub_wide"]):
+        return ORG_PART
+    if members == HUB_WIDE_HEADER_ORDER and value["format"] == HUB_WIDE_FORMAT:
+        return HUB_PART
+    raise _file_invalid("header")
+
+
+def _header(value: Row) -> tuple[Row, str]:
+    """The header and the kind of its file."""
+    kind = _kind(value)
+    texts = ("exported_at", "hub_key_id") if kind == HUB_PART else ("org_id", "exported_at", "hub_key_id")
+    if not all(isinstance(value[name], str) for name in texts):
         raise _file_invalid("header")
     schema = value["schema"]
     if not isinstance(schema, list) or not all(isinstance(item, str) for item in schema):
         raise _file_invalid("header")
-    if not _head_valid(value["log_head"], nullable=False):
+    if kind != HUB_PART and not _head_valid(value["log_head"], nullable=False):
         raise _file_invalid("header")
     if not _head_valid(value["platform_head"], nullable=True) or not _head_valid(value["audit_head"], nullable=True):
         raise _file_invalid("header")
-    return value
+    return value, kind
 
 
 def _open(source: Source) -> BinaryIO:
@@ -368,15 +419,25 @@ class _Heads:
         elif table == "audit":
             self.audit.see(row)
 
-    def check(self, header: Row) -> None:
-        """The header's heads are those of the file's rows, and the file holds its org."""
-        if [row["id"] for row in self.orgs] != [header["org_id"]]:
-            raise _file_invalid("org")
-        org = self.orgs[0]
-        if {"seq": org["log_head_seq"], "hash": org["log_head_hash"]} != header["log_head"]:
-            raise _file_invalid("heads")
+    def check(self, header: Row, kind: str = FULL) -> None:
+        """The header's heads are those of the file's rows, and an org file holds its org. An org file of the split
+        form holds no platform log and no audit: its heads are those of its hub-wide file (`check_parts`)."""
+        if kind != HUB_PART:
+            if [row["id"] for row in self.orgs] != [header["org_id"]]:
+                raise _file_invalid("org")
+            org = self.orgs[0]
+            if {"seq": org["log_head_seq"], "hash": org["log_head_hash"]} != header["log_head"]:
+                raise _file_invalid("heads")
+        if kind == ORG_PART:
+            return
         if self.platform.value() != header["platform_head"] or self.audit.value() != header["audit_head"]:
             raise _file_invalid("heads")
+
+
+def _check_part(kind: str, table: str) -> None:
+    """`file:part` for a hub-wide row in an org file of the split form, or any other row in the hub-wide file."""
+    if kind != FULL and (table in HUB_WIDE) != (kind == HUB_PART):
+        raise _file_invalid("part")
 
 
 def read_file(connection: Connection, source: Source, file_index: int, tables: Mapping[str, Table]) -> ExportFile:
@@ -386,10 +447,10 @@ def read_file(connection: Connection, source: Source, file_index: int, tables: M
         trailer_start, size = _trailer_start(stream)
         stream.seek(0)
         first = stream.readline()
-        header = _header(_object(first[:-1]))
+        header, kind = _header(_object(first[:-1]))
         stream.seek(trailer_start)
         trailer = _object(stream.read(size - trailer_start)[:-1])
-        if tuple(trailer) != TRAILER_ORDER or trailer["trailer"] != FORMAT:
+        if tuple(trailer) != TRAILER_ORDER or trailer["trailer"] != header["format"]:
             raise _file_invalid("trailer")
         digest = hashlib.sha256(first)
         order = {rule.table: index for index, rule in enumerate(RULES)}
@@ -416,6 +477,7 @@ def read_file(connection: Connection, source: Source, file_index: int, tables: M
                 if value["table"] not in RULE_BY_TABLE:
                     raise _file_invalid("row")
                 table = tables[value["table"]]
+                _check_part(kind, table.name)
                 row = value["row"]
                 # by name, not by position (ADR-504 section 4): two databases with the same migrations can hold the
                 # columns of a table in another order, and the file keeps the order of the exporting database
@@ -434,14 +496,70 @@ def read_file(connection: Connection, source: Source, file_index: int, tables: M
                 heads.see(table.name, row)
     if trailer["rows"] != count or trailer["sha256"] != digest.hexdigest():
         raise _file_invalid("digest")
-    heads.check(header)
-    return ExportFile(header=header, trailer=trailer, skipped=skipped)
+    heads.check(header, kind)
+    return ExportFile(header=header, trailer=trailer, skipped=skipped, kind=kind)
+
+
+def check_parts(files: Sequence[ExportFile]) -> None:
+    """The files of the split form belong together (step `file`): at most one hub-wide file (`file:duplicate_hub_wide`,
+    so its rows are staged once), and every org file of the split form names exactly that file - the digest and row
+    count of its trailer - and the same hub key, schema and heads (`file:hub_wide`, also when the hub-wide file is
+    missing). A hub-wide file no org file names is refused alike: the files are not one backup."""
+    hubs = [parsed for parsed in files if parsed.kind == HUB_PART]
+    parts = [parsed for parsed in files if parsed.kind == ORG_PART]
+    if len(hubs) > 1:
+        raise _file_invalid("duplicate_hub_wide")
+    if hubs and not parts:
+        raise _file_invalid("hub_wide")
+    for parsed in parts:
+        if not hubs or not _belongs(parsed, hubs[0]):
+            raise _file_invalid("hub_wide")
+
+
+def _belongs(part: ExportFile, hub: ExportFile) -> bool:
+    reference = {"sha256": hub.trailer["sha256"], "rows": hub.trailer["rows"]}
+    same = ("hub_key_id", "schema", "platform_head", "audit_head")
+    return part.header["hub_wide"] == reference and all(part.header[name] == hub.header[name] for name in same)
+
+
+def _signed(parsed: ExportFile) -> bytes:
+    header, trailer = parsed.header, parsed.trailer
+    if parsed.kind == HUB_PART:
+        return hub_wide_signed_text(header["hub_key_id"], trailer["rows"], trailer["sha256"])
+    return signed_text(header["hub_key_id"], header["org_id"], trailer["rows"], trailer["sha256"])
+
+
+def hub_wide_reference(source: Source, hub_key_id: str, public_key: bytes) -> HubWideRef:
+    """What an org export of the split form needs of its hub-wide file (`agent-hub export --hub-wide-file`): read
+    from its first and last line only (the whole file, or a file of just those two lines), with the form of header and
+    trailer and the signature by the configured hub key checked; `RestoreFailed` otherwise."""
+    with _open(source) as stream:
+        trailer_start, size = _trailer_start(stream)
+        stream.seek(0)
+        header, kind = _header(_object(stream.readline()[:-1]))
+        stream.seek(trailer_start)
+        trailer = _object(stream.read(size - trailer_start)[:-1])
+    if kind != HUB_PART:
+        raise _file_invalid("header")
+    if tuple(trailer) != TRAILER_ORDER or trailer["trailer"] != HUB_WIDE_FORMAT:
+        raise _file_invalid("trailer")
+    rows, digest = trailer["rows"], trailer["sha256"]
+    if not _reference_valid({"sha256": digest, "rows": rows}) or not isinstance(trailer["signature"], str):
+        raise _file_invalid("trailer")
+    check_signature(ExportFile(header=header, trailer=trailer, kind=kind), hub_key_id, public_key)
+    return HubWideRef(
+        sha256=cast(str, digest),
+        rows=cast(int, rows),
+        schema=header["schema"],
+        platform_head=header["platform_head"],
+        audit_head=header["audit_head"],
+    )
 
 
 def check_signature(parsed: ExportFile, hub_key_id: str, public_key: bytes) -> None:
     """Step `signature`: the trailer is signed by the configured hub key."""
     trailer = parsed.trailer
-    text = signed_text(parsed.header["hub_key_id"], parsed.header["org_id"], trailer["rows"], trailer["sha256"])
+    text = _signed(parsed)
     signature = b64url_decode(trailer["signature"])
     if parsed.header["hub_key_id"] != hub_key_id or signature is None or len(signature) != 64:
         raise RestoreFailed("signature")
@@ -539,15 +657,18 @@ def _fill_subsets(connection: Connection, selected: _Selected) -> None:
 def _missing_sql(table: Table, selected: _Selected) -> str:
     """A query that returns a row when a file lacks a row its export would hold: per key the row of the oldest file
     that holds it (`exported_at`), a file not older than that one whose selection the rule selects it with, and no
-    row of that key in that file. One pass over the keys of the table for all files."""
+    row of that key in that file. One pass over the keys of the table for all files. A file of the split form holds
+    only its part: the hub-wide tables are compared across the files that carry them (self-contained and hub-wide
+    files), every other table across the org files."""
     staging = staging_name(table.name)
     keys = ", ".join(_key_expressions(table))
     # `=`, so the database can hash the anti-join (as `_conflict_sql`)
     same_key = " AND ".join(f"h.{_quoted(name)} = k.{_quoted(name)}" for name in table.key)
+    without = ORG_PART if table.name in HUB_WIDE else HUB_PART
     return (
         f'WITH k AS (SELECT DISTINCT ON ({keys}) * FROM {staging} ORDER BY {keys}, {STAGING_STAMP} COLLATE "C")'
         f' SELECT 1 FROM k JOIN {SELECTIONS} f ON f.restore_stamp COLLATE "C" >= k.{STAGING_STAMP} COLLATE "C"'
-        f" WHERE ({selected.where})"
+        f" WHERE f.restore_kind <> '{without}' AND ({selected.where})"
         f" AND NOT EXISTS (SELECT 1 FROM {staging} h WHERE h.{STAGING_FILE} = f.restore_file AND {same_key}) LIMIT 1"
     )
 
@@ -566,13 +687,18 @@ def _store_selections(connection: Connection, files: Sequence[ExportFile]) -> No
     """Fill `SELECTIONS`, once per file."""
     connection.execute(
         "CREATE TEMPORARY TABLE restore_selection (restore_file integer, restore_stamp text, restore_org uuid,"
-        " restore_wgs uuid[], restore_users uuid[], restore_devices uuid[], restore_principals uuid[]) ON COMMIT DROP"
+        " restore_wgs uuid[], restore_users uuid[], restore_devices uuid[], restore_principals uuid[],"
+        " restore_kind text) ON COMMIT DROP"
     )
     for index, parsed in enumerate(files):
-        params = _file_selection(connection, parsed, index).params()
+        if parsed.kind == HUB_PART:  # no org: compared only for the hub-wide tables, which read no set
+            params = Selection(org=NIL, wgs=[], users=[], devices=[]).params()
+        else:
+            params = _file_selection(connection, parsed, index).params()
         connection.execute(
             f"INSERT INTO {SELECTIONS} (restore_file, restore_stamp, restore_org, restore_wgs, restore_users,"
-            " restore_devices, restore_principals) VALUES (%s, %s, %s, %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[])",
+            " restore_devices, restore_principals, restore_kind)"
+            " VALUES (%s, %s, %s, %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[], %s)",
             (
                 index,
                 parsed.header["exported_at"],
@@ -581,6 +707,7 @@ def _store_selections(connection: Connection, files: Sequence[ExportFile]) -> No
                 params["users"],
                 params["devices"],
                 params["principals"],
+                parsed.kind,
             ),
         )
     connection.execute(f"ANALYZE {SELECTIONS}")
@@ -622,7 +749,7 @@ def merge(connection: Connection, files: Sequence[ExportFile], tables: Mapping[s
     """Step `conflict`: no org twice, no audited change and no unaudited deletion of a row several files hold between
     the files (`_check_one_state`), and no two staged rows of one key that the merge refuses (module docstring); the
     merged rows themselves are `merged_sql`."""
-    orgs = [parsed.header["org_id"] for parsed in files]
+    orgs = [parsed.header["org_id"] for parsed in files if parsed.kind != HUB_PART]
     if len(set(orgs)) != len(orgs):
         raise RestoreFailed("file:duplicate_org")
     _check_one_state(connection, files, tables)
@@ -968,7 +1095,9 @@ class _Steps:
 
 def _read_files(connection: Connection, sources: Sequence[Source], tables: Mapping[str, Table]) -> list[ExportFile]:
     create_staging(connection, tables)
-    return [read_file(connection, source, index, tables) for index, source in enumerate(sources)]
+    files = [read_file(connection, source, index, tables) for index, source in enumerate(sources)]
+    check_parts(files)
+    return files
 
 
 def restore(

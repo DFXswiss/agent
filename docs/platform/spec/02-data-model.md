@@ -1373,6 +1373,9 @@ and moves the column's sequence past the highest (`setval`).
   holds the hub-wide single chains complete – platform log and the whole audit chain with checkpoints, including
   other orgs' entries – so it is an operator backup, not an org data takeout (DR-01 decision 1,
   `runbooks/export-restore.md`).
+  Split form of a backup of every org (`runbooks/export-restore.md` §1a): `agent-hub export --hub-wide` writes the tables every export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`; the rows; a trailer signed over `agent-hub-export-hub-wide-v1`, the hub key ID, the rows and the digest).
+  `agent-hub export --org <id> --hub-wide-file <file>` writes the org's file without those tables; its header ends with `hub_wide` `{"sha256","rows"}`, the trailer digest and row count of that hub-wide file.
+  Restore takes the org files with their one hub-wide file and refuses a missing, second or other hub-wide file; nothing is left out, and the audit chain is complete in the hub-wide file.
   Required for disaster recovery tests (`07-testing.md` §5.6).
 
 ## 4. Runner store (PostgreSQL schema `runner`, local cluster)
