@@ -354,6 +354,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("status_id", U),
         ("resolution_id", U),
         ("status_at", TS),
+        ("handling", T),  # ADR-1012, migration 20261212092241_task_handling: todo, session or orchestrator
+        ("model_by_role", BOOL),  # the same migration: the hub stored the role model as the task's model
         # the type, the parent and the colour of an epic (ADR-906 section 2, migration 20261212172315_issue_types)
         ("issue_type", T),
         ("type_id", U),
@@ -587,6 +589,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
         ("retry_wait_until", TS),
         ("retry_wait_at", TS),
+        # ADR-1012 section 4, migration 20261212092241_task_handling: the requested model is the executor model the hub
+        # chose for a subagent of an orchestrator task at any depth, a preference
+        ("requested_by_role", BOOL),
         # ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting
         ("subagent_setting_model", T),
     ],
@@ -1121,6 +1126,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reads", T),
         ("updated_by", U),
         ("updated_at", TS),
+    ],
+    # the organization's role models and preselected handling (ADR-1012 section 4, migration
+    # 20261212092241_task_handling): model IDs and a code, no row = DFX's defaults
+    "org_task_handling": [
+        ("org_id", U),
+        ("orchestrator_model", T),
+        ("executor_model", T),
+        ("session_model", T),
+        ("default_handling", T),
+        ("set_by", U),
+        ("set_at", TS),
     ],
     # the working modes of tasks (KOR-75, migration 0057, ADR-098)
     "task_mode": [
@@ -2607,12 +2623,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "host_bridge",
             "host_release",
             "host_request",
+            "org_task_handling",
             "github_budget_word",
             "github_budget_count",
             "github_budget_window",
             "github_app_word",
             "github_owner_word",
         ):
+            # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,

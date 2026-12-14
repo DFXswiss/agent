@@ -1,7 +1,8 @@
 # AUTH-01 – one account model (rule E-55, ADR-563): the plan of the contract changes
 
 No contract changes in this package: it specifies the one account model (`docs/platform/adr/563-one-account-model.md`)
-and announces what the packages AUTH-02 … AUTH-08 change. Each of them writes its own note here with its schemas.
+and announces what the packages AUTH-02 … AUTH-08 change.
+Each of them writes its own note here with its schemas.
 
 - Vectors (AUTH-02, AUTH-05): `vectors/opaque.json`, `vectors/access-key.json`, `vectors/method.json`,
   `vectors/strength.json` (04-crypto.md sections 4.16–4.18 and 10).
@@ -18,7 +19,8 @@ and announces what the packages AUTH-02 … AUTH-08 change. Each of them writes 
 - Audit actions: `auth.method_add`, `auth.method_remove`, `auth.email_verify`; `auth.register` and `auth.login` carry
   the method kind and, for a passkey, `decryption: prf|passphrase`; `agent.register` is reworded for the access key
   (AUTH-07).
-- Compatibility: additive until AUTH-07. Older clients keep the passkey endpoints; an older hub refuses the new
+- Compatibility: additive until AUTH-07.
+  Older clients keep the passkey endpoints; an older hub refuses the new
   endpoints with `404` and the new fields with `400 request_invalid`, and the clients then offer the passkey only.
   `method_sig` is required on the write paths of the new methods from AUTH-03 and on the legacy passkey and recovery
   writes only from AUTH-07, which refuses an old form with `409 client_outdated` (04-crypto.md section 4.18).

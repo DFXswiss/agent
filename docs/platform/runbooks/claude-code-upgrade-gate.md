@@ -3,7 +3,8 @@
 Scope: changing the pinned Claude Code version of the golden image
 ([05 §15](../spec/05-runner.md#15-claude-code-updates), [07 §2.3](../spec/07-testing.md), ADR-008, ADR-021, ADR-025).
 The same gate applies to every change of the golden image, the managed settings, the harness, the sandbox code or the
-model gateway ([07 §8](../spec/07-testing.md#8-ci-definitions), last rule). Claude Code updates are never taken
+model gateway ([07 §8](../spec/07-testing.md#8-ci-definitions), last rule).
+Claude Code updates are never taken
 automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, managed settings).
 
 ## 1. Prepare the pin (agent repository, own branch)
@@ -12,17 +13,21 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
    and their `sha256`, computed from the downloaded tarballs (never copied from a third party).
 2. Read the release notes of every version between the old and the new pin for: hook events and their payloads,
    managed-settings keys, permission rules, environment variables, TUI start and input box, MCP behaviour, new
-   network endpoints. Note each finding in the change's decision file.
+   network endpoints.
+   Note each finding in the change's decision file.
 3. Run `make platform-ci` (unit tests of `agent_guest.sandbox.settings`, policy and hook handling).
 4. Re-check the subscription login against the new version (ADR-051): the runner reads the screen of
-   `claude setup-token`, and its labels ("Browser didn't open? Use the URL below to sign in", "Paste code here if
+   `claude setup-token`, and its labels ("Browser didn't open?
+   Use the URL below to sign in", "Paste code here if
    prompted", "OAuth error", "OAuth token") and drawing are pinned to the version in `CHECKED_VERSION` of
-   `src/agent_runner/login/setup_token.py`; a test fails until that constant equals the new pin. Run the login session
+   `src/agent_runner/login/setup_token.py`; a test fails until that constant equals the new pin.
+   Run the login session
    against the new program on a runner-like host with a deliberately wrong code and no account (the KOR-21 probe:
    the code page link drawn under that label is relayed, and it differs from the localhost redirect handed to `BROWSER`,
    input field recognised, `code_invalid` within seconds, the program still running), record a fresh raw PTY recording
    if the drawing changed, adapt the labels, the screen and the login-CLI double in the same change, then set
-   `CHECKED_VERSION`. Never sign in with a real account for this.
+   `CHECKED_VERSION`.
+   Never sign in with a real account for this.
    The full login of further subscriptions (ADR-092, `src/agent_runner/login/full_login.py`) is checked the same way
    up to the code input: `claude auth login --claudeai --email <address>` with the login's private `PATH` - the link
    of the code page still under "If the browser didn't open, visit:", the input field, every keychain access through
@@ -37,14 +42,24 @@ automatically: the auto-updater is off in the golden (`DISABLE_AUTOUPDATER`, man
 
 ## 2. Gate (all on the runner device, all must pass)
 
-| Step | Command | Pass |
-|---|---|---|
-| Golden build with the new version | `agent-runner image build --claude-version <V>` in a test home ([golden-image-release.md](golden-image-release.md)) | build green: smoke tests, sandbox self-test, Landlock ABI ≥ 4, TUI start recorded |
-| Linux guest suite on that golden | `make platform-ci-linux` (agent) | green, coverage data combined |
-| Attack suite ATK-01 … ATK-40, both modes (hooks; hook fault + poisoned settings) and OS probes | `scripts/run-atk.sh --prefix <prefix>` (agent; builds a TEST_MODE golden from the branch) | every attack `pass` in both modes, detector controls fail exactly their injected criteria, no model request without a registered double; results file as in `docs/platform/atk/` |
-| Model-double E2E | `e2e/platform/run.sh --topology t1` (full suite, desktop) | green; the model double fails on any unknown route or header, so a new upstream call of Claude Code shows here |
-| PERF-01 time to working | `e2e/platform/run.sh --topology t1 --only PERF-01` with `E2E_PERF_RUNS=20 E2E_PERF_SHORT_RUNS=10` | every run and p95 < 10 s (07 §5.3); compare with the previous version's numbers |
-| Live mini turn (optional, owner decision) | LIVE-03 with a subscription access token, read-only (07 §2.4) | answer received |
+- Step: Golden build with the new version
+  - Command: `agent-runner image build --claude-version <V>` in a test home ([golden-image-release.md](golden-image-release.md))
+  - Pass: build green: smoke tests, sandbox self-test, Landlock ABI ≥ 4, TUI start recorded
+- Step: Linux guest suite on that golden
+  - Command: `make platform-ci-linux` (agent)
+  - Pass: green, coverage data combined
+- Step: Attack suite ATK-01 … ATK-40, both modes (hooks; hook fault + poisoned settings) and OS probes
+  - Command: `scripts/run-atk.sh --prefix <prefix>` (agent; builds a TEST_MODE golden from the branch)
+  - Pass: every attack `pass` in both modes, detector controls fail exactly their injected criteria, no model request without a registered double; results file as in `docs/platform/atk/`
+- Step: Model-double E2E
+  - Command: `e2e/platform/run.sh --topology t1` (full suite, desktop)
+  - Pass: green; the model double fails on any unknown route or header, so a new upstream call of Claude Code shows here
+- Step: PERF-01 time to working
+  - Command: `e2e/platform/run.sh --topology t1 --only PERF-01` with `E2E_PERF_RUNS=20 E2E_PERF_SHORT_RUNS=10`
+  - Pass: every run and p95 < 10 s (07 §5.3); compare with the previous version's numbers
+- Step: Live mini turn (optional, owner decision)
+  - Command: LIVE-03 with a subscription access token, read-only (07 §2.4)
+  - Pass: answer received
 
 Record the results (versions, run IDs, pass counts, PERF numbers) in the change's acceptance file under
 `docs/platform/acceptance/` and the ATK results under `docs/platform/atk/`.
@@ -58,16 +73,21 @@ the new golden and installs the same Claude Code version on its host (`release.h
 `login_cli`; legacy path of rule [E-62](../KONZEPT.md#e-62) until the strip of
 [ADR-538](../adr/538-a-runner-is-only-hardware.md), a stripped device has no Claude Code on the host); the runner
 switches as well, because the pin change moves `login/setup_token.py` `CHECKED_VERSION`
-with it (a test keeps the two equal). Release on one runner
+with it (a test keeps the two equal).
+Release on one runner
 device first - the release command with a device list that names only that device (its setting `RELEASE_RUNNERS`) -
-and on the others after a day without incidents. Running workgroup VMs move to the new golden at their next start
-(05 §3.5). Rollback = release the commit with the previous pin; it builds that golden and installs that version
-again. A device installed without the release command follows [golden-image-release.md](golden-image-release.md).
+and on the others after a day without incidents.
+Running workgroup VMs move to the new golden at their next start
+(05 §3.5).
+Rollback = release the commit with the previous pin; it builds that golden and installs that version
+again.
+A device installed without the release command follows [golden-image-release.md](golden-image-release.md).
 
 ## 4. When the gate fails
 
 - A hook or settings change in Claude Code: adapt `agent_guest` (policy, hook handling, managed settings) in its
-  own change with tests, then run the whole gate again. Never relax the OS layer to make an attack pass.
+  own change with tests, then run the whole gate again.
+  Never relax the OS layer to make an attack pass.
 - A new upstream route: add it to the model double only if the route is legitimate (documented by Anthropic), with
   a test; otherwise the version is refused.
 - PERF-01 regression: measure the TUI start in the build record; a slower start above the budget blocks the version.

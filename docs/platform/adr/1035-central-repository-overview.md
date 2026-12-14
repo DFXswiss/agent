@@ -4,26 +4,33 @@ Status: Accepted (2026-12-12)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
-- Summary: An organization keeps a list of watched repositories at the hub. The central executor keeps the state of every listed repository current - one GraphQL read per changed pull request on GitHub's webhook events, a full read of each repository as the bounded fallback - and reports it to the hub: per open pull request its class and states in the clear beside an opaque tag, its number, title, author and branches sealed under the workgroup key. The hub counts, totals and keeps every change append-only; `GET /v1/orgs/{org}/repo-overview` answers the page `/o/:org/repos` (live without reload) and `agent-platform repo overview` in one read without a GitHub token on the client. Behind the feature switch `repo_overview` (dev on, stg and prd off).
+- Summary: An organization keeps a list of watched repositories at the hub.
+  The central executor keeps the state of every listed repository current - one GraphQL read per changed pull request on GitHub's webhook events, a full read of each repository as the bounded fallback - and reports it to the hub: per open pull request its class and states in the clear beside an opaque tag, its number, title, author and branches sealed under the workgroup key.
+  The hub counts, totals and keeps every change append-only; `GET /v1/orgs/{org}/repo-overview` answers the page `/o/:org/repos` (live without reload) and `agent-platform repo overview` in one read without a GitHub token on the client.
+  Behind the feature switch `repo_overview` (dev on, stg and prd off).
 
 (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
 The owner, 2026-12-12: the orchestrator session must know, at any time, the complete state of a fixed list of
-repositories, and no client may ask GitHub per repository - it has to be central, in the hub. Measured the same day:
+repositories, and no client may ask GitHub per repository - it has to be central, in the hub.
+Measured the same day:
 the orchestrator asked GitHub one GraphQL query per repository per pass (8 repositories, about 280 open pull requests,
 10 to 60 seconds per pass); `agent-platform pr list --org` took 7 minutes and answered 2607 links (1.9 MB), and only
 for pull requests linked to tasks.
 
 The hub cannot read GitHub (it holds no credential, rule [E-62](../KONZEPT.md#e-62)) and stores no repository, commit, pull request number or
-text in the clear (04-crypto.md section 7; ADR-608 for links, ADR-798 A1.3a for webhook deliveries). The central
+text in the clear (04-crypto.md section 7; ADR-608 for links, ADR-798 A1.3a for webhook deliveries).
+The central
 executor holds the credentials, the workgroup keys of the organizations it serves and the platform key the webhook
-deliveries are sealed for (ADR-538, ADR-798 addendum 1). A device decides nothing (rule [E-76](../KONZEPT.md#e-76)): what it reads, when and
+deliveries are sealed for (ADR-538, ADR-798 addendum 1).
+A device decides nothing (rule [E-76](../KONZEPT.md#e-76)): what it reads, when and
 for whom comes from the hub.
 
 The counting rule of the owner (2026-12-12): "open pull requests" are the pull requests from a feature branch into
-`develop`, in a repository without `develop` into the default branch. Release pull requests (head branch `develop` or
+`develop`, in a repository without `develop` into the default branch.
+Release pull requests (head branch `develop` or
 `staging`) are not counted and not listed; only an explicit filter shows them.
 
 ## Decision
@@ -33,10 +40,12 @@ The counting rule of the owner (2026-12-12): "open pull requests" are the pull r
 A watched repository (`hub.repo_watch`) belongs to an organization and one of its workgroups (the default workgroup
 unless the admin names another): its name `<owner>/<name>` is sealed under that workgroup's key (`sealed`, section 5)
 with the epoch; the hub keeps the ID, organization, workgroup, epoch, who added it and when, and who removed it and
-when. Removing an entry sets `removed_at` (rule [E-66](../KONZEPT.md#e-66): the row and everything read for it stay).
+when.
+Removing an entry sets `removed_at` (rule [E-66](../KONZEPT.md#e-66): the row and everything read for it stay).
 
 - Readable for every reader of the workgroup (every member reads the default workgroup; every org admin reads every
-  workgroup, ADR-058). A private repository is therefore listed in a workgroup whose readers may see it: the existing
+  workgroup, ADR-058).
+  A private repository is therefore listed in a workgroup whose readers may see it: the existing
   rule of who reads a workgroup decides who sees the repository, its pull requests and its counts.
 - Written by an org admin only: `POST /v1/orgs/{org}/repo-watches {wg_id, epoch, sealed}` (at most `WATCH_MAX` = 50
   active per organization), `POST /v1/orgs/{org}/repo-watches/{id}/remove`; audit `repo_watch.add`, `repo_watch.remove`.
@@ -49,23 +58,29 @@ when. Removing an entry sets `removed_at` (rule [E-66](../KONZEPT.md#e-66): the 
 
 `GET /v1/device/repo-overview` answers a platform device the watched entries it serves: every active entry of every
 organization whose **reader** it is - the online valid central executor with the smallest ID that announced the feature
-`central.repo_overview` and is an active member of the organization (the rule of `central.store.route_operation`). Each
+`central.repo_overview` and is an active member of the organization (the rule of `central.store.route_operation`).
+Each
 entry carries its workgroup and epoch, the sealed name, who added it, and the open pull requests the hub holds for it
-(tag, epoch, sealed body), so the executor knows which ones it must find merged or closed. The answer also carries the
+(tag, epoch, sealed body), so the executor knows which ones it must find merged or closed.
+The answer also carries the
 timing the executor follows (`refresh_s`, `live_refresh_s`, `min_interval_s`): the device keeps no schedule of its own.
 An answer without that timing is refused by the device (`decision_missing`, it reads nothing); before its first valid
 answer it waits for the hint `repo_overview`, which the hub sends after a change of the list and on every connection of
 a platform device that announced the feature; a read of the assignment that fails for a transient cause (the hub
 unreachable, `429`, `5xx`) is asked again on the sync protocol's backoff (03-api.md section 6.2, 1 s doubling to 30 s)
-or after the hub's `Retry-After`, a refusal waits for the next hint. An entry the executor cannot open is reported with the error `keys_missing`. The
+or after the hub's `Retry-After`, a refusal waits for the next hint.
+An entry the executor cannot open is reported with the error `keys_missing`.
+The
 hub refuses an entry or a report under an epoch the workgroup does not have (`400 params_invalid`, as the link route of
 ADR-608), and a version of a pull request is new also when only its link tags changed (a key rotation).
 Every other device gets an empty list; a device of an organization `403` (as the webhook feed).
 
 The executor reads with the GitHub identity of the entry's workgroup, acting for the admin who added the entry while
 that admin still writes in the workgroup (as the branch keeper acts for the task owner, ADR-636): the workgroup's
-default identity, else the organization's, else the admin's own primary record. Its token is scoped to the repository
-with read permissions only (`github.read_overview`: pull requests, contents, issues, checks, statuses; ADR-681). An
+default identity, else the organization's, else the admin's own primary record.
+Its token is scoped to the repository
+with read permissions only (`github.read_overview`: pull requests, contents, issues, checks, statuses; ADR-681).
+An
 entry it cannot read (no identity, the admin left, GitHub refuses) is reported with the error code instead of a state,
 and the page and the CLI show it.
 
@@ -73,21 +88,27 @@ and the page and the CLI show it.
 
 - **Events** (used where GitHub's webhooks are live for the repository's owner, ADR-798 A1.3): the executor reads the
   feed `GET /v1/device/github-events` on every hint, opens the sealed fields with the platform key and matches the
-  repository against its entries. A `pull_request`, `pull_request_review`, `issue_comment` of a pull request, or a
+  repository against its entries.
+  A `pull_request`, `pull_request_review`, `issue_comment` of a pull request, or a
   check event that names a pull request number re-reads that one pull request (one GraphQL query, about 1 point); a
   check or status event that names only a head commit re-reads the pull request whose head it is (the executor knows
   the heads of its last read) or, for the head of `develop`, `staging` or `main`, the three branch states; a `push` to
-  one of these branches re-reads the branch states; an `issues` event re-reads the count of open issues. Bursts are
+  one of these branches re-reads the branch states; an `issues` event re-reads the count of open issues.
+  Bursts are
   coalesced: per pull request at most one read per `min_interval_s` (5 s), the newest event wins.
 - **Reconciliation poll**: every entry is read completely (all open pull requests, paginated by 100, issues and branch
   states) every `refresh_s` (60 s) while no webhook of its owner is live, and every `live_refresh_s` (300 s) while one
-  is - the bound for a delivery that never came. A full read also learns the end of every pull request the hub still
+  is - the bound for a delivery that never came.
+  A full read also learns the end of every pull request the hub still
   holds open but GitHub no longer lists (`merged` or `closed`, one batched query).
 - **How stale the data can get**: with live webhooks a change on GitHub is visible within about 10 seconds (delivery
   lag of 1-3 s, the feed hint, one read of 1-2 s, the report, the live frame to the browser); a lost delivery is
-  corrected by the next full read, at most `live_refresh_s` (5 minutes) later. Without webhooks a change is visible at
-  most `refresh_s` plus one full read later (about 60-70 seconds). Every answer carries `read_at` per repository, so a
-  reader always sees how old the data is. `issues` is added to the events of `deliveries.EVENTS` (the owner's
+  corrected by the next full read, at most `live_refresh_s` (5 minutes) later.
+  Without webhooks a change is visible at
+  most `refresh_s` plus one full read later (about 60-70 seconds).
+  Every answer carries `read_at` per repository, so a
+  reader always sees how old the data is.
+  `issues` is added to the events of `deliveries.EVENTS` (the owner's
   checklist, section 10).
 
 ### 4. What the executor reports and what the hub keeps
@@ -96,20 +117,23 @@ and the page and the CLI show it.
 is sent as several reports, the snapshot with the first) with what one read found: the repository's state
 (`private`, `open_issues`, the CI state of the heads of `develop`, `staging` and `main`: `success`, `failure`,
 `pending` or `none` for a branch without a head or checks, null for a branch that does not exist), the pull requests it
-read and the time of the read, or the error code of a read that failed. Per pull request:
+read and the time of the read, or the error code of a read that failed.
+Per pull request:
 
-| In the clear | Sealed (section 5) |
-|---|---|
-| `tag` (HMAC of repository and number, section 5), `state` (`open`, `merged`, `closed`), `class` (section 6), `draft`, `release`, `counted`, `ci` (`success`, `failure`, `pending`, `none`), `mergeable` (`clean`, `conflict`, `unknown`), `review` (`approved`, `changes_requested`, `review_required`, `none`), the link tags of the pull request under the workgroup's epochs (ADR-608's `pr_link` tags) and `fp`, an HMAC of the sealed content | number, title, author, head and base branch, GitHub's `updated_at` |
+- In the clear: `tag` (HMAC of repository and number, section 5), `state` (`open`, `merged`, `closed`), `class` (section 6), `draft`, `release`, `counted`, `ci` (`success`, `failure`, `pending`, `none`), `mergeable` (`clean`, `conflict`, `unknown`), `review` (`approved`, `changes_requested`, `review_required`, `none`),
+  the link tags of the pull request under the workgroup's epochs (ADR-608's `pr_link` tags) and `fp`, an HMAC of the sealed content
+  - Sealed (section 5): number, title, author, head and base branch, GitHub's `updated_at`
 
 The hub keeps (migration `repo_overview`):
 
 - `hub.repo_item`: one row per version of a pull request, written only when something changed (a clear field or `fp`);
-  the previous version is marked `superseded_at` and stays (rule [E-66](../KONZEPT.md#e-66)). The current rows are those without
+  the previous version is marked `superseded_at` and stays (rule [E-66](../KONZEPT.md#e-66)).
+  The current rows are those without
   `superseded_at`; a pull request that ended keeps its last row with `state` `merged` or `closed`.
 - `hub.repo_snapshot`: the repository's state, one row per change, the previous one marked `superseded_at`.
 - `hub.repo_change`: append-only, one row per change the hub sees when it writes a version: `opened`, `merged`,
-  `closed`, `class` (from, to), `branch` (branch, from, to). It is the answer of `--since`.
+  `closed`, `class` (from, to), `branch` (branch, from, to).
+  It is the answer of `--since`.
 - `hub.repo_watch.read_at`, `read_error`, `read_by`: the time, the error and the device of the newest report (metadata
   updated in place, as `pr_link_watch.polled_at`).
 
@@ -129,8 +153,10 @@ All keys derive from the workgroup key `WK_e` of the entry's workgroup (04-crypt
 
 The executor seals a pull request under the epoch of its entry (the epoch the name was sealed with), so the tag of a
 pull request stays the same for the entry's life and a rotation of the workgroup key never makes the hub take it for a
-new one; the link tags are computed under every epoch of the workgroup it holds. Readers open with the epoch the row
-names. The hub sees in the clear only what section 4's left column names (04-crypto.md section 7, new row).
+new one; the link tags are computed under every epoch of the workgroup it holds.
+Readers open with the epoch the row
+names.
+The hub sees in the clear only what section 4's left column names (04-crypto.md section 7, new row).
 
 ### 6. Classes and counts: decided by the executor from GitHub's facts, counted by the hub
 
@@ -145,16 +171,20 @@ The class of an open pull request, the first that applies:
 7. `waiting`: everything else (CI running, mergeable unknown, changes requested).
 
 `counted` is true for a pull request that is no release pull request and whose base is `develop`, or the default
-branch in a repository without `develop` (the owner's counting rule). The hub counts per repository and in total over
+branch in a repository without `develop` (the owner's counting rule).
+The hub counts per repository and in total over
 the repositories the reader reads: `open` (counted), `draft`, `conflict`, `red`, `ready`, `superseded`, each among the
-counted ones, and `open_issues`; release pull requests are never counted and are listed only with `release=1`. A
-red CI on `develop` or `staging` is answered as `blocked: true` on the repository (it blocks every merge there). The
+counted ones, and `open_issues`; release pull requests are never counted and are listed only with `release=1`.
+A
+red CI on `develop` or `staging` is answered as `blocked: true` on the repository (it blocks every merge there).
+The
 client computes none of these figures ([E-58](../KONZEPT.md#e-58), CONTRIBUTING "The frontend shows what the database
 holds").
 
 A pull request's task: the hub joins its link tags with `hub.pr_link` of the entry's workgroup and answers the task,
 its number and state, and `living` - the task is not closed and its newest main session has not ended (`failed`,
-`stopped`). The clients filter by it - "without living task" on the page, `--no-task` in the CLI - from the hub's
+`stopped`).
+The clients filter by it - "without living task" on the page, `--no-task` in the CLI - from the hub's
 answer; the route has no such parameter.
 
 ### 7. The page
@@ -162,13 +192,17 @@ answer; the route has no such parameter.
 `/o/:org/repos` (category "Tasks", after "Pull requests"; hidden while the feature is off) follows the calm pages
 (ADR-796) and the 100 ms goal: one read of the overview without the pull requests, a table with one row per watched
 repository - open, drafts, conflicts, red CI, ready to merge, open issues, CI of develop, staging and main, the age of
-the read - and the total row; a repository whose `develop` or `staging` is red is marked at the top of the page. A row
+the read - and the total row; a repository whose `develop` or `staging` is red is marked at the top of the page.
+A row
 opens `/o/:org/repos/:watch`, the repository's pull requests with the fields of section 4 and the filters author,
 class (ready, draft, conflict, red CI, superseded, release) and "without living task"; every pull request links to
-GitHub and every task to its page. The pages reload on the live frame `repo_overview` (`{org_id, wg_id}`, sent to the
-readers of the workgroup after every report that changed something), without a reload of the browser. The page opens
+GitHub and every task to its page.
+The pages reload on the live frame `repo_overview` (`{org_id, wg_id}`, sent to the
+readers of the workgroup after every report that changed something), without a reload of the browser.
+The page opens
 with two summary figures no column shows (the repositories blocked by a red `develop` or `staging`, the superseded
-pull requests, both counted by the hub); the total row is the one place of the column totals, no figure repeats them. An org admin manages the list at
+pull requests, both counted by the hub); the total row is the one place of the column totals, no figure repeats them.
+An org admin manages the list at
 `/o/:org/repos/manage` (a full-list sub-page with each entry's workgroup and the age or error of its newest read; a
 new entry under the workgroup the admin chooses, a removal only after a confirmation).
 
@@ -187,14 +221,17 @@ new entry under the workgroup the admin chooses, a removal only after a confirma
 pages of changes, at most 20 reads of 1000 changes each), opens the names and bodies
 with the user's workgroup keys and prints JSON: `--repo <owner/name>` (repeatable), `--summary` (one line per
 repository, no pull requests), `--fields a,b,...` (the fields of each pull request), `--class`, `--author`,
-`--no-task`, `--release`, `--since <ISO time>` (what was opened, merged, closed or changed its class). It needs no
+`--no-task`, `--release`, `--since <ISO time>` (what was opened, merged, closed or changed its class).
+It needs no
 GitHub token and answers within one second for the eight repositories (the hub's read is indexed; the opening is local).
 
 ### 9. The feature switch
 
-`repo_overview` in `src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off. While it is off the routes
+`repo_overview` in `src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off.
+While it is off the routes
 of sections 1, 2, 4 and 8 do not exist (`404`), the page and its navigation entry are not shown, the CLI says so, and
-the executor's job asks nothing (its assignment answers `404`). Switching it on in production is the one-line change of
+the executor's job asks nothing (its assignment answers `404`).
+Switching it on in production is the one-line change of
 that file in its own pull request.
 
 ### 10. The owner's checklist after the switch is on
@@ -211,11 +248,13 @@ that file in its own pull request.
 - **The hub reads GitHub itself**: the hub holds no credential (rule [E-62](../KONZEPT.md#e-62)) and must not see repositories in the clear.
 - **One sealed snapshot per repository**: the hub could not count, total or filter (the client would compute figures,
   E-58), and every change would store the whole repository again (some 30 KB each, several hundred times a day per
-  busy repository, kept forever by E-66). Per pull request a version is about 600 bytes.
+  busy repository, kept forever by E-66).
+  Per pull request a version is about 600 bytes.
 - **Counts sealed by the executor**: a total across workgroups would tell the readers of one workgroup the figures of
   another; the hub counts only the rows the reader may read.
 - **Everything in the clear**: refused by 04-crypto.md section 7 (titles, authors, branch names and repository names
-  stay sealed). The clear fields are states like the merge state of ADR-608's watch, bound to an opaque tag.
+  stay sealed).
+  The clear fields are states like the merge state of ADR-608's watch, bound to an opaque tag.
 - **A full read on every event**: a CI run of 60 jobs sends dozens of deliveries; a full read of a repository with 100
   pull requests costs several GraphQL points, the per-pull-request read about one.
 - **The seed as a migration**: it would put repository names - one of them private - in the clear into this public

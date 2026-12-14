@@ -1,10 +1,13 @@
 # WS-HOURS – the token use per hour of a whole workspace
 
 Additive contract changes (ADR-027 section 3) of [ADR-896](../../docs/platform/adr/896-workspace-members-see-the-use-of-the-workspace.md)
-section 8. The owner's order of 2026-12-12 on "My subscriptions": "Ich will hier beim Tokenverbrauch den
-Gesamtverbrauch sehen, nicht nur meinen." The hub sums; the browser draws and sums nothing.
+section 8.
+The owner's order of 2026-12-12 on "My subscriptions": "Ich will hier beim Tokenverbrauch den
+Gesamtverbrauch sehen, nicht nur meinen."
+The hub sums; the browser draws and sums nothing.
 
-An older client ignores the new field of `GET /v1/config`. An older hub sends no `workspace_usage`, which every client
+An older client ignores the new field of `GET /v1/config`.
+An older hub sends no `workspace_usage`, which every client
 reads as off: the switch is the hub's (ADR-906 section 11), no client holds one of its own.
 
 ## The switch
@@ -13,7 +16,8 @@ reads as off: the switch is the hub's (ADR-906 section 11), no client holds one 
   `dev` and `local`, off in `stg` and `prd`).
 - Fixtures: `valid/features-workspace-usage.json`, `invalid/features-workspace-usage-not-boolean.json`.
 - While it is off the route answers like an unknown path (`404 not_found`) and the web client draws the chart of
-  SUB-HOURS as before. The recording of `hub.token_usage` is not behind the switch.
+  SUB-HOURS as before.
+  The recording of `hub.token_usage` is not behind the switch.
 
 ## API (`api/INDEX.json`, section 4.8 of 03-api.md)
 
@@ -43,5 +47,6 @@ Action `read.org.usage.hours` (group `read`), detail empty (`audit/read.org.usag
 ## Data
 
 New table `hub.token_usage` (hub migration `20261212095519_token_usage`, 02-data-model.md section 2.8): every `usage`
-item adds its delta per five-minute slot, session, person, access kind and model. No event, outbox or device-state
+item adds its delta per five-minute slot, session, person, access kind and model.
+No event, outbox or device-state
 change: the runner's `usage` item is unchanged.

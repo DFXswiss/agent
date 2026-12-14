@@ -11,9 +11,12 @@ Status: Accepted (2026-11-21)
 - The passkey verification code in `agent_core.passkey` (webauthn, encoding, certificate) is pure and was reused unchanged in Spike D.
 
 ## Decision
-- Identities are created by redeeming invitation codes (`04-crypto.md` §5.1–5.9). Users authenticate with passkeys (UV required) and per-login P-256 session keys (`agent-session-v1`); devices with Ed25519 signed requests (`agent-request-v1`).
-- Who belongs where is defined by the per-org signed membership log and the platform log (ADR-023), stored in the database, verified by hub and clients. No `keys.yaml`, `teams.yaml`, PR or redeploy; no GitHub account required.
-- Customers ("Kunden") are users invited with a platform invitation by holders of the platform role `inviter`; they receive a private organization. Org admins invite into their org.
+- Identities are created by redeeming invitation codes (`04-crypto.md` §5.1–5.9).
+  Users authenticate with passkeys (UV required) and per-login P-256 session keys (`agent-session-v1`); devices with Ed25519 signed requests (`agent-request-v1`).
+- Who belongs where is defined by the per-org signed membership log and the platform log (ADR-023), stored in the database, verified by hub and clients.
+  No `keys.yaml`, `teams.yaml`, PR or redeploy; no GitHub account required.
+- Customers ("Kunden") are users invited with a platform invitation by holders of the platform role `inviter`; they receive a private organization.
+  Org admins invite into their org.
 - Reuse: only `agent_core.passkey.{errors,encoding,webauthn,certificate,relying_party}` and `agent_core.signing` helpers; legacy storage, routes and roster coupling are not used.
 
 ## Consequences

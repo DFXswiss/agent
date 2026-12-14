@@ -91,8 +91,9 @@ def child_of(connection: Connection, operation_id: UUID) -> UUID | None:
 
 def setting_model(connection: Connection, owner: UUID, requested_model: str | None) -> str | None:
     """The model a new child of a task of `owner` takes from the owner's setting for subagents
-    (`hub.user_settings.subagent_model_id`, ADR-1032 section 2): None for a child whose request named a model - that
-    one comes first -, and while the setting is null ("like the main agent") or the owner has no settings row."""
+    (`hub.user_settings.subagent_model_id`, ADR-1032 section 2): None for a child whose request named a model or for
+    which the hub chose the executor model (`requested_model`, ADR-1012 section 4) - that one comes first -, and while
+    the setting is null ("like the main agent") or the owner has no settings row."""
     if requested_model is not None:
         return None
     row = connection.execute("SELECT subagent_model_id FROM hub.user_settings WHERE user_id = %s", (owner,)).fetchone()
@@ -134,9 +135,12 @@ def create_child(
     triggered_by: UUID | None = None,
     agent_profile: Profile | None = None,
     requested_model: str | None = None,
+    requested_by_role: bool = False,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` on `device` (`child_device`; module docstring); its
-    ID."""
+    ID. `requested_by_role`: `requested_model` is the organization's executor model the hub chose for a subagent of an
+    orchestrator task at any depth whose request named no model (ADR-1012 section 4), a preference, not a model the
+    request asked for."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     elsewhere = device != parent.device_id
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
@@ -146,8 +150,9 @@ def create_child(
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s,"
-        " %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s)",
+        " requested_model, requested_by_role, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+        " 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s,"
+        " %s, %s, %s)",
         (
             child,
             task.id,
@@ -166,6 +171,7 @@ def create_child(
             parent.id,
             snapshot(agent_profile),
             requested_model,
+            requested_by_role,
             from_setting,
         ),
     )

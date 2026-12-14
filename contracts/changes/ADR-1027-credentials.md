@@ -1,8 +1,10 @@
 # ADR-1027 – contract changes of the model-access records
 
-ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-1027 (agent programs, provider
+ADR-027 section 3 (additive: every message that was valid stays valid).
+Decision: ADR-1027 (agent programs, provider
 families and access kinds) with ADR-538 sections 1 to 4 (rule E-62) and owner decision 1 of 2026-12-12: the keys and
-logins of the provider families `openai` and `google` never go through a runner device. The runner never opens,
+logins of the provider families `openai` and `google` never go through a runner device.
+The runner never opens,
 checks, stores or provisions them; they are sealed only to the central executor and carried by the central model relay
 of ADR-538 section 3.
 
@@ -12,7 +14,8 @@ Producer: the web client and the agent tool (the owner), a central executor (the
 consumer: the hub, the owner's clients (metadata only) and the central executors.
 
 - New `common.json#/$defs/model_credential_kind`: `openai_api_key`, `openai_subscription`, `google_api_key`,
-  `google_subscription`. It is no `credential_kind`: these kinds are never records of `/v1/me/credentials`, never sealed
+  `google_subscription`.
+  It is no `credential_kind`: these kinds are never records of `/v1/me/credentials`, never sealed
   under the owner's `CK` and never named in a change notice.
 - New `common.json#/$defs/central_credential_record`: `{header, ct, sig}` with the header `{v: 1, alg:
   "HPKE-A256GCM-HKDF", id, owner, kind, version, author, ts, recipients, salt, nonce}`; `recipients` 1 to 16 entries
@@ -25,13 +28,16 @@ consumer: the hub, the owner's clients (metadata only) and the central executors
   metadata of the caller's live records (`id, kind, version, recipients, usable, created_at, updated_at`; `usable`: sealed
   to at least one valid central executor now) and the valid central executors with their X25519 key and central
   certificate (`objects.json#/$defs/central_certificate`); the client verifies each against the verified platform log.
-- `PUT /v1/me/model-credentials/{kind}` (user): `{record, expected_version}` -> `{version}`. The recipients must be
+- `PUT /v1/me/model-credentials/{kind}` (user): `{record, expected_version}` -> `{version}`.
+  The recipients must be
   exactly the valid central executors: without one `409 conflict` with `detail.reason` `central_unavailable` (nothing is
-  stored), another set `recipients_stale`. Version rules as for `/v1/me/credentials/{kind}` (`version_conflict`,
+  stored), another set `recipients_stale`.
+  Version rules as for `/v1/me/credentials/{kind}` (`version_conflict`,
   `id_conflict`, the stored ID kept).
 - `DELETE /v1/me/model-credentials/{kind}` (user): `{}`; the live record gets `removed_at` and is never deleted (E-66).
 - `GET /v1/device/model-credentials/{owner}/{kind}` (device, read resource `device.model_credential`): `{record}` only for
-  a valid central executor the record is sealed to; every other device - every runner device - `403 forbidden`. The
+  a valid central executor the record is sealed to; every other device - every runner device - `403 forbidden`.
+  The
   central model relay reads the record of a session grant's pinned kind through it.
 - `PUT /v1/device/model-credentials/{owner}/{kind}` (device): `{record, expected_version, request_id}` - a valid central
   executor stores the result of the owner's active `model.login` it answers.
@@ -42,7 +48,8 @@ consumer: the hub, the owner's clients (metadata only) and the central executors
 ## Device requests `model.check` and `model.login`
 
 - `common.json#/$defs/request_kind` gains `model.check` (`{kind}` of the four; answer `done {valid}`) and `model.login`
-  (`{kind}` of the two subscription kinds; answers `authorize {url, user_code?}` and `done`), `requests/model.*.json`. The
+  (`{kind}` of the two subscription kinds; answers `authorize {url, user_code?}` and `done`), `requests/model.*.json`.
+  The
   hub takes either only for a valid central executor (`409 conflict` reason `central_unavailable` without one, `403
   device_not_assigned` for any other device) and serves it only while the device is still one.
 - `api/me-devices.request.json` `purpose` gains `model_access`: only central executors that take device requests, the
@@ -63,8 +70,10 @@ consumer: the hub, the owner's clients (metadata only) and the central executors
 
 ## Compatibility
 
-Hub first, behind `multi_agent`. Without a valid central executor every write and request is refused and nothing is
-stored. An older runner never sees a record, a notice or a request of these kinds.
+Hub first, behind `multi_agent`.
+Without a valid central executor every write and request is refused and nothing is
+stored.
+An older runner never sees a record, a notice or a request of these kinds.
 
 ## The central executor's side (no contract change)
 
@@ -72,7 +81,8 @@ stored. An older runner never sees a record, a notice or a request of these kind
   before it reads: `records` fetches a record over `GET /v1/device/model-credentials/{owner}/{kind}` and opens it with
   the executor's own X25519 key, `checks` asks the provider (`model.check`), `handlers` (`HANDLERS`, registered by the
   executor's request service, never discovered on a runner device) answers `model.check` and `model.login` and stores a
-  login's result sealed to the central executors the executor verified itself. The form is copied into
+  login's result sealed to the central executors the executor verified itself.
+  The form is copied into
   `agent_runner.crypto.central_credential` (byte copy of `agent_hub.crypto.central_credential`, `ORIGIN.json`).
 - The central model relay (ADR-538 section 3) carries a session only on an API key of these families
   (`agent_hub.model_credentials.store.relay_serves`): a subscription login cannot pass the relay without its token
