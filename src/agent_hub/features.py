@@ -64,6 +64,8 @@ MULTI_AGENT = "multi_agent"
 it is off every task runs as before - no combination is stored or answered, its routes do not exist, no device is
 asked for a program's runtime and its request fields are refused (another program than the first one with
 `409 combination_unavailable`, `agent_hub.agents.pinning.refused_fields`)."""
+TASK_HANDLING = "task_handling"
+"""The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
 MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
@@ -74,6 +76,7 @@ FEATURES = (
     WORKSPACE_USAGE,
     COST_MONITORING,
     MULTI_AGENT,
+    TASK_HANDLING,
     MILESTONES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

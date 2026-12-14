@@ -37,9 +37,12 @@ registration runs in one transaction:
      never acts with another account than the chosen one;
    - H2b the rights profile (ADR-094 section 3; else `denied` with `rights_denied`): the type is allowed by the
      session's effective profile (`agent_hub.profiles.store.effective`: the task's and every snapshot along the chain
-     of parents; none = every type); for `subagent.request` a `child_profile` resolves in the task's workgroup and is
-     within the requesting session's effective profile, and is never the built-in `orchestrator` (only the creation
-     of a hosted orchestrator gives that profile, to its task, ADR-320 section 3);
+     of parents; none = every type; for the main session of a task handled by `orchestrator` also the computed
+     built-in `task_orchestrator`, ADR-1012 section 2); for `subagent.request` a `child_profile` resolves in the
+     task's workgroup and is within the requesting session's effective profile without that computed profile (the
+     ceiling of the children an orchestrator session starts), and is never the built-in `orchestrator` or
+     `task_orchestrator` (only the creation of a hosted orchestrator gives the one, to its task, ADR-320 section 3,
+     and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected`
      (`label_forbidden`) when its registration names no `label_ci` (fail closed: the hub never sees the parameters)
@@ -71,8 +74,13 @@ registration runs in one transaction:
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
-   section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
-   named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed
+   section 1, named `analysis` on an analysis task, ADR-097 section 2, its `requested_model` the registration's
+   `child_model`, else for a subagent of an orchestrator task at any depth the organization's executor model - a
+   subagent below one whose request named its own model follows that one, unless a person chose the task's model,
+   which it then runs on -, ADR-1012 section 4)
+   and answers its ID, and when the registration named a `child_profile`, or the requesting session is an
+   orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
+   effective profile (`child_profile`, null for every right); `child_elsewhere: true` when the hub placed
    the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
@@ -123,6 +131,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
 from agent_hub.github import identities
+from agent_hub.handling import settings as handling_settings
 from agent_hub.handover import runs
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
@@ -332,6 +341,34 @@ def _answer(
     return body
 
 
+def _requested(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> dict[str, Any]:
+    """The model a new child is started for, as the arguments of `children.create_child`: the request's own (required),
+    else for a subagent of an orchestrator task at any depth the organization's executor model - a preference the hub
+    chose (`requested_by_role`, ADR-1012 section 4); a subagent below one whose request named its own model gets none
+    and follows that one (`handling.settings.child_model`), unless a person chose the task's model, which it then runs
+    on (`access.CHOSEN_MODEL`)."""
+    # the executor model only where the task's combination allows it (ADR-1027 with ADR-1012 section 4)
+    known = settings.access()
+    model, by_role = handling_settings.child_model(
+        connection,
+        task.org_id,
+        parent.id,
+        request.child_model,
+        catalog=None if known is None else known.catalog,
+        switches=None if known is None else known.features,
+    )
+    return {"requested_model": model, "requested_by_role": by_role}
+
+
+def _with_profile(connection: Connection, request: RegistrationRequest) -> bool:
+    """Whether the answer names the child's effective profile: for a registration that named one, and always for an
+    orchestrator session's `subagent.request` (ADR-1012 section 2), so the runner starts the child with the child's own
+    rights and never with the parent's computed profile."""
+    return request.child_profile is not None or (
+        request.type == SUBAGENT_REQUEST and profiles.orchestrating(connection, request.session_id)
+    )
+
+
 def _executor(connection: Connection, operation: UUID) -> UUID | None:
     """The central executor the hub routed the operation to (routing, step 4), None when the session's device executes
     it."""
@@ -408,7 +445,7 @@ def _replay(
         decision[1],
         row[8],
         child,
-        with_profile=request.child_profile is not None,
+        with_profile=_with_profile(connection, request),
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
     )
@@ -483,10 +520,13 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
         return False
     if request.type != SUBAGENT_REQUEST or request.child_profile is None:
         return True
-    if request.child_profile == profile_model.ORCHESTRATOR:  # only the creation of a hosted orchestrator gives it
-        return False
+    if request.child_profile in profile_model.ASSIGNED_ONLY_BY_THE_PLATFORM:
+        return False  # only a hosted orchestrator's creation or a task's handling gives them
     child = profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
-    return child is not None and profile_model.within(child, profile)
+    # an orchestrator session's children are bound by its ceiling, not by its own computed profile (ADR-1012 §2)
+    return child is not None and profile_model.within(
+        child, profiles.effective(connection, request.session_id, computed=False)
+    )
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
@@ -899,7 +939,7 @@ def register(
                     profile_model.Profile, profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
                 ),
             ),
-            requested_model=request.child_model,
+            **_requested(connection, task, parent, request),
             device=device_of_child,
         )
         if device_of_child is not None
@@ -911,7 +951,7 @@ def register(
         error_code,
         duplicate_of,
         child,
-        with_profile=request.child_profile is not None,
+        with_profile=_with_profile(connection, request),
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
     )

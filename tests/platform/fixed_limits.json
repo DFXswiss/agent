@@ -1575,7 +1575,8 @@
    "MAX_POLL_TIMEOUT_S": "time",
    "MAX_RETRY_AFTER_S": "time",
    "TEXT_MAX_UNITS": "external",
-   "UPDATE_LIMIT": "page"
+   "UPDATE_LIMIT": "page",
+   "CALLBACK_TEXT_MAX": "external"
   },
   "src/agent_runner/telegram/forms.py": {
    "MAX_ACCOUNTS": "open",
@@ -1601,7 +1602,8 @@
   },
   "src/agent_runner/telegram/store.py": {
    "COUNTER_MAX": "integer",
-   "OPEN_LIMIT": "page"
+   "OPEN_LIMIT": "page",
+   "CLOSE_LIMIT": "page"
   },
   "src/agent_runner/vm/cli.py": {
    "MAX_PORT": "integer"
@@ -1862,6 +1864,14 @@
    "MAX_LIMIT": "page",
    "MAX_QUERY": "size",
    "MAX_TEXT": "external"
+  },
+  "src/agent_runner/telegram/questionform.py": {
+   "BUTTONS_MAX": "size",
+   "LABEL_MAX": "external",
+   "OPTION_MAX": "size",
+   "POLL_OPTIONS_MAX": "external",
+   "QUESTION_MAX": "size",
+   "TITLE_MAX": "external"
   },
   "src/agent_hub/costs/periods.py": {
    "HOUR_SPAN_MAX": "time",

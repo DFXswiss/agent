@@ -50,6 +50,18 @@ export interface FeatureHandle {
 /** The `handle` of every route of work management. */
 export const WORK_ROUTE: FeatureHandle = { feature: WORK_MANAGEMENT };
 
+/** The task handling (ADR-1012, `core/tasks/handling.ts`): the second feature, gated the same way. */
+export const TASK_HANDLING = 'task_handling';
+
+/** Whether this hub has the task handling switched on. */
+export const taskHandlingOn = (state: StoreState): boolean => featureOn(state.config.config, TASK_HANDLING);
+
+/** `hidden` of a navigation entry of the task handling: hidden while the hub has it switched off. */
+export const taskHandlingOff = (state: StoreState): boolean => !taskHandlingOn(state);
+
+/** The `handle` of every route of the task handling. */
+export const TASK_HANDLING_ROUTE: FeatureHandle = { feature: TASK_HANDLING };
+
 /** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
 export const MILESTONES = 'milestones';
 
