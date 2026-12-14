@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-01)
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): the free sizes of step F2 are replaced by the 12 packages of 1 core and 2 GiB, `standard`, `large` and `xlarge` stay no shorthand of an input;
-the session VM takes the cores of its workgroup and the pools take `VM_POOL_CPUS`, which replace `VM_CPUS` and `VM_MEMORY_MIB`; `WORKVM_MAX_SIZE` becomes `WORKVM_MAX_CPUS`; admission and capacity are unchanged.
+the session VM takes the cores of its workgroup and the pools take `VM_POOL_CPUS`, which replace `VM_CPUS` and `VM_MEMORY_MIB`; every VM has 15 GiB disk per core in place of `VM_DISK_GIB` and the named disks; `WORKVM_MAX_SIZE` becomes `WORKVM_MAX_CPUS`; admission and capacity are unchanged.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no

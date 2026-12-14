@@ -1753,6 +1753,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
   - Rule (short): Lima VM capacity is sold only in packages of 1 CPU core and 2 GiB RAM: a VM has N = 1 to 12 packages, exactly 12 sizes, the largest 12 cores and 24 GiB.
+    Every package brings 15 GiB disk free of charge; the disk follows from the cores, is never chosen on its own, has no own price and is not overbooked on a device.
     Every request for a VM states the number of cores N, the only size input; RAM and everything else follow, and a request without cores, outside 1 to 12 or with RAM other than 2N GiB is refused without rounding, fallback or default.
     Session, work, test, browser, subagent and pool VMs and CI runs for GitHub are treated identically.
     The price is 0.065 USD per package and hour held, calculated so that one device and its electricity for a year equal the income of a year at 25 % utilisation; overbooking is not ordered yet.

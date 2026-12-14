@@ -4,7 +4,8 @@ Status: Accepted (2026-12-01)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): with the last steps of P7 the session's guest reads the declaration and hands the runner the declared size with its reason; the runner no longer reads the script or the command (§4a).
 Until then this decision holds as written.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): the limits and defaults of the size (`WORKVM_MAX_SIZE`, the size without a declaration) come from the hub; the reader of the declaration applies the rule the hub sends and has none of its own.
-Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): a declaration names `cpus=N` (1 to 12) and, if it names memory, exactly 2·N GiB; §3 chooses no named size, the VM has the declared or requested cores; §5 is replaced: without a declaration and without `cpus` a request is refused with `vm_size_invalid`, there is no `standard` default.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): a declaration names `cpus=N` (1 to 12) and, if it names memory or disk, exactly 2·N GiB of memory and 15·N GiB of disk;
+§3 chooses no named size, the VM has the declared or requested cores; §5 is replaced: without a declaration and without `cpus` a request is refused with `vm_size_invalid`, there is no `standard` default.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no

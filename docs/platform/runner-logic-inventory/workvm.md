@@ -45,7 +45,7 @@
 - two devices differ: two runner versions give a different machine, at a different cost, for the same size name.
 - verdict: moves
 - why: the hub owns the catalogue and sends concrete cpus, memory and disk (and the default) with every VM order; the device only clones with those figures.
-- since ADR-1085 (2026-12-14, rule E-83): there is no catalogue of names and no default; a size is N cores (1 to 12) with 2048·N MiB and a disk of 50, 100 or 200 GiB, every request names `cpus`, the browser VM and the login VM name 4 at their request site, and the old names are read only from history and old device files (`standard` 4, `large` 8, `xlarge` 12 cores).
+- since ADR-1085 (2026-12-14, rule E-83): there is no catalogue of names and no default; a size is N cores (1 to 12) with 2048·N MiB and 15·N GiB disk, every request names `cpus`, the browser VM and the login VM name 4 at their request site, and the old names are read only from history and old device files (`standard` 4, `large` 8, `xlarge` 12 cores).
   What stays: the rule N -> memory and disk is still compiled into the device.
 - adr538: none
 - risk: medium

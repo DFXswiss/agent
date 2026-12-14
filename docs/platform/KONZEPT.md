@@ -3315,7 +3315,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
      **Geändert durch [E-83](#e-83)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
-     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1 bis 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne und zweimal so viele GiB RAM.
+     Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1 bis 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne, zweimal so viele GiB RAM und fünfzehnmal so viele GiB Festplatte.
   2. **Obergrenze.**
      Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
      Wer mehr
@@ -3522,6 +3522,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   1. **Ein Paket ist 1 CPU-Kern und 2 GiB RAM.**
      Eine Lima-VM, die der Hub vergibt, hat N Pakete, N = 1 bis 12: N Kerne und 2·N GiB RAM.
      Es gibt genau 12 Grössen (1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22, 12/24, Kerne/GiB); eine andere bietet der Hub nicht an.
+     Zu jedem Paket gehören gratis 15 GiB Festplatte: Eine VM mit N Paketen hat 15·N GiB.
+     Die Festplatte folgt aus den Kernen, wird nie für sich gewählt und hat keinen eigenen Preis.
+     Sie wird nicht überbucht: Die Festplatten aller VMs, die ein Gerät vergibt, passen zusammen auf das Gerät.
+     Herleitung der 15 GiB (Messung auf dem Mac Mini M6 der Plattform, 2026-12-14): 12 × 15 = 180 GiB lassen von etwa 245 GB Platte rund 65 GB für macOS, Images und den Runner; 20 GiB je Paket (240 GiB) passten nicht ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D3).
   2. **Jede Anforderung nennt die Kerne.**
      Wer eine VM anfordert, nennt immer die Anzahl CPU-Kerne N; RAM und alles Übrige ergeben sich daraus.
      Eine Anforderung ohne Kerne, mit einer Zahl ausserhalb von 1 bis 12 oder mit einem RAM, der nicht zweimal die Kerne in GiB ist, wird abgelehnt; es gibt keine Rundung, keinen Ausweichwert und keine Voreinstellung für eine Anforderung.
@@ -3545,6 +3549,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „ok, nehmen wir an das grösste packet das wir verkaufen ist 12 Kern, 24 GB RAM, aber wenn wir mehrere Kunden haben dann überbuchen wir leicht“ –
   „ok das sollten wir jetzt umsetzen. das mit dem überbuchen noch nicht, aber die kopplung von RAM und CPU und diese 1 CPU Schirtte.
   Es gibt also exakt 12 Möglichkeiten die man buchen kann korrekt? 1 - 12 CPU ?“ –
+  zur Festplatte: „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“ –
   zum Preis: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ –
   „das soll jetzt umgesetzt werden! agent hub soll nur noch diese 12 Möglichkeiten anbieten. ich bin mir nicht ganz sicher wie es heute gemacht wird, aber das sollten wir jetzt so umsetzen, fix nur noch diese 12 Möglichkeiten. auch alle LIM VM die Agent Hub vergibt.“ –
   „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“ –

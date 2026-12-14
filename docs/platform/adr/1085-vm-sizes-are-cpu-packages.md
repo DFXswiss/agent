@@ -5,7 +5,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-79](../KONZEPT.md#e-79), [E-78](../KONZEPT.md#e-78), [E-15](../KONZEPT.md#e-15), [Idee 46](../KONZEPT.md#k-idee-46), [A25](../KONZEPT.md#a-25)
 - Deviates from DESIGN.md: no
-- Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 50, 100 or 200 GiB.
+- Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.065 USD per package and hour is added but not put in force.
 
@@ -17,6 +17,7 @@ The owner, 2026-12-14 ([E-83](../KONZEPT.md#e-83), quoted there in full): the mo
 „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“
 The price is 0.065 USD per package and hour, calculated as the owner ordered: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ (D11).
 Overbooking is explicitly not yet ordered.
+The disk, the same day: „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“ (D3).
 
 What was built before this decision:
 
@@ -24,7 +25,7 @@ What was built before this decision:
   `xlarge` does not fit on an M6 Mac mini with 32 GB ([E-79](../KONZEPT.md#e-79) point 2), and the `platform` check of this repository ordered it.
 - A request without `size`, every implicit start of `workvm_exec` and `workvm_browse`, every browser VM and every login VM was `standard` (ADR-390 §5, runner-logic-inventory WV-01).
 - A device capped work VMs with `WORKVM_MAX_SIZE` (default `large`, WV-02, MI-06).
-- The session VM of a workgroup had the size of the device's settings `VM_CPUS` and `VM_MEMORY_MIB` (default 4 / 8192, MI-01, VM-14), whatever the workgroup needed.
+- The session VM of a workgroup had the size of the device's settings `VM_CPUS`, `VM_MEMORY_MIB` and `VM_DISK_GIB` (default 4 / 8192 / 20, MI-01, VM-14), whatever the workgroup needed.
 - The price list of 2026-11-24 priced runtime per hour and size name (`session`, `standard`, `large`, `xlarge`, `default`; [ADR-062](062-prepaid-credit-and-usage-billing.md)).
 
 So the customer could not order a size outside three names, a VM without a request got a size nobody chose, and two devices with different settings gave the same workgroup different session VMs.
@@ -35,9 +36,9 @@ Each decision names its reason.
 
 ### D1 - The only size input is the integer `cpus`, 1 to 12
 
-Every place that asks for a VM takes the number of CPU cores N as the integer `cpus`, 1 to 12: the API (`workvm.request` and `test.run` field `cpus`), the guest tools of a session, the CLI (`--cpus`), the web, the checks of `.agent/ci.json` (key `cpus`) and the declarations of ADR-390 (`agent-resources: cpus=N [memory=<2N>GiB] [disk=<n>GiB]`).
+Every place that asks for a VM takes the number of CPU cores N as the integer `cpus`, 1 to 12: the API (`workvm.request` and `test.run` field `cpus`), the guest tools of a session, the CLI (`--cpus`), the web, the checks of `.agent/ci.json` (key `cpus`) and the declarations of ADR-390 (`agent-resources: cpus=N [memory=<2N>GiB] [disk=<15N>GiB]`).
 The names `standard`, `large`, `xlarge` and `session` are removed from every input.
-Where memory is still an input (a declaration), it must be exactly 2·N GiB.
+Where memory or disk is still an input (a declaration), it must be exactly 2·N GiB of memory and 15·N GiB of disk; the disk is never chosen on its own (D3).
 There is no rounding, no fallback and no default for a request.
 Reason: the owner's words („immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst“); one input in one unit cannot be misread, and a rounding or default would hand out a size nobody ordered.
 
@@ -48,18 +49,29 @@ Reason: the same mistake gives the same answer in API, tools, CLI, web and CI, a
 
 ### D3 - Memory, disk and price follow from N
 
-`memory_mib` = 2048·N.
-The disk is 50 GiB for N ≤ 4, 100 GiB for N ≤ 8 and 200 GiB for N ≤ 12, the disks of today's `standard`, `large` and `xlarge`.
-The disk is not priced.
-Reason: the owner coupled RAM to the cores („der rest ergibt sich dann von selbst“); keeping the disk steps of today changes no running work, and pricing the disk is no part of the order.
+A package is 1 core, 2 GiB RAM and 15 GiB disk: `memory_mib` = 2048·N and `disk_gib` = 15·N.
+The disk follows from the cores, is never chosen on its own and has no price of its own.
+Disk is not overbooked: the sum of the disks of the VMs a device hands out must fit on the device.
+Reason: the owner's order „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“.
+
+Why 15 GiB per package (measurements on the platform's Mac mini M6 on 2026-12-14):
+
+- the device's disk limit is about 245 GB;
+- session VMs used 8.5 to 12.4 GB of their 20 GiB disks, and work VMs had 50 GiB;
+- 12 packages × 15 GiB = 180 GiB leave about 65 GB for macOS, the images and the runner;
+- 20 GiB per package (240 GiB) would not fit.
+
+Consequence: a session VM, which had 20 GiB, now gets 15 GiB per core (4 cores = 60 GiB), and a work VM of 4 cores gets 60 GiB instead of 50, one of 8 cores 120 instead of 100, and the largest 180 instead of the 200 of the former `xlarge`.
+So the sum of the disks on a device grows, and fewer VMs may fit on a device than before.
+That is the owner's rule, not overbooking.
 
 ### D4 - Old names only for history and device configuration
 
 The old names map to cores as follows, and only for stored history and for reading old device configuration:
 
-- `standard` = 4 cores / 8 GiB
-- `large` = 8 cores / 16 GiB
-- `xlarge` = 12 cores / 24 GiB
+- `standard` = 4 cores / 8 GiB / 60 GiB disk
+- `large` = 8 cores / 16 GiB / 120 GiB disk
+- `xlarge` = 12 cores / 24 GiB / 180 GiB disk
 
 `xlarge` was 16 cores / 32 GiB, which no package gives; it maps to the largest package.
 The `platform` check of this repository moves to 12 cores / 24 GiB.
@@ -146,6 +158,7 @@ Reason: a record must say what was handed out in the unit that is billed; histor
 
 A running VM keeps its size until it is replaced: a workgroup VM until the next VM of its workgroup is created, a work VM until a larger declaration replaces it (D8) or it ends.
 A running `xlarge` work VM of 16 cores / 32 GiB is billed and recorded as it was started and is not resized.
+A running VM keeps its disk (a session VM its 20 GiB, a work VM its 50, 100 or 200 GiB); only a VM created after the release gets 15·N GiB (D3).
 A pool VM of another N than the request is not taken (D6) and is replaced when the pool refills.
 
 ## Deploy order
@@ -157,7 +170,7 @@ The guest tools change with the runner, because the guest is part of the runner'
 ## Amended decisions
 
 - [ADR-390](390-work-vm-size-from-the-script.md): §3 chooses no named size, the VM has the declared or requested cores; §5 is replaced by D8 (no declaration and no `cpus` is refused).
-- [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md): its sketch of free sizes is replaced by the 12 packages; `VM_CPUS` and `VM_MEMORY_MIB` are replaced by D5 and D6, `WORKVM_MAX_SIZE` by `WORKVM_MAX_CPUS` (D7).
+- [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md): its sketch of free sizes is replaced by the 12 packages; `VM_CPUS` and `VM_MEMORY_MIB` are replaced by D5 and D6, `WORKVM_MAX_SIZE` by `WORKVM_MAX_CPUS` (D7); the disk of every VM, the session VM's former `VM_DISK_GIB` 20 included, is 15·N GiB (D3).
 - [ADR-080](080-test-runs-as-operations.md): `test.run` takes `cpus` instead of `size` (D1, D8).
 - [ADR-062](062-prepaid-credit-and-usage-billing.md): runtime is priced per package and hour (D11).
 - [ADR-085](085-browser-as-platform-operation.md): the browser VM is requested with 4 cores (D9).
@@ -171,7 +184,8 @@ The guest tools change with the runner, because the guest is part of the runner'
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
-- Overbooking: not ordered.
+- Overbooking: not ordered (for the disk it is excluded by D3).
+- The 15 GiB per package rest on the measurements of one device on 2026-12-14 (D3); the runner's implementation verifies them.
 - The pool sizes and the device cap are still device settings (D6, D7); they move to the hub with the work packages of [ADR-820](820-a-device-decides-nothing.md) (runner-logic-inventory WV-01, WV-02, MI-01, MI-06, VM-14).
 
 The rows of [KONZEPT part D](../KONZEPT.md#d-offen) name these points.

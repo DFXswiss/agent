@@ -740,7 +740,8 @@ covers that.
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/config.py` `_INTEGERS` (142-144), `load_config` (444-446); used in `vm/pool.py` (199-201), `vm/cli.py` (151-153), `vm/capacity.py` (162-177), `billing/meter.py` (99-116), `enroll/org.py` (332), `enroll/platform.py` (152)
   - Decides: The CPUs, memory and disk of every new workgroup VM (`VM_CPUS` 4, `VM_MEMORY_MIB` 8192, `VM_DISK_GIB` 20, or whatever the device's `runner.env` says).
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`), memory is 2048 MiB per core, and the device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair that is no package stops the runner.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`), memory is 2048 MiB and disk 15 GiB per core (in place of `VM_DISK_GIB`),
+    and the device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair that is no package stops the runner.
   - Package: WP-00
 - ID: MI-02
   - Risk: high
@@ -2739,7 +2740,7 @@ covers that.
   - Kind: choose, fallback, threshold
   - Where: `src/agent_runner/workvm/manager.py` module constants (144-152), `WorkVms.request` (1075), `WorkVms._row` (1786), `WorkVms._sets` (1818); `testrun.py` `TestRuns.execute` (268); `browser.py` `Browsers._create` (580)
   - Decides: what `standard`, `large` and `xlarge` mean in CPU, RAM and disk, and that a request without `size`, every browser VM, every login VM and every implicit VM is `standard`.
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores (1 to 12) with 2048·N MiB and a disk of 50, 100 or 200 GiB, every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores (1 to 12) with 2048·N MiB and 15·N GiB disk, every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
   - Package: WP-03
 - ID: WV-03
   - Risk: medium
