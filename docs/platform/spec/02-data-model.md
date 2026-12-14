@@ -880,8 +880,9 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6); append-only (`hub.refuse_change()`, E-66).
-    A row of `source` `operation` is written with a new device involvement row that names the pull request in the clear (`POST /v1/device/pr-involvement` with `pull`), under that row's ID (the operation's), for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a listed repository; a row of `source` `title` by `agent_hub.pulls.tasks.link_title` when a title's prefix of 8 hex digits names exactly one task of the organization.
-    The responsible task (`agent_hub.pulls.tasks.responsible`, the owner's rule of 2026-12-14), the first that applies (`via`): the task of the newest `created` row while it is not closed (`created`);
+    A row of `source` `operation` is written with a new device involvement row that names the pull request in the clear (`POST /v1/device/pr-involvement` with `pull`), under that row's ID (the operation's), for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a listed repository.
+    A row of `source` `title` is written by `agent_hub.pulls.tasks.link_title` when a title's prefix of 8 hex digits names exactly one task of the organization.
+    The responsible task (`agent_hub.pulls.tasks.responsible`), the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3), the first that applies (`via`): the task of the newest `created` row while it is not closed (`created`);
     else the newest open task with a row in a working role, the conflict watch's rule (`watch.WORKING_ROLES`; never a `read` row alone) (`working`);
     else the closed task of the newest `created` row (`created_closed`);
     else the newest `title` row or the match of the stored title (`title`); else none.

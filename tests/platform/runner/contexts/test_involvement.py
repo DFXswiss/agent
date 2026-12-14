@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.contexts import involvement
@@ -344,8 +345,8 @@ def test_a_core_repository_names_its_pull_request_in_the_clear(rig: Rig) -> None
 
 
 def test_the_core_list_read_fails(rig: Rig) -> None:
-    """While the hub cannot answer the list (a transport failure, `unavailable`, `rate_limited`) the round sends
-    nothing and its rows stay due; any other refusal (an older hub's `404`) sends the rows without `pull`."""
+    """Without the hub's list - a transport failure or any refusal - the round sends nothing and its rows stay due,
+    with one log line naming the failure."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
@@ -360,14 +361,31 @@ def test_the_core_list_read_fails(rig: Rig) -> None:
         assert len(retries) == 2
         assert "code=" not in retries[0]
         assert any("pr_involvement_core_repos_retry code=unavailable" in line for line in ck.lines)
-        ck.store.refuse["core"] = (404, "not_found")
         assert await involvement.round(ck.contexts) == 1
-        assert "pull" not in ck.store.involved[first]
-        assert any("pr_involvement_core_repos_none code=not_found" in line for line in ck.lines)
+        assert ck.store.involved[first]["pull"] == {"repo": REPO, "number": 544}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(("status", "code"), [(404, "not_found"), (403, "forbidden")])
+def test_a_refused_core_list_holds_the_round(rig: Rig, status: int, code: str) -> None:
+    """A refusal of the list - also an older hub's `404` - is no list: the round sends nothing (the device sets no
+    default, ADR-820), its rows stay due, and one log line names the refusal; with the hub's list they go out."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_repos = [REPO.lower()]
+        first = await op(ck, "github.comment", pull(body="x"))
+        ck.store.refuse["core"] = (status, code)
+        assert await involvement.round(ck.contexts) == 0
+        assert await states(ck) == {}
+        assert ck.store.involved == {}
+        held = [line for line in ck.lines if "pr_involvement_core_repos_retry" in line]
+        assert len(held) == 1
+        assert held[0].endswith(f"pr_involvement_core_repos_retry code={code}")
         del ck.store.refuse["core"]
-        second = await op(ck, "github.comment", pull(body="y"))
         assert await involvement.round(ck.contexts) == 1
-        assert ck.store.involved[second]["pull"] == {"repo": REPO, "number": 544}
+        assert ck.store.involved[first]["pull"] == {"repo": REPO, "number": 544}
 
     run(rig, body)
 

@@ -22,9 +22,10 @@ learns the role and the time but never the repository or the number - except for
 **Core repositories** (ADR-1137 section 6): a round with due registrations first reads the hub's list of core
 repositories (`GET /v1/device/core-repos`, `core_repos`); a row of a repository on that list (compared in lower case)
 also carries `pull {repo, number}` in the clear, so the hub joins the pull request to its task. The device decides
-nothing about it (E-76): the hub's list names the repositories, and an empty list (also from an older hub, `404`) sends
-every row as before. While the hub cannot answer the list (a transport failure, `unavailable`, `rate_limited`) the round
-sends nothing, and its rows stay due.
+nothing about it (E-76): the hub's list names the repositories, and an empty list sends every row as before. Without
+the hub's list - a transport failure or any refusal, also an older hub's `404` - the round holds: it sends nothing,
+its rows stay due for the next round, and one log line names the failure (no payload, no repository). The hub is
+released before the runners (ADR-027, additive), so an older hub only delays the registrations until its release.
 
 A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
@@ -52,7 +53,7 @@ from datetime import timedelta
 from typing import Any, cast
 
 from agent_runner.contexts import store
-from agent_runner.contexts.checkpoint import RETRY_CODES, UPLOAD_RETRY_CODES, current_key, retry_delay
+from agent_runner.contexts.checkpoint import RETRY_CODES, current_key, retry_delay
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import Touch
 from agent_runner.crypto import context as crypto
@@ -125,19 +126,15 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
 
 async def core_repos(env: ContextEnv) -> frozenset[str] | None:
     """The core repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module docstring); None
-    while the hub cannot answer (a transport failure, `unavailable`, `rate_limited`), the empty set for any other
-    refusal (an older hub without the route answers `404`)."""
+    without the hub's answer - a transport failure or any refusal, also an older hub's `404` - and the round holds."""
     try:
         answer = await env.hub.request("GET", CORE_TARGET)
     except HubTransportError as failed:
         env.line(f"pr_involvement_core_repos_retry {failed.describe()}")
         return None
     except HubRefusal as refused:
-        if refused.code in UPLOAD_RETRY_CODES:
-            env.line(f"pr_involvement_core_repos_retry code={refused.code}")
-            return None
-        env.line(f"pr_involvement_core_repos_none code={refused.code}")
-        return frozenset()
+        env.line(f"pr_involvement_core_repos_retry code={refused.code}")
+        return None
     return frozenset(cast(list[str], answer["repositories"]))
 
 
@@ -218,8 +215,8 @@ async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = Fal
 
 
 async def round(env: ContextEnv) -> int:
-    """The due registrations, after one read of the hub's core repositories (none while the hub cannot answer it: they
-    stay due for the next round)."""
+    """The due registrations, after one read of the hub's core repositories; without the hub's list the round holds
+    (`core_repos`: nothing is sent, the rows stay due for the next round)."""
     async with env.sessions.transaction() as conn:
         work = await store.involvement_work(conn, env.now())
     if not work:

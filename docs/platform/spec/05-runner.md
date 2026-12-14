@@ -2702,8 +2702,13 @@ Deltas of different subscriptions are not merged.
   Core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §6): a
   round with due rows first reads `GET /v1/device/core-repos`, and a row of a repository on that list (compared in
   lower case) also carries `pull {repo, number}` in the clear; the hub names the list, the device decides nothing
-  (E-76). An empty list, also an older hub's `404`, sends every row as before; while the hub cannot answer the list (a
-  transport failure, `unavailable`, `rate_limited`) the round sends nothing and its rows stay due.
+  (E-76).
+  An empty list sends every row as before.
+  Without the hub's list - a transport failure or any refusal, also an older hub's `404` - the round holds: it sends
+  nothing, its rows stay due for the next round, and one log line names the failure
+  (`pr_involvement_core_repos_retry`, no payload, no repository); the device sets no default (ADR-820 §4, §5).
+  The hub is released before the runners (ADR-027, additive), so an older hub only delays the registrations until its
+  release.
   A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff

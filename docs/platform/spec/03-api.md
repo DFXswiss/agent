@@ -3779,7 +3779,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
     for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
     any other `pull` (a repository not or no longer listed, another organization) is stored nowhere and changes nothing else.
-    The responsible task of a core pull request (`agent_hub.pulls.tasks.responsible`, read by the routes of ADR-1137 §7) follows the owner's rule of 2026-12-14 with the conflict watch's working roles:
+    The responsible task of a core pull request (`agent_hub.pulls.tasks.responsible`, read by the routes of ADR-1137 §7) follows the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3) with the conflict watch's working roles:
     the open task of the newest `created` row (`via` `created`), else the newest open task with a row in `watch.WORKING_ROLES` (`working`; a `read` row alone never counts), else the closed creator (`created_closed`), else the title's task (`title`), else none
 - Endpoint: `GET /v1/device/core-repos` **(ADR-1137 §6)**
   - Right: device:wg

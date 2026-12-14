@@ -1640,8 +1640,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, schedule, retry-policy
-  - Where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
+  - Where: `src/agent_runner/contexts/involvement.py` `target` (89), `core_repos` (127), `register` (141), `_retry` (207), `round` (217); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
   - Decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
+    It also decides that a round holds (sends nothing, its rows stay due, one log line) while the hub's list of core repositories (ADR-1137 §6) is not answered, also after a refusal or an older hub's `404`, never with a default list.
   - Package: WP-28
 - ID: CT-26
   - Risk: medium

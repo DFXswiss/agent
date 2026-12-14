@@ -365,13 +365,14 @@
 - risk: medium
 
 ### CT-22  Who took part in a pull request (role and which pull request a push belongs to)
-- where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
+- where: `src/agent_runner/contexts/involvement.py` `target` (89), `core_repos` (127), `register` (141), `_retry` (207), `round` (217); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
 - names: `agent_runner.contexts.involvement:NUMBERED`, `agent_runner.contexts.involvement:BRANCHED`, `agent_runner.contexts.involvement:UNMOVED`, `agent_runner.contexts.involvement:RESOLVE_WINDOW`, `agent_runner.contexts.involvement:target`, `agent_runner.contexts.involvement:register`, `agent_runner.contexts.store:pull_of_branch`, `agent_runner.contexts.store:read_before`,
   `agent_runner.contexts.store:own_creation`, `agent_runner.contexts.store:INVOLVEMENT_TYPES`
 - kind: policy-check, choose, schedule, retry-policy
 - decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
-- inputs: this device's `runner.operation` rows, the local clock.
-- hub knows today: the role and time it is sent (`src/agent_hub/contexts/involvement.py`); it knows every operation's type and state but not its parameters.
+  It also decides that a round holds (sends nothing, its rows stay due, one log line) while the hub's list of core repositories (ADR-1137 §6) is not answered, also after a refusal or an older hub's `404`, never with a default list.
+- inputs: this device's `runner.operation` rows, the local clock, the hub's list of core repositories (`GET /v1/device/core-repos`).
+- hub knows today: the role and time it is sent (`src/agent_hub/contexts/involvement.py`); it knows every operation's type and state but not its parameters - for a core repository it gets the pull request in the clear and names the repositories itself (ADR-1137 §6).
 - two devices differ: a push on one device and the pull request opened on another are never matched (skipped after 2 days), so the recorded participants depend on which devices the task ran on.
 - verdict: moves
 - why: the central executor executes all these operations from P4 on and sees them across devices; it should derive role and pull request.
