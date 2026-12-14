@@ -814,8 +814,8 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     the pull requests of the core repositories the hub keeps in the clear in tables of their own (ADR-1137, rule E-83);
     read by the platform devices' feed `GET /v1/device/github-events`; not exported (no org's data)
 - Table: `github_delivery_count`
-  - Columns: (`day`, `outcome` CHECK in (`received`,`refused`), `reason`) PK, `count`
-  - Notes: deliveries per UTC day: received by event, refused by reason, for the hub's textfile; not exported
+  - Columns: (`day`, `outcome` CHECK in (`received`,`refused`,`handoff_failed`), `reason`) PK, `count`
+  - Notes: deliveries per UTC day: received by event, refused by reason, stored ones whose hand-off to the pull reader failed by event (`handoff_failed`, hub migration `20261214184152_handoff_failed_count`, ADR-1137 section 3), for the hub's textfile; not exported
 - Table: `github_budget_word`
   - Columns: (`identity`, `resource`, `device_id` → `device.id`) PK, `rate_limit`, `remaining`, `reset_at`, `seen_at`, `received_at`
   - Notes: a central executor's newest word on a GitHub budget (ADR-1051, hub migration `20261212160512_github_budgets`; `POST /v1/device/github-budgets`): GitHub's limit, remaining and reset as of its last answer to the executor;

@@ -459,6 +459,22 @@ def test_the_textfile_shows_deliveries_refusals_and_lag(watch: Watch) -> None:
     assert 'agent_hub_github_deliveries_refused_total{reason="signature"} 1' in text
     assert f"agent_hub_github_delivery_lag_seconds_max {round(found.lag_max, 3)}" in text
     assert "agent_hub_github_delivery" not in textfile.render(Sizes(1, ()), 1, 0.0)
+    # every event the hand-off takes has its line of failed hand-offs from the start (ADR-1137)
+    assert found.handoff_failed == ()
+    assert 'agent_hub_github_handoff_failures_total{event="push"} 0' in text
+
+
+def test_the_textfile_shows_the_failed_hand_offs(watch: Watch) -> None:
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        store.count(connection, store.HANDOFF_FAILED, "push", watch.now())
+        store.count(connection, store.HANDOFF_FAILED, "push", watch.now())
+    with watch.hub.pool.connection() as connection:
+        found = store.measure(connection, watch.now())
+    assert (found.received, found.refused, found.handoff_failed) == ((), (), (("push", 2),))
+    text = textfile.render(Sizes(1, ()), 1, 0.0, found)
+    assert "# TYPE agent_hub_github_handoff_failures_total counter" in text
+    assert 'agent_hub_github_handoff_failures_total{event="push"} 2' in text
+    assert 'agent_hub_github_handoff_failures_total{event="check_run"} 0' in text
 
 
 def test_webhooks_have_a_rate_class_of_their_own() -> None:
