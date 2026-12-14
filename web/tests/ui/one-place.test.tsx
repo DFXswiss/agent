@@ -164,6 +164,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: [
       // the course of the cost monitoring (ADR-1010)
       'src/ui/screens/costs/parts.tsx',
+      // the course of the AI value overview (ADR-1164)
+      'src/ui/screens/costs/value/parts.tsx',
       'src/ui/screens/monitoring/EntityCharts.tsx',
       'src/ui/screens/monitoring/JobMemoryPanel.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
@@ -429,6 +431,14 @@ const SUB_PAGES: Readonly<
   '/o/:org/costs/people/:user/models': {
     landing: '/o/:org/costs',
     module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
+  },
+  // the AI value overview (ADR-1164): every task, person and model of the period, and the counted subscriptions
+  '/o/:org/costs/value/tasks': { landing: '/o/:org/costs/value', module: 'src/ui/screens/costs/value/ValueLists.tsx' },
+  '/o/:org/costs/value/people': { landing: '/o/:org/costs/value', module: 'src/ui/screens/costs/value/ValueLists.tsx' },
+  '/o/:org/costs/value/models': { landing: '/o/:org/costs/value', module: 'src/ui/screens/costs/value/ValueLists.tsx' },
+  '/o/:org/costs/value/subscriptions': {
+    landing: '/o/:org/costs/value',
+    module: 'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx',
   },
   // direct messages (ADR-1050): the conversations of an organization, and the messages of one conversation
   '/o/:org/messages/all': {
