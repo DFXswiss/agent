@@ -33,7 +33,7 @@ from agent_hub.events.store import (
 )
 from agent_hub.modes.choice import _created_by
 from agent_hub.notifications.rules import waiting_rule
-from agent_hub.sessions.prompts import task_prompts
+from agent_hub.sessions.prompts import TYPED_TURN, task_prompts
 from agent_hub.sessions.rows import TASK_COLUMNS, TASK_FIELDS
 from agent_hub.stream.publish import Audience, MemoryPublisher
 from agent_hub.tasks import completion
@@ -355,7 +355,8 @@ def test_task_prompt_times_take_only_prompts_of_the_task_workgroup(scene: Scene)
         now = scene.world.hub.clock()
         with scene.world.hub.pool.connection() as connection, connection.transaction():
             inputs = connection.execute(
-                ATTENTION_INPUTS, {"task": task, "running": list(RUNNING_OPERATION_STATES), "now": now}
+                ATTENTION_INPUTS,
+                {"task": task, "running": list(RUNNING_OPERATION_STATES), "now": now, "typed": TYPED_TURN},
             ).fetchone()
             assert inputs is not None
             return (

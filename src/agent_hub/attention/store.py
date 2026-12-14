@@ -48,6 +48,7 @@ from agent_hub.attention.derive import (
     REFUSED_STATES,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
+    WORKING,
     Attention,
     Inputs,
     Operation,
@@ -143,7 +144,11 @@ _INPUTS = (
     " CASE WHEN t.status = 'todo' AND t.assignee_id <> t.owner_id THEN t.assignee_id END,"
     # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6)
     " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL),"
-    " s.github_wait_until, s.retry_until"
+    " s.github_wait_until, s.retry_until,"
+    # the newest turn of a person typed into the pane of a main session (KONZEPT E-52): an input of a person as a
+    # prompt is (rule 3a), hub clock
+    " (SELECT max(x.received_at) FROM hub.session_transition x JOIN hub.session y ON y.id = x.session_id"
+    " WHERE y.task_id = t.id AND y.depth = 0 AND x.state = 'working' AND x.reason = %(typed)s)"
     " FROM hub.task t"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -162,17 +167,29 @@ _INPUTS = (
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
-# Rule 3: the newest operation of the main session's last turn (created by the device after the end of its previous
-# turn - its last `idle` before its newest `working`, device clock; an operation may be requested a moment before the
-# guest reports `working` - and decided by the hub after the last prompt, hub clock) that matters.
+# Rule 3a: the task's open question - the newest question or approval of any of its main sessions (an earlier one too:
+# the continuation after a failure) decided by the hub after the last input of a person (a prompt, or a turn typed into
+# the pane; hub clock), except one the main session asked in the turn it works in now (created after the end of its
+# previous turn, device clock, as `_LAST_TURN` reads a turn): that turn shows `working` until it ends. Turns the
+# platform starts itself end no question (ADR-076 addendum 2026-12-14).
+_ASKED = (
+    "SELECT o.id, o.type, o.state, o.error_code FROM hub.operation o"
+    " JOIN hub.session s ON s.id = o.session_id AND s.depth = 0"
+    " WHERE o.task_id = %(task)s AND o.state = %(succeeded)s AND o.type = ANY(%(questions)s)"
+    " AND COALESCE(o.decided_at, o.created_at) > %(person)s"
+    " AND NOT COALESCE(o.session_id = %(working)s AND o.created_at > %(turn)s, false)"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
+)
+# Rule 3b: the newest refused operation of the main session's last turn (created by the device after the end of its
+# previous turn - its last `idle` before its newest `working`, device clock; an operation may be requested a moment
+# before the guest reports `working` - and decided by the hub after the last prompt, hub clock) that matters.
 _LAST_TURN = (
     "SELECT o.id, o.type, o.state, o.error_code FROM hub.operation o"
     " WHERE o.session_id = %(session)s AND o.created_at > %(turn)s"
     " AND COALESCE(o.decided_at, o.created_at) > %(prompt)s"
-    " AND ((o.state = %(succeeded)s AND o.type = ANY(%(questions)s))"
-    " OR (o.state = ANY(%(refused)s) AND o.error_code = ANY(%(codes)s)"
+    " AND o.state = ANY(%(refused)s) AND o.error_code = ANY(%(codes)s)"
     " AND NOT EXISTS (SELECT 1 FROM hub.operation l WHERE l.task_id = o.task_id AND l.type = o.type"
-    " AND l.state = %(succeeded)s AND (l.created_at, l.id) > (o.created_at, o.id))))"
+    " AND l.state = %(succeeded)s AND (l.created_at, l.id) > (o.created_at, o.id))"
     " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
 )
 _NO_PROMPT = datetime.fromisoformat("0001-01-01T00:00:00+00:00")
@@ -188,15 +205,17 @@ def _credit_exhausted(connection: Connection, inputs: tuple[Any, ...], now: date
 
 def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> Read:
     """The inputs of the derivation of a known task."""
+    from agent_hub.sessions.prompts import TYPED_TURN  # noqa: PLC0415 - the sessions area refreshes this record
+
     row = cast(
         tuple[Any, ...],
         connection.execute(
-            _INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now}
+            _INPUTS, {"task": task_id, "running": list(RUNNING_OPERATION_STATES), "now": now, "typed": TYPED_TURN}
         ).fetchone(),
     )
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
     turn, prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
-    github_wait, retry_until = row[20:22]
+    github_wait, retry_until, typed = row[20:23]
     last_turn: tuple[Operation, ...] = ()
     if turn is not None:
         found = connection.execute(
@@ -206,12 +225,22 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
                 "turn": turn,
                 "prompt": prompt or _NO_PROMPT,
                 "succeeded": SUCCEEDED,
-                "questions": list(QUESTION_TYPES),
                 "refused": sorted(REFUSED_STATES),
                 "codes": list(BLOCKING_CODES),
             },
         ).fetchall()
         last_turn = tuple(Operation(*operation) for operation in found)
+    asked = connection.execute(
+        _ASKED,
+        {
+            "task": task_id,
+            "succeeded": SUCCEEDED,
+            "questions": list(QUESTION_TYPES),
+            "person": max((at for at in (prompt, typed) if at is not None), default=_NO_PROMPT),
+            "working": main_id if main_state == WORKING else None,
+            "turn": turn,
+        },
+    ).fetchone()
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -219,6 +248,7 @@ def read_inputs(connection: Connection, task_id: UUID | str, now: datetime) -> R
         main_state=main_state,
         main_reason=main_reason,
         last_turn=last_turn,
+        asked=None if asked is None else Operation(*asked),
         device_assigned=bool(device),
         operation_running=bool(running),
         main_working=bool(main_working),

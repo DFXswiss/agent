@@ -948,6 +948,8 @@ reads the chat page by page for the pull requests and its answer, the newest out
 The answer of `task wait` is the newest output of a main session, never a subagent's.
 A task that waits after a turn is waited for until its main session's final message of that turn (an output whose `stop_reason` does not hand the turn on to a tool) reached the hub, at most 300 seconds.
 When that message did not arrive in time, `timed_out` is true.
+`task wait` names `agent_state` and `next_action` of the task's attention record, as `task show` does.
+A task whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once, in any state, and is not held for the final message of its turn.
 The hub bounds a
 page of events in bytes as well as in count (03-api.md section 4.4); against an older hub, which bounds it by count
 only, the tool asks for a page that is too large for its signed client again with half the count.

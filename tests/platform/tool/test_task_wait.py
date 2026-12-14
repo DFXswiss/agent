@@ -600,6 +600,66 @@ def test_no_accepted_prompt_within_reach_does_not_hold(
     assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("I ask a reviewer first.", False, 0)
 
 
+def asking(hub: HubFake, task: str, reason: str = "question") -> None:
+    """The task's attention record as the hub serves it: an open question or approval (`needs_decision`)."""
+    row = hub.tasks[task]["task"]
+    hub.tasks[task]["attention"] = hub.served(
+        row, {"task_id": task, "category": "needs_decision", "reason": reason, "ref_id": uuid7()}
+    )
+
+
+def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-12-14 (task 01a27503, ADR-076 addendum 2026-12-14): an orchestrator watching with `task wait` must see that
+    the task waits for a person - the answer names `agent_state` and `next_action` as `task show` does, and the open
+    question is not held for the final message of the turn (`ANSWER_GRACE_S`)."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    child = subagent(hub, task)
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    write("session.hook", ACCEPTED)
+    stamp[0] = "2026-12-14T15:15:00.000Z"
+    write("session.output", output(REVIEW, 1), session=child)
+    hub.tasks[task]["task"]["state"] = "idle"
+    asking(hub, task)
+    reads = queue(hub, task, [[]])
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["state"], waited["timed_out"], waited["prompt_pending"], clock.now, reads) == (
+        "idle",
+        False,
+        False,
+        0,
+        [],
+    )
+    assert (waited["agent_state"], waited["next_action"]) == ("question", "answer")
+
+
+def test_an_open_question_settles_the_wait_while_the_session_works_on(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The platform woke the main session after it asked (a subagent's finish): the task works again, and the approval
+    is still open - the wait returns at once with it."""
+    task, _write = working_task(tool, hub, account)
+    asking(hub, task, "approval")
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("working", False, 0)
+    assert (waited["agent_state"], waited["next_action"]) == ("question", "approve")
+    # another decision of a person (no answer to a question) does not settle a working task; a task without a record
+    # names neither field
+    hub.tasks[task]["attention"] = hub.served(
+        hub.tasks[task]["task"],
+        {"task_id": task, "category": "needs_decision", "reason": "connection_missing", "ref_id": None},
+    )
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["timed_out"], waited["agent_state"], waited["next_action"]) == (True, "question", "connect")
+    del hub.tasks[task]["attention"]
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "0")[1]
+    assert (waited["timed_out"], waited["agent_state"], waited["next_action"]) == (True, None, None)
+
+
 def test_pull_request_addresses() -> None:
     text = f"{PR_7}, {PR_7}#discussion and https://github.com/acme/app/issues/3 or http://github.com/a/b/pull/1"
     assert tasks.PULL_URL.findall(text) == [PR_7, PR_7]

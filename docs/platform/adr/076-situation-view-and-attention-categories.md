@@ -76,20 +76,19 @@ session created after the end of its previous turn and decided after the last hu
    workgroup's VM would not start again and was set aside, the operator is alerted; "Try again" makes the replacement
    again); every other reason → `blocked/session_failed`
    (ref: the session).
-3. The main session is not `working` (it ended its turn; the task may still be `working` because subagents run) and
-   the newest operation of its last turn that matters is
-   a. a `human.question` / `human.approval` that `succeeded` → `needs_decision/question` / `needs_decision/approval`
+3. Changed by the addendum of 2026-12-14 (section 10): a. comes first and is no longer bound to the last turn.
+   a. The task has an open question: a `human.question` / `human.approval` of one of its main sessions that `succeeded` after the last input of a person and was not asked in the turn the main session works in now → `needs_decision/question` / `needs_decision/approval`
       (ref: the operation);
-   b. an operation that ended `rejected`, `denied`, `failed` or `expired` with a blocking error code, and no later
+   b. the main session is not `working` (it ended its turn; the task may still be `working` because subagents run) and
+   the newest operation of its last turn that matters is an operation that ended `rejected`, `denied`, `failed` or `expired` with a blocking error code, and no later
       operation of the same type of the task `succeeded`: `github_not_connected` → `needs_decision/connection_missing`;
       `budget_exceeded`, `credit_exhausted` → `needs_decision/credit_empty`; `rights_denied`, `repo_not_accessible`, `repo_not_allowed`,
       `branch_protected`, `secret_detected`, `model_not_allowed` → `blocked/operation_refused`, `limit_exceeded` → `blocked/limit_reached` (ADR-088) (ref:
       the operation).
       Other error codes (`params_invalid`, `no_changes`, `non_fast_forward`, `timeout`, …) are the
       agent's own business and do not matter.
-   The newest of a. and b. decides.
-   An agent that carries on after asking (a subagent's finish wakes it) starts a new
-   turn, so its earlier question no longer counts.
+   An open question of a. comes before b. and before every `blocked` record of rule 2 and of a quota wait (ADR-081 §5).
+   An agent that carries on after asking (a subagent's finish wakes it) keeps its question open until a person answers it (addendum of 2026-12-14, section 10).
 4. Task `scheduling` → by its waiting reason (03-api.md §4.6.2, KOR-41): `no_device`, `platform_access_required` →
    `needs_decision/device_missing`; `device_offline`, `placement_offline` → `blocked/device_unreachable`;
    `credit_exhausted` → `needs_decision/credit_empty`; `capacity_exhausted`, `wg_vm_limit`, `placement_full`,
@@ -216,6 +215,29 @@ state word from the record, the main session and the task row, the lists of a ti
 reason, and the next step from the reason, and the tool printed a group of four words of its own.
 Contract note:
 `contracts/changes/ATTENTION-STATE.md`.
+
+### 10. Addendum (2026-12-14): a question stays open until a person answers it
+Decided on 2026-12-14 by the orchestrating session on the owner's order ("make sure this does not happen again"), for the owner to correct.
+Decision: a question to a person (`human.question`, `human.approval`) stays open and visible - `task show`, `task wait`, the task list, the notification channel - until that person answers or the session withdraws it, whatever turns the session takes meanwhile.
+It replaces the sentence of rule 3 that an agent which carries on after asking starts a new turn, so that its earlier question no longer counts.
+
+The case: in task `01a27503-b883-7c71-9a7f-93cae1718a58` the main session asked `human.question` at 14:55:49 UTC and went idle at 14:56:02.
+At 14:59:36 the platform woke it because a subagent's turn ended (a `working` transition with the reason `platform_prompt`).
+From then on the question no longer counted as open, although nobody had answered, and an orchestrator watching with `task show` and `task wait` could not see that the task waited for a person.
+
+The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
+- A question is open from the moment it `succeeded` until the next input of a person reaches the task: a prompt (an answer, `Approved.` or `Declined.`), or a turn a person typed into the session's pane (`typed_prompt`, KONZEPT E-52).
+- A turn the platform starts itself (`platform_prompt`: a subagent's finish, a branch keeper notice, a continuation) ends no question.
+- The record shows the newest open question of any main session of the task, also of an earlier main session that failed or stopped, until a person answered.
+- While the main session works in the turn in which it asked, the record shows `working` as before; once that turn ended the question shows and stays through every later turn of the platform, so the record does not change on such a turn and nobody is notified again (section 5: one notice per question).
+- A second question asked in a later turn shows once that turn ended, as a new occasion with its own notice.
+- An open question comes before every `blocked` record of a failed task and of a quota wait: the person's answer is a prompt, and a prompt to a failed task starts its next main session.
+  A failure or a quota wait that needs another decision of a person first (`credit_empty`, `device_missing`, `quota_choice`) still comes first.
+- A report of the task as done (`task.complete`) does not end the question: the task is not booked while it waits for an answer (`agent_hub.tasks.completion`), and a closed task is `done/closed` as before.
+- No operation withdraws a question today; until one exists, the person's answer is the only end.
+
+`task wait` of the agent tool names `agent_state` and `next_action` as `task show` does, and a task whose record waits for a person's answer (`next_action` `answer` or `approve`) has settled for it at once, in any state and without the grace it waits for the final message of a turn.
+The web's task list and task page read the same record and need no change.
 
 ## Consequences
 - The organization's home is the situation view; a compact prompt field with the workgroup selector stays at its top

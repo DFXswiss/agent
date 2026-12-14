@@ -1,6 +1,7 @@
 """The attention record of a task as a pure function of its metadata (ADR-076 section 2, normative).
 
-`derive(inputs)` applies the rules in order; the first that applies decides (rule 2a: KOR-50, ADR-081 section 5):
+`derive(inputs)` applies the rules in order; the first that applies decides (rule 2a: KOR-50, ADR-081 section 5), except
+that an open question (rule 3a) comes before every `blocked` record of rules 2 and 2a (ADR-076 addendum 2026-12-14):
 
 1. task `closed` → `done/closed`;
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
@@ -11,10 +12,14 @@
    the session; before 2026-12-01 `working/quota_wait`, so a task waiting two hours for quota counted as "In
    progress"); both carry the session's `wait_until`. A cleared wait gives the other rules back. The runner waits only
    while no access the session may use is usable (`agent_runner.model.operator`);
-3. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`) is
-   a. a `human.question` / `human.approval` that `succeeded` (`QUESTION_TYPES`) → `needs_decision/question` /
-      `needs_decision/approval`, or
-   b. an operation that ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
+3. a. the task has an open question (`Inputs.asked`, read by `store.read_inputs`): a `human.question` /
+      `human.approval` of one of its main sessions that `succeeded` (`QUESTION_TYPES`) after the last input of a
+      person and was not asked in the turn the main session works in now → `needs_decision/question` /
+      `needs_decision/approval`; turns the platform starts itself (a subagent's finish, a notice) do not end it, only
+      a person's prompt does (ADR-076 addendum 2026-12-14); it comes before the `blocked` records of rules 2 and 2a,
+      whose next step a person's answer takes as well (a prompt to a failed task starts its next main session);
+   b. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`)
+      ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
    (ref: the operation);
 3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
@@ -430,7 +435,7 @@ def situation_of(category: str, reason: str) -> str | None:
 
 @dataclass(frozen=True)
 class Operation:
-    """An operation of the main session's last turn (rule 3)."""
+    """An operation of rule 3: the task's open question, or one of the main session's last turn."""
 
     id: UUID
     type: str
@@ -450,7 +455,10 @@ class Inputs:
     main_state: str | None = None
     main_reason: str | None = None
     last_turn: Sequence[Operation] = ()
-    """Operations of the main session's last turn after the last human input, newest first."""
+    """Refused operations of the main session's last turn after the last human input, newest first (rule 3b)."""
+    asked: Operation | None = None
+    """The task's open question (rule 3a): the newest `human.question` / `human.approval` of a main session of the task
+    that succeeded after the last input of a person and was not asked in the turn the main session works in now."""
     device_assigned: bool = True
     operation_running: bool = False
     main_working: bool = False
@@ -493,15 +501,21 @@ def _session(outcome: Outcome, main_id: UUID | None) -> Attention:
 
 
 def _matters(operation: Operation) -> Outcome | None:
-    """Rule 3: the record an operation of the last turn calls for, None when it does not matter."""
-    if operation.state == SUCCEEDED:
-        return QUESTION_TYPES.get(operation.type)
+    """Rule 3b: the record an operation of the last turn calls for, None when it does not matter."""
     if operation.state in REFUSED_STATES and not operation.superseded and operation.error_code is not None:
         return BLOCKING_CODES.get(operation.error_code)
     return None
 
 
+def _asked(inputs: Inputs) -> Attention | None:
+    """Rule 3a: the task's open question."""
+    if inputs.asked is None:
+        return None
+    return Attention(*QUESTION_TYPES[inputs.asked.type], "operation", inputs.asked.id)
+
+
 def _last_turn(inputs: Inputs) -> Attention | None:
+    """Rule 3b."""
     if inputs.main_state == WORKING:
         return None
     for operation in inputs.last_turn:
@@ -581,16 +595,24 @@ def _timed(inputs: Inputs) -> Attention | None:
     return None
 
 
-def derive(inputs: Inputs) -> Attention:
-    """The attention record of a task (module docstring)."""
-    if inputs.task_state == "closed":
-        return Attention(DONE, CLOSED)
+def _ended(inputs: Inputs) -> Attention | None:
+    """Rules 2 and 2a: the task failed, or its main session waits for model quota."""
     if inputs.task_state == "failed":
         reason = inputs.main_reason or inputs.task_reason or ""
         return _session(FAILED_REASONS.get(reason, FAILED_DEFAULT), inputs.main_id)
     if waits(inputs.main_state, inputs.main_reason, inputs.main_wait_until):
         return _quota(inputs)
-    asked = _last_turn(inputs)
-    if asked is not None:
+    return None
+
+
+def derive(inputs: Inputs) -> Attention:
+    """The attention record of a task (module docstring)."""
+    if inputs.task_state == "closed":
+        return Attention(DONE, CLOSED)
+    ended = _ended(inputs)
+    asked = _asked(inputs)
+    if asked is not None and (ended is None or ended.category == BLOCKED):
         return asked
-    return _timed(inputs) or _by_state(inputs)
+    if ended is not None:
+        return ended
+    return _last_turn(inputs) or _timed(inputs) or _by_state(inputs)
