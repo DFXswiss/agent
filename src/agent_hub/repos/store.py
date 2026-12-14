@@ -6,7 +6,8 @@
 - **Reader** (`reader_of`, `assigned`): the hub decides which device reads GitHub for an organization - the online
   valid central executor with the smallest ID that announced `central.repo_overview` and is an active member of the
   organization (the rule of `agent_hub.central.store.route_operation`) - and answers it its entries with the open pull
-  requests the hub holds and the timing it follows (`REFRESH_S`, `LIVE_REFRESH_S`, `MIN_INTERVAL_S`).
+  requests the hub holds and the timing it follows (`REFRESH_S`, `LIVE_REFRESH_S`, `MIN_INTERVAL_S`,
+  `UNKNOWN_RETRY_S`).
 - **Report** (`report`): what one read of an entry found. A pull request or a repository snapshot gets a new version
   only when a clear field or the content's `fp` changed; the previous version is marked `superseded_at` and stays.
   Every change the hub sees on the way is appended to `hub.repo_change` (`opened`, `merged`, `closed`, `class`,
@@ -50,6 +51,10 @@ LIVE_REFRESH_S = 300
 """A full read of an entry while a webhook of its owner is live: the bound for a delivery that never came."""
 MIN_INTERVAL_S = 5
 """One pull request is read at most once in this many seconds on events (bursts are coalesced)."""
+UNKNOWN_RETRY_S = (5, 15, 30, 60)
+"""The re-reads of a pull request whose merge state GitHub has not computed yet (`mergeable` UNKNOWN, computed lazily
+after its base moved): attempt n this many seconds after the read before it, until GitHub knows the state; then the
+next full read takes over (ADR-1035 section 3)."""
 CHANGES_MAX = 1000
 """Changes in one answer of `since` at most (`more` when further ones exist)."""
 BRANCHES = ("develop", "staging", "main")
@@ -285,6 +290,7 @@ def assigned(
         "refresh_s": REFRESH_S,
         "live_refresh_s": LIVE_REFRESH_S,
         "min_interval_s": MIN_INTERVAL_S,
+        "unknown_retry_s": list(UNKNOWN_RETRY_S),
     }
 
 
@@ -371,8 +377,8 @@ def _pull(connection: Connection, entry: Entry, found: Pull, now: datetime) -> b
         and _link_set(current[-1]) == _link_set(found.links)
     ):
         return False
-    if current is None and found.state != "open":
-        return False  # the end of a pull request the hub never held open: nothing to tell
+    # a pull request opened and merged (or closed) between two reads is first seen ended: its version and the change
+    # `merged` or `closed` are written all the same, so it is never lost
     if current is not None:
         connection.execute("UPDATE hub.repo_item SET superseded_at = %s WHERE id = %s", (now, current[0]))
     pull_id = _new_id(now)

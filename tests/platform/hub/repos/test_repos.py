@@ -174,6 +174,7 @@ def test_only_the_reader_gets_the_entries(desk: Desk) -> None:
         "refresh_s": store.REFRESH_S,
         "live_refresh_s": store.LIVE_REFRESH_S,
         "min_interval_s": store.MIN_INTERVAL_S,
+        "unknown_retry_s": [5, 15, 30, 60],
     }
     device = reader(desk)
     found = desk.client(device).get("/v1/device/repo-overview").json()["entries"]
@@ -254,8 +255,6 @@ def test_a_report_keeps_versions_only_on_a_change(desk: Desk, published: publish
         "changed": True
     }
     assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change") == [(5,)]
-    # the end of a pull request the hub never held open is nothing to tell
-    assert report(desk, device, watch, pulls=[pull(3, state="closed")]).json() == {"changed": False}
     # new link tags alone (a key rotation) are a version too, so the pull request keeps its task; the same tags in
     # another order are none
     links = [{"epoch": 1, "tag": tag(51)}, {"epoch": 1, "tag": tag(52)}]
@@ -263,6 +262,24 @@ def test_a_report_keeps_versions_only_on_a_change(desk: Desk, published: publish
     assert report(desk, device, watch, pulls=[pull(1, **red, links=links)]).json() == {"changed": True}
     assert report(desk, device, watch, pulls=[pull(1, **red, links=links[::-1])]).json() == {"changed": False}
     assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change") == [(5,)]
+
+
+def test_a_pull_request_ended_between_two_reads_is_kept(desk: Desk) -> None:
+    """A pull request opened and merged (or closed) between two reads is first seen ended: the hub keeps its version
+    and the change `merged` or `closed`, once, and it is never counted or held open."""
+    watch, device = added(desk), reader(desk)
+    merged, closed = pull(3, state="merged"), pull(4, state="closed", **{"class": "draft", "draft": True})
+    assert report(desk, device, watch, snapshot=SNAPSHOT, pulls=[merged, closed]).json() == {"changed": True}
+    changes = desk.fleet.rows("SELECT kind, tag, from_value, to_value FROM hub.repo_change WHERE tag IS NOT NULL")
+    assert sorted(changes, key=str) == sorted(
+        [("merged", tag(3), None, "ready"), ("closed", tag(4), None, "draft")], key=str
+    )
+    items = desk.fleet.rows("SELECT tag, state FROM hub.repo_item WHERE superseded_at IS NULL")
+    assert sorted(items, key=str) == sorted([(tag(3), "merged"), (tag(4), "closed")], key=str)
+    # the same end read again is no change, and the hub holds neither open
+    assert report(desk, device, watch, pulls=[merged, closed]).json() == {"changed": False}
+    assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change WHERE tag IS NOT NULL") == [(2,)]
+    assert desk.client(device).get("/v1/device/repo-overview").json()["entries"][0]["open"] == []
 
 
 def test_a_failed_read_is_kept_on_the_entry(desk: Desk) -> None:

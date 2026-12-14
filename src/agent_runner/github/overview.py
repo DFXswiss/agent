@@ -3,8 +3,9 @@
 
 The hub decides who reads which watched repository and when: `GET /v1/device/repo-overview` answers this device the
 entries it reads (only a valid central executor that announced `central.repo_overview` gets any, rule E-62) with the
-open pull requests the hub holds and the timing (`refresh_s`, `live_refresh_s`, `min_interval_s`). This module carries
-it out and reports what it read with `POST /v1/device/repo-overview/{watch}`; it decides nothing of its own.
+open pull requests the hub holds and the timing (`refresh_s`, `live_refresh_s`, `min_interval_s`, `unknown_retry_s`).
+This module carries it out and reports what it read with `POST /v1/device/repo-overview/{watch}`; it decides nothing of
+its own.
 
 **Entries** (`assignment`): read on the hint `repo_overview` (the list changed, and on every connection of this
 device) and at least every `refresh_s`. An answer without the hub's timing is refused (`decision_missing`, logged):
@@ -24,7 +25,11 @@ repository with the read permissions of `ops.READ_OVERVIEW`):
   hub still holds open but GitHub no longer lists;
 - a read of **single pull requests** named by webhook events (`wake`: a pull request's number, or a head commit the
   last read knows), each at most once per `min_interval_s`;
-- a read of the **facts** (issues and branch states) on a `push`, an `issues` event or a check of a branch head.
+- a read of the **facts** (issues and branch states) on a `push`, an `issues` event or a check of a branch head;
+- a **re-read of an unknown merge state**: GitHub computes `mergeable` lazily (after its base moved it answers
+  UNKNOWN for a while), so every open pull request a read found UNKNOWN is read again alone after the hub's delays
+  `unknown_retry_s` (attempt n after the n-th delay, counted from the read before it) until GitHub knows the state or
+  the delays are used up; the next full read then starts them again.
 
 **What is reported** (`pull_item`): per pull request its class and states (`classify`: the hub's rule of ADR-1035
 section 6, applied to GitHub's facts) in the clear, its number, title, author, branches and time sealed under the
@@ -72,6 +77,9 @@ SHORT = 50
 """Characters a title or branch name keeps when the whole body does not fit the sealed form (`pull_item`)."""
 TIMING = ("refresh_s", "live_refresh_s", "min_interval_s")
 """The hub's timing in every assignment; one missing or out of form refuses the assignment (`decision_missing`)."""
+UNKNOWN_FIELD = "unknown_retry_s"
+"""The hub's delays of the re-reads of an unknown merge state in every assignment (a non-empty list of positive whole
+seconds); missing or out of form, it refuses the assignment like `TIMING` (`decision_missing`)."""
 RELEASE_HEADS = frozenset({"develop", "staging"})
 BRANCHES = ("develop", "staging", "main")
 ROLLUP = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure", "PENDING": "pending", "EXPECTED": "pending"}
@@ -227,6 +235,8 @@ class State:
     hub's hint and reads nothing)."""
     live_refresh_s: float | None = None
     min_interval_s: float | None = None
+    unknown_retry_s: tuple[float, ...] | None = None
+    """The hub's delays of the re-reads of an unknown merge state (`UNKNOWN_FIELD`), set with the other timing."""
     retry_s: float | None = None
     """When the last read of the assignment failed: the delay before it is asked again (the protocol's backoff or the
     hub's `Retry-After`); None after an answer."""
@@ -236,8 +246,13 @@ class State:
     facts: dict[str, Facts] = field(default_factory=dict)
     heads: dict[str, dict[str, int]] = field(default_factory=dict)
     """Watch -> head commit -> number of the open pull requests of the last read (events that name only a commit)."""
-    pulls_due: dict[str, set[int]] = field(default_factory=dict)
+    pulls_due: dict[str, dict[int, float]] = field(default_factory=dict)
+    """Watch -> number -> the time a single read of that pull request is due: 0 for one an event asked for, the time
+    of its next re-read for an unknown merge state (`unknown_retry_s`); either waits for `min_interval_s` after the
+    pull request's last single read (`_due_at`)."""
     read_at: dict[tuple[str, int], float] = field(default_factory=dict)
+    unknown_reads: dict[tuple[str, int], int] = field(default_factory=dict)
+    """(Watch, number) -> the re-reads of an unknown merge state scheduled since the last full read of the entry."""
     facts_due: set[str] = field(default_factory=set)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
     hinted: bool = True
@@ -270,9 +285,9 @@ def wake(context: Any, item: Mapping[str, Any]) -> None:
         if event in ("push", "issues"):
             state.facts_due.add(entry.watch_id)
         elif isinstance(number, int) and not isinstance(number, bool):
-            state.pulls_due.setdefault(entry.watch_id, set()).add(number)
+            state.pulls_due.setdefault(entry.watch_id, {})[number] = 0.0
         elif isinstance(sha, str) and sha.lower() in state.heads.get(entry.watch_id, {}):
-            state.pulls_due.setdefault(entry.watch_id, set()).add(state.heads[entry.watch_id][sha.lower()])
+            state.pulls_due.setdefault(entry.watch_id, {})[state.heads[entry.watch_id][sha.lower()]] = 0.0
         elif isinstance(sha, str):
             state.facts_due.add(entry.watch_id)  # a check of a branch head, or of a head the last read did not know
         else:
@@ -322,6 +337,25 @@ async def _open(context: Any, storage_key: bytes, item: Mapping[str, Any]) -> En
     return Entry(watch_id, org_id, wg_id, epoch, added_by, repo, list(opened) if isinstance(opened, list) else [])
 
 
+def _seconds(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _hub_timing(context: Any, answer: Mapping[str, Any]) -> tuple[dict[str, float], tuple[float, ...]] | None:
+    """The hub's timing of an assignment (`TIMING` and `UNKNOWN_FIELD`), or None - logged `decision_missing` with the
+    first field missing or out of form: the device then carries out nothing and never takes a time of its own
+    (E-76)."""
+    for name in TIMING:
+        if not _seconds(answer.get(name)):
+            _line(context, f"decision_missing field={name}")
+            return None
+    delays = answer.get(UNKNOWN_FIELD)
+    if not isinstance(delays, list) or not delays or not all(_seconds(value) for value in delays):
+        _line(context, f"decision_missing field={UNKNOWN_FIELD}")
+        return None
+    return {name: float(answer[name]) for name in TIMING}, tuple(float(value) for value in delays)
+
+
 async def assignment(context: Any, storage_key: bytes, state: State, now: float) -> bool:
     """Read the entries this device reads (module docstring); False while the hub cannot be asked."""
     sync = runtime(context)
@@ -346,16 +380,12 @@ async def assignment(context: Any, storage_key: bytes, state: State, now: float)
     if not isinstance(items, list):
         _line(context, "assignment_invalid")
         return False
-    timing: dict[str, float] = {}
+    timing = _hub_timing(context, answer)
+    if timing is None:
+        return False
     for name in TIMING:
-        value = answer.get(name)
-        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-            # the hub's decision is missing: the device carries out nothing and never takes a time of its own (E-76)
-            _line(context, f"decision_missing field={name}")
-            return False
-        timing[name] = float(value)
-    for name, value in timing.items():
-        setattr(state, name, value)
+        setattr(state, name, timing[0][name])
+    state.unknown_retry_s = timing[1]
     entries: dict[str, Entry] = {}
     for item in items:
         entry = await _open(context, storage_key, item) if isinstance(item, dict) else None
@@ -571,7 +601,27 @@ async def held_open(context: Any, storage_key: bytes, entry: Entry) -> list[int]
     return list(dict.fromkeys(numbers))
 
 
-async def full_round(context: Any, storage_key: bytes, state: State, entry: Entry) -> None:
+def unknown_again(state: State, watch: str, nodes: list[Mapping[str, Any]], now: float) -> None:
+    """After a read at `now`: every open pull request of `nodes` whose merge state GitHub did not know yet is read again
+    after the hub's next delay (`unknown_retry_s`, attempt n after the n-th), an event's earlier read stays; one whose
+    state GitHub knows (or that ended) leaves the re-reads. With the delays used up nothing is added: the next full read
+    takes over."""
+    delays = state.unknown_retry_s or ()
+    for node in nodes:
+        number = int(node["number"])
+        key = (watch, number)
+        if node.get("state") != "OPEN" or node.get("mergeable") != "UNKNOWN":
+            state.unknown_reads.pop(key, None)
+            continue
+        attempt = state.unknown_reads.get(key, 0)
+        if attempt >= len(delays):
+            continue
+        state.unknown_reads[key] = attempt + 1
+        due, at = state.pulls_due.setdefault(watch, {}), now + delays[attempt]
+        due[number] = min(due.get(number, at), at)
+
+
+async def full_round(context: Any, storage_key: bytes, state: State, entry: Entry, *, now: float) -> None:
     """A full read of an entry and its report (module docstring)."""
     epoch, found, links = await _keys_of(context, storage_key, entry)
     async with entry_client(context, entry) as client:
@@ -585,11 +635,14 @@ async def full_round(context: Any, storage_key: bytes, state: State, entry: Entr
     state.heads[entry.watch_id] = {
         str(node.get("headRefOid") or "").lower(): int(node["number"]) for node in nodes if node.get("state") == "OPEN"
     }
+    unknown_again(state, entry.watch_id, nodes, now)
     items = [pull_item(entry, node, facts=facts, epoch=epoch, found=found, links=links) for node in nodes]
     await report_read(context, entry.watch_id, facts.snapshot(), items)
 
 
-async def pulls_round(context: Any, storage_key: bytes, state: State, entry: Entry, numbers: list[int]) -> None:
+async def pulls_round(
+    context: Any, storage_key: bytes, state: State, entry: Entry, numbers: list[int], *, now: float
+) -> None:
     """A read of single pull requests of an entry (`BATCH` per query, every one of `numbers`) and its report."""
     epoch, found, links = await _keys_of(context, storage_key, entry)
     nodes: list[Mapping[str, Any]] = []
@@ -602,6 +655,7 @@ async def pulls_round(context: Any, storage_key: bytes, state: State, entry: Ent
     for node in nodes:
         if node.get("state") == "OPEN":
             heads[str(node.get("headRefOid") or "").lower()] = int(node["number"])
+    unknown_again(state, entry.watch_id, nodes, now)
     items = [pull_item(entry, node, facts=facts, epoch=epoch, found=found, links=links) for node in nodes]
     await report_read(context, entry.watch_id, facts.snapshot(), items)
 
@@ -623,6 +677,14 @@ def _timing(state: State) -> tuple[float, float, float]:
     if refresh is None or live is None or interval is None:
         raise RuntimeError("decision_missing")  # unreachable: `round_once` reads only after a valid assignment
     return refresh, live, interval
+
+
+def _due_at(state: State, watch: str, number: int) -> float:
+    """When the single read of a due pull request may run: its due time (`pulls_due`), and at the earliest the hub's
+    `min_interval_s` after its last single read."""
+    last = state.read_at.get((watch, number))
+    floor = -1e18 if last is None else last + _timing(state)[2]
+    return max(state.pulls_due[watch][number], floor)
 
 
 def _interval(context: Any, state: State, entry: Entry) -> float:
@@ -653,25 +715,22 @@ async def round_once(context: Any, storage_key: bytes, now: float) -> None:
     )
     if stale and not await assignment(context, storage_key, state, now):
         return
-    min_interval = _timing(state)[2]
     for entry in list(state.entries.values()):
         watch = entry.watch_id
         if watch not in state.full_at or now - state.full_at[watch] >= _interval(context, state, entry):
             state.full_at[watch] = now
             state.pulls_due.pop(watch, None)
             state.facts_due.discard(watch)
-            await _guarded(context, entry, full_round(context, storage_key, state, entry))
+            for key in [key for key in state.unknown_reads if key[0] == watch]:
+                del state.unknown_reads[key]  # the full read starts the hub's delays again
+            await _guarded(context, entry, full_round(context, storage_key, state, entry, now=now))
             continue
-        due = sorted(
-            number
-            for number in state.pulls_due.get(watch, set())
-            if now - state.read_at.get((watch, number), -1e18) >= min_interval
-        )
+        due = sorted(number for number in state.pulls_due.get(watch, {}) if _due_at(state, watch, number) <= now)
         if due:
             for number in due:
                 state.read_at[(watch, number)] = now
-                state.pulls_due[watch].discard(number)
-            await _guarded(context, entry, pulls_round(context, storage_key, state, entry, due))
+                del state.pulls_due[watch][number]
+            await _guarded(context, entry, pulls_round(context, storage_key, state, entry, due, now=now))
         elif watch in state.facts_due:
             state.facts_due.discard(watch)
             await _guarded(context, entry, facts_round(context, state, entry))
@@ -688,7 +747,7 @@ async def run(context: Any) -> None:
                 await round_once(context, sync.storage_key, settings.wall())
             except Exception as exc:
                 _line(context, f"round_crashed error={type(exc).__name__}")
-        seconds = pause(state)
+        seconds = pause(state, settings.wall())
         if seconds is None:
             await _hinted(context, state)
         else:
@@ -707,14 +766,24 @@ async def _hinted(context: Any, state: State) -> None:
         await asyncio.gather(*waiters, return_exceptions=True)
 
 
-def pause(state: State) -> float | None:
-    """How long the daemon waits for a hint or an event before its next round: the hub's `min_interval_s` while it
-    reads entries (a read an event asked for, or a full read, may come due), its `refresh_s` without any; None before
-    the hub's first valid assignment - the daemon then waits only for the hub's hint `repo_overview`, which the hub
-    sends on every connection of this device (E-76: the device keeps no schedule of its own). A failed read of the
-    assignment is asked again after `retry_s` (the protocol's backoff or the hub's `Retry-After`)."""
+def pause(state: State, now: float) -> float | None:
+    """How long the daemon waits at `now` for a hint or an event before its next round: the hub's `min_interval_s`
+    while it reads entries (a read an event asked for, or a full read, may come due), its `refresh_s` without any, and
+    no longer than until the next due single read of an entry (`_due_at`: a re-read of an unknown merge state comes
+    due after the hub's `unknown_retry_s`); None before the hub's first valid assignment - the daemon then waits only
+    for the hub's hint `repo_overview`, which the hub sends on every connection of this device (E-76: the device keeps
+    no schedule of its own). A failed read of the assignment is asked again after `retry_s` (the protocol's backoff or
+    the hub's `Retry-After`)."""
     if state.retry_s is not None:
         return state.retry_s
     if state.refresh_s is None or state.min_interval_s is None:
         return None
-    return state.min_interval_s if state.entries else state.refresh_s
+    seconds = state.min_interval_s if state.entries else state.refresh_s
+    for watch in state.entries:
+        for number in state.pulls_due.get(watch, {}):
+            # a read already due waits for the next round on the usual pause (a round that could not read it, for
+            # example while the hub refuses the assignment, never turns into a loop without a pause)
+            ahead = _due_at(state, watch, number) - now
+            if ahead > 0:
+                seconds = min(seconds, ahead)
+    return seconds

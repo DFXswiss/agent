@@ -191,6 +191,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
         "refresh_s": 60,
         "live_refresh_s": 300,
         "min_interval_s": 5,
+        "unknown_retry_s": [5, 15, 30, 60],
     }
     return World(context, hub, github, held)
 
@@ -273,7 +274,7 @@ def test_an_event_schedules_what_it_asks_for(world: World) -> None:
     overview.wake(world.context, {"event": "status", "repo": REPO, "head_sha": "A" * 40})
     overview.wake(world.context, {"event": "check_suite", "repo": REPO, "head_sha": "b" * 40})
     assert state.facts_due == {WATCH}
-    assert state.pulls_due == {WATCH: {3, 7}}
+    assert state.pulls_due == {WATCH: {3: 0.0, 7: 0.0}}
     assert state.wake.is_set()
     state.wake.clear()
     state.facts_due.clear()
@@ -295,13 +296,32 @@ def timed(state: overview.State) -> overview.State:
 def test_the_pause_follows_the_hub(world: World) -> None:
     state = overview.State()
     # before the hub's first assignment there is no time of the device's own: it waits for the hub's hint
-    assert overview.pause(state) is None
+    assert overview.pause(state, 0.0) is None
     with pytest.raises(RuntimeError, match="decision_missing"):
         overview._timing(state)
     timed(state)
-    assert overview.pause(state) == 60.0
+    assert overview.pause(state, 0.0) == 60.0
     state.entries[WATCH] = None  # type: ignore[assignment]
-    assert overview.pause(state) == 5.0
+    assert overview.pause(state, 0.0) == 5.0
+
+
+def test_the_pause_wakes_for_the_next_due_read(world: World) -> None:
+    """A single read due sooner than the usual pause shortens it (a re-read of an unknown merge state after the hub's
+    delay); one held by `min_interval_s` wakes when that has passed; one already due, or of an entry no longer
+    assigned, keeps the usual pause, so a round that cannot read never turns into a loop without a pause."""
+    state = timed(overview.state_for(world.context))
+    state.min_interval_s = 30.0
+    state.entries[WATCH] = None  # type: ignore[assignment]
+    assert overview.pause(state, 100.0) == 30.0
+    state.pulls_due[WATCH] = {1: 105.0, 2: 0.0}
+    state.read_at[(WATCH, 2)] = 90.0
+    assert overview.pause(state, 100.0) == 5.0
+    state.pulls_due[WATCH] = {2: 0.0}
+    assert overview.pause(state, 100.0) == 20.0  # 90 + 30
+    state.pulls_due[WATCH] = {1: 99.0}
+    assert overview.pause(state, 100.0) == 30.0
+    state.pulls_due = {ORG: {1: 101.0}}
+    assert overview.pause(state, 100.0) == 30.0
 
 
 # -- the assignment --------------------------------------------------------------------------------------------------
@@ -313,12 +333,14 @@ def test_the_assignment_opens_the_entries_and_takes_the_timing(world: World) -> 
         "refresh_s": 30,
         "live_refresh_s": 120,
         "min_interval_s": 2,
+        "unknown_retry_s": [3, 9],
     }
     state = overview.state_for(world.context)
     assert run(overview.assignment(world.context, b"s", state, 5.0)) is True
     assert list(state.entries) == [WATCH]
     assert state.entries[WATCH].repo == REPO
     assert (state.refresh_s, state.live_refresh_s, state.min_interval_s) == (30.0, 120.0, 2.0)
+    assert state.unknown_retry_s == (3.0, 9.0)
     assert sum("entry_unopened" in line for line in world.context.log.lines) == 4
     # an entry this device cannot open is reported with its error, so the page shows why it is not read
     assert [(target, body["error"]) for method, target, body in world.hub.sent if method == "POST"] == [
@@ -327,17 +349,33 @@ def test_the_assignment_opens_the_entries_and_takes_the_timing(world: World) -> 
         (f"{overview.TARGET}/{WATCH}", "keys_missing"),
     ]
     # an answer without the hub's timing, or with one out of form, is refused: the device keeps no time of its own
-    for bad in ({"live_refresh_s": True}, {"min_interval_s": 0}, {"refresh_s": None}):
+    bads: list[dict[str, Any]] = [
+        {"live_refresh_s": True},
+        {"min_interval_s": 0},
+        {"refresh_s": None},
+        # the delays of the re-reads of an unknown merge state are the hub's decision as well
+        {"unknown_retry_s": None},
+        {"unknown_retry_s": []},
+        {"unknown_retry_s": 5},
+        {"unknown_retry_s": [5, 0]},
+        {"unknown_retry_s": [True]},
+        {"unknown_retry_s": [1.5]},
+    ]
+    for bad in bads:
         world.hub.answers[("GET", overview.TARGET)] = {
             "entries": [entry_item()],
-            "refresh_s": 30,
-            "live_refresh_s": 120,
-            "min_interval_s": 2,
+            "refresh_s": 40,
+            "live_refresh_s": 140,
+            "min_interval_s": 4,
+            "unknown_retry_s": [7],
             **bad,
         }
         assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
+    # nothing of a refused answer is taken, also not the timing that was in form
     assert (state.refresh_s, state.live_refresh_s, state.min_interval_s) == (30.0, 120.0, 2.0)
-    assert sum("decision_missing" in line for line in world.context.log.lines) == 3
+    assert state.unknown_retry_s == (3.0, 9.0)
+    assert sum("decision_missing" in line for line in world.context.log.lines) == len(bads)
+    assert sum("decision_missing field=unknown_retry_s" in line for line in world.context.log.lines) == 6
     world.hub.answers[("GET", overview.TARGET)] = {"entries": None}
     assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(404, "not_found") if True else None
@@ -352,20 +390,20 @@ def test_a_failed_first_assignment_is_asked_again(world: World) -> None:
     good = world.hub.answers[("GET", overview.TARGET)]
     world.hub.answers[("GET", overview.TARGET)] = HubTransportError("down")
     assert run(overview.assignment(world.context, b"s", state, 0.0)) is False
-    assert overview.pause(state) == 1.0
+    assert overview.pause(state, 0.0) == 1.0
     assert run(overview.assignment(world.context, b"s", state, 1.0)) is False
-    assert overview.pause(state) == 2.0
+    assert overview.pause(state, 1.0) == 2.0
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(503, "unavailable", None, 17)
     assert run(overview.assignment(world.context, b"s", state, 3.0)) is False
-    assert overview.pause(state) == 17.0
+    assert overview.pause(state, 3.0) == 17.0
     # a refusal is the hub's answer (a device of an organization: `403`): no retry, the next hint decides
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(403, "forbidden")
     assert run(overview.assignment(world.context, b"s", state, 4.0)) is False
-    assert overview.pause(state) is None
+    assert overview.pause(state, 4.0) is None
     world.hub.answers[("GET", overview.TARGET)] = good
     assert run(overview.assignment(world.context, b"s", state, 20.0)) is True
     assert (state.retry_s, state.backoff.failures) == (None, 0)
-    assert overview.pause(state) == 5.0
+    assert overview.pause(state, 20.0) == 5.0
 
 
 def test_without_a_hub_nothing_runs(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -428,7 +466,7 @@ def test_single_pull_requests_and_the_facts_are_read_when_due(world: World) -> N
     world.hub.sent.clear()
     state = overview.state_for(world.context)
     world.github.pulls = {5: node(5), 6: node(6, state="CLOSED")}
-    state.pulls_due[WATCH] = {5, 6, 99}
+    state.pulls_due[WATCH] = {5: 0.0, 6: 0.0, 99: 0.0}
     state.facts_due.add(WATCH)
     run(overview.round_once(world.context, b"s", 101.0))
     (body,) = reports(world)
@@ -436,14 +474,76 @@ def test_single_pull_requests_and_the_facts_are_read_when_due(world: World) -> N
     assert state.heads[WATCH][f"{5:040x}"] == 5
     assert f"{6:040x}" not in state.heads[WATCH]
     # a pull request read a moment ago waits for the hub's interval; the facts come next
-    state.pulls_due[WATCH] = {5}
+    state.pulls_due[WATCH] = {5: 0.0}
     world.hub.sent.clear()
     run(overview.round_once(world.context, b"s", 102.0))
     (facts,) = reports(world)
     assert set(facts) == {"read_at", "snapshot"}
-    assert state.pulls_due[WATCH] == {5}
+    assert state.pulls_due[WATCH] == {5: 0.0}
     run(overview.round_once(world.context, b"s", 107.0))
-    assert state.pulls_due[WATCH] == set()
+    assert state.pulls_due[WATCH] == {}
+
+
+def test_an_unknown_merge_state_is_read_again_on_the_hubs_delays(world: World) -> None:
+    """GitHub computes `mergeable` lazily: an open pull request read with UNKNOWN is read again alone after the hub's
+    delays (`unknown_retry_s`, each counted from the read before it) until GitHub knows the state, never left for the
+    next full read; with the delays used up the next full read takes over and starts them again."""
+    world.hub.answers[("GET", overview.TARGET)]["refresh_s"] = 1000
+    world.github.pages = [[node(1, mergeable="UNKNOWN"), node(2)]]
+    world.github.pulls = {1: node(1, mergeable="UNKNOWN")}
+    state = overview.state_for(world.context)
+    run(overview.round_once(world.context, b"s", 100.0))
+    assert state.pulls_due[WATCH] == {1: 105.0}
+    assert overview.pause(state, 100.0) == 5.0
+    world.hub.sent.clear()
+    run(overview.round_once(world.context, b"s", 104.0))
+    assert reports(world) == []
+    one = crypto.tag(KEYS["tag"], REPO, 1)
+    for at, then in zip((105.0, 120.0, 150.0), (120.0, 150.0, 210.0), strict=True):
+        run(overview.round_once(world.context, b"s", at))
+        (body,) = reports(world)
+        assert [(item["tag"], item["mergeable"]) for item in body["pulls"]] == [(one, "unknown")]
+        assert state.pulls_due[WATCH] == {1: then}
+        world.hub.sent.clear()
+    # the last delay used: nothing more until the next full read
+    run(overview.round_once(world.context, b"s", 210.0))
+    assert len(reports(world)) == 1
+    assert state.pulls_due[WATCH] == {}
+    assert state.unknown_reads == {(WATCH, 1): 4}
+    run(overview.round_once(world.context, b"s", 900.0))
+    assert [name for name, _ in world.github.asked].count("RepoPulls") == 4
+    # the next full read starts the delays again; once GitHub knows the state it leaves the re-reads
+    run(overview.round_once(world.context, b"s", 1100.0))
+    assert state.pulls_due[WATCH] == {1: 1105.0}
+    assert state.unknown_reads == {(WATCH, 1): 1}
+    world.github.pulls = {1: node(1, mergeable="CONFLICTING")}
+    world.hub.sent.clear()
+    run(overview.round_once(world.context, b"s", 1105.0))
+    (body,) = reports(world)
+    assert [item["mergeable"] for item in body["pulls"]] == ["conflict"]
+    assert state.pulls_due[WATCH] == {}
+    assert state.unknown_reads == {}
+
+
+def test_only_an_open_unknown_merge_state_is_read_again(world: World) -> None:
+    """An event's earlier read stays; an ended pull request (GitHub answers UNKNOWN for it) and one whose state GitHub
+    knows are not read again; without the hub's delays nothing is added."""
+    state = timed(overview.state_for(world.context))
+    state.unknown_retry_s = (5.0, 15.0)
+    state.pulls_due[WATCH] = {1: 0.0, 4: 300.0}
+    state.unknown_reads[(WATCH, 3)] = 1
+    nodes: list[Any] = [
+        node(1, mergeable="UNKNOWN"),
+        node(2, mergeable="UNKNOWN", state="MERGED"),
+        node(3, mergeable="MERGEABLE"),
+        node(4, mergeable="UNKNOWN"),
+    ]
+    overview.unknown_again(state, WATCH, nodes, 100.0)
+    assert state.pulls_due[WATCH] == {1: 0.0, 4: 105.0}
+    assert state.unknown_reads == {(WATCH, 1): 1, (WATCH, 4): 1}
+    state.unknown_retry_s = None
+    overview.unknown_again(state, "other", [node(5, mergeable="UNKNOWN")], 100.0)
+    assert "other" not in state.pulls_due
 
 
 def test_a_read_that_fails_is_reported_with_its_code(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -563,6 +663,7 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
         "refresh_s": 60,
         "live_refresh_s": 300,
         "min_interval_s": 5,
+        "unknown_retry_s": [5],
     }
     world.github.pages = [[node(1)], [node(2)], [node(3)]]
     # an epoch whose key does not open here is passed over for the link tags
@@ -632,7 +733,7 @@ def test_every_due_pull_request_is_read_in_batches(world: World, monkeypatch: py
     world.hub.sent.clear()
     monkeypatch.setattr(overview, "BATCH", 2)
     world.github.pulls = {n: node(n) for n in (5, 6, 7)}
-    overview.state_for(world.context).pulls_due[WATCH] = {5, 6, 7}
+    overview.state_for(world.context).pulls_due[WATCH] = {5: 0.0, 6: 0.0, 7: 0.0}
     run(overview.round_once(world.context, b"s", 101.0))
     (body,) = reports(world)
     assert len(body["pulls"]) == 3

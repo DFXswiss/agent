@@ -101,6 +101,11 @@ and the page and the CLI show it.
   is - the bound for a delivery that never came.
   A full read also learns the end of every pull request the hub still
   holds open but GitHub no longer lists (`merged` or `closed`, one batched query).
+- **Unknown merge state**: GitHub computes `mergeable` lazily and answers `UNKNOWN` for a while after the base of a pull request moved.
+  The answer of `GET /v1/device/repo-overview` therefore also carries `unknown_retry_s` (5, 15, 30 and 60 s), and the executor refuses an answer without it like one without the other timing.
+  Every open pull request a read found `UNKNOWN` is read again alone, attempt n after the n-th delay counted from the read before it, until GitHub knows the state or the delays are used up.
+  The next full read then takes over and starts the delays again.
+  An event's earlier read of the same pull request stays, and every single read still waits for `min_interval_s` after the one before.
 - **How stale the data can get**: with live webhooks a change on GitHub is visible within about 10 seconds (delivery
   lag of 1-3 s, the feed hint, one read of 1-2 s, the report, the live frame to the browser); a lost delivery is
   corrected by the next full read, at most `live_refresh_s` (5 minutes) later.
@@ -130,6 +135,7 @@ The hub keeps (migration `repo_overview`):
   the previous version is marked `superseded_at` and stays (rule [E-66](../KONZEPT.md#e-66)).
   The current rows are those without
   `superseded_at`; a pull request that ended keeps its last row with `state` `merged` or `closed`.
+  A pull request opened and merged or closed between two reads is first seen ended: the hub writes its version and the change `merged` or `closed` all the same.
 - `hub.repo_snapshot`: the repository's state, one row per change, the previous one marked `superseded_at`.
 - `hub.repo_change`: append-only, one row per change the hub sees when it writes a version: `opened`, `merged`,
   `closed`, `class` (from, to), `branch` (branch, from, to).

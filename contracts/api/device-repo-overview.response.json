@@ -86,13 +86,23 @@
     "min_interval_s": {
       "type": "integer",
       "minimum": 1
+    },
+    "unknown_retry_s": {
+      "description": "the delays in seconds of the re-reads of a pull request whose merge state GitHub has not computed yet (mergeable UNKNOWN): attempt n after the n-th delay (ADR-1035 section 3)",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
     }
   },
   "required": [
     "entries",
     "live_refresh_s",
     "min_interval_s",
-    "refresh_s"
+    "refresh_s",
+    "unknown_retry_s"
   ],
   "additionalProperties": false
 }

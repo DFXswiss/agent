@@ -3567,7 +3567,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     The CI area of a runner opens `sealed` with the workgroup key and takes only a link a session registered: the attribution of a pull request another device's session created (16-ci-runners.md §18.6); read audit `read.device.pr_link`
 - Endpoint: `GET /v1/device/repo-overview` **(ADR-1035)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
-  - Request → Response: `{entries:[{watch_id, org_id, wg_id, epoch, sealed, added_by, open:[{tag, epoch, sealed}]}], refresh_s, live_refresh_s, min_interval_s}`:
+  - Request → Response: `{entries:[{watch_id, org_id, wg_id, epoch, sealed, added_by, open:[{tag, epoch, sealed}]}], refresh_s, live_refresh_s, min_interval_s, unknown_retry_s}`:
     the watched entries of every organization whose reader the device is (the online valid central executor with the smallest ID that announced `central.repo_overview` and is an active member, §4.16a), with the pull requests the hub holds open and the timing the device follows; every other device `entries: []` (read resource `device.repo_overview`)
 - Endpoint: `POST /v1/device/repo-overview/{watch}` **(ADR-1035)**
   - Right: device, `device` (the entry's reader, else `404 not_found`)
