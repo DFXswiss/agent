@@ -1,7 +1,8 @@
 """The attention record of a task as a pure function of its metadata (ADR-076 section 2, normative).
 
 `derive(inputs)` applies the rules in order; the first that applies decides (rule 2a: KOR-50, ADR-081 section 5), except
-that an open question (rule 3a) comes before every `blocked` record of rules 2 and 2a (ADR-076 addendum 2026-12-14):
+that an open question (rule 3a) comes before the record of every other rule but closed and the `needs_decision` reasons
+`BEFORE_ANSWER` (`credit_empty`, `device_missing`, `quota_choice`) of any rule (ADR-076 addendum 2026-12-14):
 
 1. task `closed` → `done/closed`;
 2. task `failed` → by the main session's reason (`FAILED_REASONS`, default `blocked/session_failed`; ref: the session);
@@ -16,8 +17,9 @@ that an open question (rule 3a) comes before every `blocked` record of rules 2 a
       `human.approval` of one of its main sessions that `succeeded` (`QUESTION_TYPES`) after the last input of a
       person and was not asked in the turn the main session works in now → `needs_decision/question` /
       `needs_decision/approval`; turns the platform starts itself (a subagent's finish, a notice) do not end it, only
-      a person's prompt does (ADR-076 addendum 2026-12-14); it comes before the `blocked` records of rules 2 and 2a,
-      whose next step a person's answer takes as well (a prompt to a failed task starts its next main session);
+      a person's input does - a prompt or a turn typed into the pane (ADR-076 addendum 2026-12-14); it comes before
+      every record of rules 2 to 6 (a prompt to a failed task starts its next main session) except one of
+      `BEFORE_ANSWER`, which needs another decision before the answer can run;
    b. the main session is not `working` and the newest operation of its last turn that matters (`Inputs.last_turn`)
       ended `rejected`, `denied`, `failed` or `expired` (`REFUSED_STATES`) with a blocking error code
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
@@ -204,6 +206,9 @@ WG_DEVICE_REASONS = frozenset({"device_offline"})
 IDLE_REASONS: Mapping[str, Outcome] = MappingProxyType(
     {"budget_exceeded": (NEEDS_DECISION, "credit_empty"), "credit_exhausted": (NEEDS_DECISION, "credit_empty")}
 )
+BEFORE_ANSWER = frozenset({"credit_empty", "device_missing", "quota_choice"})
+"""Rule 3a (ADR-076 addendum 2026-12-14): the `needs_decision` reasons of every other rule that come before an open
+question - credit, a device, model quota: without them the answer cannot run."""
 ASSIGNED: Outcome = (NEEDS_DECISION, "assigned")
 """Rule 6 (ADR-351): a task captured for another person waits for that person (ref kind `user`)."""
 UNSTARTED = "unstarted"
@@ -609,10 +614,8 @@ def derive(inputs: Inputs) -> Attention:
     """The attention record of a task (module docstring)."""
     if inputs.task_state == "closed":
         return Attention(DONE, CLOSED)
-    ended = _ended(inputs)
+    rest = _ended(inputs) or _last_turn(inputs) or _timed(inputs) or _by_state(inputs)
     asked = _asked(inputs)
-    if asked is not None and (ended is None or ended.category == BLOCKED):
-        return asked
-    if ended is not None:
-        return ended
-    return _last_turn(inputs) or _timed(inputs) or _by_state(inputs)
+    if asked is None or (rest.category == NEEDS_DECISION and rest.reason in BEFORE_ANSWER):
+        return rest
+    return asked

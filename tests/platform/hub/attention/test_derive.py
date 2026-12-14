@@ -161,6 +161,44 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             ),
             Attention("needs_decision", "quota_choice", "session", MAIN),
         ),
+        # ... after every other decision the answer needs first (`BEFORE_ANSWER`, Review 1 of #1229): a device of a
+        # scheduling task, the credit of an idle task and of a refused operation
+        (
+            _inputs("scheduling", task_reason="no_device", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "device_missing"),
+        ),
+        (
+            _inputs("scheduling", device_assigned=False, asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "device_missing"),
+        ),
+        (
+            _inputs(
+                "idle", main_state="idle", main_reason="budget_exceeded", asked=_op("human.question", "succeeded")
+            ),
+            Attention("needs_decision", "credit_empty", "session", MAIN),
+        ),
+        (
+            _inputs(
+                "idle",
+                main_state="idle",
+                asked=_op("human.question", "succeeded", op_id=OLDER),
+                last_turn=[_op("subagent.request", "denied", "budget_exceeded")],
+            ),
+            Attention("needs_decision", "credit_empty", "operation", OP),
+        ),
+        # ... but before a scheduling task that waits quietly, a pull request waiting for the merge and a conflict
+        (
+            _inputs("scheduling", task_reason="capacity_exhausted", asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        (
+            _inputs("idle", main_state="idle", pulls_open=True, asked=_op("human.approval", "succeeded")),
+            Attention("needs_decision", "approval", "operation", OP),
+        ),
+        (
+            _inputs("idle", main_state="idle", conflict_untold=True, asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
         # ... and never a closed task
         (
             _inputs("closed", main_state="stopped", asked=_op("human.question", "succeeded")),
