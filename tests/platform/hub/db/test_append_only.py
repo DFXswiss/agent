@@ -175,18 +175,7 @@ def _row(table: str) -> dict[str, Any]:
             "other_micro_usd": 1,
             "uncovered_micro_usd": 1,
         },
-        "referral_credit": {
-            "id": new(),
-            "org_id": new(),
-            "invite_id": "A" * 22,
-            "referred_org_id": new(),
-            "charge_id": new(),
-            "paid_entry_n": None,
-            "earning_micro_usd": 10,
-            "rate_percent": 10,
-            "at": NOW,
-        },
-        "referral_booking": {"credit_id": new(), "org_id": new(), "entry_n": 1, "at": NOW},
+        "referral_paid": {"org_id": new(), "entry_n": 1, "earning_micro_usd": 10, "at": NOW},
         # the load measurements of the devices (ADR-819 section 3, migration 20261210092700_device_load); `device_id`
         # refers to a device row, which `_insert` creates first
         "device_load": {

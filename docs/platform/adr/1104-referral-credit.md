@@ -30,7 +30,7 @@ What exists and is built on:
 - Existing: the feature switches of the hub
   - Where: `agent_hub.features`, `src/agent_hub/features.json`
   - What the referral takes from it: the switch `referral`
-- Added: the referral relation, the purchased and other credit of an organization, the split of every charge, the earnings and their bookings, and the credit kinds `purchase` and `referral`
+- Added: the referral relation, the purchased and other credit of an organization, the split of every charge, the purchases that earned, the day rows of the earnings with their booking, and the credit kinds `purchase` and `referral`
   - Where: `agent_hub.billing.referral`, hub migration `20261214090514_referral_credit`
   - Why nothing existing does the job: no existing table tells bought from handed-out credit or records which part of a charge which credit paid
 
@@ -88,14 +88,18 @@ While the switch is on and billing is active (a price list is in force), the set
 - for a runtime charge measured at or after `since`, its purchased part;
 - for a purchase that pays earning runtime deficit, the part it pays.
 
-Each earning is one row of `hub.referral_credit`, unique per source (the charge, or the referred organization's purchase entry), with the invitation and the rate; it is not booked yet.
+Each source earns exactly once: a charge only when its row of `hub.charge_cover` is stored, a purchase only when its row of `hub.referral_paid` is stored.
+The earnings are summed into one row of `hub.referral_earning` per referrer, invitation and UTC day of the settle (an upsert that adds, counting the sources).
+A row that was booked meanwhile - a settle whose clock is behind the referrer's - takes nothing more; the earning goes to the next day's row.
 The settle of the referred organization touches no account but its own.
+Reason for the day rows (Review 2 of 2026-12-14): a VM charge arrives every few seconds, so one row per charge would grow by thousands of rows a day per VM and every read of it with the history; a row per referrer, invitation and day grows with the days only.
 
-The referrer's earnings are booked at most once per UTC day: the first settle of the referrer after 00:00 UTC - the settle job visits every referrer with earnings not yet booked from before that day and no referral entry of that day - books all of them as one credit entry of kind `referral`.
-Its amount is `round_half_even(all its earnings booked so far and now × 10 / 100)` minus all its referral credit booked before, so the rounding is that of the running sum and never of a single charge.
-Earnings of the current day stay pending until the next day, and so do earnings while their sum adds nothing yet.
+The referrer's earnings are booked at most once per UTC day: the first settle of the referrer after 00:00 UTC - the settle job visits every referrer with day rows not yet booked from before that day and no booking of that day - books all of them as one credit entry of kind `referral`.
+Its amount is `round_half_even(all its earnings booked so far and these × 10 / 100)` minus all its referral credit booked so far, so the rounding is that of the running sum and never of a single charge; both sums are counters of the referrer's `hub.credit_origin` row (`referral_earned_micro_usd`, `referral_credited_micro_usd`), and its `referral_day` keeps the day of the last booking.
+Rows of the current day wait for the next day, and so do rows while their sum adds nothing yet (the day counts as tried).
 Reason: the settle runs every few seconds; one entry per day keeps the credit history readable (one line per day instead of one per pass) and the credit arrives within a day.
-The entry is USD with its CHF equivalent at the rate of its day (actor `hub`), with one audit row `credit.changed` that counts its sources (`sources`); each booked earning gets one row of `hub.referral_booking` naming the entry.
+The entry is USD with its CHF equivalent at the rate of its day (actor `hub`), with one audit row `credit.changed` that counts its sources (`sources`); each booked day row names the entry (`booked_entry_n`).
+Every read is bounded, whatever the history: the settle job reads the rows not yet booked through the partial index `referral_earning_due`, the booking reads one referrer's rows not yet booked through `referral_earning_unbooked` and its counters in one row, and the credit history reads the rows of one entry through `referral_earning_entry`.
 The account of the referrer moves by the same amount in both columns, like every booking of the platform.
 The referrer sees the entry in the credit history of the page "Credit and usage" with its kind only ("Referral credit for customers you invited").
 `agent-platform billing --org` also shows the invitations its user created (`referral_invite_ids` from the hub's `referral.invite_ids`, the ones the user sees in the own list of platform invitations).
@@ -104,18 +108,19 @@ No settle locks a second account, so two settles never wait for each other in a 
 
 ### 6. The rate
 
-The rate is the hub constant `agent_hub.billing.referral.RATE_PERCENT = 10`, pinned by `tests/platform/hub/billing/test_referral.py`, and each `referral_credit` row records the rate it was earned with.
+The rate is the hub constant `agent_hub.billing.referral.RATE_PERCENT = 10`, pinned by `tests/platform/hub/billing/test_referral.py`; the booking applies it to the running sum of the earnings.
 Reason: the price list is the place of prices that change with the market (E-15), while the rate is a rule of the owner (E-84); a change of the rule is a change of this ADR and of the constant.
 
 ### 7. The switch
 
 New features ship behind a feature switch in the versioned file (E-77, ADR-906 §11): the switch is `referral` in `src/agent_hub/features.json`.
 The switch gates the earning only; the relation and the split of every charge are recorded whatever the switch, like `hub.token_usage`, so a period switched on later already knows what was bought.
+Earnings already recorded are booked while billing is active, also when the switch is off by then.
 
 ## Consequences
 
-- New tables: `hub.referral` [AO], `hub.credit_origin`, `hub.charge_cover` [AO], `hub.referral_credit` [AO], `hub.referral_booking` [AO]; `credit_entry.kind` gains `purchase` and `referral`.
-- Nothing is deleted (E-66): the record tables refuse every change, `credit_origin` is only updated.
+- New tables: `hub.referral` [AO], `hub.credit_origin`, `hub.charge_cover` [AO], `hub.referral_paid` [AO], `hub.referral_earning`; `credit_entry.kind` gains `purchase` and `referral`.
+- Nothing is deleted (E-66): the record tables refuse every change; `credit_origin` and `referral_earning` are only updated (a day row only adds until it is booked, then its booking is set once).
 - The export for the books lists purchase and referral entries like every credit entry.
 
 ## Open points

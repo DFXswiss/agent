@@ -423,12 +423,12 @@ RULES: tuple[TableRule, ...] = (
     TableRule("charge_pending", ORG_ROWS),
     TableRule("charge_daily", ORG_ROWS),
     # referral credit (ADR-1104): the relation of a referred org (its own row), its purchased and other credit, the
-    # cover of its charges, the earnings it received as referrer and their bookings
+    # cover of its charges, its purchases that paid earning deficit and the day rows of what it earned as referrer
     TableRule("referral", ORG_ROWS, append_only=True),
     TableRule("credit_origin", ORG_ROWS),
     TableRule("charge_cover", ORG_ROWS, append_only=True),
-    TableRule("referral_credit", ORG_ROWS, append_only=True),
-    TableRule("referral_booking", ORG_ROWS, append_only=True),
+    TableRule("referral_paid", ORG_ROWS, append_only=True),
+    TableRule("referral_earning", ORG_ROWS),
     # the consumption per person (KOR-46; the nil UUID is the unattributed consumption)
     TableRule("charge_person_daily", ORG_ROWS),
     # The community is hub-wide (ADR-069): every export carries it completely; its user columns have no foreign key.

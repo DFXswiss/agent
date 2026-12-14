@@ -196,6 +196,8 @@ def settle(connection: Connection, org_id: UUID | str, now: datetime) -> Account
     earning = binding.referral_on() and billing_active
     referral.settled(connection, org_id, [charge for charge, _amount in taken], now, earning=earning)
     found = referral.pending(connection, org_id, now) if billing_active else None
+    if found is not None and found.amount <= 0:
+        found = None  # the sum adds nothing yet: the rows wait for the next day
     after = settled if found is None else settled + found.amount
     connection.execute(
         "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s"
@@ -212,7 +214,7 @@ def settle(connection: Connection, org_id: UUID | str, now: datetime) -> Account
             balance_after=after,
             reason=None,
             actor="hub",
-            sources=len(found.ids),
+            sources=found.sources,
         )
         referral.booked(connection, org_id, found, n, now)
     return Account(UUID(str(row[0])), after, after)

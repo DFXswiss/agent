@@ -106,8 +106,8 @@ def org_billing(connection: Any, org: UUID, now: datetime) -> dict[str, Any]:
     first = utc_day(since(now))
     credits = connection.execute(
         "SELECT e.at, e.kind, e.amount_micro_usd, e.balance_micro_usd, e.reason, e.actor,"
-        " (SELECT array_agg(DISTINCT c.invite_id ORDER BY c.invite_id) FROM hub.referral_booking b"
-        " JOIN hub.referral_credit c ON c.id = b.credit_id WHERE b.org_id = e.org_id AND b.entry_n = e.n)"
+        " (SELECT array_agg(DISTINCT r.invite_id ORDER BY r.invite_id) FROM hub.referral_earning r"
+        " WHERE r.org_id = e.org_id AND r.booked_entry_n = e.n)"
         " FROM hub.credit_entry e WHERE e.org_id = %s ORDER BY e.n DESC LIMIT %s",
         (org, CREDITS + 1),
     ).fetchall()

@@ -271,12 +271,16 @@ Behind the feature switch `referral` (`src/agent_hub/features.json`).
   The settle of an organization first takes its new credit entries in their order into `hub.credit_origin`: a positive amount pays the deficit first, its earning runtime part first, then adds to purchased or other credit; a negative amount takes other, then purchased credit, the rest is deficit.
   Then it takes its settled charges, oldest first: purchased credit first, then other credit, the rest is deficit (for an earning charge also earning runtime deficit); each split is recorded once in `hub.charge_cover`, and only a stored split changes the credit.
   This runs whatever the switch.
-- **Earning:** while the switch is on and billing is active, the settle of a referred organization records for its referrer the purchased part of each `runtime` charge at or after `since`, and the earning runtime deficit a purchase pays; one row of `hub.referral_credit` per source, not yet booked.
+- **Earning:** while the switch is on and billing is active, the settle of a referred organization records for its referrer the purchased part of each `runtime` charge at or after `since`, and the earning runtime deficit a purchase pays.
+  Each source earns once: a charge when its `hub.charge_cover` row is stored, a purchase when its `hub.referral_paid` row is stored.
+  The earnings are added into one row of `hub.referral_earning` per referrer, invitation and UTC day; a row booked meanwhile takes nothing more, the earning goes to the next day's row.
   It touches no other account.
   Token charges and token deficit, operator credit and referral credit earn nothing.
-- **Booking:** at most once per UTC day: the referrer's first settle after 00:00 UTC (the job visits referrers with earnings not yet booked from before that day and no referral entry of that day) books all of them as one credit entry of kind `referral`.
-  Its amount is `round_half_even(all earnings booked so far and now × RATE_PERCENT / 100)` minus all referral credit booked before; earnings of the current day, and earnings while that adds nothing, stay pending.
-  The entry has actor `hub`, its CHF equivalent as section 10 and the audit row `credit.changed` with `sources`; each booked earning gets a row of `hub.referral_booking`.
+- **Booking:** at most once per UTC day: the referrer's first settle after 00:00 UTC (the job visits referrers with day rows not yet booked from before that day and no booking of that day) books all of them as one credit entry of kind `referral`.
+  Its amount is `round_half_even((referral_earned_micro_usd + these) × RATE_PERCENT / 100) − referral_credited_micro_usd` (counters of the referrer's `hub.credit_origin`, `referral_day` the day of the last try); rows of the current day, and rows while that adds nothing, wait for the next day.
+  The entry has actor `hub`, its CHF equivalent as section 10 and the audit row `credit.changed` with `sources`; each booked day row names it (`booked_entry_n`).
+  Earnings already recorded are booked while billing is active, whatever the switch.
+- **Bounded reads:** the settle job reads only rows not yet booked (partial index `referral_earning_due`), the booking one referrer's rows not yet booked (`referral_earning_unbooked`) and its counters in one row, the credit history the rows of one entry (`referral_earning_entry`); none reads the history.
 - **Shown:** the credit history of `GET /v1/orgs/{org}/billing` names the invitations of a referral entry as `referral.invite_ids`; `agent-platform billing --org` shows them as `referral_invite_ids`.
   The web page "Credit and usage" shows only the kind ("Referral credit for customers you invited"), no invitation.
   Nothing of the referred organizations is shown.
@@ -285,14 +289,14 @@ Behind the feature switch `referral` (`src/agent_hub/features.json`).
   - Columns: `org_id` uuid PK, `referrer_org_id` uuid, `invite_id` text UNIQUE, `since` timestamptz, `created_at` timestamptz
   - Notes: CHECK `referrer_org_id <> org_id`; index (`referrer_org_id`)
 - Table: `hub.credit_origin`
-  - Columns: `org_id` uuid PK, `purchased_micro_usd` ≥ 0, `other_micro_usd` ≥ 0, `deficit_micro_usd` ≥ 0, `deficit_runtime_micro_usd` ≥ 0 (≤ deficit), `entry_n` ≥ 0, `updated_at`
+  - Columns: `org_id` uuid PK, `purchased_micro_usd` ≥ 0, `other_micro_usd` ≥ 0, `deficit_micro_usd` ≥ 0, `deficit_runtime_micro_usd` ≥ 0 (≤ deficit), `entry_n` ≥ 0, `referral_earned_micro_usd` ≥ 0, `referral_credited_micro_usd` ≥ 0, `referral_day` date NULL, `updated_at`
   - Notes: updated by the settle only; purchased + other − deficit = the settled balance
 - Table: `hub.charge_cover` [AO]
   - Columns: `charge_id` uuid PK, `org_id`, `at`, `amount_micro_usd`, `purchased_micro_usd`, `other_micro_usd`, `uncovered_micro_usd` (each ≥ 0)
   - Notes: CHECK the three parts sum to the amount; index (`org_id`, `at`)
-- Table: `hub.referral_credit` [AO]
-  - Columns: `id` uuid PK, `org_id` (the referrer), `invite_id`, `referred_org_id`, `charge_id` NULL UNIQUE, `paid_entry_n` NULL, `earning_micro_usd` > 0, `rate_percent`, `at`
-  - Notes: one earning per source: UNIQUE (`charge_id`), UNIQUE (`referred_org_id`, `paid_entry_n`), exactly one of the two set; index (`org_id`)
-- Table: `hub.referral_booking` [AO]
-  - Columns: `credit_id` uuid PK (the earning), `org_id` (the referrer), `entry_n` (its credit entry), `at`
-  - Notes: an earning without a row is not booked yet; one entry books many earnings; index (`org_id`, `entry_n`)
+- Table: `hub.referral_paid` [AO]
+  - Columns: PK (`org_id` the referred organization, `entry_n` its purchase entry), `earning_micro_usd` > 0, `at`
+  - Notes: a purchase that paid earning runtime deficit earns once
+- Table: `hub.referral_earning`
+  - Columns: PK (`org_id` the referrer, `invite_id`, `day` date), `earning_micro_usd` > 0, `sources` ≥ 1, `booked_entry_n` NULL, `booked_at` NULL (both or neither), `updated_at`
+  - Notes: an upsert only adds until the row is booked, then its booking is set once; partial indexes `referral_earning_unbooked` (`org_id`, `day`) and `referral_earning_due` (`day`, `org_id`) WHERE not booked, `referral_earning_entry` (`org_id`, `booked_entry_n`) WHERE booked

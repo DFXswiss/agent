@@ -68,8 +68,6 @@ class Estate:
     session: str
     charge: str = "01930028-0000-7000-8000-0000000000c1"
     """The ID of the estate's charge (KOR-31)."""
-    referral_credit: str = "01930028-0000-7000-8000-0000000000d1"
-    """The ID of the estate's referral earning and its booking (ADR-1104)."""
     subscription: str = "01930028-0000-7000-8000-0000000000c2"
     """The ID of the writer's further subscription (KOR-69)."""
     mailbox: str = "01930028-0000-7000-8000-0000000000c3"
@@ -1089,8 +1087,8 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'runtime', 3000, 30000)",
                 (org, date(2026, 11, 21), wg, device.id),
             ),
-            # referral credit (ADR-1104): the org's relation, its purchased and other credit, the cover of a charge
-            # and a referral credit it received
+            # referral credit (ADR-1104): the org's relation, its purchased and other credit, a purchase that paid
+            # earning deficit, the cover of a charge and a booked day row of what it earned as referrer
             (
                 "INSERT INTO hub.referral (org_id, referrer_org_id, invite_id, since, created_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
@@ -1098,7 +1096,12 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.credit_origin (org_id, purchased_micro_usd, other_micro_usd, deficit_micro_usd,"
-                " deficit_runtime_micro_usd, entry_n, updated_at) VALUES (%s, 0, 5000000, 0, 0, 1, %s)",
+                " deficit_runtime_micro_usd, entry_n, referral_earned_micro_usd, referral_credited_micro_usd,"
+                " referral_day, updated_at) VALUES (%s, 0, 5000000, 0, 0, 1, 1000, 100, %s, %s)",
+                (org, date(2026, 11, 21), now),
+            ),
+            (
+                "INSERT INTO hub.referral_paid (org_id, entry_n, earning_micro_usd, at) VALUES (%s, 1, 500, %s)",
                 (org, now),
             ),
             (
@@ -1107,13 +1110,9 @@ class Estate:
                 (new_id(), org, now),
             ),
             (
-                "INSERT INTO hub.referral_credit (id, org_id, invite_id, referred_org_id, charge_id, paid_entry_n,"
-                " earning_micro_usd, rate_percent, at) VALUES (%s, %s, %s, %s, %s, NULL, 1000, 10, %s)",
-                (self.referral_credit, org, "B" * 21 + "Q", new_id(), new_id(), now),
-            ),
-            (
-                "INSERT INTO hub.referral_booking (credit_id, org_id, entry_n, at) VALUES (%s, %s, 1, %s)",
-                (self.referral_credit, org, now),
+                "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, booked_entry_n,"
+                " booked_at, updated_at) VALUES (%s, %s, %s, 1000, 3, 1, %s, %s)",
+                (org, "B" * 21 + "Q", date(2026, 11, 20), now, now),
             ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (
