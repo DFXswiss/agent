@@ -19,13 +19,13 @@ and the time to the state; `read_status` is the one bounded, non-blocking read o
 - `stale`: the last complete backup is older than `STALE_AFTER_SECONDS` (`last_success_too_old`) or there is none
   (`no_success_recorded`: absent or 0);
 - `degraded`: fewer than `MIN_GENERATIONS` further full backups fit (`space_low`), or the prunable space is absent and
-  the space without it is not certainly enough (`space_unknown`);
+  the space without it is below an estimate that is present (`space_unknown`);
 - `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space or reserve there is
   no space verdict at all, without the estimate of the next full run no generations and without that of the next dump
   no dump verdict; each such case lists `space_unknown` once, without changing the state. The script leaves the
-  prunable space out when it cannot size a folder, so an absent prunable figure is not known, never 0: the space is
-  then judged with 0 only to find it certainly enough (`ok`, no space reason); otherwise the answer is `degraded` with
-  `space_unknown`, never `failed` (`_space`).
+  prunable space out when it cannot size a folder, so an absent prunable figure is not known, never 0: the space
+  without it is a lower bound, and below the next dump or `MIN_GENERATIONS` full runs (each judged when its estimate
+  is present) the answer is `degraded` with `space_unknown`, never `failed` (`_space`).
 """
 
 from __future__ import annotations
@@ -54,9 +54,10 @@ MIN_GENERATIONS = 2
 """Fewer further full backups than this that fit into the free space is `degraded`."""
 CACHE_SECONDS = 30
 """The answer is computed at most once in this many seconds per hub process and may be cached as long."""
-LOCK_TIMEOUT_SECONDS = 5.0
-"""A request waits at most this long for a computation of another one (a read that hangs on a stalled volume); then it
-answers the last state or `unknown`, so waiting requests never pile up threads of the pool."""
+LOCK_WAIT_SECONDS = 0.01
+"""A request waits at most this long for the computation of another one. A computation of a healthy volume (one read
+of at most 64 KiB and its parse) ends well within it; one that hangs on a stalled volume does not, and every other
+request then answers at once (`StateCache.state`) instead of holding a thread of the pool."""
 MAX_FIGURE = 2**53
 """The largest value of a gauge: every figure of the script (seconds, bytes, 0/1) is a whole number up to it, exact as
 a float, so no computation of the rule can overflow."""
@@ -234,20 +235,21 @@ def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None, str]:
     The headroom is the free space plus what the next run may prune less the reserve. Without the free space or the
     reserve there is no verdict at all; without the estimate of the next full run (or one of 0) no generations,
     without that of the next dump no dump verdict; each case lists `space_unknown` once and stays `ok`. Without the
-    prunable space (the script could not size a folder) the headroom without it is a lower bound: when it holds
-    `MIN_GENERATIONS` full runs and the next dump, the space is certainly enough (`ok`, generations of that bound);
-    otherwise the answer cannot say how much is missing, so it is `degraded` with `space_unknown` and no generations,
-    never `failed` from an absent figure."""
+    prunable space (the script could not size a folder) the headroom without it is a lower bound, judged for each
+    estimate that is present: below the next dump or below `MIN_GENERATIONS` full runs the answer cannot say how much
+    is missing, so it is `degraded` with `space_unknown` and no generations, never `failed` from an absent figure;
+    when it holds both, the space is certainly enough (`ok` without a space reason, generations of that bound); when
+    it holds the one present, `ok` with `space_unknown` for the absent one."""
     free, prunable, reserve = gauges.get(FREE_BYTES), gauges.get(PRUNABLE_BYTES), gauges.get(RESERVE_BYTES)
     next_full, next_dump = gauges.get(NEXT_FULL_BYTES), gauges.get(NEXT_DUMP_BYTES)
-    if free is None or reserve is None or (prunable is None and not next_full):
+    if free is None or reserve is None:
         return [SPACE_UNKNOWN], None, OK
     if prunable is None:
-        assert next_full  # the case without it returned above
         bound = free - reserve
-        if bound >= MIN_GENERATIONS * next_full and (next_dump is None or bound >= next_dump):
-            return ([] if next_dump is not None else [SPACE_UNKNOWN]), _fit(bound, next_full), OK
-        return [SPACE_UNKNOWN], None, DEGRADED
+        if (next_dump is not None and bound < next_dump) or (next_full and bound < MIN_GENERATIONS * next_full):
+            return [SPACE_UNKNOWN], None, DEGRADED
+        fit_bound = _fit(bound, next_full) if next_full else None
+        return ([] if next_full and next_dump is not None else [SPACE_UNKNOWN]), fit_bound, OK
     reasons: list[str] = []
     if not next_full or next_dump is None:
         reasons.append(SPACE_UNKNOWN)
@@ -295,32 +297,39 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
 
 
 UNREADABLE = BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
-"""The state without a readable file, also the answer of a request that waited `LOCK_TIMEOUT_SECONDS` in vain."""
+"""The state without a readable file, also the answer while another computation hangs and no fresh state is cached."""
 
 
 class StateCache:
     """The state per status directory, computed at most once in `CACHE_SECONDS` (per hub process): an outside check
     that calls often reads the file no more often than that. One computation runs at a time (`_lock`: the route
     computes in the thread pool, so two requests could otherwise read the file at once). A request waits for the lock
-    at most `lock_timeout` seconds, then answers the last state of the directory (of any age) or `UNREADABLE`, so a
-    read that hangs on a stalled volume holds one thread of the pool, never one per request. A clock that went back
-    computes anew."""
+    at most `LOCK_WAIT_SECONDS`; when another computation still holds it (a read that hangs on a stalled volume), the
+    request answers at once the cached state while it is younger than `CACHE_SECONDS`, else `UNREADABLE`. So a hung
+    read holds one thread of the pool, no other request waits, and the route answers `503 unknown` at the latest
+    `CACHE_SECONDS` after the last computation, never an old `ok`. A clock that went back computes anew."""
 
-    def __init__(self, lock_timeout: float = LOCK_TIMEOUT_SECONDS) -> None:
+    def __init__(self) -> None:
         self._entries: dict[Path, tuple[datetime, BackupState]] = {}
         self._lock = threading.Lock()
-        self._lock_timeout = lock_timeout
+
+    def _cached(self, directory: Path, now: datetime) -> BackupState | None:
+        """The cached state of `directory` while it is younger than `CACHE_SECONDS` at `now`, else None."""
+        entry = self._entries.get(directory)
+        if entry is not None and 0 <= (now - entry[0]).total_seconds() < CACHE_SECONDS:
+            return entry[1]
+        return None
 
     def state(self, directory: Path, now: datetime) -> BackupState:
         """The state of the status file in `directory` at `now`, from the cache while it is younger than
         `CACHE_SECONDS`."""
-        if not self._lock.acquire(timeout=self._lock_timeout):
-            entry = self._entries.get(directory)
-            return UNREADABLE if entry is None else entry[1]
+        if not self._lock.acquire(timeout=LOCK_WAIT_SECONDS):
+            cached = self._cached(directory, now)
+            return UNREADABLE if cached is None else cached
         try:
-            entry = self._entries.get(directory)
-            if entry is not None and 0 <= (now - entry[0]).total_seconds() < CACHE_SECONDS:
-                return entry[1]
+            cached = self._cached(directory, now)
+            if cached is not None:
+                return cached
             state = backup_state(read_status(directory), now)
             self._entries[directory] = (now, state)
             return state

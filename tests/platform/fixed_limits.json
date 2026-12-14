@@ -19,6 +19,10 @@
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
   },
+  "src/agent_hub/health/backup.py": {
+   "MAX_FIGURE": "integer",
+   "MAX_STATUS_BYTES": "size"
+  },
   "src/agent_hub/pulls/github_app.py": {
    "MAX_BODY_BYTES": "size",
    "MAX_TOKEN_CHARS": "size",
@@ -2824,6 +2828,9 @@
   "contracts/api/platform-invites-create.request.json": {
    "/oneOf/0/properties/hours/maximum": "time"
   },
+  "contracts/api/health-backup.response.json": {
+   "/properties/reasons/maxItems": "answer"
+  },
   "contracts/api/platform-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
   },
@@ -3164,6 +3171,7 @@
    "/$defs/error/properties/detail/properties/orgs/maxItems": "answer",
    "/$defs/error/properties/detail/properties/pointers/maxItems": "answer",
    "/$defs/error/properties/detail/properties/readers/maxItems": "answer",
+   "/$defs/error/properties/detail/properties/reasons/maxItems": "answer",
    "/$defs/load_pct/maximum": "integer",
    "/$defs/log_manifest/properties/bytes/maximum": "integer",
    "/$defs/log_manifest/properties/chunks/maximum": "integer",

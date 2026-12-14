@@ -15,15 +15,18 @@
 - The times are those of the file (`null`: absent or 0); `generations_fit` is the number of further full backups that fit, one decimal rounded down, or `null` without a space verdict.
 - The rule, from best to worst state (the worst reason wins; `agent_hub.health.backup`):
   - `ok`: no reason, or only `space_unknown` for an absent free space, reserve or estimate;
-  - `degraded`: `space_low`, fewer than 2 further full backups fit into free space plus prunable space less the reserve; or `space_unknown` for an absent prunable space when the space without it is not certainly enough;
+  - `degraded`: `space_low`, fewer than 2 further full backups fit into free space plus prunable space less the reserve; or `space_unknown` for an absent prunable space when the space without it is below the next dump or 2 further full backups;
   - `stale`: `no_success_recorded` (no complete backup, 0 or absent) or `last_success_too_old` (older than 26 hours);
   - `unknown`: `status_unreadable` (no readable file), `no_run_recorded` (no gauges of a full run) or `clock_skew` (a time of a run, of the last complete backup or of the last dump more than 1 hour after the hub's time);
   - `failed`: `last_run_failed` (the last full run was not successful) or `no_space_for_dump` (free plus prunable less the reserve is below the estimate of the next dump).
 - `space_unknown` is listed when free space, prunable space, reserve, the estimate of the next full run or of the next dump is absent; a verdict that needs the missing figure is not given.
 - Without free space or reserve there is no space verdict at all, and the state does not change for it (`ok`); the same for an absent estimate of the next full run or of the next dump: a script without these gauges must not warn for ever.
 - An absent prunable space is different: the script leaves it out when it cannot size a folder, so it is not known and never counts as 0.
-  The space is then judged with 0 only to find it certainly enough: when free space less the reserve holds 2 further full backups and the next dump, the answer is `ok` without a space reason (`generations_fit` that lower bound).
-  Otherwise it is `degraded` with `space_unknown` and `generations_fit` `null`, so the monitor warns, and never `failed` from the absent figure.
+  Free space less the reserve is then a lower bound, judged against each estimate that is present.
+  Below the next dump, or below 2 further full backups, the answer is `degraded` with `space_unknown` and `generations_fit` `null`, so the monitor warns, and never `failed` from the absent figure.
+  When it holds both estimates, the space is certainly enough: `ok` without a space reason (`generations_fit` that lower bound).
+  When it holds the one estimate that is present (exactly that figure is enough), the answer is `ok` with `space_unknown` for the absent one.
 - `Cache-Control: public, max-age=30` on both answers, and each hub process reads the file at most once in 30 seconds (one computation at a time, under a lock, in a thread of the pool, never on the event loop).
-  A request waits at most 5 seconds for the lock (a read that hangs on a stalled volume) and then answers the last state, or `unknown` with `status_unreadable` when there is none; the anonymous rate limit applies as to every anonymous route.
+  A request waits at most 10 milliseconds for the lock; while another read hangs on a stalled volume it answers at once the cached state while that is younger than 30 seconds, else `unknown` with `status_unreadable`, so a hung read is `503 unknown` within 30 seconds and holds no further thread.
+  The anonymous rate limit applies as to every anonymous route.
 - The answer names no path, no byte figure and no host name.

@@ -182,14 +182,15 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/health/backup`
   - Right: anon
   - Request → Response: → `{"status":"ok"|"degraded","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
-    The hub reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB and at most once in 30 seconds per process (one computation at a time, off the event loop; a request waits at most 5 seconds for it, then answers the last state or `unknown`); no database access, and the hub sends nothing itself.
+    The hub reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB and at most once in 30 seconds per process (one computation at a time, off the event loop); no database access, and the hub sends nothing itself.
+    A request waits at most 10 milliseconds for another computation, then answers the cached state while it is younger than 30 seconds, else `unknown` with `status_unreadable`.
     `failed`, `stale` and `unknown` are `503 backup_unhealthy` (§11), whose `detail` carries the same five fields with that `status`.
     `unknown`: no readable file (`status_unreadable`, also a value that is no whole number from 0 to 2^53 in decimal digits), no gauges of a full run (`no_run_recorded`), or a time of the file more than 1 hour after the hub's time, also one after the year 9999 (`clock_skew`).
     `failed`: the last full run failed (`last_run_failed`), or free plus prunable space less the reserve is below the estimate of the next dump (`no_space_for_dump`).
     `stale`: no complete backup (`no_success_recorded`) or the last one is older than 26 hours (`last_success_too_old`).
     `degraded`: fewer than 2 further full backups fit (`space_low`); `generations_fit` is that number, one decimal rounded down.
     `space_unknown`: free space, reserve or an estimate is absent, so the verdict that needs it is not given and the state stays `ok`.
-    An absent prunable space never counts as 0: free space less the reserve that certainly holds 2 further full backups and the next dump is `ok` without a space reason; otherwise `degraded` with `space_unknown` (`generations_fit` `null`), never `failed`.
+    An absent prunable space never counts as 0: free space less the reserve below the next dump or below 2 further full backups (each judged when its estimate is present) is `degraded` with `space_unknown` (`generations_fit` `null`), never `failed`; holding both is `ok` without a space reason, holding the one present `ok` with `space_unknown`.
     The worst reason wins, and both answers carry `Cache-Control: public, max-age=30` and name no path, byte figure or host name.
     A monitor alerts on a status other than `200` and warns on a `200` whose body does not hold `"status":"ok"`: that is `degraded`, the backup still works but the backup disk must grow or old backups must go before the space runs out.
     Unset `AGENT_HUB_BACKUP_STATUS_DIR`: `404 not_found`

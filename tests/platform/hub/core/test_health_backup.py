@@ -7,6 +7,7 @@ import asyncio
 import dataclasses
 import os
 import threading
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -285,12 +286,28 @@ def test_absent_prunable_with_plenty_of_space_is_ok() -> None:
     assert (no_dump.status, no_dump.reasons, no_dump.generations_fit) == ("ok", ("space_unknown",), 11.2)
 
 
+def test_absent_prunable_dump_boundary() -> None:
+    """Free space less the reserve exactly the next dump (and two full runs fit): certainly enough; one byte more of
+    the dump estimate is not."""
+    exact = backup_state(gauges(free=30 * GIB, next_dump=20 * GIB, prunable=None), NOW)  # bound 20 GiB
+    assert (exact.status, exact.reasons, exact.generations_fit) == ("ok", (), 2.5)
+    short = backup_state(gauges(free=30 * GIB, next_dump=20 * GIB + 1, prunable=None), NOW)
+    assert (short.status, short.reasons, short.generations_fit) == ("degraded", ("space_unknown",), None)
+
+
 @pytest.mark.parametrize("next_full", [None, 0])
-def test_absent_prunable_without_the_full_estimate_stays_ok(next_full: float | None) -> None:
-    """Without the full estimate there is nothing to judge: `ok` with `space_unknown` (a script without the gauges
-    must not warn for ever)."""
-    state = backup_state(gauges(free=1 * GIB, prunable=None, next_full=next_full), NOW)
-    assert (state.status, state.reasons, state.generations_fit) == ("ok", ("space_unknown",), None)
+def test_absent_prunable_without_the_full_estimate_judges_the_dump(next_full: float | None) -> None:
+    """Without the prunable space and the full estimate the dump is still judged: below the next dump is `degraded`
+    with `space_unknown` (never `failed`); exactly the next dump or more is `ok` with `space_unknown`, no generations
+    (a script without the gauges must not warn for ever)."""
+    low = backup_state(gauges(free=1 * GIB, prunable=None, next_full=next_full), NOW)  # bound -9 GiB < 4 GiB
+    assert (low.status, low.reasons, low.generations_fit) == ("degraded", ("space_unknown",), None)
+    exact = backup_state(gauges(free=14 * GIB, prunable=None, next_full=next_full), NOW)  # bound 4 GiB = next dump
+    assert (exact.status, exact.reasons, exact.generations_fit) == ("ok", ("space_unknown",), None)
+    short = backup_state(gauges(free=14 * GIB - 1, prunable=None, next_full=next_full), NOW)
+    assert (short.status, short.reasons) == ("degraded", ("space_unknown",))
+    neither = backup_state(gauges(free=1 * GIB, prunable=None, next_full=next_full, next_dump=None), NOW)
+    assert (neither.status, neither.reasons, neither.generations_fit) == ("ok", ("space_unknown",), None)
 
 
 def test_reserve_counts() -> None:
@@ -522,8 +539,9 @@ def test_cache(tmp_path: Path) -> None:
 
 
 def test_cache_computes_one_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two requests at once read the file once, one after the other: the second waits for the lock and takes the
-    state of the first from the cache (without the lock both would read at the same time)."""
+    """Two requests at once read the file once: while the first reads (and hangs), the second does not read and does
+    not wait - it answers `unknown` at once, as nothing is cached yet (without the lock both would read at the same
+    time)."""
     write_status(tmp_path, gauges())
     entered = threading.Event()
     release = threading.Event()
@@ -552,36 +570,43 @@ def test_cache_computes_one_at_a_time(tmp_path: Path, monkeypatch: pytest.Monkey
     first.start()
     assert entered.wait(5)
     second.start()
-    second.join(0.3)  # the second request is waiting meanwhile (or, without the lock, reading)
+    second.join(1)  # the second request answers while the first still reads
+    assert not second.is_alive()
+    assert [state.status for state in states] == ["unknown"]
     release.set()
     first.join(5)
-    second.join(5)
     assert (most, len(reads)) == (1, 1)
-    assert [state.status for state in states] == ["ok", "ok"]
+    assert [state.status for state in states] == ["unknown", "ok"]
 
 
-def test_cache_lock_timeout(tmp_path: Path) -> None:
-    """A computation that hangs (a stalled volume) holds the lock: another request waits at most the timeout, then
-    answers the last state of the directory, or `unknown` with `status_unreadable` when there is none; it caches
-    nothing."""
-    cache = StateCache(lock_timeout=0.05)
-    write_status(tmp_path, gauges())
-    assert cache._lock.acquire()  # a computation that hangs
-    try:
-        assert cache.state(tmp_path, NOW) == BackupState("unknown", ("status_unreadable",), None, None, None)
-    finally:
-        cache._lock.release()
-    assert cache.state(tmp_path, NOW).status == "ok"
-    write_status(tmp_path, gauges(run_success=0))
+def held(cache: StateCache, directory: Path, now: datetime) -> BackupState:
+    """The answer of `cache` at `now` while another computation hangs (holds the lock); it must come at once."""
     assert cache._lock.acquire()
     try:
-        # the cached state, even when it is older than the cache time
-        assert cache.state(tmp_path, NOW + timedelta(seconds=300)).status == "ok"
+        started = time.monotonic()
+        state = cache.state(directory, now)
+        assert time.monotonic() - started < 0.5  # no request waits for a hung read
+        return state
     finally:
         cache._lock.release()
-    assert cache.state(tmp_path, NOW + timedelta(seconds=300)).status == "failed"
-    assert backup.LOCK_TIMEOUT_SECONDS == 5.0
-    assert StateCache()._lock_timeout == backup.LOCK_TIMEOUT_SECONDS
+
+
+def test_cache_while_a_read_hangs(tmp_path: Path) -> None:
+    """A computation that hangs (a stalled volume) holds the lock: every other request answers at once - the cached
+    state while it is younger than 30 s, else `unknown` with `status_unreadable` - and caches nothing. So a hung read
+    turns into `503 unknown` within 30 s and never keeps an old `ok`."""
+    unknown = BackupState("unknown", ("status_unreadable",), None, None, None)
+    cache = StateCache()
+    write_status(tmp_path, gauges())
+    assert held(cache, tmp_path, NOW) == unknown  # nothing cached
+    assert cache.state(tmp_path, NOW).status == "ok"
+    write_status(tmp_path, gauges(run_success=0))
+    assert held(cache, tmp_path, NOW + timedelta(seconds=29)).status == "ok"  # cached and fresh
+    assert held(cache, tmp_path, NOW + timedelta(seconds=30)) == unknown  # cached, 30 s old
+    assert held(cache, tmp_path, NOW + timedelta(seconds=300)) == unknown
+    assert held(cache, tmp_path, NOW - timedelta(seconds=1)) == unknown  # the clock went back
+    assert cache.state(tmp_path, NOW + timedelta(seconds=30)).status == "failed"  # computed anew, nothing was cached
+    assert backup.LOCK_WAIT_SECONDS <= 0.01
 
 
 def test_route_computes_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
