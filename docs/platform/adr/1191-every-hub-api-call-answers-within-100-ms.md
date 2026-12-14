@@ -5,7 +5,8 @@ Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-19](../KONZEPT.md#e-19), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: No API call of the hub may take longer than 100 ms, measured from the moment the hub's server hands the request (request line and headers) to the application to the moment the hub hands the last byte of the answer to the transport, receiving the body and every wait inside the hub included, for every single request of every route.
+- Summary: No API call of the hub may take longer than 100 ms, for every single request of every route.
+  The measure runs from the moment the hub's server hands the request (request line and headers) to the application to the moment the hub hands the last byte of the answer to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
   Work that needs longer is rebuilt so that the call still answers within 100 ms; nothing raises the bound and nobody but the owner exempts a call.
   A call over the bound is a bug, repaired in its own pull request with figures before and after.
 
@@ -135,7 +136,7 @@ A call or a statement over the bound is a bug.
 It is repaired as a bug fix in a pull request of its own, with the figures before and after, measured as section 2 says.
 It is never repaired behind a feature switch, and the repair never waits for another feature.
 A pull request that adds or changes a route or a statement shows that the call holds the bound at a volume like production's (the number of rows of the tables it reads, as production has them); a measurement on an empty or small database is no proof.
-A call that section 5 or section 9 lists as open has no more room than any other: a pull request that touches it shows its figures before and after, must not make it slower, and repairs it where the pull request's topic is that call.
+A call that section 5 lists as open, or that passes through a place section 9 lists, has no more room than any other: a pull request that touches it shows its figures before and after, must not make it slower, and repairs it where the pull request's topic is that call.
 
 ### 7. What the rule requires of its enforcement
 
@@ -171,7 +172,7 @@ Texts:
 - [05-runner.md section 7](../spec/05-runner.md#7-terminal-recording-adr-016): pane to browser within 1 s at the 95th percentile, a chain that holds the same calls of the hub.
 - [ADR-106](106-vnc-when-a-human-is-needed.md) ("pairs them (at most 120 s)") and [05-runner.md](../spec/05-runner.md) sections 11.3a and 11.3b (`unpaired` after 120 s): the terminal and remote screen channels wait up to 120 s for their other end (`agent_hub.vnc.relay.PAIR_SECONDS`).
 - [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed): it states a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes.
-  At the time of this decision neither its routes nor that test, the histogram `agent_hub_pulls_read_seconds` or the alert exist in the code (no route of `src/agent_hub` serves `pulls`, and the name of the histogram appears only in that ADR).
+  At the time of this decision neither its routes nor that test, the histogram `agent_hub_pulls_read_seconds` or the alert exist in the code (no route of `src/agent_hub` serves `pulls`, and the name of the histogram appears in no file of `src/` or `tests/`).
 - [07-testing.md](../spec/07-testing.md) PERF-06: the hub's health may take 1 s at the 95th percentile.
 
 Settings of the hub without a text of the specification:

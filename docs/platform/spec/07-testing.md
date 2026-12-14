@@ -778,7 +778,8 @@ therefore of `make platform-web`/`make platform-ci` of every package.
 
 **Requirement of rule [E-87](../KONZEPT.md#e-87) that no test meets yet** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7; open in [part D](../KONZEPT.md#d-offen)).
 The rule requires a test in CI that fails when a route of the hub takes longer than 100 ms at a test volume like production's; this test does not exist, and none of the parts of the volume suite above is it.
-The required test measures every route as ADR-1191 section 2 says - at the hub, from the moment its server hands the request to the application to the last byte of the answer handed to the transport, receiving the body and every wait inside the hub included, for every single request and not as a percentile - and the database statements behind the routes against the same bound.
+The required test measures every route as ADR-1191 section 2 says, for every single request and not as a percentile, and the database statements behind the routes against the same bound.
+That measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
 Its volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
 The page budget above stays as it is and is the stricter bound for the requests of a held page.
 
