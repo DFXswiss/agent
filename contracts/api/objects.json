@@ -4026,10 +4026,59 @@
         },
         "runtime": {
           "type": "object",
+          "description": "exactly one of two forms (12-billing.md section 2, ADR-1085 D11): the package form {per_package_hour, mac_packages} - a Lima VM costs its packages of 1 core, 2 GiB RAM and 15 GiB disk times per_package_hour, a dedicated Mac mac_packages times per_package_hour - or the size form of the lists stored before {per_hour: {<size>..., default}}; the hub refuses a list with both forms or neither",
           "properties": {
+            "per_package_hour": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                {
+                  "type": "string",
+                  "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "M6": {
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1000
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9]{1,4}(\\.[0-9]{1,18})?$"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "M6"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "description": "USD per package (1 CPU core and the RAM and disk of its class's size) and hour (package form), keyed by device class (ADR-1085 D16): only a class sold has a price, today M6; a bare number is the price of M6 (a list written before the classes)"
+            },
+            "mac_packages": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "description": "the package hours one hour of a dedicated Mac costs (package form; the price of a whole Mac mini is derived, never a second number)"
+            },
+            "mac_minimum_hours": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 744,
+              "description": "the hours a dedicated Mac costs at least (package form, optional, 0 when absent; the minimum charge is derived: mac_minimum_hours x mac_packages x per_package_hour)"
+            },
             "per_hour": {
               "type": "object",
-              "description": "USD per VM hour per size",
+              "description": "USD per VM hour per size (size form)",
               "properties": {
                 "session": {
                   "anyOf": [
@@ -4108,9 +4157,6 @@
               "additionalProperties": false
             }
           },
-          "required": [
-            "per_hour"
-          ],
           "additionalProperties": false
         },
         "note": {
@@ -4134,8 +4180,23 @@
     },
     "customer_prices": {
       "type": "object",
-      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour",
+      "description": "the prices an organization pays under the price list in force (12-billing.md section 9), computed by the hub: per model of the list, in the order of its document, USD per million input and output tokens times the factor of the platform access; per VM size except default, USD per hour (hourly, empty under a list of the package form, which names per_package_hour, mac_usd_per_hour and mac_packages instead)",
       "properties": {
+        "per_package_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per package (1 CPU core, 2 GiB RAM, 15 GiB disk) and hour (price list key runtime.per_package_hour); absent under a list of the size form"
+        },
+        "mac_usd_per_hour": {
+          "type": "number",
+          "minimum": 0,
+          "description": "USD per hour of a dedicated Mac under a list of the package form: mac_packages x per_package_hour, computed by the hub; absent under a list of the size form, whose hourly rows name it"
+        },
+        "mac_packages": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "the package hours one hour of a dedicated Mac costs (price list key runtime.mac_packages); absent under a list of the size form"
+        },
         "tokens": {
           "type": "array",
           "items": {

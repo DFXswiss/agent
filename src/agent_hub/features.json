@@ -89,6 +89,14 @@
         "local": true
       }
     },
+    "vm_classes": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "urgency_quota_pause": {
       "environments": {
         "dev": true,

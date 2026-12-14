@@ -44,6 +44,7 @@ ALL = frozenset(
         "milestones",
         "mac_booking",
         "referral",
+        "vm_classes",
         "urgency_quota_pause",
     }
 )
@@ -106,9 +107,12 @@ def test_the_features_the_hub_knows() -> None:
         "milestones",
         "mac_booking",
         "referral",
+        "vm_classes",
         "urgency_quota_pause",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
+    assert features.VM_CLASSES == "vm_classes"
+    assert features.VM_CLASSES not in features.KIND_FEATURES.values()
     assert features.DIRECT_MESSAGES == "direct_messages"
     assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
     assert features.URGENCY_QUOTA_PAUSE == "urgency_quota_pause"
@@ -148,10 +152,11 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: cost_monitoring, device_retirement, direct_messages, mac_booking, milestones,"
-            " multi_agent, referral, repo_overview, task_handling, urgency_quota_pause, work_management,"
+            " multi_agent, referral, repo_overview, task_handling, urgency_quota_pause, vm_classes, work_management,"
             " workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "vm_classes"), drop=True), "features misses keys: vm_classes"),
         (changed(("features", "mac_booking"), drop=True), "features misses keys: mac_booking"),
         (changed(("features", "referral"), drop=True), "features misses keys: referral"),
         (changed(("features", "urgency_quota_pause"), drop=True), "features misses keys: urgency_quota_pause"),
@@ -259,6 +264,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "milestones",
                 "mac_booking",
                 "referral",
+                "vm_classes",
                 "urgency_quota_pause",
             }
         ),

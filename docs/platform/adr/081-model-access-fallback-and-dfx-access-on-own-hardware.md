@@ -77,6 +77,7 @@ this section - at most once per access per `CHECK_S`, the wait the endpoint dema
 until answered or 900 s passed: the device that measures the access brings its next poll forward and sends the
 reading with the items of the polls (`quota`, `operator_quota`); it marks nothing and decides nothing - the hub acts
 on the reading it is sent.)
+(Amended 2026-12-14 by the guest change OWN-REFUSAL, `contracts/changes/OWN-REFUSAL.md`: a request the gateway answered itself - its turn gate's `403`, its budget's `429`, marked `gateway_refusal` - is no refusal of the provider; the runner reports it as no fact and brings no read forward for it.)
 
 - Only subscription accesses are exhausted in this sense (an API key or OpenRouter answers `429` for a short rate
   limit; the platform budget and the credit have their own rules, ADR-026/ADR-062).

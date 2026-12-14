@@ -1693,6 +1693,10 @@
         "target": {
           "$ref": "#/$defs/workvm_target"
         },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus and without a resource declaration of the command is refused with vm_size_invalid; with both the larger number is taken"
+        },
         "command": {
           "type": "string",
           "minLength": 1,
@@ -2234,7 +2238,8 @@
                   "$ref": "../ops/objects.json#/$defs/workvm_scope"
                 },
                 "size": {
-                  "$ref": "../ops/objects.json#/$defs/workvm_size"
+                  "$ref": "../ops/objects.json#/$defs/workvm_size",
+                  "description": "a size of a record written before the VM packages: history only, never written into a new record"
                 },
                 "cpus": {
                   "type": "integer",
@@ -2268,7 +2273,6 @@
                 "workvm_id",
                 "state",
                 "scope",
-                "size",
                 "cpus",
                 "memory_mib",
                 "disk_gib",
@@ -2386,6 +2390,10 @@
     "input_workvm_browse": {
       "type": "object",
       "properties": {
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "the size of the work VM in packages of 1 CPU core and 2 GiB RAM when the call must obtain one (13-work-vm.md section 2): an implicit start without cpus is refused with vm_size_invalid"
+        },
         "url": {
           "type": "string",
           "pattern": "^https?://[^\u0000- ]+$",

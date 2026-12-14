@@ -4,6 +4,7 @@ fit the request, and failures that are passed on unchanged. The hub is replaced 
 
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import secrets
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_platform import account as account_module
-from agent_platform import alone, cli
+from agent_platform import alone, cli, orgs, vmsize
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
@@ -424,7 +425,7 @@ def test_a_failed_organization_step_keeps_the_account_and_the_same_command_resum
 
     def founded(account: Any, org_name: str, member: str, invite: str) -> dict[str, Any]:
         named.append((org_name, member))
-        return {"org_id": "org", "default_wg": "wg"}
+        return {"org_id": "org", "default_wg": "wg", "session_vm_cpus": vmsize.SESSION_DEFAULT}
 
     monkeypatch.setattr(alone, "genesis", founded)
     before = len(calls)
@@ -433,6 +434,9 @@ def test_a_failed_organization_step_keeps_the_account_and_the_same_command_resum
     assert named == [("Privat Bot", "Bot")]
     assert calls[before:] == []
     assert (resumed["user_id"], resumed["org_id"], resumed["default_wg"]) == (users[0], "org", "wg")
+    # owner decision of 2026-12-14: its session VM got 4 cores, shown in the result (the admin changes it later)
+    assert resumed["session_vm_cpus"] == vmsize.SESSION_DEFAULT == 4
+    assert inspect.signature(orgs.genesis).parameters["session_vm_cpus"].default == vmsize.SESSION_DEFAULT
     assert "recovery_code" not in resumed
     assert alone.OWN_INVITE not in home.load()
     # another invitation (or another hub) is a new registration, not a resumption

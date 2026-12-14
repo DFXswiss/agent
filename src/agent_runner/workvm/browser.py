@@ -4,9 +4,9 @@
 of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, boundary, billing as a run VM):
 
 - **open** (`browser.open` executor) and **implicit open** (a browser tool of a session without an open browser
-  session): the formal checks (`WorkVms.check_new`), `browser.state` `starting`, a standard VM, the helper's
-  `selftest`, the row and `browser.state` `open` (`ready_ms`: request to a browser that answers). One open browser
-  session per session: `browser.open` returns the open one (`created: false`) and opens its `url`. The operation
+  session): the formal checks (`WorkVms.check_new`), `browser.state` `starting`, a VM of `BROWSER_CPUS` cores, the
+  helper's `selftest`, the row and `browser.state` `open` (`ready_ms`: request to a browser that answers). One open
+  browser session per session: `browser.open` returns the open one (`created: false`) and opens its `url`. The operation
   fails only when no browser came up; the tool answers `unavailable` with the reason.
 - **calls** of the fifteen tools (`call`, from `journal.py`): `browser_navigate {query}` becomes the URL of
   `BROWSER_SEARCH_URL` (or `ok: false` while it is off), `browser_upload` copies the workspace files into the VM
@@ -79,6 +79,8 @@ from agent_runner.workvm.manager import (
 )
 from agent_runner.workvm.records import WorkVm
 
+BROWSER_CPUS = 4
+"""The cores of a platform browser VM (8 GiB RAM, `agent_runner.vm_size`), named at its request."""
 IMPLICIT_NOTICE = "A browser was opened for this call (browser.open)."
 RESTART_NOTICE = "The browser VM failed and was started again; open pages, cookies and sign-ins are gone."
 RESTARTED_ERROR = "The browser was started again before this action, so it did not run: open a URL first."
@@ -565,7 +567,7 @@ class Browsers:
         call (no `operation_id`), it does not wait for the volume of the slot homes: the guest waits less than that."""
         begun = self.clock()
         wait = operation_id is not None
-        await self.workvms.check_new(session, size="standard", wait=wait)
+        await self.workvms.check_new(session, cpus=BROWSER_CPUS, wait=wait)
         opened = self.now()
         draft = BrowserRow(
             browser_id=new_browser_id(),
@@ -606,7 +608,7 @@ class Browsers:
         self, session: LocalSession, *, implicit: bool, workvm_id: str | None, wait: bool = True
     ) -> WorkVm:
         vm = await self.workvms.obtain(
-            session, scope=BROWSER_SCOPE, size="standard", implicit=implicit, workvm_id=workvm_id, wait=wait
+            session, scope=BROWSER_SCOPE, cpus=BROWSER_CPUS, implicit=implicit, workvm_id=workvm_id, wait=wait
         )
         try:
             ready = await self._probe(vm, START_PROBE_TIMEOUT)
