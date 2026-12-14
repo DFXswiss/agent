@@ -3,20 +3,25 @@
 access of the task's live main sessions again at once, with the trigger `urgency` - a raised urgency releases a hold,
 a lowered one may begin one - instead of waiting up to 60 s for the periodic review. The decision made again locks the
 task rows and records only an order that differs (`agent_hub.models.access.decide_again`); its frames and hints go
-out with the request's `effects` after its commit. The area registers no field of its own."""
+out with the request's `effects` after its commit, and so do the notification rows of a move to another access
+(`model.switched`): a signal per row on the same `effects`, published by `agent_hub.urgency.signals`. The area
+registers no field of its own."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow
-from agent_hub.urgency import rule
+from agent_hub.urgency import rule, signals
+
+if TYPE_CHECKING:
+    from agent_hub.notifications.rules import Notification
 
 Connection = psycopg.Connection[Any]
 URGENCY = "urgency"
@@ -39,4 +44,7 @@ def after_update(  # noqa: PLR0917 - the signature of the extension point `agent
 
     sessions = [UUID(str(row[0])) for row in connection.execute(LIVE_MAIN, (task.id,)).fetchall()]
     if sessions:
-        decide_again(connection, sessions, now, trigger=rule.TRIGGER, effects=effects)
+        notices: list[Notification] = []
+        decide_again(connection, sessions, now, trigger=rule.TRIGGER, effects=effects, notices=notices)
+        # the rows of a switch go out after the request's commit (`agent_hub.urgency.signals`)
+        signals.announce(effects, notices)

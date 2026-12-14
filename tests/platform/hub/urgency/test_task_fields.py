@@ -4,22 +4,32 @@ another change or the switch off decides nothing."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.config import HubConfig
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
 from agent_hub.models import access
+from agent_hub.notifications import signals as notifications
 from agent_hub.scheduler import settings
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream import publish
 from agent_hub.tasks import fields
+from agent_hub.urgency import signals as urgency_signals
 from agent_hub.urgency import task_fields
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _further, _read
+from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.urgency.support import started
+from tests.platform.hub.usage.support import window
 
 Calls = list[tuple[list[UUID], str, Any]]
 
@@ -29,7 +39,10 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     """The decisions made again, recorded in place of `access.decide_again`."""
     found: Calls = []
 
-    def decide_again(_connection: Any, sessions: list[UUID], _now: Any, *, trigger: str, effects: Any) -> list[UUID]:
+    def decide_again(
+        _connection: Any, sessions: list[UUID], _now: Any, *, trigger: str, effects: Any, notices: list[Any]
+    ) -> list[UUID]:
+        assert notices == []  # the caller collects the notification rows of the decisions
         found.append((sessions, trigger, effects))
         return sessions
 
@@ -88,6 +101,67 @@ def test_the_real_decision_runs_in_the_request(keys: Keys) -> None:
     _put(keys, task, urgency="low")
     assert keys.rows("SELECT urgency FROM hub.task WHERE id = %s", task) == [("low",)]
     assert keys.rows("SELECT count(*) FROM hub.session WHERE id = %s", main) == [(1,)]
+
+
+@pytest.fixture
+def worker(keys: Keys) -> Iterator[None]:
+    """The notification subscribers work with the running hub's context (unbound again afterwards)."""
+    notifications.bind(keys.hub.app.state.hub)
+    yield
+    notifications.wait()
+    notifications.bind(None)
+
+
+def test_a_move_by_a_changed_urgency_notifies_the_owner_after_the_commit(
+    keys: Keys, worker: None, published: publish.MemoryPublisher
+) -> None:
+    """The urgency change decides again, and the session moves from the used-up further subscription to the owner's
+    new API key: the audit `session.model_switched` and the row `model.switched` are written in the request's
+    transaction, and the row's frame reaches the owner after the commit (`agent_hub.urgency.signals`), as on every
+    other path of a decision made again."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20.0)
+    task, session = started(keys)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [MODEL_ACCESS_ORDER],
+        session,
+    )
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        placed = access.decide_placed(connection, session, keys.hub.clock(), trigger=access.START)
+    assert placed == access.Order("subscription", access.SHARED, record)
+    _record(keys, writer, "anthropic_api_key")
+    resets = format_time(keys.hub.clock() + timedelta(hours=3))
+    _read(keys, record, writer, [window("five_hour", 100.0, resets)], keys.hub.clock())
+    published.clear()
+    _put(keys, task, urgency="high")
+    notifications.wait()
+    assert keys.rows("SELECT kind, source FROM hub.session_access WHERE session_id = %s", session) == [
+        ("api_key", "own")
+    ]
+    [(switched,)] = keys.rows(
+        "SELECT detail FROM hub.audit WHERE session_id = %s AND action = 'session.model_switched'", session
+    )
+    assert (switched["from_access"], switched["to_access"]) == ("operator", "api_key")
+    [(row_id,)] = keys.rows(
+        "SELECT id::text FROM hub.notification WHERE task_id = %s AND kind = 'model.switched' AND recipient_id = %s",
+        task,
+        writer,
+    )
+    frames = [item for item in published.items() if item.frame == "notification"]
+    assert [(item.audience.id, item.data["kind"], item.data["notification_id"]) for item in frames] == [
+        (UUID(writer), "model.switched", row_id)
+    ]
+
+
+def test_a_row_gone_before_the_work_ran_publishes_nothing(
+    keys: Keys, worker: None, published: publish.MemoryPublisher
+) -> None:
+    """A signal whose row is not there (its transaction rolled back): nothing is published."""
+    published.clear()
+    urgency_signals.on_notified(urgency_signals.SIGNAL, {"notification_id": uuid7()})
+    notifications.wait()
+    assert [item for item in published.items() if item.frame == "notification"] == []
 
 
 def _session(keys: Keys, like: str, **columns: Any) -> str:

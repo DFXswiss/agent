@@ -163,6 +163,30 @@ def test_the_sweep_ends_the_holds_of_ended_sessions(keys: Keys) -> None:
         assert store.end_ended(connection, at) == 0
 
 
+def test_a_hold_the_review_released_after_the_sweeps_read_is_not_ended_twice(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep reads the open holds of ended sessions without a lock and locks their tasks afterwards. A decision
+    of the periodic review that picked the session while it still lived releases the hold in that gap (cause `figure`,
+    committed): the sweep's end then changes no row - one release audit, one log line, a count of 0."""
+    task, session = _hold_of(keys)
+    keys.hub.clock.advance(rule.HOLD_MIN.total_seconds())
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    released = replace(subject(keys, session, task), now=now(keys))
+
+    def lock_after_the_review(connection: Any, task_id: Any) -> Any:
+        # the review's own transaction, between the sweep's read and its lock of the task
+        assert recorded(keys, released, 50.0).cause == "figure"
+        return lock_task(connection, task_id)
+
+    monkeypatch.setattr(store, "lock_task", lock_after_the_review)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert store.end_ended(connection, now(keys)) == 0
+    assert [row[6] for row in holds(keys, session)] == ["figure"]
+    assert [action for action, *_rest in audits(keys, session)] == ["session.urgency_held", "session.urgency_released"]
+    assert audits(keys, session)[-1][4]["cause"] == "figure"
+
+
 def test_the_sweep_locks_each_task_once(keys: Keys) -> None:
     """Two ended sessions of one task: its row is locked once, both holds end."""
     task, first = _hold_of(keys)

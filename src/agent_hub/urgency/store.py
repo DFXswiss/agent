@@ -88,13 +88,17 @@ def _held_seconds(opened: OpenHold, now: datetime) -> int:
 
 def _end(
     connection: Connection, task: TaskRow, opened: OpenHold, *, cause: str, free: float | None, now: datetime
-) -> None:
-    """End the open hold with `cause` and the figure `free` at its end, audited and logged."""
-    connection.execute(
+) -> bool:
+    """End the open hold with `cause` and the figure `free` at its end, audited and logged; whether it ended here. A
+    hold another transaction ended meanwhile (the periodic review released it between the sweep's read and its lock of
+    the task) changes no row and is neither audited nor logged a second time."""
+    ended = connection.execute(
         "UPDATE hub.urgency_hold SET released_at = %s, release_cause = %s, release_percent = %s"
-        " WHERE id = %s AND released_at IS NULL",
+        " WHERE id = %s AND released_at IS NULL RETURNING id",
         (now, cause, free, opened.id),
-    )
+    ).fetchone()
+    if ended is None:
+        return False
     held = _held_seconds(opened, now)
     detail = {"cause": cause, "free_percent": None if free is None else percent_text(free), "held_seconds": held}
     target = ("session", opened.session_id)
@@ -107,6 +111,7 @@ def _end(
         "-" if free is None else percent_text(free),
         held,
     )
+    return True
 
 
 def record(connection: Connection, task: TaskRow, subject: rule.Subject, verdict: rule.Verdict) -> None:
@@ -164,8 +169,9 @@ ENDED = (
 
 
 def end_ended(connection: Connection, now: datetime) -> int:
-    """End the open holds of the sessions that ended (cause `ended`, no figure); how many. The task rows are locked
-    first, in the order of their IDs, before the first audit row takes the lock of the audit chain."""
+    """End the open holds of the sessions that ended (cause `ended`, no figure); how many ended here. The holds are
+    read without a lock, then the task rows are locked, in the order of their IDs, before the first audit row takes the
+    lock of the audit chain; a hold the periodic review released in between (`_end`) is not counted."""
     found = [_hold(row) for row in connection.execute(ENDED, (list(ENDED_STATES),)).fetchall()]
     tasks: dict[UUID, TaskRow] = {}
     for opened in found:
@@ -173,9 +179,9 @@ def end_ended(connection: Connection, now: datetime) -> int:
             locked = lock_task(connection, opened.task_id)
             assert locked is not None  # the hub never deletes a task
             tasks[opened.task_id] = locked
-    for opened in found:
-        _end(connection, tasks[opened.task_id], opened, cause=rule.ENDED, free=None, now=now)
-    return len(found)
+    return sum(
+        _end(connection, tasks[opened.task_id], opened, cause=rule.ENDED, free=None, now=now) for opened in found
+    )
 
 
 LIVE_OPEN = (
