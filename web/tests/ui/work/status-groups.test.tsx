@@ -248,6 +248,29 @@ describe('the status groups of the task list', () => {
     await waitFor(() => expect(rowIn('inProgress', A)).not.toBeNull());
   });
 
+  it('give the focus parked on a collapsed header to the waiting row once the group is expanded', async () => {
+    const t = await workWorld();
+    serve(t);
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    const begun = () => within(section('inProgress')).getByTestId('tasks.group.header');
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    const handle = within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.handle');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(document.activeElement).toBe(begun());
+    // the person expands the group while the move waits: the row's own handle is mounted a render later, at its
+    // waiting place, and takes the focus the header held for the move
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', A)).not.toBeNull());
+    expect(document.activeElement).toBe(within(rowIn('inProgress', A) as HTMLElement).getByTestId('tasks.move.handle'));
+  });
+
   it('give the focus back to the control of a refused move into a collapsed group, by keyboard and by the menu', async () => {
     const t = await workWorld();
     serve(t);
