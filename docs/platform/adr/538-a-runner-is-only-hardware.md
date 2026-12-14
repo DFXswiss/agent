@@ -192,9 +192,12 @@ sentence names devices of an organization itself, that sentence holds.
   sealed only to the central executor), and take the first program's dual path: the central model relay while a
   relay is online (section 3a, "Rollout"; the relay opens them as it opens the Claude records, row `openai`), the
   direct path otherwise (the runner opens the record under `CK` and hands it to the guest's gateway, which injects it;
-  the program holds only the session's gateway token). There is no program-only host, path or operator step. The
-  direct path for `openai` is part of the open deviation of E-62 exactly as the first program's is, and ends with P6
-  for both (section 7). The ChatGPT plan login (`openai_subscription`) is allowed like a Claude subscription; its
+  the program holds only the session's gateway token). There is no program-only host, path or operator step. **This
+  widens the open deviation of E-62 to the family `openai`**: two new credential kinds are opened by runner devices
+  and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths. Under
+  [E-78](../KONZEPT.md#e-78) point 8 only the owner may do that; the owner allowed it explicitly on 14.12.2026 ("keep
+  security parity: a key of the second program is handled exactly like a credential of the first program is handled
+  today", recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)). The widened deviation ends with P6 for both programs (section 7). The ChatGPT plan login (`openai_subscription`) is allowed like a Claude subscription; its
   token is injected by the gateway or the relay and never reaches the program's sandbox. The previous bullet holds
   for the family `google` (`google_api_key`, `google_subscription`): relay only, sealed only to the central
   executor.*
@@ -676,6 +679,10 @@ path is removed only after every running session moved over by itself.
 
 1. **P0** (this pull request): rule E-62, this decision, the `hardware_only` check next to `login_cli`, the runbooks
    with the strip procedure. No behaviour of a running device changes; nothing new is moved onto a runner device.
+   *Amended 2026-12-14 (owner decision 14.12.2026, section 3, [E-78](../KONZEPT.md#e-78) addendum): the one exception
+   to "nothing new" is the family `openai` - its records `openai_api_key` and `openai_subscription`, their opening for
+   the direct path and the OpenAI login and renewal take the first program's paths, which the owner explicitly allowed;
+   P6 removes them from the runner devices together with the first program's.*
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central. Without a central executor nothing changes.
