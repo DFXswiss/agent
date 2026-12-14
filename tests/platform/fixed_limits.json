@@ -3022,6 +3022,8 @@
    "/$defs/error/properties/detail/properties/readers/maxItems": "answer",
    "/$defs/agent_gen/maximum": "integer",
    "/$defs/agent_profile/properties/operations/maxItems": "answer",
+   "/$defs/device_agent_profile/properties/operations/maxItems": "answer",
+   "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/capacity_reasons/maxItems": "answer",
    "/$defs/context_manifest/properties/chunks/maximum": "integer",
    "/$defs/context_manifest/properties/size/maximum": "integer",
