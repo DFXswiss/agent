@@ -5,9 +5,8 @@ pages of work management – a topic with its views, dashboards and the configur
 entered by the package that builds it, and the third mode of the view switch "List | Table | Board" of §6 gets a
 label of its own; the package that changes a statement of this ADR names it in its own pull request; amended on
 2026-12-12 (pull request #1005): from `md` to `lg` the main navigation of §2 is an icon rail at the left instead of a
-row under the header, which wrapped into two lines (06-web.md §12.1); extended by
-[ADR-1164](1164-ai-value-overview.md) (pull request #1164): §6 keeps the API value of the AI value overview beside the
-token costs of the cost monitoring
+row under the header, which wrapped into two lines (06-web.md §12.1)
+Extended by [ADR-1164](1164-ai-value-overview.md) (pull request #1164): §6 keeps the API value of the AI value overview beside the token costs of the cost monitoring.
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
