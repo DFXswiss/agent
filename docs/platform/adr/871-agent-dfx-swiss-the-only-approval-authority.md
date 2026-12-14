@@ -9,7 +9,7 @@ Status: Accepted (2026-12-09)
   The App's gate judges each pull request by a versioned policy (`approval-policy.json`: Review 1 and Review 2 by the A38 guard's own rule or the owner's waiver line, every check of the head green, no conflict, the release rule `develop` -> `staging` -> `main`, merges into `main` by a person) and, once the guards stop doing it, also releases the held CI runs of a fork's pull request;
   a new head has no approval until it is judged.
   The gate and every other GitHub request of the organization act through the App's installation token, never through a person's token.
-  Behind a feature switch: on in DEV, off in STG and production.
+  Behind a feature switch per environment (`environments` in `approval-policy.json`, section 6).
   Carries out ADR-798 follow-up 2 for approvals.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -296,7 +296,7 @@ approves nothing):
 - `review2_waiver` `{prefix: "ohne review 2:", accounts: []}`: the owner's line `ohne review 2: <head commit> <reason>`
   counts only from the GitHub account IDs listed (none yet: the owner names them, section 8) and only for the head
   commit it names (at least seven hex digits); a commit's dates are set by whoever made it, so no time is compared;
-- `environments` `{dev: true, stg: false, prd: false}`: the feature switch (section 6).
+- `environments`: the feature switch, one line per environment `dev`, `stg` and `prd` (section 6).
 
 A repository may only narrow its rule in its trusted default branch's `.github/agent-approval.json` (the keys `bases`,
 `required_checks`, `release_held_runs`, `review2_waiver`): fewer bases or heads (a base branch of the central policy
@@ -418,13 +418,14 @@ no session can ask for an approval, and a person or session influences it only t
 
 ### 6. Feature switch and environments
 
-The switch is part of the versioned file: `environments.dev` true, `stg` and `prd` false.
+The switch is part of the versioned file: `environments` holds `dev`, `stg` and `prd`, each `true` or `false` on a line
+of its own; which environment has it on is read from that file.
 An environment runs the
 commit of its branch (ADR-758), and the gate reads the environment from its hub's host (`dev-`, `stg-`, none:
 production; a test hub on an address or `localhost` runs no gate).
-So the release of this change to `staging` and
-`main` ships the code switched off there; switching STG and then production on is a one-line change of this file in a
-pull request of its own, after DEV has run (section 8).
+So the gate runs in an environment only where the file of that environment's branch switches it on.
+Switching an environment on or off is a change of exactly its line of this file in a pull request of its own (section
+8); no test or document changes with it (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").
 
 ### 7. The A38 guard workflows go: the gate takes over their judgment first
 
@@ -845,8 +846,8 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   this repository, it needs the rest of section 8 step 2 (follow-up 7: the App's active webhook, without which no
   event reaches the gate, and its permission Variables read, without which every A38 assessment fails and
   `agent/approval` never turns green), a platform device of DEV that runs as the central executor and reads the
-  webhook feed (ADR-538 P2, #1028, which replaces #944) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device;
-  the policy's switch for `dev` is on).
+  webhook feed (ADR-538 P2, #1028, which replaces #944) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device,
+  with the policy's switch for `dev` on in `approval-policy.json`).
   The check becomes a merge gate only with the rulesets of step 4.
 - **Fail-closed effects to expect.**
   A head pushed before the merge may still carry a red `A38 / report` status;
@@ -860,7 +861,7 @@ The owner's order of the addendum above, carried to its end: the separate A38 ru
   `main` (ADR-758), whose auto-merge facts still read the guard's status.
   From the merge until its release through
   `staging` to `main`, auto-merge of this repository's pull requests reports `guard` `missing` there and pauses (fail
-  closed); the gate itself runs only where its environment switch is on (`dev` today).
+  closed); the gate itself runs only where its environment switch in `approval-policy.json` is on.
   The release pull requests
   follow the merge as usual.
 - **Rollback** (section 9): revert this pull request; the guard workflows, their exclusions and the demanded status

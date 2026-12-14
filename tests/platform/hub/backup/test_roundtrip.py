@@ -104,8 +104,8 @@ def test_restore_of_every_org_reproduces_every_table(
     assert all(row[2] is not None for row in presence)
     # the restore added no history of its own and the archives number on after the restored rows
     with target.connect(target.writer_role, autocommit=True) as connection:
-        connection.execute("DELETE FROM hub.outbox_receipt")
-        numbers = connection.execute("SELECT removed_seq FROM hub.outbox_receipt_removed ORDER BY 1").fetchall()
+        connection.execute("DELETE FROM hub.context_object")
+        numbers = connection.execute("SELECT removed_seq FROM hub.context_object_removed ORDER BY 1").fetchall()
     assert len(numbers) == len({number for (number,) in numbers}) >= 2
     # agents are restored revoked and without their sealed identity (decisions KOR-24 item 16)
     agents = "SELECT id, user_id, state, bundle_ct, revoked_at FROM hub.agent ORDER BY id"
@@ -131,7 +131,6 @@ def test_restore_of_every_org_reproduces_every_table(
     assert {bytes(row[5]) for row in restored_ceremonies} == {bytes(32)}
     assert {bytes(row[6]) for row in restored_ceremonies if row[6] is not None} == {bytes(32)}
     assert {row[7] for row in restored_ceremonies} == {True}
-    assert table_rows(target, "request_nonce_removed") == table_rows(migrated_db, "request_nonce_removed") != []
     for table in sorted(set(EXCLUDED) - {"schema_version"}):
         assert table_rows(target, table) == [], table
 

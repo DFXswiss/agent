@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-worklogs.response.json",
+  "title": "GET /v1/tasks/{task}/worklogs response",
+  "description": "Every work log of the task, live and voided (ADR-906 section 9), newest first (created_at, then the log's ID, both descending), at most limit (default 50, at most 200), with the task's time.",
+  "type": "object",
+  "properties": {
+    "worklogs": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/work_log"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before"
+    },
+    "time": {
+      "$ref": "objects.json#/$defs/task_time"
+    }
+  },
+  "required": [
+    "worklogs",
+    "next_before",
+    "time"
+  ],
+  "additionalProperties": false
+}

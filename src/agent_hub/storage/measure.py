@@ -3,11 +3,12 @@ classes of `agent_hub.storage.classes`. One JSON line per figure on stdout:
 
 - `{"measure": "tables", "tables": [{table, heap, toast, indexes, total, rows}]}`: every hub table, largest first;
   `toast` with the TOAST index, `rows` the planner's estimate (`reltuples`, -1 before the first ANALYZE).
-- `{"measure": "chunks", "chunks": {table: {rows, live_bytes, file_bytes}}}`: `context_chunk` and its archive -
-  `live_bytes` the stored bytes of the rows (`pg_column_size` of every column), `file_bytes` the files with TOAST and
-  indexes; the difference is free space inside the files (dead rows, slack).
-- `{"measure": "growth", "since", "growth": {table: [[day, rows, bytes]]}}`: the rows each keep table (the archives
-  `*_removed` and `row_history`) took per UTC day in the last `GROWTH_DAYS` days, by `removed_at` (`changed_at`).
+- `{"measure": "chunks", "chunks": {table: {rows, live_bytes, file_bytes}}}`: `context_chunk` (its archive is dropped
+  since 2026-12-14) - `live_bytes` the stored bytes of the rows (`pg_column_size` of every column), `file_bytes` the
+  files with TOAST and indexes; the difference is free space inside the files (dead rows, slack).
+- `{"measure": "growth", "since", "growth": {table: [[day, rows, bytes]]}}`: the rows each keep table (the object
+  archives `*_removed` and `row_history`) took per UTC day in the last `GROWTH_DAYS` days, by `removed_at`
+  (`changed_at`).
 - `{"measure": "history", "since", "history": [[day, table_name, rows, bytes]]}`: `row_history` per day and source
   table.
 - `{"measure": "events", "events": {kind: [events, sealed bytes]}}`: the stored events per kind.
@@ -15,7 +16,7 @@ classes of `agent_hub.storage.classes`. One JSON line per figure on stdout:
 - `{"measure": "indexes", "stats_reset", "indexes": [{table, index, bytes, scans}]}`: every hub index, largest
   first, with `idx_scan` since `stats_reset` of the database (null: never reset).
 
-Each figure reads whole tables of the hub (the chunk tables without their TOAST): run it at a quiet time.
+Each figure reads whole tables of the hub (the chunk table without its TOAST): run it at a quiet time.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from agent_hub.storage.history import KEEP_TABLES
 
 Connection = psycopg.Connection[Any]
 GROWTH_DAYS = 14
-CHUNK_TABLES = ("context_chunk", "context_chunk_removed")
+CHUNK_TABLES = ("context_chunk",)
 
 
 def tables(connection: Connection) -> list[dict[str, Any]]:

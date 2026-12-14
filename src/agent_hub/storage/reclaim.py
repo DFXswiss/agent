@@ -34,15 +34,9 @@ from psycopg import sql
 
 TABLES = ("outbox_receipt", "metric_sample", "context_object", "context_chunk", "event")
 """The tables the cleanup and the retention jobs remove many rows from, roughly small to large after the cleanup."""
-CLEANED = (
-    "request_nonce_removed",
-    "outbox_receipt_removed",
-    "metric_sample_removed",
-    "row_history",
-    "context_chunk_removed",
-)
-"""The keep tables the cleanup classes remove from (`agent_hub.storage.classes`): only with `--table`, never in a
-default run - `context_chunk_removed` holds tens of GB, and its copy would hold the hub's moves into it for the time."""
+CLEANED = ("row_history",)
+"""The keep table the cleanup classes remove from (`agent_hub.storage.classes`): only with `--table`, never in a
+default run - its copy holds every kept update of the hub for the time."""
 CHOICES = TABLES + CLEANED
 DEFAULT_LOCK_TIMEOUT_MS = 5000
 

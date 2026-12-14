@@ -6,10 +6,13 @@ Commands run on the hub device with the hub's environment (`AGENT_HUB_*`), like 
 
 Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08, ADR-111 §7) the hub does not delete what it received: the bounds
 below bound the **live** tables, what readers load.
-What leaves a live table moves into its archive
-`hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite is kept in
-`hub.row_history` (migration `20261210092540_row_history`).
-The database therefore grows; section 6 says how to size the disk.
+What leaves a live table of the checkpoint or attachment objects moves into its archive
+`hub.<table>_removed` (migration `20261210092541_removed_archives`), and every other delete or overwrite of a kept
+table is kept in `hub.row_history` (migration `20261210092540_row_history`).
+The database therefore grows with `row_history` and the two object archives; section 6 says how to size the disk.
+Since the owner's decision of 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14) the
+chunks, receipts, samples, rollups and nonces are deleted by their retention again, without an archive; only the
+checkpoint and attachment objects still move to `hub.<table>_removed` (section 8).
 
 ## 1. What bounds what
 
@@ -17,11 +20,11 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: the transcript (without Claude Code's `file-history`) and a git reference, no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; checkpoints sealed before still hold what git did not hold and stay until a newer one of their task replaces them, E-66); at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (32 MiB) each;
     `AGENT_HUB_CONTEXT_KEEP` (1) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days; the space of what went is reused once vacuum cleans the index, at about 2 % dead pages of the TOAST (vacuum after fixed dead-row thresholds, migration `0107_context_chunk_autovacuum`)
   - Where: the guest's export; the runner before sealing; the commit; job `storage.context_retention` (hourly); autovacuum
-  - What is kept: `context_object_removed`, `context_chunk_removed`
+  - What is kept: `context_object_removed` (the object's metadata); the chunks are deleted (section 8)
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: `AGENT_HUB_LOG_KEEP` (500) per task; a closed task's after `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days
   - Where: the commit; job `storage.context_retention` (hourly)
-  - What is kept: `context_object_removed`, `context_chunk_removed`
+  - What is kept: `context_object_removed` (the object's metadata); the chunks are deleted (section 8)
 - Data: Terminal recording (`session.terminal`)
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes
   - Where: `storage-cleanup --apply --class terminal` (section 3), `hub.prune_terminal`
@@ -34,11 +37,15 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Outbox receipts
   - Bound of the live table: an hour, below the device's position
   - Where: job `outbox.prune_receipts` (10 min)
-  - What is kept: `outbox_receipt_removed`
+  - What is kept: nothing: deleted since 2026-12-14 (section 8)
 - Data: Raw metric samples
   - Bound of the live table: 7 hours (rollups 90 days)
   - Where: the rollup pass (5 min)
-  - What is kept: `metric_sample_removed`, `metric_rollup_removed`
+  - What is kept: nothing: samples and rollups are deleted since 2026-12-14 (section 8)
+- Data: Request nonces
+  - Bound of the live table: 600 s, the replay window
+  - Where: job `request_nonce.purge` and every insert
+  - What is kept: nothing: deleted since 2026-12-14 (section 8)
 - Data: Every other table
   - Bound of the live table: its named bound
   - Where: `agent_hub.storage.bounds`, checked by `test_bounds.py`
@@ -56,9 +63,9 @@ checkpoint is the size of its conversation.
 On 2026-12-12, before the release, `hub.context_chunk` held 28 GB live
 (39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB.
 The checkpoints
-sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1; nothing of
-this runbook deletes them, also not in the archive (`checkpoint-superseded` takes only checkpoints created on or after
-2026-12-12, section 3).
+sealed before stay until a newer one of their task replaces them under section 1; then their metadata moves to
+`context_object_removed` and, since 2026-12-14, their chunks are deleted without a copy (section 8).
+No class of `storage-cleanup` (section 3) touches checkpoints.
 
 ## 2. Rollout
 
@@ -85,51 +92,36 @@ measures by default and removes only the classes the owner approved, by name.
 ```sh
 agent-hub storage-cleanup --measure                       # the read-only figures for the decision (writer role)
 agent-hub storage-cleanup --kinds                         # dry run of every class (writer role): removes nothing
-agent-hub storage-cleanup --class nonce-archive           # dry run of one class (repeatable)
-AGENT_HUB_OWNER_DATABASE=… agent-hub storage-cleanup --apply --class nonce-archive --class receipt-archive
+agent-hub storage-cleanup --class history-queue-jitter    # dry run of one class (repeatable)
+AGENT_HUB_OWNER_DATABASE=… agent-hub storage-cleanup --apply --class history-queue-jitter --class terminal
 ```
 
 1. Run `--measure` and the dry run; keep both outputs in the change record.
 2. Give the owner the dry run's line of each class - `{"class", "table", "rows", "bytes", "reason"}` - and ask for a
-   decision per class. `bytes` is the stored size of the rows (`pg_column_size` of each column, TOAST at its stored
-   size), the space a later `storage-reclaim` can give back.
-3. Run `--apply` with exactly the approved classes. Without `--class` it is refused (exit 2): there is no default set.
+   decision per class.
+   `bytes` is the stored size of the rows (`pg_column_size` of each column, TOAST at its stored size), the space a
+   later `storage-reclaim` can give back.
+3. Run `--apply` with exactly the approved classes.
+   Without `--class` it is refused (exit 2): there is no default set.
 4. Run the dry run again: every applied class reports 0 rows (the classes are idempotent).
 5. Give the space back (section 4).
 
+The archives of the chunks, receipts, samples, rollups and nonces have no class: the owner's decision of 2026-12-14
+dropped them (section 8), and their retention deletes without a copy.
+No class touches checkpoints or `context_object_removed`.
+
 The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 
-- `checkpoint-superseded` (`context_chunk_removed`): the archived chunks of a complete context checkpoint created on
-  or after 2026-12-12 (the UUIDv7 time of its ID) when a newer complete context checkpoint of the same task, session
-  and conversation exists, live or archived - its transcript is the earlier part of that conversation.
-  Both rows must
-  name their conversation (`conversation_id`, added by pull request #1129); until that column exists the class finds
-  0 rows and its line says why (`"blocked"`), and the archive rows written before #1129 carry no conversation, so the
-  class never takes them.
-  Never taken: a checkpoint sealed before 2026-12-12 (it holds the workspace, the file history and pictures that
-  every successor strips), one of another conversation (after `/clear` or a resume under a new ID) and one without a
-  known conversation.
-  What a taken checkpoint held besides the conversation goes with it: its own `context.json`, `git.json` (the
-  repositories' branch and commit at that time) and `todos/` files - the owner's decision (a) of #1129.
-  The object's row in `context_object_removed` stays; nothing is decrypted.
-- `checkpoint-duplicate` (`context_chunk_removed`): a second archived copy of a chunk (same object, index and SHA-256);
-  the first copy moved stays.
-- `checkpoint-expired-upload` (`context_chunk_removed`): chunks of an object archived only as `uploading` - never
-  committed, not live any more.
-- `nonce-archive` (`request_nonce_removed`): every archived request nonce; the replay check reads only the live table.
-- `receipt-archive` (`outbox_receipt_removed`): every archived outbox receipt but `dfx_key_state` (that receipt is the
-  second copy of `dfx_issuer.announced_at`).
-- `sample-archive` (`metric_sample_removed`): archived raw samples that the rollup of their 5-minute bucket took in: the
-  rollup exists (live or archived), the sample counts for a rollup (a stopped work VM's does not) and arrived within 6 h
-  of the bucket's start (the rollup is recomputed for 7 h).
 - `history-queue-jitter` (`row_history`): versions of `device_vm_queue` that changed only the entries' `since`, by less
   than a second (the two clocks of a runner before task 01a2699c).
 - `history-capacity-measured` (`row_history`): versions of `device.capacity` that changed only `vm_memory_used_mib` and
   `vm_slots_free`.
 - `browser-pictures` (`event`): every stored `browser.action` event through `hub.prune_browser`, accounted for in
-  `event_pruned`. The entries had a JPEG of the page until 2026-12-12 and are text only since (ADR-085 amendment); the
-  hub cannot tell the sealed entries apart, so the class removes the text record too. Done on production as the phase
-  `browser` on 2026-12-12: all 19,155 stored `browser.action` events (1.13 GB); for DEV and STG no run is recorded.
+  `event_pruned`.
+  The entries had a JPEG of the page until 2026-12-12 and are text only since (ADR-085 amendment); the hub cannot
+  tell the sealed entries apart, so the class removes the text record too.
+  Done on production as the phase `browser` on 2026-12-12: all 19,155 stored `browser.action` events (1.13 GB); for
+  DEV and STG no run is recorded.
   Still stored: the pictures of the checks for humans in the `verify` responses written before 2026-12-12 (sealed rows
   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before that day
   (ADR-072 addendum).
@@ -138,45 +130,41 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 The former `--phase terminal` and `--phase browser` name the classes `terminal` and `browser-pictures`; without
 `--apply` they are a dry run too.
 
-**Which history version stays.** A `row_history` row holds the old values of the columns an update changed; the value
-of a column at a moment is the old value of the next newer row that holds the column. A history class removes a version
-only when it holds that one column alone and differs from the next newer kept version of the same row by the ignored
-fields only; of a run of such versions the newest stays, so every moment keeps a value that differs from the real one by
-the ignored fields alone, and a second run finds nothing.
+**Which history version stays.**
+A `row_history` row holds the old values of the columns an update changed; the value of a column at a moment is the old
+value of the next newer row that holds the column.
+A history class removes a version only when it holds that one column alone and differs from the next newer kept version
+of the same row by the ignored fields only; of a run of such versions the newest stays, so every moment keeps a value
+that differs from the real one by the ignored fields alone, and a second run finds nothing.
 
 How it runs:
 
 - The dry run and `--measure` run beside the live hub as its writer role and read only.
-  The dry run counts each class on
-  its own: a row two classes name (a duplicate chunk of a superseded checkpoint) counts in both.
   `--measure` and the
-  history classes read whole tables (the chunk tables without their TOAST): run them at a quiet time.
-- `--apply` runs as the owner (`AGENT_HUB_OWNER_DATABASE`, like `migrate`), in batches of `--batch` (default 2000; the
-  chunk classes at most 20 rows of up to 2 MB), each its own transaction, with a pause of `--pause-ms` (default 50)
-  after every full batch.
+  history classes read whole tables (the chunk table without its TOAST): run them at a quiet time.
+- `--apply` runs as the owner (`AGENT_HUB_OWNER_DATABASE`, like `migrate`), in batches of `--batch` (default 2000),
+  each its own transaction, with a pause of `--pause-ms` (default 50) after every full batch.
   Stop it at any time (Ctrl-C) and start it again: it finds its remaining work anew.
-- The archives and `row_history` refuse every change, also for the owner (trigger `<table>_no_change`, ENABLE ALWAYS).
-  A batch on them is one transaction: `ALTER TABLE … DISABLE TRIGGER <table>_no_change`, the delete, `ALTER TABLE …
-  ENABLE ALWAYS TRIGGER <table>_no_change`, commit.
+- `row_history` refuses every change, also for the owner (trigger `row_history_no_change`, ENABLE ALWAYS).
+  A batch on it is one transaction: `ALTER TABLE … DISABLE TRIGGER row_history_no_change`, the delete, `ALTER TABLE …
+  ENABLE ALWAYS TRIGGER row_history_no_change`, commit.
   A failing batch rolls the whole transaction back, the disabling
   included; after every batch the command reads the trigger's state and stops with `TriggerNotRestored` (after enabling
   it always again) if it is anything but enabled always.
   Check it yourself after a run:
   `SELECT tgrelid::regclass, tgname, tgenabled FROM pg_trigger WHERE tgname LIKE '%\_no\_change';` - every row `A`.
-- Lock: the `ALTER TABLE` holds a SHARE ROW EXCLUSIVE lock on that table until the batch commits.
-  Meanwhile the hub's
-  own moves into that archive wait (for `context_chunk_removed`: the commit of a new checkpoint, which moves the old
-  one), and for `row_history` every update of a table with a kept history waits.
+- Lock: the `ALTER TABLE` holds a SHARE ROW EXCLUSIVE lock on `row_history` until the batch commits.
+  Meanwhile every
+  update of a table with a kept history waits.
   A batch waits for the lock at most
   `--lock-timeout-ms` (default 2000); a busy table is skipped and reported as `{"class", "table", "skipped":
   "lock_timeout"}`, the command exits 1 - run it again for that class.
-  Measured on a production-sized synthetic copy (task 01a2699c: 51,500 archived chunks of 1-1.5 MiB, 62 GB; 1 M
-  nonces, 0.5 M receipts, 1 M samples, 0.58 M history versions), with a writer into the table every 50 ms:
-  `checkpoint-superseded` removed 45,000 chunks (59 GB) in 247 s, a batch of 20 held the lock 48 ms on average (p99
-  170 ms, at most 1.3 s), the writer waited 18 ms on average (p99 104 ms, at most 1.3 s); every other class held it
-  at most 12 ms on average a batch (p99 at most 36 ms).
-- Before a class removes anything it reads all of its keys once (one scan, about as long as its dry run: 11 s for
-  the chunks above, 19 s for the queue versions); then only the deletes hold the lock.
+  Measured on a synthetic copy (task 01a2699c: 0.58 M history versions), with a writer into `row_history` every
+  50 ms: `history-queue-jitter` removed 400,000 versions in 40 s, a batch held the lock 12 ms on average (p99 36 ms,
+  at most 180 ms), the writer waited 6 ms on average (p99 25 ms, at most 151 ms); `history-capacity-measured` held it
+  10 ms on average (p99 15 ms).
+- Before a class removes anything it reads all of its keys once (one scan, about as long as its dry run: 19 s for
+  the queue versions above); then only the deletes hold the lock.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's
   `{"class", "table", "rows", "bytes", "reason"}` or the apply's `{"class", "table", "removed", "bytes", "seconds"}`,
   and after an apply `{"after": …}`.
@@ -204,13 +192,11 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 ```
 
 - Tables, small first after the cleanup: `outbox_receipt`, `metric_sample`, `context_object`, `context_chunk`, `event`.
-  Since E-66 a live table gives back only the space of the rows the jobs moved to its archive; the database as a whole
-  does not shrink, the archive holds the same rows.
-- After an applied class (section 3) name its table: `--table request_nonce_removed`, `outbox_receipt_removed`,
-  `metric_sample_removed`, `row_history` or `context_chunk_removed` - never part of a default run.
-  `row_history` and
-  `context_chunk_removed` block the hub's writes to them for the copy (the moves of checkpoints, every kept update):
-  with `--plain`, or in a maintenance window with the hub stopped.
+  Since 2026-12-14 only `context_object` and `attachment_object` still move their removed rows to an archive; the
+  deleted rows of `context_chunk`, `outbox_receipt`, `metric_sample`, `metric_rollup`, `request_nonce` and
+  `attachment_chunk` are gone, so their space is free for reuse and a `VACUUM FULL` gives it back (section 8).
+- After an applied history class (section 3) name its table: `--table row_history` - never part of a default run.
+  Its copy blocks every kept update of the hub: use `--plain`, or a maintenance window with the hub stopped.
 - As the owner role only (like `migrate`), at a quiet time.
   `VACUUM FULL` writes the live rows of a table into a new
   file before it drops the old one: the disk needs free space of the size of the live rows of that table (measure with
@@ -244,21 +230,22 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   Since E-66 the archives
   (`*_removed`) and `row_history` grow by design and raise the figure as well: then size the disk (section 6); never
   delete from them outside a class the owner approved (section 3).
+  Since 2026-12-14 only `context_object_removed` and `attachment_object_removed` remain of the archives (section 8).
 - Alert `agent-hub-database-growth` (warning, 1 h): `agent_hub_database_bytes` is more than **2 GiB** above its value
   24 hours earlier (two samples of the same series in Prometheus, no state in the hub).
   Basis of the figure: the
-  steady growth of section 6 is about 352 MB a day for receipts, raw samples and rollups, plus `row_history` of a few
-  MB per device and busy session and day; the jitter of the VM start queue (up to 115 MB per device and day) ended with
-  the hub of task 01a2699c (`handlers_metrics.steady_entries`), and since E-67 a checkpoint is the conversation, at most
-  32 MiB.
-  Measured growth today: the archive of superseded checkpoints alone took about 6-14 GB a day since 2026-12-10 (a
-  sample of the audit's `session.context_saved` sizes; every commit moves the task's previous checkpoint, a full copy
-  of the conversation, into `context_chunk_removed`).
-  **The warning is therefore expected to fire until pull request #1129 is deployed**, which keeps the chunks of a
-  checkpoint superseded within the same conversation out of the archive.
-  2 GiB a day is the target after #1129: about five times the known steady growth above, with room for the
-  checkpoint archives that still move (closed tasks, other conversations).
-  After #1129 replace it by the measurement: the line `growth` of `storage-cleanup --measure` gives the rows and bytes each keep
+  steady growth of section 6 is about 352 MB a day for receipts, raw samples and rollups (deleted again since
+  2026-12-14, so they no longer add up), plus `row_history` of a few MB per device and busy session and day; the jitter
+  of the VM start queue (up to 115 MB per device and day) ended with the hub of task 01a2699c
+  (`handlers_metrics.steady_entries`), and since E-67 a checkpoint is the conversation, at most 32 MiB.
+  Measured before 2026-12-14: the archive of superseded checkpoints alone took about 6-14 GB a day since 2026-12-10 (a
+  sample of the audit's `session.context_saved` sizes; every commit moved the task's previous checkpoint into
+  `context_chunk_removed`).
+  That archive is dropped since migration `20261214104832_drop_unneeded_archives` (section 8): a superseded
+  checkpoint's chunks are deleted and their space reused, so 2 GiB a day applies from that release on - about five
+  times the known steady growth, with room for the object metadata and `row_history`.
+  A day before that release fires the warning as expected.
+  Replace it by the measurement: the line `growth` of `storage-cleanup --measure` gives the rows and bytes each keep
   table took per day of the last 14 days; set the threshold (`agent-platform.yaml`, refId C) to about twice the
   measured daily sum.
 - When it fires: run `storage-cleanup --measure`, find the table of the `growth` line that took the day, then the cause
@@ -266,20 +253,24 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 
 ## 6. Growth under E-66 and sizing the disk
 
-Nothing the hub received is deleted any more, so the database grows.
+Under E-66 nothing the hub received was deleted, so the database grew; since 2026-12-14 the chunks, receipts,
+samples, rollups and nonces are deleted again (section 8), and the figures below for them are the state before.
 The expected growth per table, each figure with
 its basis (cadence in the code with file and line, the measurement of 1 December, the row size from the column list),
 is the table of [ADR-111](../adr/111-bounded-hub-storage.md) §7.
 In short: about 352 MB a day for receipts, raw
 samples and (from day 90) rollups; the checkpoint archives at most about 19 GB a day (0.8 GB/h on 30 November,
-smaller since, no figure since - the main risk); in `row_history` up to 2.9 MB a day per session that makes requests
+smaller since, no figure since - the main risk; a runner takes one checkpoint per main session at each end of a turn
+and one per 600 s of work within a turn, counted from the turn's start (the guest's `prompt_accepted`), so
+`session.context_saved` rows of one session seconds apart at every turn's end mean a runner of a release before 2026-12-14); in `row_history` up to 2.9 MB a day per session that makes requests
 all day (`usage_counter`, one item per 10 s), up to 2.9 MB per device (capacity, a heartbeat per 15 s) and up to
 115 MB per device whose full VM start queue changes at every 15 s sample, about 0.06-0.1 MB per subscription for the
 quota readings and from day 90 about 0.09 MB per subscription for the samples; about 0.2 KB per signed request in
-`request_nonce_removed` (moved 600 s after the request, kept for ever, exported with the owner of its key).
+`request_nonce_removed` (until 2026-12-14: moved 600 s after the request, kept for ever).
 The repository names no
-count of signed requests, sessions, devices or subscriptions: measure them (the nonces of a day:
-`SELECT count(*) FROM hub.request_nonce_removed WHERE removed_at > now() - interval '1 day';` once the archive exists).
+count of signed requests, sessions, devices or subscriptions: measure them.
+Since 2026-12-14 the receipts, samples, rollups, nonces and the checkpoint chunks no longer grow the database: their
+archives are dropped (section 8).
 
 Before deploying E-66:
 
@@ -317,10 +308,11 @@ Measure the real daily growth after a cleanup with the `growth` line of
   Without the setting the three lines are left out.
 - Alert `agent-hub-data-volume-warning` (warning, 10 min): above 80 % used.
   Look at `agent_hub_table_bytes`; the usual
-  cause is `context_chunk` or, since E-66, its archive `context_chunk_removed`.
+  cause is `context_chunk` (its archive `context_chunk_removed` is dropped since 2026-12-14, section 8).
   The job `storage.context_retention`
-  moves the checkpoints of tasks closed 30 days ago into their archives, as before; a move frees no disk, and nothing
-  is deleted from the archives (rule E-66), so neither a shorter window nor a delete is an answer to this alert.
+  removes the checkpoints of tasks closed 30 days ago, as before: their chunks are deleted and the space is reused by
+  the table, their metadata moves to `context_object_removed`; a shorter window is no answer to this alert without a
+  decision of the owner.
   Grow
   the volume (section 6) or free space outside the database.
 - Alert `agent-hub-data-volume-critical` (critical, 5 min): above 90 % used.
@@ -338,3 +330,18 @@ Measure the real daily growth after a cleanup with the `growth` line of
   A runner keeps the limit a refusal named for that
   session and does not send its larger checkpoints again (log line `upload_skipped`) until it restarts: after raising
   the limit at the hub, restart the runners, or those sessions' larger checkpoints stay local.
+
+## 8. The archives dropped on 2026-12-14
+
+The owner's decision of 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, [ADR-111 addendum 2026-12-14](../adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)) deletes what nothing reads and nothing needs.
+Hub migration `20261214104832_drop_unneeded_archives` drops `context_chunk_removed`, `attachment_chunk_removed`, `outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed` and `request_nonce_removed` with their triggers and trigger functions.
+`context_object_removed` and `attachment_object_removed` stay.
+
+- No step beyond the release: the hub stops only for the normal migration of the release (`agent-hub migrate`), and the migration takes the lock of each of the six live tables only for its catalog change.
+- No `VACUUM FULL` and no `storage-reclaim` is needed for these tables: `DROP TABLE` gives their files back to the file system at the commit.
+- Check after the migration, as the owner or writer role: `SELECT to_regclass('hub.context_chunk_removed'), to_regclass('hub.request_nonce_removed');` names neither (both NULL), and `SELECT pg_size_pretty(pg_database_size(current_database()));` is about 61 GB instead of about 110 GB (measured 2026-12-14).
+- The next `pg_dump` is correspondingly smaller (the archives were about 45 of the about 69 GiB of the dump); note the measured size in the release record.
+- From then on the retention of these tables deletes without a copy, each with its number unchanged (section 1): they do not grow again.
+
+Export and restore: an export no longer carries these archives.
+An export file written before this migration restores into a hub after it: `agent-hub restore` skips the rows of the dropped archives and prints `skipped <table> <rows>` per table before `restored <rows>` ([export-restore.md](export-restore.md) §3).

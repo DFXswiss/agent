@@ -84,6 +84,8 @@ export const OTHER_KINDS: readonly string[] = [
   'topic.key',
   'type.profile',
   'workflow.profile',
+  // the note of a work log (ADR-906 section 9): one per log a person writes, like `task.fields`
+  'task.worklog',
   'workvm.state',
 ];
 
