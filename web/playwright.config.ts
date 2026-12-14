@@ -33,6 +33,8 @@ const MOBILE_SPECS = [
   'support.spec.ts',
   // the theme (ADR-906 section 10, WM-04): the dark pages and the person's choice on a phone too
   'theme.spec.ts',
+  // the start page of net free (ADR-1189) on a phone too
+  'start-net-free.spec.ts',
   // the shared parts of work management (ADR-906 section 10, WM-06): keys, ticket parts, moves on a phone too
   'work-parts.spec.ts',
 ].map((name) => `**/e2e/${name}`);
@@ -56,6 +58,10 @@ const MOBILE_DEVICE_SPECS = [
   '**/devices/ticketing.spec.ts',
   // the memory and CPU bars of a device card and the (i) of its capacity warning (DEVICE-CPU) on a phone too
   '**/devices/capacity.spec.ts',
+  // the figure and the course of net free on the start page (ADR-1189) on a phone too
+  '**/devices/start-net-free.spec.ts',
+  // the task at a glance (TASK-GLANCE): the head of the task page, its pull requests and the waiting question on a phone
+  '**/devices/task-glance.spec.ts',
 ];
 /**
  * The time to interactive of 06-web.md section 12.2 (`performance.spec.ts`): measured on a quiet machine, so its

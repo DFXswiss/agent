@@ -18,6 +18,7 @@ import { mount } from './chat-world';
 const FIRST = '0190f000-0000-7000-8000-0000000000a1';
 const SECOND = '0190f000-0000-7000-8000-0000000000a2';
 const ELSEWHERE = '0190f000-0000-7000-8000-0000000000a3';
+const THIRD = '0190f000-0000-7000-8000-0000000000a4';
 const BOOKING = '0190f000-0000-7000-8000-0000000000b1';
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
 const TASK = '0190f000-0000-7000-8000-0000000000c1';
@@ -65,6 +66,7 @@ function booking(holder: string, minimumUntil = '2026-12-15T10:00:00.000Z', stat
         reason: null,
       },
     ],
+    holders_truncated: false,
   };
 }
 
@@ -157,6 +159,51 @@ describe('the booking of a dedicated Mac', () => {
     expect(await screen.findByTestId('wg-settings.mac.failed')).toHaveTextContent('another device');
   });
 
+  it('sends only an agent of the hub’s current list after a refresh dropped the chosen one', async () => {
+    const t = await taskWorld();
+    on(t);
+    const path = `/v1/workgroups/${t.wg}/mac-booking`;
+    const third = agent(THIRD, 44);
+    const shrunk = [agent(FIRST, 41), third];
+    let current: unknown = { ...EMPTY, agents: [...AGENTS, third] };
+    t.client.on(`GET ${path}`, () => current);
+    t.client.on(`POST ${path}`, () => ({ ...EMPTY, booking: booking(SECOND), can_end: true }));
+    t.client.on(`POST ${path}/end`, () => {
+      current = { ...EMPTY, agents: shrunk };
+      return { booking: { ...booking(SECOND), state: 'ended', ended_at: '2026-12-15T11:00:00.000Z' } };
+    });
+    page(t);
+    await screen.findByTestId('wg-settings.mac.none');
+    // the booking form: SECOND is chosen and booked, the booking ends, and the next read no longer lists SECOND
+    fireEvent.change(screen.getByTestId('wg-settings.mac.book.agent'), { target: { value: SECOND } });
+    fireEvent.click(screen.getByTestId('wg-settings.mac.book'));
+    await screen.findByTestId('wg-settings.mac.state');
+    fireEvent.click(within(openActions()).getByTestId('wg-settings.mac.end'));
+    fireEvent.click(await screen.findByTestId('wg-settings.mac.end.dialog.confirm'));
+    await screen.findByTestId('wg-settings.mac.none');
+    const choice = screen.getByTestId('wg-settings.mac.book.agent');
+    expect(choice).toHaveValue(FIRST);
+    t.client.on(`POST ${path}`, () => ({ ...EMPTY, agents: shrunk, booking: booking(FIRST), can_end: true }));
+    fireEvent.click(screen.getByTestId('wg-settings.mac.book'));
+    await screen.findByTestId('wg-settings.mac.state');
+    expect(t.client.of(`POST ${path}`).map((call) => call.body)).toEqual([
+      { session_id: SECOND, hours: 24 },
+      { session_id: FIRST, hours: 24 },
+    ]);
+    // the move: THIRD is chosen, the next read (after an end the hub answered with a new booking) no longer lists it
+    const holder = screen.getByTestId('wg-settings.mac.assign.agent');
+    fireEvent.change(holder, { target: { value: THIRD } });
+    expect(holder).toHaveValue(THIRD);
+    current = { ...EMPTY, agents: [agent(FIRST, 41)], booking: booking(FIRST), can_end: true };
+    t.client.on(`POST ${path}/end`, () => ({ booking: { ...booking(FIRST), state: 'ended' } }));
+    fireEvent.click(within(openActions()).getByTestId('wg-settings.mac.end'));
+    fireEvent.click(await screen.findByTestId('wg-settings.mac.end.dialog.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.mac.end.dialog')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('wg-settings.mac.assign.agent')).toHaveValue(''));
+    expect(screen.getByTestId('wg-settings.mac.assign')).toBeDisabled();
+    expect(t.client.of(`PUT ${path}/holder`)).toHaveLength(0);
+  });
+
   it('follows the hub’s answer whether the booking can end, never the clock', async () => {
     const t = await taskWorld();
     on(t);
@@ -229,6 +276,15 @@ describe('the booking of a dedicated Mac', () => {
     expect(() => parseView({ ...EMPTY, agents: [{ ...AGENTS[0], takes_mac: 1 }] })).toThrow('response_invalid');
     expect(() => parseView({ ...EMPTY, booking: { ...booking(FIRST), state: 'odd' } })).toThrow('response_invalid');
     expect(() => parseView({ ...EMPTY, can_end: 'yes' })).toThrow('response_invalid');
+    // the booking's flag of the holders cap (MAC-BOOKING-HOLDERS-CAP) is required and a boolean
+    const { holders_truncated: _flag, ...withoutFlag } = booking(FIRST);
+    expect(() => parseView({ ...EMPTY, booking: withoutFlag })).toThrow('response_invalid');
+    expect(() => parseView({ ...EMPTY, booking: { ...booking(FIRST), holders_truncated: 'no' } })).toThrow(
+      'response_invalid',
+    );
+    expect(
+      parseView({ ...EMPTY, booking: { ...booking(FIRST), holders_truncated: true } }).booking?.holdersTruncated,
+    ).toBe(true);
     expect(parseView({ ...EMPTY, mac_hour_micro_usd: null }).macHourMicroUsd).toBeNull();
     const catalogs = [en, de] as Record<string, string>[];
     for (const catalog of catalogs) {

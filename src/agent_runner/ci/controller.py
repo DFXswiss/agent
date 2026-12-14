@@ -464,6 +464,9 @@ class Run:
     queued_at: float
     check_id: str | None = None
     started_at: float | None = None
+    cpus: int | None = None
+    """The cores the runner reported for the started check (`check` answer): a former size name is read by the class of
+    its device (16 on M5), so this - not `check.cpus`, the class sold's reading - is what its audit row records."""
     state: str = "queued"
     reason: str | None = None
     want: tuple[str, str] | None = None
@@ -647,6 +650,9 @@ class BuildRun:
     archive: Path | None = None
     check_id: str | None = None
     started_at: float | None = None
+    cpus: int | None = None
+    """The cores the runner reported for the started build (`build` answer; a former `build_size` read by its device's
+    class)."""
     accepted: bool = False
     """The build was audited `accepted` (its VM was asked for)."""
     duration_ms: int | None = None
@@ -2465,6 +2471,7 @@ class Controller:
             await self._ended(head, run, {"state": "error", "reason": refused.code})
             return True
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
+        run.cpus = _reported_cpus(answer)
         run.not_before = run.not_before_wall = None
         run.again = None
         run.want = ("pending", "running")
@@ -2603,7 +2610,9 @@ class Controller:
             result="ok" if run.state == "passed" else "failed",
             reason=run.reason,
             state=run.state,
-            cpus=run.check.cpus,
+            # the cores the runner started the check with; the definition's reading for a check that never started
+            # (or a runner from before it reported them)
+            cpus=run.check.cpus if run.cpus is None else run.cpus,
             duration_ms=duration_ms,
             workvm_id=workvm_id,
             job_id=job_id,
@@ -2886,9 +2895,11 @@ class Controller:
         repository = rule.repository
         cpus = repository.build_cpus
         assert cpus is not None  # an entry with build rules names its `build_cpus` (`repos.py`)
+        # a former size name goes to the runner as it is: it reads it by its device's class (ADR-1085 D4), as a check
+        size: dict[str, Any] = {"cpus": cpus} if repository.build_size is None else {"size": repository.build_size}
         if cpus not in fits:
             try:
-                fits[cpus] = (await self.link.call("capacity", cpus=cpus)).get("fits") is True
+                fits[cpus] = (await self.link.call("capacity", **size)).get("fits") is True
             except (LinkDown, LinkRefused):
                 fits[cpus] = False
         if not fits[cpus]:
@@ -2913,7 +2924,7 @@ class Controller:
                     "repo": repository.repo,
                     "branch": rule.build.branch,
                     "sha": run.sha,
-                    "cpus": cpus,
+                    **size,
                     "timeout_seconds": repository.build_timeout_seconds,
                     "max_bytes": repository.build_max_bytes,
                 },
@@ -2925,6 +2936,7 @@ class Controller:
             await self._end_build(rule, run, "error", refused.code)
             return False
         run.phase, run.check_id, run.started_at = "running", str(answer["check_id"]), self.clock()
+        run.cpus = _reported_cpus(answer)
         self.log(f"ci.build_started rule={rule.index} check_id={run.check_id} task_id={repository.task_id}")
         self._want_build(rule, run.sha, "pending", "building")
         run.accepted = True
@@ -3005,7 +3017,8 @@ class Controller:
             "basis": BUILD_BASIS,
             "reason": reason,
             "result": outcome,
-            "cpus": repository.build_cpus,
+            # the cores the runner started the build with; the configuration's reading before it started
+            "cpus": repository.build_cpus if run.cpus is None else run.cpus,
             "duration_ms": run.duration_ms if stage == "ended" else None,
             "workvm_id": run.workvm_id if stage == "ended" else None,
         }
@@ -3117,6 +3130,13 @@ async def serve(
         if reporting is not None:
             reporting.cancel()
             await asyncio.gather(reporting, return_exceptions=True)
+
+
+def _reported_cpus(answer: Mapping[str, Any]) -> int | None:
+    """The cores a runner's answer to `check` or `build` names for the VM it starts (`ci.area`), None from a runner
+    that does not name them."""
+    cpus = answer.get("cpus")
+    return cpus if isinstance(cpus, int) and not isinstance(cpus, bool) and cpus > 0 else None
 
 
 def _owner_of(repository: Repository) -> dict[str, str]:

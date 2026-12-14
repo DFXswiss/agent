@@ -42,6 +42,8 @@ KINDS = (
     "kas",
     "cloudflare_pages",
     BOT_KIND,
+    "openai_api_key",
+    "openai_subscription",
 )
 RULES_MAX_CHARS = 20000
 """The `text` bound of `contracts/credentials/personal_rules.json` (ADR-344)."""
@@ -357,8 +359,35 @@ def _personal_rules(body: dict[str, Any]) -> bool:
     return set(body) == {"text"} and valid_rules(body["text"])
 
 
+PROGRAM_SUBSCRIPTION_FIELDS = frozenset({"token", "refresh_token", "account_id", "expires_at", "kind", "relogin"})
+LONG_TOKEN_RE = re.compile(r"[!-~]{1,16384}")
+ACCOUNT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
+
+
+def valid_program_subscription(body: dict[str, Any]) -> bool:
+    """A body of `contracts/credentials/openai_subscription.json`: the second agent program's login - a pasted token
+    with its expiry when the login names one, or the program's device-code login (`kind` `oauth_login` with the
+    refresh token and the account), and `relogin` once a renewal was refused (no token then)."""
+
+    def fits(name: str, check: Callable[[object], bool]) -> bool:
+        return name not in body or check(body[name])
+
+    return (
+        set(body) <= PROGRAM_SUBSCRIPTION_FIELDS
+        and ("token" in body or "relogin" in body)
+        and fits("token", lambda value: _text(value, LONG_TOKEN_RE))
+        and fits("refresh_token", lambda value: _text(value, LONG_TOKEN_RE))
+        and fits("account_id", lambda value: _text(value, ACCOUNT_ID_RE))
+        and fits("expires_at", _time)
+        and fits("kind", lambda value: value == "oauth_login")
+        and fits("relogin", lambda value: value == "renewal_refused")
+    )
+
+
 BODY_CHECKS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "anthropic_api_key": _api_key,
+    "openai_api_key": _api_key,
+    "openai_subscription": valid_program_subscription,
     "github": valid_github,
     "mailbox": valid_mailbox,
     "dfx_debug": valid_dfx_debug,

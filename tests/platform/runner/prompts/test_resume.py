@@ -10,10 +10,11 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.model import access, ordered
+from agent_runner.model import access, ordered, orders
 from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
+from agent_runner.sessions.desired import vm_choice
 from agent_runner.sessions.extensions import RequestAmender
 
 from ..reconcile.rig import Rig
@@ -402,6 +403,32 @@ def test_the_desired_entry_gives_the_owner_preferences_of_a_resume(rig: Rig) -> 
         assert desired_of(senv, session).model_access_pref == "platform"
         senv.desired = {"sessions": [{"session_id": sid, "depth": "x"}, "junk"]}
         assert desired_of(senv, session).model_access_pref == "platform"
+
+    run(rig, body)
+
+
+def test_a_resumed_child_the_hub_does_not_list_takes_the_size_the_hub_named(rig: Rig) -> None:
+    """ADR-1085 (Review 1 of #1226): a child the device state does not list yet takes the size of a new VM its
+    registration answer named (`child_vm_cpus`, `orders.remembered_cpus`), else the `vm_cpus` of the listed sessions of
+    its workgroup; without either it gets no new VM of a guessed size (`size_named` False, `resume._named_cpus`)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        session = await pk.session(sid)
+        senv = pk.kit.session_env
+        senv.desired = {"sessions": []}
+        unnamed = desired_of(senv, session)
+        assert unnamed.vm_cpus is None
+        assert vm_choice(unnamed) == {"size_named": False}
+        # another session of its workgroup is listed: the hub's size of the workgroup's VMs
+        senv.desired = {"sessions": [wire(desired(2, vm_cpus=12))]}
+        assert desired_of(senv, session).vm_cpus == 12
+        # the registration answer named the child's size: it comes first
+        orders.remember_cpus(senv.context, sid, 8)
+        assert vm_choice(desired_of(senv, session)) == {"cpus": 8}
+        senv.desired = {"sessions": []}
+        assert desired_of(senv, session).vm_cpus == 8
 
     run(rig, body)
 

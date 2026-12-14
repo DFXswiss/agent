@@ -85,8 +85,9 @@ export type Status =
 /** Why a subscription cannot be measured (or soon will not be) and what stops the platform (`need` of the hub). */
 export interface Need {
   /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`, `provider_refused` (the provider refused
-   *  its use, `401`/`403`: a new login is needed); `unreadable` when only the reading says so (an older hub or
-   *  device). */
+   *  its use, `401`/`403`: a new login is needed, unless for a further record whose block is not confirmed a reading
+   *  or an answered request shows its current version works); `unreadable` when only the reading says so (an older
+   *  hub or device). */
   readonly cause: string;
   /** `mailbox_missing`, `human_check`, `login_failed`, `manual`; null while the platform logs it in itself. */
   readonly blocker: string | null;

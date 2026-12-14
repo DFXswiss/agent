@@ -5451,7 +5451,7 @@
       ]
     },
     "body_access_observation": {
-      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time. A 429 may carry retry_after (the provider's Retry-After in seconds; FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more)",
+      "description": "what the gateway of a session observed of its model access (ADR-818 section 6): the provider's answer to a request the session sent on the access of its order seq - 401 or 403 (the credential was refused), 429 (a limit), 402 (the per-device DFX key reached its limit) or model_not_in_plan (the access does not cover the requested model, then with model). The runner reports the fact and marks nothing; the hub keeps the limits and decides again. at is the device time. A 429 may carry retry_after (the provider's Retry-After in seconds; FIX-02 amendment 2026-12-11, only towards a hub with model_fallback.api 4 or more). A 401, 403 or 402 of a further subscription may carry record_version (the record version the gateway held; ADR-818 section 6, amendment 2026-12-14, only towards a hub with model_fallback.api 5 or more)",
       "oneOf": [
         {
           "type": "object",
@@ -5470,6 +5470,12 @@
                 "403",
                 "402"
               ]
+            },
+            "record_version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647,
+              "description": "ADR-818 section 6, amendment 2026-12-14, only towards a hub with model_fallback.api 5 or more, and only for a further subscription (a record of the organization): the version of the record the session's gateway held when the guest journaled the answer - the version it was provisioned from at that time. A refusal that names another version than the record's current one blocks nothing (the refusal of a token a later write replaced, or of a version the hub does not hold yet); one that names the current version blocks nothing within 180 s of the hub's write of the record and blocks that version later"
             },
             "at": {
               "$ref": "../common.json#/$defs/time"

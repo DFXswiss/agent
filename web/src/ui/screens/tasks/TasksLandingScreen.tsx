@@ -15,6 +15,13 @@
 // - "Capture task" leads to the capture form of the full list (`?capture=1`).
 // An address that names a saved view or the grouping by responsible person (`?view=`, `?group=person`) names the
 // full list: it opens there, so links and bookmarks from before keep working (C6).
+// While the hub has the start page of net free on (ADR-1189), whose page shows no task, the page also keeps what only
+// the start page offered (`StartViews`): its lists by situation and by person (links to their sub-pages, the
+// situations with the hub's numbers of their tiles and the open total behind one closed control), "Process analysis"
+// of the organization for a user who may write a workgroup and the start page's read-only note for one who may write
+// none. Its empty state (`FirstTask`, shared with the full list) then leads with "Create a task in <workgroup>" to
+// "New task" of the workgroup `newTaskTarget` names (the default one first, else the first one the user may write),
+// and offers nothing to create for a user who may write none.
 import { useMemo } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -24,6 +31,12 @@ import {
   SITUATIONS,
   situationList,
 } from '../../../core/attention/situation';
+import { tileCount, TILES } from '../../../core/attention/tiles';
+import { startNetFreeOn } from '../../../core/work/features';
+import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { Disclosure } from '../../calm/Disclosure';
+import { useStore } from '../../hooks/useStore';
+import { useAppEnv } from '../../shell/context';
 import { countsScope } from '../../../core/tasks/counts';
 import { formatNumber } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
@@ -38,14 +51,19 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { useSummary } from '../home/hooks';
+import { TileHint, useAcross } from '../home/Overview';
+import { FirstTask, workgroupLabel } from './FirstTask';
 import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
 import { useUserOrgs } from './tickets';
+import '../../../core/i18n/lazy/analysis';
+import '../../../core/i18n/lazy/mainagent';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
 const SITUATION = 'situation';
+const TEXT_LINK = 'flex min-h-11 items-center text-sm text-blue-800 underline';
 /** What the address of the full list carries: a saved view, the grouping by responsible person and "My tasks" (a
  *  link of before the full list had its own address). */
 const FULL_LIST_KEYS = ['view', 'group', 'mine'] as const;
@@ -63,6 +81,8 @@ export function TasksLandingScreen() {
   const [params] = useSearchParams();
   const [asked, setSituation] = useQueryParam(SITUATION);
   const situation = isSituation(asked) ? asked : null;
+  const { app } = useAppEnv();
+  const netFree = useStore(startNetFreeOn, app.store);
   // every readable workgroup of every organization with a verified log, as the full list lists them
   const verified = all.filter((id) => logs.has(id));
   const places =
@@ -93,6 +113,9 @@ export function TasksLandingScreen() {
   if (state === null) return loading;
   if (userId === null) return loading;
   const base = `/o/${encodeURIComponent(org)}/tasks`;
+  const writable = writableWorkgroups(state, userId);
+  // a workgroup as the start page's composer named it (`workgroupLabel`)
+  const wgName = (id: string) => workgroupLabel(t, directory, state, id);
   if (FULL_LIST_KEYS.some((key) => params.has(key)))
     return <Navigate replace to={`${base}/all?${params.toString()}`} />;
   const figure = (id: string, label: string, value: number | undefined, query: string): Figure => ({
@@ -120,7 +143,7 @@ export function TasksLandingScreen() {
           </h1>
           <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
         </div>
-        {writableWorkgroups(state, userId).length > 0 && (
+        {writable.length > 0 && (
           <Link
             className="flex min-h-11 shrink-0 items-center self-start rounded border border-blue-700 px-4 text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
             to={`${base}/all?capture=1`}
@@ -152,19 +175,9 @@ export function TasksLandingScreen() {
             state={null}
             showWorkgroup
             limit={OVERVIEW_LIMIT}
-            empty={
-              <div className="flex flex-col items-start gap-2 text-gray-700">
-                <p>{t('tasks.overview.empty')}</p>
-                <p>{t('tasks.overview.how')}</p>
-                <Link
-                  className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
-                  to={`/o/${encodeURIComponent(org)}`}
-                  data-testid="tasks.overview.create"
-                >
-                  {t('tasks.overview.create')}
-                </Link>
-              </div>
-            }
+            // the composer of a first task: on the start page, or – while the start page of net free is on – behind
+            // "New task" of a workgroup; none for a user who may write no workgroup (the note of `StartViews` says why)
+            empty={<FirstTask org={org} state={state} userId={userId} directory={directory} />}
           />
         ) : (
           <SituationEntries
@@ -179,7 +192,77 @@ export function TasksLandingScreen() {
           />
         )}
       </Overview>
+      {netFree && <StartViews org={org} writable={writable} name={wgName} />}
     </main>
+  );
+}
+
+/**
+ * What the start page offered beyond the figure of net free, while the hub has the start page of net free on (ADR-1189:
+ * the start page shows that figure and its course only), so nothing becomes unreachable: the lists of the start page
+ * by situation and by person on their sub-pages (`/o/:org/situation?show=…`, `/o/:org/people`), each situation with
+ * the hub's number of its tile and what it means (`TileHint`), and the open total behind one closed control, and "Process analysis" of the whole
+ * organization for a user who writes in a workgroup – the start page's note for one who writes none.
+ */
+function StartViews(props: {
+  readonly org: string;
+  readonly writable: readonly string[];
+  readonly name: (id: string) => string;
+}) {
+  const { org, writable } = props;
+  const { t, locale } = useI18n();
+  // the counters of the start page's tiles over every org of the user, kept current as there (`useAcross`)
+  const across = useAcross();
+  const counts = across?.total ?? null;
+  const requests = across?.subscription_requests ?? 0;
+  return (
+    <div className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-1" data-testid="tasks.start-views">
+      <Disclosure summary={t('mainagent.switch.situation')} inline testId="tasks.situations">
+        {/* the hub's numbers of the start page's tiles (`tileCount`): the open tasks over every org of the user, and
+            each situation with its number – "Needs a decision" with the subscriptions that need their owner */}
+        <p className="text-sm text-gray-700" data-testid="tasks.situations.total" data-count={counts?.open_total ?? ''}>
+          {counts === null
+            ? t('attention.overview.scope')
+            : t('attention.overview.total', { count: formatNumber(counts.open_total, locale) })}
+        </p>
+        <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('mainagent.switch.situation')}>
+          {TILES.map((tile) => {
+            const count = tileCount(tile, counts, requests);
+            return (
+              // beside the link what the situation means, as the start page said it (`TileHint`)
+              <li key={tile} className="flex min-w-0 flex-wrap items-center gap-x-3">
+                <Link
+                  className={TEXT_LINK}
+                  to={`/o/${encodeURIComponent(org)}/situation?show=${tile}`}
+                  data-testid="tasks.situation.link"
+                  data-tile={tile}
+                  data-count={count ?? ''}
+                >
+                  {t(`attention.overview.${tile}`)}: {count === null ? '–' : formatNumber(count, locale)}
+                </Link>
+                <TileHint name={tile} testId="tasks.situation.hint" />
+              </li>
+            );
+          })}
+        </ul>
+      </Disclosure>
+      <Link className={TEXT_LINK} to={`/o/${encodeURIComponent(org)}/people`} data-testid="tasks.people">
+        {t('mainagent.switch.person')}
+      </Link>
+      {writable.length > 0 ? (
+        <Disclosure summary={t('tasks.analysis')} inline testId="tasks.org-analysis">
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            <p className="text-sm text-gray-700">{t('analysis.intro')}</p>
+            <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={props.name} />
+          </div>
+        </Disclosure>
+      ) : (
+        // the note the start page gave a user who may write no workgroup, instead of "New task"
+        <p className="flex min-h-11 items-center text-sm text-gray-700" data-testid="home.read-only">
+          {t('home.read-only')}
+        </p>
+      )}
+    </div>
   );
 }
 

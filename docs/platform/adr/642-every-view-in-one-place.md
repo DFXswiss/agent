@@ -6,6 +6,7 @@ entered by the package that builds it, and the third mode of the view switch "Li
 label of its own; the package that changes a statement of this ADR names it in its own pull request; amended on
 2026-12-12 (pull request #1005): from `md` to `lg` the main navigation of §2 is an icon rail at the left instead of a
 row under the header, which wrapped into two lines (06-web.md §12.1)
+Amended 2026-12-14 by the owner's order in [ADR-1189](1189-start-page-net-free.md) (§6 below): while the feature `start_net_free` is on, Home shows the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" as well.
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
@@ -307,6 +308,8 @@ also opens that page of the chosen one.
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.
+- The figure "Net free (DFX Workspace)" and the chart "Net free over time" (`NetFreeChart`) on "My subscriptions" and, while the feature `start_net_free` is on, on Home ([ADR-1189](1189-start-page-net-free.md), the owner's order of 2026-12-14): one component with the same reads and figures; Home shows nothing else of the subscriptions and links to their one place.
+  The exception is recorded at [KONZEPT E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)").
 
 ### 7. The check
 

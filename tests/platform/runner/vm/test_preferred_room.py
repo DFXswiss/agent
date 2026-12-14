@@ -451,6 +451,50 @@ def test_a_resume_that_left_its_full_vm_and_found_none_waits(harness: Harness) -
     assert [(alert["vm_id"], alert["stay"]) for alert in alerts(harness)] == [(full, "capacity_exhausted")]
 
 
+def test_a_resume_without_a_size_whose_own_vm_is_full_waits(harness: Harness) -> None:
+    """Review 1 of #1226: a resume whose size the hub named nowhere (`size_named` False) leaves its full VM with a
+    complete checkpoint like any resume; with no size for another VM it waits for room (`vm_full`), never fails with
+    `vm_size_invalid`."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+
+    async def body(manager: VmManager) -> Any:
+        full, _other = await two_vms(harness, rooms)(manager)
+        StoreHook().install(manager)
+        session = paused(harness, full)
+        complete(harness, session)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=resume_bond(harness, session), size_named=False)
+        return full, caught.value.code, caught.value.name
+
+    full, code, name = harness.run(body)
+    assert (code, name) == ("vm_full", "capacity_exhausted")
+    line = placements(harness)[-1]
+    assert (line["reason"], line["code"], line["stay"]) == ("refused", "vm_full", "capacity_exhausted")
+    assert [alert["vm_id"] for alert in alerts(harness)] == [full]
+
+
+def test_a_new_child_without_a_size_whose_parents_vm_is_full_is_placed_again(harness: Harness) -> None:
+    """Review 1 of #1226: a new subagent whose size the hub named nowhere leaves its parent's full VM; without a size
+    for another VM it is refused `capacity_exhausted` (the start is set up again), never `vm_size_invalid`."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    rooms: dict[str, Room] = {}
+
+    async def body(manager: VmManager) -> Any:
+        full, _other = await two_vms(harness, rooms)(manager)
+        bond = Bond(str(uuid.uuid4()), str(uuid.uuid4()), 1)
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_A, prefer=[full], bond=bond, size_named=False)
+        return full, caught.value.code, caught.value.name
+
+    full, code, name = harness.run(body)
+    assert (code, name) == ("capacity_exhausted", "room")
+    line = placements(harness)[-1]
+    assert (line["reason"], line["code"], line["passed_over"]) == ("refused", "capacity_exhausted", f"{full}:full")
+
+
 def test_a_restart_after_an_agent_ended_on_a_full_vm_lands_in_a_vm_that_keeps_its_reserve(harness: Harness) -> None:
     """The incident of 2026-12-01 21:40 local (ADR-364 addendum 1, point 6): on `vm-54eeaeb1` (12 vCPUs, 7.7 GiB
     usable) the agents of six sessions ended at once with 1.0 GiB available and memory pressure. Their restart is a new
