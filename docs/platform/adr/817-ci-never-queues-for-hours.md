@@ -101,8 +101,9 @@ same 20.
 ### 2. The platform CI runs the suites, GitHub delegates (built)
 
 1. **`.agent/ci.json`** (read by the controller on the base branch, so it takes effect once merged): four checks, each
-   `python3 -I scripts/agent_ci_check.py <suite>` - `platform` (size `xlarge`, 16 CPUs: the shards, the Linux guest
-   tests and `combine` with the coverage gate in one VM), `legacy` (`large`), `static` and `web`.
+   `python3 -I scripts/agent_ci_check.py <suite>` - `platform` (size `xlarge`, 16 CPUs until #1173, since then `cpus`
+   8, E-78: the shards, the Linux guest tests and `combine` with the coverage gate in one VM), `legacy` (`large`, since
+   #1173 `cpus` 8), `static` and `web`.
 2. **`scripts/agent_ci_check.py`** runs each suite with the steps, options and gates of its workflow, in the CI VM as
    root with the head's archive and no credential (the repository is public): it rebuilds the git history the archive
    leaves out (a partial fetch of the head and the base branch from the public repository, `git reset` of the index
@@ -266,8 +267,9 @@ on, in this order:
 
 1. The app "agent CI" (spec 16 section 17.9) is installed on `DFXswiss/agent` with its permissions of section 18.4.
 2. The controller of one pool device serves the repository:
-   `agent-ci install --repository repo=DFXswiss/agent,org=<org>,wg=<workgroup>,task=<fixed task>,session=<its session>,size=xlarge,statuses=aggregate,release=develop>staging,release=staging>main`
+   `agent-ci install --repository repo=DFXswiss/agent,org=<org>,wg=<workgroup>,task=<fixed task>,session=<its session>,statuses=aggregate,release=develop>staging,release=staging>main`
    (runbook `ci-controller.md` section 9; `statuses` `aggregate` or `both`, so `agent/ci` exists).
+   Until #1085 the entry also named `size=xlarge`; since ADR-1085 that option is refused with `vm_size_invalid`, and each check names its own `cpus` in `.agent/ci.json` (the option `build_cpus=` is only for `build=`).
 3. A reviewed one-line change sets `CONFIG.platform_ci = ("<slug>[bot]",)` in `scripts/review_hold.py` with the slug
    the app's setup recorded; it acts once merged into `develop`.
    The owner's decision is recorded as a rule next to
