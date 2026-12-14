@@ -117,7 +117,7 @@ Root cause of the archive, with evidence:
    Every upload is still a full copy of the transcript: each checkpoint is sealed under a key of its own, with no delta to the one before, so finding A stands for the checkpoints of today as well.
 2. The commit of a new checkpoint prunes the previous checkpoint of the task (`AGENT_HUB_CONTEXT_KEEP` 1).
    Evidence: `src/agent_hub/contexts/store.py:470` at `bb80f379e` (`DELETE FROM hub.context_object ... OFFSET keep`); at `3ce63af79` the same delete is at lines 432-436.
-3. From migration `20261210092541_removed_archives` (commit `48d1f22e6`, 2026-12-10, rule E-66) until its drop on 2026-12-14 the trigger `context_chunk_removed` copied every deleted chunk into the archive.
+3. From migration `20261210092541_removed_archives` (commit `48d1f22e6`, 2026-12-10, rule E-66) until its drop (merged with #1133 on 2026-12-14, in production with the release that carries it) the trigger `context_chunk_removed` copies every deleted chunk into the archive.
    Evidence: `src/agent_hub/db/migrations/20261210092541_removed_archives.sql:140-159`; dropped by `20261214104832_drop_unneeded_archives.sql:22-24`.
 4. So in that time every superseded checkpoint was kept, although its transcript is a prefix of its successor's in the same session.
    Evidence from the production audit (`session.context_saved`, 2026-12-12): one session saved six copies of about 1.6 MB in 8 minutes for about 22 KB of new content.
@@ -232,10 +232,10 @@ Parts:
   A nonce is a random value whose only use is the replay check of the live table; the archive held no information a person or the platform can use.
 - `hub.outbox_receipt_removed` (0.45 GB in about two days; owner decision b, overtaken).
   A receipt holds the hash of an item text the hub does not keep, plus its position, kind, status and time (`20261210092541_removed_archives.sql:234`); an accepted item is in its target table and a rejected one in the audit (`outbox.rejected`).
-  The proposal kept the archived receipts of `item_kind` `dfx_key_state`; the decision of 2026-12-14 dropped them all.
+  The proposal kept the archived receipts of `item_kind` `dfx_key_state`; the decision of 2026-12-14 drops them all (#1133).
 - `hub.metric_sample_removed` (0.8 GB in about two days; owner decision c, overtaken).
   The raw 15-second samples leave the live table after 7 hours (`20261210092541_removed_archives.sql:266`); the 5-minute rollups keep average, maximum and newest value for 90 days, and device samples overlap with `device_load`.
-  The proposal deleted only archived raw samples that have a rollup; the decision of 2026-12-14 dropped the whole archive.
+  The proposal deleted only archived raw samples that have a rollup; the decision of 2026-12-14 drops the whole archive (#1133).
 - `hub.outbox_receipt` (0.9 GB) and `hub.metric_sample` (0.4 GB): **file slack**.
   The live tables hold one hour of receipts (about 4 MB) and seven hours of samples (about 70 MB); the files are the high-water mark of the former retention of 7 days and 48 hours ([ADR-111](../adr/111-bounded-hub-storage.md) section 3).
   `agent-hub storage-reclaim --table outbox_receipt --table metric_sample` gives the space back and deletes no data (owner decision i).
@@ -269,13 +269,13 @@ Update of 2026-12-14: a, b and c were overtaken by the decision of k, which drop
 
 - **a. Superseded checkpoints (overtaken).**
   Proposed: stop archiving the chunks of checkpoints that a newer complete checkpoint of the same session supersedes, keeping their metadata (#1129), and delete the existing ones after the dry run.
-  Overtaken on 2026-12-14: the whole archive `hub.context_chunk_removed` is dropped, and #1129 is closed as superseded.
+  Overtaken by the decision of 2026-12-14: #1133 drops the whole archive `hub.context_chunk_removed` (in production with the release that carries it), and #1129 is closed as superseded.
 - **b. Archives of nonces and receipts (overtaken).**
   Proposed: drop the archives of request nonces and outbox receipts, except the receipts of `item_kind` `dfx_key_state`.
-  Overtaken on 2026-12-14: both archives are dropped whole, with no exception.
+  Overtaken by the decision of 2026-12-14: #1133 drops both archives whole, with no exception.
 - **c. Archive of raw samples (overtaken).**
   Proposed: the 5-minute rollup is the record; stop archiving raw 15-second samples, and delete the archived raw samples that have a rollup.
-  Overtaken on 2026-12-14: the archives of raw samples and of rollups are dropped whole, with no rollup condition.
+  Overtaken by the decision of 2026-12-14: #1133 drops the archives of raw samples and of rollups whole, with no rollup condition.
 - **d. Feed polls in the read audit (decided, merged).**
   Amend ADR-063 section 3: the positions of feed polls are not new read keys (#1128, merged as `835d2cd31`).
 - **e. Bulk events in the audit.**
