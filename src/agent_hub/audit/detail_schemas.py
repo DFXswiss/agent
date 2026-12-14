@@ -2464,6 +2464,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "base_default": [{"type": "boolean"}],
             "base_excluded": [{"type": "boolean"}],
             "base_release_rule": [{"type": "boolean"}],
+            "head_release": [{"type": "boolean"}],
             "guard": [{"type": "string", "enum": ["success", "failure", "pending", "missing"]}],
             "review2": [{"type": "string", "enum": ["clean", "defects", "missing", "waived"]}],
             "checks": [{"type": "string", "enum": ["success", "failure", "pending", "none"]}],

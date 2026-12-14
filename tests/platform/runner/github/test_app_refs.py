@@ -38,8 +38,6 @@ from .test_merge import BOT as CI_BOT
 from .test_merge_base import advance, files_of, repo
 from .test_merge_base import world as keeper_base
 
-pytestmark = pytest.mark.usefixtures("main_is_no_release")
-
 WORKFLOW = ".github/workflows/ci.yml"
 FORK = "octo-org/hello-fork"
 

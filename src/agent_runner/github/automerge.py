@@ -43,7 +43,9 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
   base in `auto_merge.bases`, default `["develop"]`), `base_excluded` (in `a38.exclude`), and the repository's
   `auto_merge.protected_paths`; `base_release` (one of the hub's `release_bases`), `base_default` (the default
   branch), `base_release_rule` (a base of the release rule of spec 16 section 18.2 in the shipped approval policy,
-  `approval_policy`: a base that takes only named heads; true when the policy does not load);
+  `approval_policy`: a base that takes only named heads; true when the policy does not load); `head_release` (the
+  head is a branch of the same repository named in the hub's `limits.release_heads`, without case,
+  `merge.release_facts`; true when the hub names none or the head's repository does not read);
 - `draft_hold` as lifecycle reconciliation reads it (`agent_cli.a38_guard.load_draft_hold`, released by a first-run
   review comment on the head that is newer than the hold, as `agent_cli.pr_lifecycle._draft_hold_state` classifies it):
   `none`, `held`, `pending` (no person's hold and the timeline ends on a Ready while the pull request is still a draft;
@@ -155,12 +157,11 @@ request's base and takes `github.merge`'s lock of the repository and base (`merg
 no `github.merge` of this device and no other attempt passes its checks against the same tip; under the lock it reads
 the facts again, and only when the head key and the facts key are the ones the hub decided on and the base is still the
 locked one (`same`) does it run `github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no
-session - open and not a draft, exactly the head, no release (`merge.release_refusal`: a base `staging` or `main`, or a
-head of the release path, which only a person merges), the workgroup's protected branches, merge criteria and separate
+session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
 duties, agent CI's merge gate - and the migration check against the current tip of the base (`merge.migration_refusal`).
-A release, a protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal
-`refused` `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the
-device call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
+A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
+`merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
+call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and the `merge_method` the hub ordered, with the
 merge account (`MERGE_TYPE` scope); GitHub's `405` is `refused` `rights_denied`, `409` `refused` `merge_outdated`, any
 other failure `refused` `upstream_error` (`github_not_connected` when the account cannot be opened). Any failure before
 the call - the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no
@@ -239,15 +240,10 @@ MERGED, REFUSED, OUTDATED = "merged", "refused", "outdated"
 REFUSALS: Mapping[int | None, str] = {405: "rights_denied", 409: "merge_outdated"}
 """GitHub's refusals of the merge call as `github.merge` passes them on (`merge._put`); any other is
 `upstream_error`."""
-CHECK_REFUSALS: Mapping[str, str] = {
-    "branch_protected": "rights_denied",
-    "rights_denied": "rights_denied",
-    "merge_release_base": "rights_denied",
-}
+CHECK_REFUSALS: Mapping[str, str] = {"branch_protected": "rights_denied", "rights_denied": "rights_denied"}
 """The refusals of `github.merge`'s own checks (`merge._decide`) that refuse the attempt, by the code it reports (the
-contract's codes: a protected base and a release - base `staging` or `main`, or a head of the release path, which only a
-person merges - are `rights_denied`); its other refusals - not open or a draft, another head - mean that the pull
-request changed: `outdated`."""
+contract's codes: a protected base is `rights_denied`); its other refusals - not open or a draft, another head - mean
+that the pull request changed: `outdated`."""
 NO_TIME = datetime(1970, 1, 1, tzinfo=UTC)
 """The creation time of the merger's stand-in session (`merger_session`; `github.merge`'s checks never read it)."""
 WRITE_ROLES = frozenset({"admin", "maintain", "write"})
@@ -1333,9 +1329,11 @@ async def read_facts(
     target: Target,
     order: Order,
     gate: merge.Gate | None = None,
+    names: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> Read:
     """The facts of the pull request's current head (module docstring); `GitHubError`, `Unread` or `Moved` when there
-    are none. `gate`: the merge gate of agent CI of a gated repository (`merge.gate_of`)."""
+    are none. `gate`: the merge gate of agent CI of a gated repository (`merge.gate_of`); `names`: the release branches
+    the hub sends (`merge.release_names`; None: `head_release` is true)."""
     repo, number = target.repo, target.number
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     head = ops.text(ops.obj(pull.get("head")).get("sha"), ops.SHA_RE)
@@ -1347,6 +1345,7 @@ async def read_facts(
     own_protected = _listed(section, "protected_paths", ())
     excluded = _listed(config.get("a38"), "exclude", ())
     rule_bases = release_rule_bases()
+    measured = None if names is None else merge.release_facts(merge.branches_of(pull, repo), names)
     facts: dict[str, Any] = {
         "open": pull.get("state") == "open" and pull.get("merged") is not True,
         "draft": pull.get("draft") is True,
@@ -1356,6 +1355,7 @@ async def read_facts(
         "base_default": base_ref == default,
         "base_excluded": base_ref in excluded,
         "base_release_rule": rule_bases is None or base_ref in rule_bases,
+        "head_release": measured is None or measured["head_release"] is not False,
         "mergeable": pull.get("mergeable") is True and pull.get("mergeable_state") == "clean",
     }
     facts["guard"], guard_source = await guard_of(client, repo, head, base_ref)
@@ -1523,7 +1523,13 @@ async def facts_of(env: SessionEnv, target: Target, order: Order) -> Read | None
         gate = merge.gate_of(env.context, target.repo)
         async with merger_client(env, target, order, ops.READ_CONTENTS, READS) as (client, settings):
             return await read_facts(
-                client, pool=env.context.pool, settings=settings, target=target, order=order, gate=gate
+                client,
+                pool=env.context.pool,
+                settings=settings,
+                target=target,
+                order=order,
+                gate=gate,
+                names=merge.release_names(env.desired),
             )
     except Exception as exc:  # no facts: the hub's reason is `unread`, nothing merges
         env.log(f"runner.github auto_merge unread session_id={target.session_id} error={type(exc).__name__}")

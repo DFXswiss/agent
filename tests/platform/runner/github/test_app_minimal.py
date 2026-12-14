@@ -41,8 +41,6 @@ from .test_merge import profiles, verdict, with_reviews
 from .test_merge_base import advance, repo
 from .test_merge_base import world as keeper_base
 
-pytestmark = pytest.mark.usefixtures("main_is_no_release")
-
 GRANTS = {"checks": "read", "statuses": "read", "workflows": "write", "actions": "write"}
 """Granted on top of the double's default installation permissions (contents, issues, pull requests write)."""
 MIGRATE = "octo-org/migrate"

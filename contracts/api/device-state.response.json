@@ -988,7 +988,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1001,6 +1001,30 @@
             },
             "subagent_max_runtime_seconds": {
               "$ref": "../common.json#/$defs/count"
+            },
+            "release_bases": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "description": "the bases of the release path (any case): the platform merges no pull request into them"
+            },
+            "release_heads": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 255
+              },
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "description": "the branches of the release path (any case): a pull request from one of them in the same repository is a release, whatever its base"
             }
           },
           "required": [

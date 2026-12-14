@@ -4841,11 +4841,16 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{report_id,repo,ref,tool,passed,findings}`
 - Type: `github.merge`
   - Params: `{repo,number,head_sha,method?:"merge"|"squash"|"rebase",github_identity?}`
-  - Formal checks (runner): allow-list (when set); pre-check and again right before the call: open and no draft (`merge_unsupported`), head = `head_sha` (`merge_outdated`), no release - a base `staging` or `main`, or a head `develop`, `staging` or `main` of the same repository into any base, read at exactly `head_sha`; a base or head that does not read refuses as well (`merge_release_base`: a person merges releases, whatever the settings say; ADR-695 addendum of 2026-12-14) -, base not protected by the workgroup (`branch_protected`), the workgroup's `merge_criteria` and `separate_duties` (`rights_denied` with the sentence of the first criterion not met;
+  - Formal checks (runner): allow-list (when set); pre-check and again right before the call: open and no draft (`merge_unsupported`), head = `head_sha` (`merge_outdated`), base not protected by the workgroup (`branch_protected`), the workgroup's `merge_criteria` and `separate_duties` (`rights_denied` with the sentence of the first criterion not met;
     ADR-094 §§5–6), on a base that declares migration series the pull request's migrations against the current tip of the base (`merge_outdated` naming the number to take, also without CI), one merge at a time per repository and base (a wait over two minutes is a retryable `timeout`; a base changed meanwhile `merge_outdated`; ADR-855);
     the pull request's current title and text against the binding rule of its repository (CONTRIBUTING.md "Pull request text" at the base branch, ADR-702 amendment of 2026-12-14;
     only where CONTRIBUTING.md states that rule; also a text edited on GitHub outside the platform), in the pre-check and again right before the merge call:
     `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt
+  - Hub check H3b (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.
+    A release is a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base.
+    The hub decides on `merge_release` of the registration, which the runner measures from the branches its pre-check read against the hub's `limits.release_bases` and `limits.release_heads`.
+    A fact that could not be read refuses as well, and a merge without `merge_release` is refused with `rights_denied`.
+    Right before the merge call the executor merges only while base and head are the branches the pre-check read (`merge_outdated` otherwise).
   - Dedupe fields: repo, number, head_sha
   - Window: 24 h
   - Result: `{merged:true,sha,number}`; `PUT …/pulls/{n}/merge` with `sha` = `head_sha` and `method` (default `merge`; the device chooses none, KONZEPT E-76; a squash takes the pull request's title with ` (#<n>)` and `* ` with each commit's message, without skip markers);
@@ -5279,7 +5284,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 `hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `combination_unavailable` (a `subagent.request` of a task pinned to a further agent program, detail `subagents`, ADR-1027 §13), `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected;
 the host operations of ADR-904 stages S4a and S4b), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983).
 `vm_size_invalid` (a `workvm.request`, `test.run` or a work VM tool that must obtain a VM names no cores and its command no declaration with `cpus`, names cores that are no size of the table of the device's class, a size name, or a RAM or disk that does not follow from the cores; the runner refuses it before any other check, `13-work-vm.md` §2).
-`merge_release_base` (a `github.merge` of a release, which only a person merges: a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base, also when its base or head cannot be read; ADR-695 addendum of 2026-12-14).
+`merge_release_base` (the hub refuses a `github.merge` of a release, which only a person merges: a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base, also when its base or head cannot be read; ADR-695 addendum of 2026-12-14).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

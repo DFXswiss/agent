@@ -1,11 +1,12 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 2, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
-  "subagent_max_runtime_seconds"}` - the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). It is the
-  one source of the runner: its pre-check of `subagent.request`, the runtime end of children, `get_context.limits` and
-  the harness context. A runner that gets no section (an older hub) does no local pre-check and shows the limits as
-  unknown.
+- `limits`: `{"api": 3, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+  "subagent_max_runtime_seconds", "release_bases", "release_heads"}` - the release branches the runner measures a
+  `github.merge` and an auto-merge candidate against (`agent_hub.operations.releases`) and the subagent limits of
+  this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). The limits are the one source of the runner: its pre-check of
+  `subagent.request`, the runtime end of children, `get_context.limits` and the harness context. A runner that gets no
+  section (an older hub) does no local pre-check and shows the limits as unknown.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
@@ -21,16 +22,23 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.operations import remote
+from agent_hub.operations import releases, remote
 
-API = 2
+API = 3
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
-without it (ADR-983, `agent_hub.operations.labels`)."""
+without it (ADR-983, `agent_hub.operations.labels`); 3: the hub names the release branches (`release_bases`,
+`release_heads`), takes `merge_release` in a registration of `github.merge` and refuses one without it
+(`agent_hub.operations.releases`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
     return {
-        "limits": {"api": API, **request.config.subagent_limits.published()},
+        "limits": {
+            "api": API,
+            **request.config.subagent_limits.published(),
+            "release_bases": list(releases.RELEASE_BASES),
+            "release_heads": list(releases.RELEASE_HEADS),
+        },
         "remote_children": remote.listing(request.connection, request.device_id, request.now),
     }
 

@@ -7371,6 +7371,10 @@
         "base_release_rule": {
           "type": "boolean"
         },
+        "head_release": {
+          "type": "boolean",
+          "description": "the head is a branch of the same repository named in the hub's limits.release_heads (any case); true when the hub names none or the head's repository does not read (ADR-695 addendum of 2026-12-14)"
+        },
         "guard": {
           "type": "string",
           "enum": [
@@ -7503,6 +7507,7 @@
         "base_default",
         "base_excluded",
         "base_release_rule",
+        "head_release",
         "guard",
         "review2",
         "checks",

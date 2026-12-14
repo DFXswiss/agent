@@ -240,11 +240,21 @@ def _guard_read(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(migration_numbers, "read_series", declared)
 
 
+NAMES = (frozenset({"staging", "main"}), frozenset({"develop", "staging", "main"}))
+"""The release branches the hub sends (`limits.release_bases`, `limits.release_heads`)."""
+
+
 def facts_read(
-    client: Any, order: automerge.Order = ORDER, settings: WorkgroupSettings = SETTINGS, gate: Any = None
+    client: Any,
+    order: automerge.Order = ORDER,
+    settings: WorkgroupSettings = SETTINGS,
+    gate: Any = None,
+    names: Any = NAMES,
 ) -> Any:
     async def body() -> automerge.Read:
-        return await automerge.read_facts(client, pool=None, settings=settings, target=TARGET, order=order, gate=gate)
+        return await automerge.read_facts(
+            client, pool=None, settings=settings, target=TARGET, order=order, gate=gate, names=names
+        )
 
     return asyncio.run(body())
 
@@ -259,6 +269,7 @@ PASSING = {
     "base_default": False,
     "base_excluded": False,
     "base_release_rule": False,
+    "head_release": False,
     "guard": "success",
     "review2": "clean",
     "checks": "success",
@@ -496,6 +507,24 @@ def test_the_base_facts(base_part: dict[str, Any], expected: dict[str, Any]) -> 
     the trusted file lists."""
     facts = facts_read(FakeClient(routes(pull=pull_data(base=base_part)))).facts
     assert {key: facts[key] for key in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("head_part", "names", "expected"),
+    [
+        ({"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}, NAMES, False),
+        ({"sha": HEAD, "ref": "staging", "repo": {"full_name": REPO}}, NAMES, True),
+        ({"sha": HEAD, "ref": "Main", "repo": {"full_name": REPO.upper()}}, NAMES, True),  # any case
+        ({"sha": HEAD, "ref": "main", "repo": {"full_name": "someone/app"}}, NAMES, False),  # a fork's main
+        ({"sha": HEAD, "ref": "main", "repo": {"name": "app"}}, NAMES, True),  # its repository does not read
+        ({"sha": HEAD, "ref": "feature-x", "repo": {"full_name": REPO}}, None, True),  # the hub names no branches
+    ],
+)
+def test_the_head_release_fact(head_part: dict[str, Any], names: Any, expected: bool) -> None:
+    """ADR-695 addendum of 2026-12-14: `head_release` is true for a head of the same repository named in the hub's
+    `limits.release_heads` (any case), and whenever it cannot be told; the hub then never orders the merge."""
+    facts = facts_read(FakeClient(routes(pull=pull_data(head=head_part))), names=names).facts
+    assert facts["head_release"] is expected
 
 
 def test_without_a_trusted_file_only_develop_is_listed() -> None:
@@ -2115,20 +2144,10 @@ def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
         ((SETTINGS, [pull_data(), pull_data(state="closed")], None), ("outdated", None)),
         ((SETTINGS, [pull_data(), pull_data(head={"sha": OTHER})], None), ("outdated", None)),
         ((SETTINGS, [pull_data(), pull_data(base={"ref": "release-x"})], None), ("outdated", None)),
-        # a release, which only a person merges (`merge_release_base`): never merged, whatever the hub ordered - a
-        # pull request retargeted onto staging or main, one from develop of the same repository, or one whose base or
-        # head does not read
-        ((SETTINGS, [pull_data(), pull_data(base={"ref": "main"})], None), ("refused", "rights_denied")),
-        ((SETTINGS, [pull_data(), pull_data(base={"ref": "staging"})], None), ("refused", "rights_denied")),
-        (
-            (
-                SETTINGS,
-                [pull_data(), pull_data(head={"sha": HEAD, "ref": "develop", "repo": {"full_name": REPO}})],
-                None,
-            ),
-            ("refused", "rights_denied"),
-        ),
-        ((SETTINGS, [pull_data(), pull_data(head={"sha": HEAD})], None), ("refused", "rights_denied")),
+        # a pull request retargeted onto a release base after the hub decided is never merged either (the hub never
+        # orders one: its fact `base_release`, `head_release`)
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "main"})], None), ("outdated", None)),
+        ((SETTINGS, [pull_data(), pull_data(base={"ref": "staging"})], None), ("outdated", None)),
         # the base cannot be read: nothing is called
         ((SETTINGS, [GitHubError("server_error", status=502)], None), ("outdated", None)),
     ],
@@ -2578,9 +2597,12 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
     merger.install(monkeypatch)
     answers: list[Any] = [read_as(), automerge.Unread("x")]
 
-    async def read_facts(client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any) -> Any:
+    async def read_facts(
+        client: Any, *, pool: Any, settings: Any, target: Any, order: Any, gate: Any, names: Any
+    ) -> Any:
         assert (client, pool, settings, target, order) == (merger.client, "pool", SETTINGS, TARGET, ORDER)
         assert gate is None  # no gated repository on this device (`merge.gate_of`)
+        assert names == NAMES  # the release branches of the hub's desired state (`merge.release_names`)
         found = answers.pop(0)
         if isinstance(found, BaseException):
             raise found
@@ -2588,7 +2610,10 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
 
     monkeypatch.setattr(automerge, "read_facts", read_facts)
     lines: list[str] = []
-    env: Any = SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append)
+    desired = {
+        "limits": {"api": 3, "release_bases": ["staging", "main"], "release_heads": ["develop", "staging", "main"]}
+    }
+    env: Any = SimpleNamespace(context=SimpleNamespace(pool="pool"), log=lines.append, desired=desired)
 
     async def body() -> None:
         assert await automerge.facts_of(env, TARGET, ORDER) == read_as()

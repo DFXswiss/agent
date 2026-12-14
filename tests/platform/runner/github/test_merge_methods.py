@@ -22,8 +22,6 @@ from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions
 from .conftest import REPO
 from .run10_kit import R10, MockDouble, known_user, run10
 
-pytestmark = pytest.mark.usefixtures("main_is_no_release")
-
 HEAD = "a" * 40
 MERGED = "b" * 40
 PULL = {

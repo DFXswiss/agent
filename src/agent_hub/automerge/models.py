@@ -38,6 +38,7 @@ class FactsModel(BaseModel):
     base_default: bool
     base_excluded: bool
     base_release_rule: bool
+    head_release: bool
     guard: Literal["success", "failure", "pending", "missing"]
     review2: Literal["clean", "defects", "missing", "waived"]
     checks: Literal["success", "failure", "pending", "none"]

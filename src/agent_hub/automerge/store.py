@@ -191,6 +191,7 @@ FACT_FLAGS = (
     "base_default",
     "base_excluded",
     "base_release_rule",
+    "head_release",
     "guard",
     "review2",
     "checks",

@@ -118,6 +118,9 @@
     "base_release_rule": {
       "type": "boolean"
     },
+    "head_release": {
+      "type": "boolean"
+    },
     "guard": {
       "type": "string",
       "enum": [

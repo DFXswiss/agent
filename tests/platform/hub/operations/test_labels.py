@@ -88,7 +88,7 @@ def test_the_types_that_set_labels_are_those_of_the_contracts() -> None:
     }
     assert setting == set(LABEL_TYPES)
     assert {*LABEL_TYPES, "web.request"} == labels.LABEL_TYPES  # a web request may reach a GitHub API
-    assert API == 2  # the runner sends `label_ci` only to a hub with `limits.api` 2 or more
+    assert API >= 2  # the runner sends `label_ci` only to a hub with `limits.api` 2 or more
 
 
 @pytest.mark.parametrize("op_type", LABEL_TYPES)

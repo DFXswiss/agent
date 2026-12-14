@@ -101,6 +101,7 @@ class Facts:
     base_default: bool
     base_excluded: bool
     base_release_rule: bool
+    head_release: bool
     guard: str
     review2: str
     checks: str
@@ -164,7 +165,7 @@ class Conditions:
 def _release(facts: Facts) -> bool:
     """The base is a release branch (module docstring); an unknown value counts as one."""
     default_release = facts.base_default is not False and facts.base_listed is not True
-    flags = (facts.base_release, facts.base_excluded, facts.base_release_rule)
+    flags = (facts.base_release, facts.base_excluded, facts.base_release_rule, facts.head_release)
     return default_release or any(flag is not False for flag in flags)
 
 

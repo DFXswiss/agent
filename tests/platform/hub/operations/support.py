@@ -75,6 +75,7 @@ class Ops:
         operation: str | None = None,
         device: Actor | None = None,
         label_ci: Json | object | None = LABELS_UNTOUCHED,
+        merge_release: Json | object | None = LABELS_UNTOUCHED,
         **header: Any,
     ) -> Json:
         task, wg = self.scene.sessions[session]
@@ -99,6 +100,12 @@ class Ops:
             label_ci = dict(NO_CI) if op_type in LABEL_TYPES and local_check == "passed" else None
         if label_ci is not None:
             body["label_ci"] = label_ci
+        if merge_release is LABELS_UNTOUCHED:
+            # a current runner names the release facts of every `github.merge` (ADR-695 addendum of 2026-12-14)
+            no_release = {"base_release": False, "head_release": False}
+            merge_release = no_release if op_type == "github.merge" and local_check == "passed" else None
+        if merge_release is not None:
+            body["merge_release"] = merge_release
         return body
 
     def register(self, body: Json, device: Actor | None = None, **options: Any) -> httpx.Response:

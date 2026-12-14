@@ -453,9 +453,10 @@ Operation types and parameter examples:
   require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing.
   `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
   them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
-  with one of them, never with `merge_method`. A release is never merged by the platform: a pull request into
-  `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository, is refused with
-  `merge_release_base` - a person merges releases; never look for another way to merge it:
+  with one of them, never with `merge_method`.
+  A release is never merged by the platform: a pull request into `staging` or `main`, or one from `develop`,
+  `staging` or `main` of the same repository, is refused with `merge_release_base` - a person merges releases; never
+  look for another way to merge it:
   `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with

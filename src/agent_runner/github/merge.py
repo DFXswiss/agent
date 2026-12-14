@@ -13,10 +13,8 @@
   ADR-798 A1.5) it waits while the state is `pending` for an event of GitHub's webhooks on the commit's checks, and
   answers once they finished (`get_checks`).
 - `github.merge` (pre-check and executor): the pull request is open, no draft and its head is `head_sha`
-  (`merge_outdated` otherwise), it is no release (`merge_release_base`, `release_refusal`: a base `staging` or `main`,
-  or a head `develop`, `staging` or `main` of the same repository, into any base - a person merges releases; a base or
-  head that does not read refuses as well), its base branch is not protected by the workgroup (`branch_protected`), and
-  the workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence
+  (`merge_outdated` otherwise), its base branch is not protected by the workgroup (`branch_protected`), and the
+  workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence
   of the first criterion not met), and the pull request's current title and text keep the binding rule of its
   repository (`text_refusal`, `pull_text`, CONTRIBUTING.md "Pull request text": `rights_denied` with
   `comment_rules=<codes>` and the fix, also for a text edited on GitHub outside the platform; a rule or file list that
@@ -50,6 +48,11 @@
   approvals the base's rules require (`refusal_text`), `409` (the head moved) `merge_outdated`. A company account's
   GitHub App merges a pull request whose changes reach below `.github/workflows/` with a token that holds
   `workflows: write` (`_app_widens`, `ops.widened_client`, ADR-681 section 2).
+  A release is refused by the hub, not here (`merge_release_base`, `agent_hub.operations.releases`, the pattern of
+  ADR-983): the pre-check reads the pull request's branches (`branches_of`, kept in its data as `BRANCHES`), the
+  registration names the facts against the release branches the hub sends (`release_names`, `release_facts`), and the
+  executor merges only while the branches right before the merge call are the ones the hub checked (`MOVED`,
+  `merge_outdated` otherwise, also without them).
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
   refused (`branch_protected`): the default branch changes only through `github.merge`, so the rules cannot be bypassed.
 """
@@ -60,7 +63,7 @@ import asyncio
 import contextlib
 import re
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -106,18 +109,15 @@ BAD_STATUSES = frozenset({"failure", "error"})
 OUTDATED = "The head of the pull request is no longer head_sha; read it again and decide on the new head."
 RETARGETED = "The base branch of the pull request changed while the merge waited; read it again and merge again."
 NOT_OPEN = "The pull request is not open, or it is a draft."
-RELEASE_BASES = frozenset({"staging", "main"})
-"""The bases of the release path: the platform merges no pull request into them (`release_refusal`)."""
-RELEASE_HEADS = frozenset({"develop", "staging", "main"})
-"""The branches of the release path: a pull request from one of them in the same repository is a release, whatever its
-base (`release_refusal`)."""
-RELEASE_MERGE = (
-    "This pull request is a release (its base is staging or main, or its head is develop, staging or main of the same"
-    " repository); a person merges releases, never the platform."
-)
-RELEASE_UNREAD = (
-    "The base or head branch of this pull request could not be read, so it may be a release; a person merges releases,"
-    " never the platform."
+TYPE = "github.merge"
+BRANCHES = "merge_pull"
+"""The key of the pull request's branches as the pre-check read them (`branches_of`) in the pre-check data; they stay
+on the device, the hub gets only the facts (`release_facts`)."""
+FACTS = "merge_release"
+"""The key of the release facts in the registration (`agent_hub.operations.releases`)."""
+MOVED = (
+    "The base or head branch of the pull request changed since the hub checked it; read it again and request the merge"
+    " again."
 )
 REFUSED = (
     "GitHub refused the merge ({method}) by its own rules: {message}. Read the pull request, its checks and the rules"
@@ -153,23 +153,55 @@ def _time(value: Any) -> str:
     return str(value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z")
 
 
-def release_refusal(data: dict[str, Any], repo: str) -> str | None:
-    """The refusal `merge_release_base` of a pull request in GitHub's answer `data` (module docstring), None for none:
-    a base in `RELEASE_BASES`, or a head in `RELEASE_HEADS` of `repo` itself, is a release (`RELEASE_MERGE`); a base or
-    head branch that does not read, or a release head whose repository does not read, may be one (`RELEASE_UNREAD`). A
-    head without a repository (a deleted fork) is not of `repo`."""
-    head, base = ops.obj(data.get("head")), ops.obj(data.get("base"))
-    base_ref, head_ref = base.get("ref"), head.get("ref")
-    if not isinstance(base_ref, str) or not base_ref or not isinstance(head_ref, str) or not head_ref:
-        return RELEASE_UNREAD
-    if base_ref in RELEASE_BASES:
-        return RELEASE_MERGE
-    if head_ref not in RELEASE_HEADS or head.get("repo") is None:
+def _branch(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def branches_of(data: Mapping[str, Any], repo: str) -> dict[str, Any]:
+    """The branches of a pull request in GitHub's answer `data`: `base_ref` and `head_ref` (None when they do not
+    read) and `same_repo`, whether the head is a branch of `repo` itself (False for a fork and for a deleted fork, whose
+    head names no repository; None when the repository does not read). Read only, it judges nothing."""
+    head, base = data.get("head"), data.get("base")
+    head = head if isinstance(head, dict) else {}
+    base = base if isinstance(base, dict) else {}
+    owner = head.get("repo", ...)
+    name = owner.get("full_name") if isinstance(owner, dict) else None
+    same: bool | None = None
+    if owner is None:
+        same = False
+    elif isinstance(name, str):
+        same = name.lower() == repo.lower()
+    return {"base_ref": _branch(base.get("ref")), "head_ref": _branch(head.get("ref")), "same_repo": same}
+
+
+def release_names(desired: Mapping[str, Any] | None) -> tuple[frozenset[str], frozenset[str]] | None:
+    """The release branches the hub names in its desired state (`limits.release_bases`, `limits.release_heads`, without
+    case), None from a hub that names none (an older hub, which takes no facts either)."""
+    found = None if desired is None else desired.get("limits")
+    if not isinstance(found, Mapping):
         return None
-    name = head["repo"].get("full_name") if isinstance(head["repo"], dict) else None
-    if not isinstance(name, str):
-        return RELEASE_UNREAD
-    return RELEASE_MERGE if name.lower() == repo.lower() else None
+    bases, heads = found.get("release_bases"), found.get("release_heads")
+    if not isinstance(bases, list) or not isinstance(heads, list):
+        return None
+    if not all(isinstance(name, str) for name in [*bases, *heads]):
+        return None
+    return frozenset(name.casefold() for name in bases), frozenset(name.casefold() for name in heads)
+
+
+def release_facts(branches: object, names: tuple[frozenset[str], frozenset[str]]) -> dict[str, bool | None]:
+    """`merge_release` of the registration (`agent_hub.operations.releases`): `base_release`, the base is one of the
+    hub's release bases, and `head_release`, the head is a branch of the same repository named in its release heads -
+    compared without case, each None when the branches (`branches_of`) do not tell. The device only measures against
+    the hub's names; the hub refuses."""
+    found = branches if isinstance(branches, Mapping) else {}
+    bases, heads = names
+    base_ref, head_ref, same = found.get("base_ref"), found.get("head_ref"), found.get("same_repo")
+    base_release = base_ref.casefold() in bases if isinstance(base_ref, str) else None
+    head_release: bool | None = None
+    if isinstance(head_ref, str):
+        named = head_ref.casefold() in heads
+        head_release = False if not named or same is False else (True if same is True else None)
+    return {"base_release": base_release, "head_release": head_release}
 
 
 async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
@@ -181,7 +213,7 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
         "head_sha": ops.text(head.get("sha"), ops.SHA_RE),
         "base_ref": str(base.get("ref")),
         "title": str(data.get("title") or ""),
-        "release": release_refusal(data, repo),
+        "branches": branches_of(data, repo),
     }
 
 
@@ -352,18 +384,24 @@ async def _read_checks(
 
 
 async def _exact(
-    github: GitHubClient, repo: str, number: int, head: str, failure: Callable[..., Exception]
+    github: GitHubClient,
+    repo: str,
+    number: int,
+    head: str,
+    failure: Callable[..., Exception],
+    *,
+    expected: Mapping[str, Any] | None,
 ) -> dict[str, Any]:
-    """The pull request (`_pull`) when it is open and no draft (`merge_unsupported`), its head is exactly `head`
-    (`merge_outdated`) and it is no release (`merge_release_base`, `release_refusal`): read at exactly that head, in the
-    pre-check and by the executor right before the merge call."""
+    """The pull request (`_pull`) when it is open and no draft (`merge_unsupported`) and its head is exactly `head`
+    (`merge_outdated`); with `expected` (the executor) also only while its branches are the ones the pre-check read and
+    the hub checked (`branches_of`; `merge_outdated` with `MOVED` otherwise, also without them)."""
     pull = await _pull(github, repo, number)
     if not pull["open"]:
         raise failure("merge_unsupported", message=NOT_OPEN)
     if pull["head_sha"] != head:
         raise failure("merge_outdated", message=OUTDATED)
-    if pull["release"] is not None:
-        raise failure("merge_release_base", message=pull["release"])
+    if expected is not None and dict(expected) != pull["branches"]:
+        raise failure("merge_outdated", message=MOVED)
     return pull
 
 
@@ -376,10 +414,15 @@ async def _decide(
     params: Any,
     failure: Callable[..., Exception],
     gate: Gate | None = None,
+    expected: Mapping[str, Any] | None = None,
+    read: dict[str, Any] | None = None,
 ) -> str:
-    """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise."""
+    """Every check of the merge (module docstring); the base branch. `failure` is the exception class to raise;
+    `expected`: the branches the hub checked (`_exact`); `read` takes the branches this read found."""
     repo, number, head = str(params["repo"]), int(params["number"]), str(params["head_sha"]).lower()
-    pull = await _exact(github, repo, number, head, failure)
+    pull = await _exact(github, repo, number, head, failure, expected=expected)
+    if read is not None:
+        read.update(pull["branches"])
     if protected(pull["base_ref"], settings.protected_branches):
         raise failure("branch_protected", message="The base branch of the pull request is protected.")
     wanted, separate = settings.merge_criteria, settings.separate_duties
@@ -833,9 +876,13 @@ async def text_refusal(github: GitHubClient, repo: str, number: int, failure: Ca
 
 
 async def merge_check(request: PrecheckRequest) -> PrecheckResult:
+    """The pre-check (module docstring); its data carries the pull request's branches (`BRANCHES`, `branches_of`): the
+    registration names the release facts from them (`release_facts`) and the executor compares them again right before
+    the merge call (`_exact`)."""
     repo, number = str(request.params["repo"]), int(request.params["number"])
     gate = gate_of(request.context, repo)
     reads = gate_reads(request.settings, gate)
+    branches: dict[str, Any] = {}
     with app.reading(*reads):
         async with access.client(request) as github:
             try:
@@ -847,6 +894,7 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     params=request.params,
                     failure=CheckFailed,
                     gate=gate,
+                    read=branches,
                 )
                 refused = await migration_refusal(
                     github,
@@ -868,7 +916,7 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                 raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     if refused is not None:
         raise CheckFailed("merge_outdated", message=refused)
-    return PrecheckResult()
+    return PrecheckResult(data={BRANCHES: branches})
 
 
 async def _app_widens(github: GitHubClient, repo: str, number: int, head_sha: str) -> bool:
@@ -895,6 +943,8 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             stack.enter_context(app.reading(*reads))
             reader = await stack.enter_async_context(ops.data_client(ctx.context, ctx.operation, ctx.data))
 
+        expected = ctx.data.get(BRANCHES) or {}  # without the pre-check's branches nothing matches: no merge
+
         async def decide() -> str:
             found = await _decide(
                 reader,
@@ -904,6 +954,7 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
                 params=ctx.params,
                 failure=OperationFailed,
                 gate=gate,
+                expected=expected,
             )
             await text_refusal(reader, repo, number, OperationFailed)  # a text edited while the merge waited
             return found

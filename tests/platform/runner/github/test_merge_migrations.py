@@ -30,8 +30,6 @@ from .conftest import REPO
 from .run10_kit import R10, MockDouble, known_user, refused, run10
 from .test_merge_base import advance, repo, world
 
-pytestmark = pytest.mark.usefixtures("main_is_no_release")
-
 DECLARATION = json.dumps({"series": [{"name": "hub", "dir": "db"}]})
 MINE = "db/0002_mine.sql"
 HUB = (Series("hub", "db"),)

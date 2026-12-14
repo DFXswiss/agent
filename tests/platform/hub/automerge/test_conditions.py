@@ -39,6 +39,7 @@ PASSING = Facts(
     base_default=False,
     base_excluded=False,
     base_release_rule=False,
+    head_release=False,
     guard="success",
     review2="clean",
     checks="success",
@@ -104,6 +105,9 @@ CASES = [
     ("release_base", {"base_release": True}),
     ("release_base", {"base_excluded": True}),
     ("release_base", {"base_release_rule": True}),
+    # ADR-695 addendum of 2026-12-14: never a head of the release path of the same repository (develop, staging,
+    # main into any base), also when the device could not tell
+    ("release_base", {"head_release": True}),
     ("release_base", {"base_default": True, "base_listed": False}),
     ("base_not_allowed", {"base_listed": False}),
     # a human draft hold, also one that could not be read or is still pending
@@ -255,7 +259,7 @@ def test_the_hub_chooses_a_merge_commit_before_a_squash_and_never_a_rebase() -> 
     assert method_of(broken(merge_methods=("squash", "rebase"))) == "squash"
     assert method_of(broken(merge_methods=("rebase",))) is None
     assert method_of(broken(merge_methods=None)) is None
-    assert method_of(broken(merge_methods=["squash"])) is None  # type: ignore[arg-type] - only a tuple is read
+    assert method_of(broken(merge_methods=["squash"])) is None  # type: ignore[arg-type]  # only a tuple is read
 
 
 @pytest.mark.parametrize("missing_reason", DISPATCH_AFTER)

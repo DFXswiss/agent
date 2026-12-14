@@ -37,6 +37,10 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `ci` on an issue or pull request (`label_ci.web_facts`), in plaintext, only towards a hub with
   `limits.api` 2 or more (`label_facts`, `label_ci.hub_takes_facts`): the hub never sees the parameters and refuses on
   these facts (`label_forbidden`), and it refuses such a type without them.
+- `merge_release` (ADR-695 addendum of 2026-12-14): for a `github.merge` that passed the local checks, whether its base
+  or head is a release branch, measured from the branches its pre-check read (`github.merge.BRANCHES`) against the
+  names the hub sends (`release_names`, `github.merge.release_facts`), in plaintext, only towards a hub that sends
+  them (`limits.api` 3): the hub refuses on these facts (`merge_release_base`) and refuses a merge without them.
 - `mac_booking` (ADR-1106): for a `mac.request` that passed the local checks, its duration in plaintext
   (`{duration_minutes}`), only towards a hub that decides bookings (`mac_facts`, `hub_books_macs`: its desired state
   carries `mac_bookings`). The hub's answer then names the booking order (`mac_booking`, `Decision.mac_booking`) of a
@@ -70,7 +74,7 @@ from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, label_ci
+from agent_runner.github import identity, label_ci, merge
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
@@ -223,10 +227,12 @@ async def build(
     attribution: Mapping[str, Any] | None = None,
     label_facts: bool = False,
     mac_facts: bool = False,
+    release_names: tuple[frozenset[str], frozenset[str]] | None = None,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `mac_facts`: the hub decides bookings of dedicated Macs
-    (`hub_books_macs`)."""
+    (`hub_books_macs`); `release_names`: the release branches the hub sends (`github.merge.release_names`), with which
+    a `github.merge` names `merge_release`."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -290,9 +296,7 @@ async def build(
             body["params_event"] = sealed
             return Built(body=body, size_exceeded=False, key_conflict=True)
         body.update({"local_check": "passed", "dedupe": slot})
-        facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
-        if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
-            body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+        body.update(hub_facts(op.type, params, noted, label_facts=label_facts, release_names=release_names))
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
         if mac_facts and op.type == MAC_REQUEST:
@@ -301,6 +305,25 @@ async def build(
         body.update(milestone_fields(op.type, params, workgroup_key=key, epoch=epoch))
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
+
+
+def hub_facts(
+    op_type: str,
+    params: Mapping[str, Any],
+    noted: Mapping[str, Any],
+    *,
+    label_facts: bool,
+    release_names: tuple[frozenset[str], frozenset[str]] | None,
+) -> dict[str, Any]:
+    """The facts a checked registration names in plaintext for the hub's refusals (module docstring): `label_ci` of a
+    type that sets labels (`label_facts`) and `merge_release` of a `github.merge` (`release_names`)."""
+    found: dict[str, Any] = {}
+    facts = label_ci.web_facts(params).registration() if op_type == label_ci.WEB else noted.get(label_ci.DATA)
+    if label_facts and isinstance(facts, Mapping) and op_type in label_ci.HUB_TYPES:
+        found[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+    if release_names is not None and op_type == merge.TYPE:
+        found[merge.FACTS] = merge.release_facts(noted.get(merge.BRANCHES), release_names)
+    return found
 
 
 async def person_request(

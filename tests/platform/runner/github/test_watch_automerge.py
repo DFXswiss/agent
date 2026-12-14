@@ -32,8 +32,6 @@ from .test_keeper import SIGNED, guest
 from .test_merge_base import world
 from .test_watch import Hub, assign, checked_out, with_hub
 
-pytestmark = pytest.mark.usefixtures("main_is_no_release")
-
 HEAD = "a" * 40
 OTHER = "b" * 40
 IDENTITY = "01930005-0000-7000-8000-00000000000d"
