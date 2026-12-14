@@ -15,7 +15,7 @@ import shutil
 import tarfile
 import tempfile
 import uuid
-from collections.abc import AsyncIterable, Awaitable, Callable
+from collections.abc import AsyncIterable, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -119,6 +119,9 @@ class ContextGuest(PromptGuest):
     """The folder key each stage named (`taskwipe.folders`, ADR-776 section 4)."""
     export_keys: dict[str, str | None] = field(default_factory=dict)
     """The folder key each export named."""
+    export_rules: dict[str, Mapping[str, Any] | None] = field(default_factory=dict)
+    """The rule of what stays out each export named (the hub's `contexts.exclude`, as a field or inside the body; None
+    for an older guest)."""
     trees: dict[str, list[dict[str, Any]] | None] = field(default_factory=dict)
     """The `trees` each export named (a guest with `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12)."""
     bodies: dict[str, bytes | None] = field(default_factory=dict)
@@ -131,13 +134,16 @@ class ContextGuest(PromptGuest):
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        exclude: Mapping[str, Any] | None = None,
         folder_key: str | None = None,
         body: bytes | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         self.export_keys[sid] = folder_key
         self.bodies[sid] = body
-        self.trees[sid] = None if body is None else json.loads(body)["trees"]
+        sent = None if body is None else json.loads(body)
+        self.trees[sid] = None if sent is None else sent["trees"]
+        self.export_rules[sid] = exclude if sent is None else sent.get("exclude")
         data = self.archives[sid]
         for start in range(0, len(data), 65536):
             await write(data[start : start + 65536])

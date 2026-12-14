@@ -24,12 +24,29 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
    the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
    ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
-   out; nothing else of a transcript is ever changed). Settings, ``.claude.json``, commands, agents, skills, hooks and
-   credentials are never exported, so a session cannot plant configuration into its successor. Claude Code's
-   ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent
-   edited, before each edit, for Claude Code's own rewind - not the conversation, and not needed to resume it; on
-   2026-12-08 it made up 95 % of the largest checkpoint (1.5 GB against a conversation of 21 MB). An archive of an
-   older guest that still carries it is staged and restored as before
+   out) and holds no picture: the hub stores no pictures (owner decision of 2026-12-12, ADR-072 addendum 2026-12-12),
+   so every line with a picture (a ``Read`` of an image, a screenshot of a tool, a pasted image) is written again
+   without it (``transcript.without_pictures``: a content block becomes a text block with the hub's
+   ``image_placeholder``, another picture object keeps its shape without its bytes, a line that names a picture but is
+   no JSON is left out). The conversation's other files (a tool result Claude Code saved in the companion directory
+   because it was too large for its line, a todo list) hold no picture either: a file with a picture suffix of the
+   rule is left out, a file that is one JSON value has its picture objects replaced the same way, and every picture
+   data URL in a file becomes the placeholder (``transcript.companion_without_pictures``; a file above
+   ``transcript.COMPANION_CLEAN_MAX`` that names a picture is left out). Nothing else of a transcript is ever
+   changed. The rule comes with the export order
+   (``Exclude``, the hub's ``contexts.exclude`` of the desired state, which the runner passes on; an order without it
+   is refused, ``control_routes.context``); the guest only applies it, since the sealed archive leaves the hub no way
+   to check it. Settings, ``.claude.json``, commands, agents, skills, hooks and credentials are never exported, so a
+   session cannot plant configuration into its successor. Claude Code's ``file-history/<id>/`` is not exported either
+   (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent edited, before each edit, for Claude Code's
+   own rewind - not the conversation, and not needed to resume it; on 2026-12-08 it made up 95 % of the largest
+   checkpoint (1.5 GB against a conversation of 21 MB). An archive of an older guest that still carries it is staged
+   and restored as before
+
+The rule's workspace parts - the screenshot directories, the picture downloads and the files the screenshot tools
+wrote (``Exclude.picture_path``) - have nothing to leave out of a checkpoint, which holds no workspace; they apply to
+the export of handed-over files (``files.py``). Such pictures in the workspace are counted in ``unsaved`` like every
+other file git does not hold: the restore names them as lost, never silently.
 
 A checkpoint sealed before 2026-12-12 also held ``work/<path>``, the workspace (directories, regular files with their
 execute bit, links inside it); ``stage`` and ``restore`` still take it from such a checkpoint, so nothing stored is
@@ -118,7 +135,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import IO, Any, cast
 
 from agent_guest import files, fscrypt, transcript
 from agent_guest.driver import AGENT_KIND
@@ -156,6 +173,8 @@ SETTLE_POLL_SECONDS = 0.1
 SETTLE_MAX_SECONDS = 20.0
 TAIL_BYTES = 8 * 1024 * 1024
 TURN_KINDS = frozenset({"user", "assistant"})
+MARK_OVERLAP = 16
+"""The bytes of one read kept for the next, so a picture mark across two reads is found (``add_other``)."""
 UNSETTLED_STATES = frozenset({"agent_starting", "prompt_delivering", "working"})
 """States whose transcript is written all the time: exported at once (the periodic checkpoint)."""
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -175,6 +194,45 @@ _ROLLOUT_RE = re.compile(
 )
 CODEX_CALLS = frozenset({"function_call", "custom_tool_call", "local_shell_call", "web_search_call"})
 """Rollout items of a tool call: the turn goes on after them (``codex_facts``)."""
+
+
+@dataclass(frozen=True)
+class Exclude:
+    """What an export into the hub's storage leaves out, as the order names it (``exclude`` of
+    ``contracts/guest/session-context-export.request.json`` and of the files export; the hub sends it as
+    ``contexts.exclude`` of the desired state, ADR-072 addendum 2026-12-12: the hub stores no pictures). The guest
+    decides none of it."""
+
+    screenshot_dirs: tuple[str, ...]
+    download_dir: str
+    picture_suffixes: frozenset[str]
+    image_placeholder: str
+    screenshot_files: frozenset[str] = frozenset()
+    """The workspace paths a screenshot tool of the order's ``screenshot_tools`` wrote (``screenshots.recorded``)."""
+
+    def picture_path(self, path: str) -> bool:
+        """A workspace path the order leaves out: below a screenshot directory, a file below the download directory
+        whose suffix is a picture suffix, or a file a listed screenshot tool wrote."""
+        if path in self.screenshot_files:
+            return True
+        if any(path == top or path.startswith(f"{top}/") for top in self.screenshot_dirs):
+            return True
+        return (
+            path.startswith(f"{self.download_dir}/") and posixpath.splitext(path)[1].casefold() in self.picture_suffixes
+        )
+
+
+def exclude_of(rule: dict[str, Any], written: Iterable[tuple[str, str]] = ()) -> Exclude:
+    """The ``Exclude`` of an order's checked ``exclude`` object, with the files of ``written`` (``(tool, path)``, what
+    the guest recorded) whose tool the order lists."""
+    tools = frozenset(rule["screenshot_tools"])
+    return Exclude(
+        screenshot_dirs=tuple(rule["screenshot_dirs"]),
+        download_dir=rule["download_dir"],
+        picture_suffixes=frozenset(suffix.casefold() for suffix in rule["picture_suffixes"]),
+        image_placeholder=rule["image_placeholder"],
+        screenshot_files=frozenset(path for tool, path in written if tool in tools),
+    )
 
 
 # -- export --------------------------------------------------------------------------------------------------------
@@ -212,10 +270,18 @@ class _Reader:
 @dataclass
 class _ContextExport(files._Export):
     """The walk of ``files._Export`` over the transcript with the context rules (see the module docstring): execute
-    bits are kept, every ``.jsonl`` is cut after its last line feed, and every entry left out is counted
-    (``omitted``)."""
+    bits are kept, every ``.jsonl`` is cut after its last line feed and written without its pictures, and every entry
+    left out is counted (``omitted``)."""
 
+    exclude: Exclude | None = None
+    """The order's rule of what stays out (``export_context`` always gives it)."""
     omitted: int = 0
+
+    @property
+    def rule(self) -> Exclude:
+        """The order's ``exclude`` (``export_context`` always gives it)."""
+        assert self.exclude is not None
+        return self.exclude
 
     def skip(self, path: str, reason: str) -> None:
         super().skip(path, reason)
@@ -231,33 +297,78 @@ class _ContextExport(files._Export):
             return
         mode = EXEC_MODE if info.st_mode & 0o111 else MEMBER_MODE
         if path.endswith(".jsonl"):
-            # a transcript: exactly its complete lines (a file that shrinks meanwhile is `unavailable`)
-            length = complete_length(fd, info.st_size)
-            if self.bytes + length > self.limit:
-                raise FilesError("size_exceeded")
+            # a conversation file: its complete lines without pictures (a file that shrinks meanwhile is `unavailable`)
             os.lseek(fd, 0, os.SEEK_SET)
-            self.archive.addfile(files.member_info(self.prefix + path, length, mode), _Reader(fd, length))
+            length = self.add_conversation(_Reader(fd, complete_length(fd, info.st_size)), path, mode)
+        elif posixpath.splitext(path)[1].casefold() in self.rule.picture_suffixes:
+            self.skip(path, "picture")  # a picture file among the conversation's files: never in a checkpoint
+            return
         else:
-            # any other file as far as it can be read now (the session may be writing it)
+            # any other file as far as it can be read now (the session may be writing it), without its pictures
             with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
-                length = 0
-                while True:
-                    try:
-                        data = os.read(fd, files.CHUNK)
-                    except OSError:
-                        self.skip(path, "unreadable")
-                        return
-                    if not data:
-                        break
-                    length += len(data)
-                    if self.bytes + length > self.limit:
-                        raise FilesError("size_exceeded")
-                    spool.write(data)
-                spool.seek(0)
+                found = self.add_other(fd, path, spool)
+                if found is None:
+                    return
+                length = found
                 self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
         self.bytes += length
         self.added.add(path)
         self.files.append({"path": path, "size": length})
+
+    def add_other(self, fd: int, path: str, spool: IO[bytes]) -> int | None:
+        """Copy the file ``fd`` (no ``.jsonl``: a tool result saved in the companion directory, a todo list) into
+        ``spool``, without its pictures (``transcript.companion_without_pictures``), and rewind it; its length, or None
+        when it is left out - unreadable, or naming a picture above ``transcript.COMPANION_CLEAN_MAX``, which is not
+        cleaned in memory. The transcript limit applies to what the checkpoint holds: the file without its pictures,
+        so a file is measured at the end without its pictures; one above ``COMPANION_CLEAN_MAX`` and the limit is only
+        scanned on, not kept (a mark that still comes leaves it out, else it is ``size_exceeded``)."""
+        length, marked, over, tail = 0, False, False, b""
+        while True:
+            try:
+                data = os.read(fd, files.CHUNK)
+            except OSError:
+                self.skip(path, "unreadable")
+                return None
+            if not data:
+                break
+            length += len(data)
+            marked = marked or transcript.companion_marked(tail + data)
+            tail = data[-MARK_OVERLAP:]
+            if marked and length > transcript.COMPANION_CLEAN_MAX:
+                self.skip(path, "picture")
+                return None
+            over = over or (length > transcript.COMPANION_CLEAN_MAX and self.bytes + length > self.limit)
+            if not over:
+                spool.write(data)
+        if over:
+            raise FilesError("size_exceeded")
+        spool.seek(0)
+        if marked:
+            cleaned = transcript.companion_without_pictures(spool.read(), self.rule.image_placeholder)
+            spool.seek(0)
+            spool.truncate()
+            spool.write(cleaned)
+            spool.seek(0)
+            length = len(cleaned)
+        if self.bytes + length > self.limit:
+            raise FilesError("size_exceeded")
+        return length
+
+    def add_conversation(self, reader: _Reader, path: str, mode: int) -> int:
+        """The complete lines of a conversation file without pictures (``transcript.without_pictures``) as the member
+        ``path``; returns its length."""
+        placeholder = self.rule.image_placeholder
+        with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
+            length = 0
+            for line in complete_lines(reader):
+                data = transcript.without_pictures(line, placeholder)
+                length += len(data)
+                if self.bytes + length > self.limit:
+                    raise FilesError("size_exceeded")
+                spool.write(data)
+            spool.seek(0)
+            self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
+        return length
 
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         if path in self.added:
@@ -267,6 +378,15 @@ class _ContextExport(files._Export):
             self.omitted += 1
             return
         super().entry(parent, name, path, depth)
+
+
+def complete_lines(reader: _Reader) -> Iterator[bytes]:
+    """The lines of ``reader`` (complete lines only, see ``complete_length``), each with its line feed."""
+    carry = b""
+    while data := reader.read(files.CHUNK):
+        *lines, carry = (carry + data).split(b"\n")
+        for line in lines:
+            yield line + b"\n"
 
 
 def inside_target(workspace: str, path: str, target: str) -> str | None:
@@ -857,16 +977,18 @@ def export_context(
     created_at: str,
     workspace_max: int,
     transcript_max: int,
+    exclude: Exclude,
     clock: Settle | None = None,
     trees: list[Tree] | None = None,
     agent_kind: str = AGENT_KIND,
 ) -> files.Stream:
-    """The context archive of ``session`` as a stream (see the module docstring); ``clock`` (the session's current
-    state and the clocks) lets the export wait for a quiet transcript - without it the session counts as ``working``.
-    ``trees``: the repositories the runner names, against which ``unsaved`` is counted (None: a runner that sends none -
-    the causes in the module docstring, 05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and
-    no ``unsaved``: not counted). ``workspace_max`` is no longer used: no workspace is exported.
-    ``agent_kind``: the session's program, ``CODEX_KIND`` for the second one (its thread's rollout).
+    """The context archive of ``session`` as a stream (see the module docstring), its conversation without the pictures
+    the order's ``exclude`` replaces; ``clock`` (the session's current state and the clocks) lets the export wait for a
+    quiet transcript - without it the session counts as ``working``. ``trees``: the repositories the runner names,
+    against which ``unsaved`` is counted (None: a runner that sends none - the causes in the module docstring,
+    05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and no ``unsaved``: not counted).
+    ``workspace_max`` is no longer used: no workspace is exported. ``agent_kind``: the session's program,
+    ``CODEX_KIND`` for the second one (its thread's rollout).
     """
     del workspace_max  # the request still names it (contract), but nothing of the workspace is exported
     claude_session_id = session.claude_session_id
@@ -891,7 +1013,13 @@ def export_context(
         try:
             with archive:
                 part = _ContextExport(
-                    session, stage, archive, prefix=f"{TRANSCRIPT}/", limit=transcript_max, mode=MEMBER_MODE
+                    session,
+                    stage,
+                    archive,
+                    prefix=f"{TRANSCRIPT}/",
+                    limit=transcript_max,
+                    mode=MEMBER_MODE,
+                    exclude=exclude,
                 )
                 if codex:
                     _rollout_transcript(part, base, relative)

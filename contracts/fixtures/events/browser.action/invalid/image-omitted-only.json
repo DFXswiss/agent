@@ -1,10 +1,10 @@
 {
   "browser_id": "br-0123456789ab",
-  "seq": 3,
-  "tool": "browser_type",
-  "action": "type",
+  "seq": 4,
+  "tool": "browser_click",
+  "action": "click",
   "target": "e12",
-  "text": "••••",
+  "text": null,
   "url": "https://example.com/login",
   "title": "Sign in",
   "tab": 0,
@@ -13,11 +13,5 @@
   "notice": null,
   "at": "2026-11-25T12:00:00.000Z",
   "duration_ms": 310,
-  "image": {
-    "type": "image/jpeg",
-    "width": 1280,
-    "height": 600,
-    "data": "_9j_4AAQSkZJRgABAQ"
-  },
-  "image_omitted": null
+  "image_omitted": "too_large"
 }

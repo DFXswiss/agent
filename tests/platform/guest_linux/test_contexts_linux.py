@@ -25,6 +25,7 @@ from agent_guest import contexts, sessions, tmux
 from agent_guest.clock import uuid7
 from agent_guest.sandbox import unit
 from agent_guest.transcript import cwd_key
+from agent_hub.contexts.device_state import EXCLUDE
 from tests.platform.guest.sessions.conftest import request
 from tests.platform.guest_linux import test_sessions_linux as rigs
 from tests.platform.guest_linux.conftest import Guest, ldd_paths
@@ -40,7 +41,12 @@ pytestmark = [pytest.mark.linux, pytest.mark.timeout(900)]
 
 CID = "5d0c9a3e-7f61-4b6e-9a42-3c1d2e4f5a6b"
 OBJECT = "01a1ee56-5e00-7009-8f1b-340691d99f09"
-EXPORT_LIMITS = {"workspace_max_bytes": 1 << 30, "transcript_max_bytes": 1 << 30}
+EXPORT_LIMITS: dict[str, Any] = {
+    "workspace_max_bytes": 1 << 30,
+    "transcript_max_bytes": 1 << 30,
+    # the hub's rule of what a checkpoint leaves out: an order without it is refused (ADR-072 addendum 2026-12-12)
+    "exclude": {key: list(value) if isinstance(value, list) else value for key, value in EXCLUDE.items()},
+}
 
 
 @pytest.fixture(autouse=True)

@@ -1,29 +1,37 @@
 // The bodies of `browser.action` and `browser.state` (13-work-vm.md section 13.5): every field present and valid, no
-// other field; a masked password stays as stored.
+// other field; a masked password stays as stored; the former picture fields of an older stored action are left out.
 import { describe, expect, it } from 'vitest';
-import { b64uEncode } from '../../../src/core/encoding/b64u';
 import {
   BROWSER_REASONS,
   BROWSER_STATES,
-  IMAGE_BYTES,
-  IMAGE_CHARS,
+  LEGACY_FIELDS,
   parseBrowserAction,
   parseBrowserState,
 } from '../../../src/core/browser/shape';
-import { action, state } from './world';
+import { action, legacyAction, state } from './world';
 
 describe('browser.action', () => {
-  it('accepts a valid action, with or without picture, and keeps a masked password as stored', () => {
+  it('accepts a valid action without picture and keeps a masked password as stored', () => {
     expect(parseBrowserAction(action(1))).toEqual(action(1));
     const typed = action(2, { tool: 'browser_type', action: 'type', text: '••••' });
     expect(parseBrowserAction(typed)?.text).toBe('••••');
-    expect(parseBrowserAction(action(3, { image: null, image_omitted: 'too_large' }))).not.toBeNull();
     expect(
       parseBrowserAction(action(4, { ok: false, error: 'timeout', notice: 'Dialog accepted', target: null })),
     ).not.toBeNull();
-    const largest = b64uEncode(new Uint8Array(IMAGE_BYTES));
-    expect(largest.length).toBe(IMAGE_CHARS);
-    expect(parseBrowserAction(action(5, { image: { ...action(5).image, data: largest } }))).not.toBeNull();
+  });
+
+  it('reads an older stored action like any other one, without its former picture fields, whatever they hold', () => {
+    expect(LEGACY_FIELDS).toEqual(['image', 'image_omitted']);
+    const stored = legacyAction(1);
+    expect(parseBrowserAction(stored)).toEqual(action(1));
+    // the stored body itself stays as it is
+    expect(stored).toHaveProperty('image');
+    expect(parseBrowserAction(legacyAction(3, { image: null, image_omitted: 'too_large' }))).toEqual(action(3));
+    expect(parseBrowserAction(legacyAction(5, { image: 'anything', image_omitted: 7 }))).toEqual(action(5));
+    expect(parseBrowserAction(action(6, { image: null }))).toEqual(action(6));
+    // the other fields are still checked
+    expect(parseBrowserAction(legacyAction(7, { seq: 0 }))).toBeNull();
+    expect(parseBrowserAction(legacyAction(8, { extra: 1 }))).toBeNull();
   });
 
   it.each([
@@ -36,12 +44,6 @@ describe('browser.action', () => {
     ['ok', { ok: 'yes' }],
     ['time', { at: 'yesterday' }],
     ['text', { text: 'x'.repeat(1025) }],
-    ['omitted', { image_omitted: 'lost' }],
-    ['image type', { image: { ...action(1).image, type: 'image/png' } }],
-    ['image width', { image: { ...action(1).image, width: 961 } }],
-    ['image data', { image: { ...action(1).image, data: 'not+b64u' } }],
-    ['empty image', { image: { ...action(1).image, data: '' } }],
-    ['too large image', { image: { ...action(1).image, data: 'A'.repeat(IMAGE_CHARS + 1) } }],
   ])('refuses a wrong %s', (_name, overrides) => {
     expect(parseBrowserAction(action(1, overrides))).toBeNull();
   });
@@ -50,6 +52,7 @@ describe('browser.action', () => {
     const { url: _url, ...rest } = action(1);
     expect(parseBrowserAction(rest)).toBeNull();
     expect(parseBrowserAction(null)).toBeNull();
+    expect(parseBrowserAction('browser.action')).toBeNull();
   });
 });
 

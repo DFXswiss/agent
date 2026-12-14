@@ -1,9 +1,11 @@
 """Context checkpoints of a session on the control socket (ADR-072 sections 2 and 7, 03-api.md section 7.1;
 ``contexts.py``).
 
-* ``POST /v1/sessions/{id}/context/export {workspace_max_bytes, transcript_max_bytes, trees?}`` ->
+* ``POST /v1/sessions/{id}/context/export {workspace_max_bytes, transcript_max_bytes, trees?, exclude}`` ->
   ``application/x-tar``: the context archive (``context.json``, ``transcript/``; never the workspace - the hub stores
-  no copies of code, ADR-072 addendum 2026-12-12) in any state of a session whose sandbox exists (also ``suspended``,
+  no copies of code, ADR-072 addendum 2026-12-12) with its conversation without the pictures ``exclude`` names (the
+  hub's rule, the same day's addendum: the hub stores no pictures; an order without it is ``400 request_invalid``,
+  cause ``decision_missing``, ``exclude_of``) in any state of a session whose sandbox exists (also ``suspended``,
   ``stopped`` and ``failed``: the directories are kept after the end). ``trees`` (``[{dir, files, format?}]``, the
   session's repositories with the blobs of their newest commit): ``context.json`` names ``workspace: "none"`` and
   ``unsaved``, what of the workspace git does not hold (``contexts.Unsaved``); without it
@@ -37,8 +39,9 @@ import sys
 import time
 import traceback
 from collections.abc import Callable, Generator, Iterable
+from typing import Any
 
-from agent_guest import codex_runtime, contexts, fscrypt, sessions
+from agent_guest import codex_runtime, contexts, fscrypt, screenshots, sessions
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.driver import AGENT_KIND
@@ -83,6 +86,7 @@ def export_context(context: ControlContext, request: Request) -> Response:
     task_id = manager.task_id(session.id)
     if task_id is None:
         raise HttpError("state_conflict")
+    exclude = exclude_of(context, session.id, request.data)
     began = context.journal.clock.now()
     # the second program's conversation is its thread's rollout, under the attested version of its golden (ADR-1027)
     codex = manager.agent_kind(session.id) == "codex"
@@ -94,6 +98,7 @@ def export_context(context: ControlContext, request: Request) -> Response:
             created_at=iso_ms(began),
             workspace_max=request.data["workspace_max_bytes"],
             transcript_max=request.data["transcript_max_bytes"],
+            exclude=exclude,
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
             trees=None if "trees" not in request.data else contexts.trees_of(request.data["trees"]),
             agent_kind=contexts.CODEX_KIND if codex else AGENT_KIND,
@@ -113,6 +118,26 @@ def export_context(context: ControlContext, request: Request) -> Response:
         raise HttpError("unavailable", cause="out_of_memory") from None
     body = _handed_out(stream, lambda: manager.saved(session.id, began))
     return Response(body=body, content_type="application/x-tar")
+
+
+def exclude_of(context: ControlContext, session_id: str, data: dict[str, Any]) -> contexts.Exclude:
+    """The order's ``exclude`` with the session's recorded screenshot files (``screenshots``); an order without it is
+    ``400 request_invalid`` with ``detail`` ``/exclude`` and cause ``decision_missing``: the guest keeps no rule of its
+    own of what a checkpoint leaves out (ADR-072 addendum 2026-12-12, ADR-820)."""
+    rule = data.get("exclude")
+    if rule is None:
+        raise HttpError("request_invalid", detail=["/exclude"], cause="decision_missing")
+    return contexts.exclude_of(rule, written_files(context, session_id))
+
+
+def written_files(context: ControlContext, session_id: str) -> set[tuple[str, str]]:
+    """The files the screenshot tools wrote for the session (``screenshots.recorded``); ``503 unavailable`` with cause
+    ``screenshots_unreadable`` when its record does not open - no export goes out as if there were none."""
+    try:
+        with context.journal.transaction() as db:
+            return screenshots.recorded(db, context.journal.sealer, session_id)
+    except screenshots.Unreadable:
+        raise HttpError("unavailable", cause="screenshots_unreadable") from None
 
 
 def os_cause(error: OSError) -> str:

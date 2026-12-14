@@ -25,7 +25,21 @@ from agent_runner.sessions.stop import stop_session
 from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig, standard_world
-from .kit import KEY, ORG, TASK, WG, WG_OTHER, FakeVms, Kit, deciding, desired, kit, session_id, wire
+from .kit import (
+    EXCLUDING,
+    KEY,
+    ORG,
+    TASK,
+    WG,
+    WG_OTHER,
+    FakeVms,
+    Kit,
+    deciding,
+    desired,
+    kit,
+    session_id,
+    wire,
+)
 
 AT = "2026-11-21T12:00:05.000Z"
 
@@ -629,9 +643,11 @@ def test_reconcile_step_takes_the_desired_sessions_of_the_hub(rig: Rig) -> None:
         env.context.session_service = svc
         base = env.hub.active_state
         budget = {"usd_per_org_day": 2.0, "spent_today_by_org": {}}
+        # the rig checks every state against its contract: a `contexts` section names the hub's limits with its rule
+        whole = {"api": 1, "max_object_bytes": 1 << 30, "log_max_object_bytes": 1 << 30, **EXCLUDING}
         env.hub.active_state = lambda: {
             **base(),
-            **deciding(),
+            **deciding({"contexts": whole}),
             "sessions": [wire(desired())],
             "platform_budget": budget,
         }

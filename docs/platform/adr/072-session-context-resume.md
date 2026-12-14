@@ -67,6 +67,8 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
    exported, so a session cannot plant configuration into its successor).
    `file-history/<claude_session_id>/**` is
    not exported since the addendum of 2026-12-08 below; a stage still accepts it from an older archive.
+   Since the
+   addendum of 2026-12-12 "a checkpoint holds no picture" below the conversation files hold no picture.
 3. (Until the addendum of 2026-12-12; since then a checkpoint holds no workspace - the hub stores no copies of code -
    and carries `git.json`, the reference of the repositories, instead.)
    `work/<path>`: the workspace (`/srv/sessions/<id>/work`): regular files with their execute bit (modes reduced to
@@ -76,8 +78,8 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
    When the workspace exceeds the workspace limit (§6) it is left out
    (`"workspace":"omitted_too_large"`) and the transcript is still saved; the restored session and the user are told
    so (`context_reason` `workspace_omitted`, or `workspace_partial` when entries were left out).
-   A JSONL line that is incomplete at export time (the agent was writing) is cut off at the last line feed; the export
-   does not refuse transcript lines otherwise (AEAD, digest and manifest secure the integrity; Claude Code tolerates its
+   A JSONL line that is incomplete at export time (the agent was writing) is cut off at the last line feed; apart from
+   the pictures (addendum 2026-12-12) the export does not change or refuse transcript lines otherwise (AEAD, digest and manifest secure the integrity; Claude Code tolerates its
    own damaged lines, review amendment 13).
    The export first waits, bounded, until the conversation file is quiet - for
    an `idle` session until the turn's final answer is written, because the `Stop` hook reports `idle` before Claude
@@ -476,6 +478,120 @@ Measured on 2026-12-12 (production, read-only): `hub.context_chunk`
    The rule covers every store of the hub, not only checkpoints: events, journal records, logs and
    results carry no file contents either (the journal events `session.file` and `session.tool` are changed by their own
    pull request).
+
+## Addendum 2026-12-12: a checkpoint holds no picture
+Owner decision of 2026-12-12: pictures do not belong in the hub database, the hub stores no pictures of the browser or
+the screen.
+A checkpoint carried them in two ways: the workspace held the screenshots of the platform browser and of the
+work VM's browser, and the conversation file held every picture the agent looked at (a `Read` of an image, the answer
+of a screenshot tool, a pasted image) as base64.
+Since the addendum "a checkpoint holds no workspace" of the same day
+(above) a checkpoint holds no workspace at all, so its conversation is the only place left that can hold a picture.
+
+0. **The hub decides the rule; the devices apply it** (ADR-820, E-76).
+   The hub sends it in the desired state as
+   `contexts.exclude` (`agent_hub.contexts.device_state.EXCLUDE`, contract `guest/objects.json#/$defs/context_exclude`):
+   `screenshot_dirs`, `download_dir` with `picture_suffixes`, `screenshot_tools` and `image_placeholder`.
+   The runner
+   passes it on unchanged with every export order (`POST /v1/sessions/{id}/context/export` `exclude`; for a guest with
+   `CONTEXT-NO-WORKSPACE` inside the body it builds with the trees, `agent_runner.contexts.offload.export_body`;
+   `agent_runner.contexts.checkpoint.exclude_rule`) and orders no export without it (postponed, `export_refused
+   error=decision_missing cause=contexts.exclude`); the guest applies only the rule of the order
+   (`agent_guest.contexts.Exclude`) and refuses an order without it (`400 request_invalid`, cause `decision_missing`).
+   A guest of an older golden (without `CHECKPOINT-EXCLUDE`) knows no rule: the runner applies the hub's rule to its
+   archive (`agent_runner.contexts.gitpart.strip`: every picture of a conversation line becomes the placeholder; its
+   workspace members leave anyway, the addendum above), and without the hub's rule it takes no checkpoint either.
+1. **The workspace parts of the rule.**
+   `screenshot_dirs` - today `.browser/screenshots` (`browser_screenshot`) and
+   `.workvm/screenshots` (`workvm_browse`) -, every file below `download_dir` (`.browser/downloads`,
+   `browser_download`) whose suffix is one of `picture_suffixes` (PNG, JPEG, GIF, WebP, SVG, ...), and every file a
+   tool of `screenshot_tools` wrote, at whatever path the agent chose (`Exclude.picture_path`): the guest forwards
+   these tools and stores the runner's answer, which names the written file (`file.path`, `screenshot`), and records
+   that path for the session (`agent_guest.screenshots`, `guest_meta` `screenshots:<session>`, sealed with the
+   session's journal key, removed by the purge).
+   A checkpoint holds no workspace, so these parts leave nothing out of
+   it; they apply to the other export into the hub's storage (point 5).
+   Such pictures in the workspace are counted in
+   `unsaved` like every other file git does not hold, and the restore note names them as lost - never silently (the
+   addendum above, point 4).
+2. In every conversation file (`.jsonl` of §2 point 2, the subagents' files included) each line with a picture is
+   written again without it (`agent_guest.transcript.without_pictures`): a content block `"type":"image"` of a message
+   or tool result becomes a text block with the rule's `image_placeholder` (today `[image not stored: the hub stores
+   no pictures]`), any other object `"type":"image"` (Claude Code's `toolUseResult` of `Read`, an MCP result) keeps its
+   shape with its `base64`/`data` replaced by that text, and a line that names a picture but is no JSON is left out.
+   Every other line keeps its bytes; the JSON of a rewritten line stays valid, so a `--resume` loads the conversation.
+   The transcript limit (§6) applies to the cleaned files.
+   This is the one change of the transcript besides the cut
+   after its last line feed: the addendum above keeps the transcript whole as the place of the file contents a session
+   read or wrote, and a picture is no file content the hub may keep.
+   - **The conversation's other files** (Review 2 of #1041): a tool result Claude Code saves in the companion
+     directory because it is too large for its line (`tool-results/...`), and the todo lists, hold no picture either
+     (`agent_guest.transcript.companion_without_pictures`): a file with a suffix of the rule's `picture_suffixes` is
+     left out, a file that is one JSON value has its objects `"type":"image"` replaced as in a line, and every picture
+     written as a data URL (`data:image/<type>;base64,...`) becomes the placeholder; a file that names a picture and is
+     larger than `COMPANION_CLEAN_MAX` (64 MiB) is left out instead of being cleaned in memory.
+     The limit counts the
+     cleaned file.
+     For a guest without `CHECKPOINT-EXCLUDE` the runner does the same in `gitpart.strip`.
+   - **Pictures of tool results reach the conversation only as image blocks** (Review 2 of #1041): the guest's MCP
+     server gave every tool result to the agent as one text block, so a picture inside the result - the `image
+     {format, data}` of the operation result of `host.browser.screenshot`, the laptop bridge, up to 160,000 base64
+     characters - stood as base64 in the conversation line, where no object `"type":"image"` marks it.
+     The guest lifts
+     every such picture (an object of exactly `format` `png`/`jpeg` and `data`) out of the JSON text and hands it to the
+     agent as an MCP image item after the text; the text names it `{format, image_item}` (`agent_guest.mcp._result`,
+     contract `mcp/tools-call.result.json`; at most 8, a further, oversized or malformed one `{format, omitted:
+     true}`).
+     Claude Code writes such an item as an image block of the tool result and of its `toolUseResult`, and the
+     rule of this point replaces both.
+     The agent still sees the picture.
+3. The archive is sealed before it reaches the hub (§3), so the hub cannot see a picture and cannot refuse one: it
+   decides the rule, and the guest applies it at the export (tests: `tests/platform/guest/sessions/test_contexts.py`,
+   the real export through the control route and the stage of its archive; `tests/platform/hub/device/test_state.py`
+   for the section; `tests/platform/runner/contexts/test_checkpoint.py` for the order and
+   `tests/platform/runner/contexts/test_gitpart.py` for an older guest's archive).
+   A hub without the rule gets no new
+   checkpoints from a runner of this release until it is updated (hub first).
+4. Nothing stored is changed or deleted (E-66): checkpoints already at the hub keep their pictures until a newer
+   checkpoint of their task replaces them under the rules of §6.
+5. **Every other workspace that goes into the hub's storage takes the same rule.**
+   The only other one is the copy of a
+   `test.run` handed to a device with room (ADR-631 §8, `agent_runner.handover.runs.copy_for`, an object of kind
+   `workspace`): the runner exports it with the hub's `exclude` (`POST /v1/sessions/{id}/files/export` `exclude`), and
+   the guest leaves out what the rule names, the recorded files of the listed tools included.
+   Without the rule the
+   copy is not made (`handover_copy_refused error=decision_missing cause=contexts.exclude`) and the run stays on its
+   device; a guest without `CHECKPOINT-EXCLUDE` refuses the field and the run stays there as well.
+   The guest names how
+   many entries the rule left out (the manifest's `excluded`); above zero the copy is not made either
+   (`handover_copy_refused reason=pictures_left_out`): a handed-over run never gets another workspace than the local
+   run.
+   The CI handover
+   (`agent_runner.handover.ci`) uploads the head archive of a repository commit, not a session's workspace; the other
+   files exports (the work VM mirror, the Macs, commits) stay on the device or go to GitHub and take no rule.
+6. **Open point for the owner: pictures that come back with `workvm_sync from_vm`.**
+   A Playwright script in the work
+   VM or on a dedicated Mac can save a picture at any path, and `workvm_sync from_vm` brings it into the workspace.
+   A
+   checkpoint no longer takes it (it holds no workspace, the addendum above); the copy of a handed-over `test.run`
+   (point 5) still does when the picture lies outside the places the rule names.
+   Two ways would close it; neither is
+   built, the owner chooses:
+   - **A rule over the picture files git does not hold.**
+     A hub rule that leaves out of that copy the picture files
+     (by `picture_suffixes`) whose content is not a blob of the pushed commit would not drop the images of a
+     repository.
+     It would drop every picture git does not hold: the Playwright screenshots, but also a new or changed
+     image file of the work not yet pushed, which the handed-over run would then miss - so, by point 5, such a run
+     would stay on its device.
+   - **Recording the synced pictures.**
+     The sync reaches the guest as a files import (`agent_runner.workvm.manager`
+     `_import`, `POST /v1/sessions/{id}/files/import`); the runner could mark that import as one of `workvm_sync
+     from_vm`, and the guest would record the imported files with a picture suffix like the files of the screenshot
+     tools (`agent_guest.screenshots`), so the rule leaves them out wherever they lie.
+     It drops only what a sync brought
+     back, but needs a new field of the import with its compatibility path for older guests on both runner targets
+     (work VM and Mac).
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript
