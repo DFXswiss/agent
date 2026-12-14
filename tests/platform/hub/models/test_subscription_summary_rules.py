@@ -124,6 +124,9 @@ def test_the_query_brings_the_names_and_the_span_and_no_verdict_of_the_client() 
         ({"ahead": "3600"}, "/ahead"),
         ({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": "0"}, "/ahead"),
         ({"since": "2026-11-21T11:00:00.000Z", "step": "300", "ahead": str(92 * 86_400 + 1)}, "/ahead"),
+        # SUB-VARIANT: only `general` or `fable`
+        ({"variant": "both"}, "/variant"),
+        ({"variant": ""}, "/variant"),
     ],
 )
 def test_a_malformed_query_is_refused_with_its_pointer(params: dict[str, str], pointer: str) -> None:

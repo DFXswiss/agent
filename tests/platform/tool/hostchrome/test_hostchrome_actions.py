@@ -379,12 +379,20 @@ def test_a_page_takes_no_fullscreen_and_no_lock_in_a_windowed_chrome(
     assert _window_state(user_home, target) == "normal"
 
 
-OWNER_MARGIN = 0.1
+OWNER_MARGIN = 0.75
 """How much later than the same page opened with nothing paused (measured in the same test) an owner's tab opened
 while an operation runs may ask its site first (Review 2 of #1044 at 3ffb8b6, defect 1; Review 1 pass 22 at b6b1699:
-relative, since the page's own load time depends on the machine)."""
-
-
+relative, since the page's own load time depends on the machine). It covers the bridge's own work for a new tab
+(attach, resume, the paused request) on a slow runner under coverage - 0.29 s on a hosted runner (platform-runner run
+49291998056), where 0.1 failed - and stays well below every stall it guards against: a bridge that does not read while
+it waits holds the tab for most of `OWNER_SETTLE` (`type`), 3 s (`first own lookup`) or 12 s (`navigate`)."""
+OWNER_SETTLE = 2.0
+"""The settling waits of a `type` in this test, longer than `hostchrome.SETTLE_SECONDS` (0.5 s), so a bridge that
+sleeps through them would hold the owner's new tab far longer than `OWNER_MARGIN` instead of about as long."""
+OWNER_OPEN = 1.0
+"""When the owner's new tab opens into a `type` of this test: inside its first settling wait (`OWNER_SETTLE`), not
+0.15 s into it, before that wait - then a sleeping bridge held it only about `STILL_SECONDS` and escaped the margin in
+some runs (Review 2 of #1171 at 002ab9b)."""
 OWNER_GAP = 0.3
 """The longest pause an owner's tab already open may make in asking its site every 50 ms while an operation runs."""
 
@@ -444,7 +452,8 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
     names whose lookups take 3 s each for about 12 s, and a tab already open paused as long. Now the bridge keeps
     reading while it waits and resolves names in threads of its own, at most `RESOLVE_SECONDS` each (a name not resolved
     by then fails its request): the new tab asks its site within `OWNER_MARGIN` of the same page opened with nothing
-    paused (measured just before), the open one never
+    paused (measured just before; in the `type` it opens `OWNER_OPEN` into it, inside the first of its settling waits,
+    which are lengthened to `OWNER_SETTLE`), the open one never
     pauses longer than `OWNER_GAP`, and the `navigate` ends without waiting for the four lookups. Review 1 pass 21 at
     0cb6abb: the first lookup of this computer's own addresses (`first own lookup`: 3 s, reached when the four names
     resolve to a public address at once) ran in place while the requests were paused - an owner's tab opened 0.5 s into
@@ -465,6 +474,8 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
         page = operate(home, user_home, "host.browser.navigate", {"url": base.replace("/start", "/handled")})
         params: Json = {"target": ref_of(page["snapshot"], '- textbox "Alpha"'), "text": "x", "submit": True}
         op_type = "host.browser.type"
+        patch.setattr(hostchrome, "SETTLE_SECONDS", OWNER_SETTLE)  # a stall far above `OWNER_MARGIN`
+        delay = OWNER_OPEN  # inside the first settling wait, not before it
     else:
         params = {"url": base.replace("/start", "/names-of-slow-lookups"), "snapshot": False}
         op_type = "host.browser.navigate"

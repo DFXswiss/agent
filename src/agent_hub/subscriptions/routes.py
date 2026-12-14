@@ -257,6 +257,7 @@ async def get_subscriptions_summary(
     until: str | None = None,
     step: str | None = None,
     ahead: str | None = None,
+    variant: str | None = None,
 ) -> Response:
     # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
     # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
@@ -268,6 +269,7 @@ async def get_subscriptions_summary(
         "until": until,
         "step": step,
         "ahead": ahead,
+        "variant": variant,
     }
     query = summary.checked(params, now)
 
