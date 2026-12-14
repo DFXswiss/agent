@@ -978,9 +978,11 @@ A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
 `.github/a38.json`, `.agent/ci.json`, the guard) stay with a person.
 The task's pull request page shows why a pull
-request still waits ("Auto-merge: waiting - <reason>"), and the platform records each new reason on the task (every
-reason except `workgroup_off` and `no_merge_account`, which only the page shows): read it with `list_audit` (`task_id`
-of the task, `action` `pr.auto_merge`, the rows with the event `waiting`, their `reason` and facts).
+request still waits ("Auto-merge: waiting - <reason>").
+The platform records each new reason on the task, except `workgroup_off` and `no_merge_account`, which only the page
+shows.
+Read them with `list_audit` (`task_id` of the task, `action` `pr.auto_merge`, the rows with the event `waiting`, their
+`reason` and facts).
 When your pull request is ready and still waits, read it and tell the person in one sentence what it waits
 for, above all when only a person or an operator can give it (for example `guard` with the fact `guard` `missing` in a
 repository whose approval gate does not judge yet).
