@@ -314,9 +314,9 @@ access."""
 ADR695_AUDIT = "workgroup.auto_merge pr.auto_merge_setting pr.auto_merge"
 """ADR-695 section 10 (contracts/changes/ADR-695.md): an admin switched auto-merge of a workgroup, a person set it on a
 pull-request link, the hub ordered a merge or an attempt ended; the read comes from INDEX.json."""
-ADR1088_AUDIT = "pr.auto_fix_setting pr.auto_fix pr.recheck"
-"""ADR-1088 sections 2, 7 and 10 (contracts/changes/PR-AUTO-FIX.md): a person set auto-fix on a pull-request link, an
-order to fix a conflict changed its state, or a client asked to read a link again."""
+ADR1088_AUDIT = "pr.auto_fix_setting pr.auto_fix"
+"""ADR-1088 sections 7 and 10 (contracts/changes/PR-AUTO-FIX.md): a person set auto-fix of a pull request, or an order
+to fix a conflict changed its state; the device's read of its orders comes from INDEX.json."""
 HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"

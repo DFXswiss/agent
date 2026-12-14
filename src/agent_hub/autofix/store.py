@@ -1,76 +1,69 @@
-"""The hub's orders to fix a merge conflict of a linked pull request as priority 1 (ADR-1088; 03-api.md section 6.1;
+"""The hub's orders to fix a merge conflict of a pull request as priority 1 (ADR-1088 sections 3, 4, 7, 8 and 10;
 feature `auto_fix_conflicts`).
 
-The conflict watch of ADR-608 (`agent_hub.contexts.watch`) stays the source: a conflict counts only when the watching
-device reports `conflict` with its key, after its own merge of the current base tip confirmed it; `checking` is never a
-conflict. On top of it, while the feature is on, the hub decides here, in the transaction of the report:
+The source is the hub's central pull request state, read only through the port `agent_hub.autofix.pulls` (I-5); no
+device reads GitHub for this decision. Per pull request, in one transaction (`decide`):
 
-- **The responsible task** (`Link.responsible`, ADR-1088 section 3 and decision 1): the link's own task while it is
-  open (`link_task`), else the task of the newest `pushed` or `rebased` involvement row of the link's epoch and tag if
-  that task is open (`last_pusher`), else none (`none`). No further fallback. Under the switch the watching task of a
-  closed task's link is that task when there is one (`watcher_sql`), so the responsible task's device reads, reports and
-  hands the fix. A closed task's link with neither an open responsible task nor a watching task of ADR-608 is assigned
-  for reading only (`read_only`, decision 2) to the device of the closed task's newest main session while the task's
-  owner still writes in the workgroup (`READ_ONLY_SQL`); its confirmed conflict is the one `no_task` report.
-- **In effect** (`Link.effective`): the setting of the link is `on` (no row: `on`, `hub.pr_link_auto_fix`), its task
-  or a watching task is open, the pull request has no outcome and the watch has not reported it `merged`.
-- **The order** (`decide`): a `conflict` of the responsible watching task on a writable branch makes an order
-  (`hub.pr_link_fix`, state `ordered`, priority 1) unless an order of the same conflict key exists that no `clean` read
-  cleared, an order of the same head is open (`ordered`, `handed`), or - for the same head - the newest order that was
-  taken was taken less than `SAME_HEAD_S` ago, its turn has not ended, or the task waits for a person's answer
-  (decision 4). An open order not handed yet of another head is `superseded` by the new one.
-- **Blocked** (`_block`): no responsible task (`no_task`, bound to the link's own task) or a branch the task cannot
-  write (the device's facts) makes a row `blocked` with its reason, once per link, head and reason; a person is told
-  once (`pr.conflict_unfixable`, `_notify`) - the task's assignee, else its owner (decision 3).
-- **Outcomes** (`_outcome`): `handed`, `taken` (counts as told for ADR-608), `outdated`, `lost` (the order is ordered
-  again for the next session) and `refused` (the order ends `lost` with the guest's code).
-- **Wake** (`wake`, decision 5): a task whose newest main session ended while its order is `ordered` is started like a
-  person's prompt would start it (reason `prompts.CONFLICT_FIX_REASON`), also after a person's stop or a failure HOT-51
-  would not retry, at most once per link and head; then the order is `blocked` with `wake_failed`.
-- **Clean** clears every order of the link (`cleared_at`) and outdates an open one; `merged` and `closed` outdate an
-  open one; an order not handed yet of a link whose auto-fix is no longer in effect is outdated.
-- **Retry until known** (`AGAIN_S`): a report `checking` with reason `pending` of a link in effect is answered with
-  `again_s` 15, 30 and 60 for the first three in a row (`hub.pr_link_watch.pending_reads`), then none.
+- **Lock**: the pull request's row of `hub.pr_fix_state` is taken `FOR UPDATE SKIP LOCKED`; a decision that does not get
+  it ends at once (the holder decides), so no decider ever waits for another.
+- **Scope**: a pull request is decided only while its repository is `live`; a repository whose reconciliation stopped
+  changes nothing (I-7). An ended pull request (`merged`, `closed`) outdates its open orders. A row that is not
+  consistent (I-2: `unknown`, or a `base_sha` that is not the base branch's tip) changes nothing at all.
+- **In effect**: the setting is `on` (`hub.pr_fix_setting`, no row: `on`) and at least one link of a task maps to the
+  pull request (I-3); else an order not handed yet is outdated and nothing else happens - a pull request no task ever
+  linked is never ordered and never reported.
+- **The responsible task** (`responsible`): over the pull request's links with the conflict watch's rule, imported and
+  not copied (`contexts.watch.WATCHER`, `WATCHING_TASK`): the link's own task while it is open, else the open task that
+  worked on it last in a working role; several links are read together, the newest link first.
+- **Clean** sets `cleared_at` on every order and outdates an open one. **Conflict**:
+  - no responsible task: `blocked/no_task`, bound to the task of the newest link;
+  - a fork whose owner has not installed the platform's App (`pulls.APP_SLUG`, I-6): `blocked/fork_unwritable` before
+    any order, with the install link as its step (`blocked.step`);
+  - a head the session's own operation found unwritable (`OPERATION_CODES`, read by the sweep, `blocked.refusals`) or
+    whose wake failed (`wake_failed`, `wake.wake`): no new order for that head (`HEAD_BLOCKED`);
+  - else an order (`hub.pr_fix`, `ordered`, priority 1, the text the hub builds with `agent_core.fix_instruction`)
+    unless one of the same pull request, head and base exists that no clean read cleared (`pr_fix_once`, also against a
+    concurrent decision), one of the same head is open, or - for the same head - the newest taken one was ordered less
+    than `SAME_HEAD_S` ago, its turn has not ended or the task waits for a person's answer (decision 4). An order not
+    handed yet of another head or base is `superseded` by the new one, else `outdated`.
+- A blocked occasion is told once per pull request, head and reason (`pr.conflict_unfixable`, `notify`) to the task's
+  assignee, else its owner.
 
-Everything is audited `pr.auto_fix {epoch, event, order_id, reason, code}` on the order's task and counted as
-`agent_auto_fix_total{event}` after the commit (`count`). The hub deletes nothing (E-66): an order ends by its state, a
-setting changes in place.
+Everything is audited `pr.auto_fix {pull_id, event, order_id, reason, code}` on the order's task and counted as
+`agent_auto_fix_total{event}` after the commit (`count`). The hub deletes nothing (E-66).
 """
 
 from __future__ import annotations
 
+import importlib
 import logging
 import threading
 from collections import Counter
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
-from agent_hub.audit.recorder import unchanged
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.errors import HubError
 from agent_hub.features import AUTO_FIX_CONFLICTS, Switches
 from agent_hub.notifications import work as notices
-from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
 
+from . import pulls as port
+
 Connection = psycopg.Connection[Any]
-Key = tuple[str, int, str]
-"""A link: `(wg_id, epoch, tag)`."""
 LOG = logging.getLogger("agent_hub.autofix")
 FEATURE = AUTO_FIX_CONFLICTS
 AUDIT = "pr.auto_fix"
 AUDIT_SETTING = "pr.auto_fix_setting"
-AUDIT_RECHECK = "pr.recheck"
 NOTIFICATION = "pr.conflict_unfixable"
-HINT = "pr_watch_now"
+HINT = "fix_order_now"
 ON, OFF = "on", "off"
 ORDERED, HANDED, TAKEN, OUTDATED, SUPERSEDED, LOST, BLOCKED = (
     "ordered",
@@ -82,30 +75,36 @@ ORDERED, HANDED, TAKEN, OUTDATED, SUPERSEDED, LOST, BLOCKED = (
     "blocked",
 )
 STATES = (ORDERED, HANDED, TAKEN, OUTDATED, SUPERSEDED, LOST, BLOCKED)
-"""The states of a row of `hub.pr_link_fix` (`contracts/enums/auto-fix-states.json`)."""
+"""The states of a row of `hub.pr_fix` (`contracts/enums/auto-fix-states.json`)."""
 OPEN = (ORDERED, HANDED)
 SHOWN = (ORDERED, HANDED, TAKEN, BLOCKED)
-"""The states a link shows of its newest row while no `clean` read cleared it; any other shows `idle`."""
 IDLE = "idle"
-UNWRITABLE = ("fork_unwritable", "branch_protected", "repo_not_allowed", "identity", "not_connected")
-NO_TASK, WAKE_FAILED = "no_task", "wake_failed"
-REASONS = (*UNWRITABLE, NO_TASK, WAKE_FAILED)
+NO_TASK, WAKE_FAILED, UNDELIVERED, FORK_UNWRITABLE = "no_task", "wake_failed", "undelivered", "fork_unwritable"
+OPERATION_CODES = ("branch_protected", "repo_not_allowed", "identity", "not_connected", "merge_unsupported")
+"""The refusals of the session's own `github.merge_base` or `github.push` that block a head (section 8)."""
+HEAD_BLOCKED = (*OPERATION_CODES, WAKE_FAILED)
+"""The blocked reasons after which no new order is made for that head (a new head is ordered again; sections 6a, 8)."""
+REASONS = (FORK_UNWRITABLE, *OPERATION_CODES, NO_TASK, WAKE_FAILED, UNDELIVERED)
 """`contracts/enums/auto-fix-reasons.json`."""
-OUTCOMES = ("handed", "taken", "outdated", "lost", "refused")
 EVENTS = (ORDERED, HANDED, TAKEN, OUTDATED, SUPERSEDED, LOST, BLOCKED, "started", "notified")
 PRIORITY = 1
 SAME_HEAD_S = 3600
 """For the same head, a new order only when the newest order taken was ordered at least this long ago (decision 4)."""
-HINT_GAP_S = 30
-"""At most one hint `pr_watch_now` per device in this many seconds after pushes to a base (ADR-1088 section 2)."""
-AGAIN_S = (15, 30, 60)
-"""`again_s` for the first three reports in a row of `checking` with reason `pending` (ADR-1088 section 2)."""
-PUSHER_ROLES = ("pushed", "rebased")
+REHAND_AFTER_S = 300
+"""`rehand_after_s` of an order: a device hands a handed order again when its prompt was not taken this long after the
+hand-over (the order's prompt ID makes it the same prompt; ADR-1088 section 13)."""
+HOLD_S = 900
+"""`hold_s` of an order: the longest a device holds a person's prompt back behind a handed priority-1 prompt that was
+not taken yet; then the person's prompt is delivered all the same (ADR-1088 section 13)."""
 TURN_ENDED = ("idle", "suspended", "failed", "stopped")
 """Session states that end the turn that took an order (`hub.session_transition`)."""
-WAITING_PERSON = "(SELECT 1 FROM hub.task_attention a WHERE a.task_id = %s AND a.category = 'needs_decision'"
-WAITING_PERSON += " AND a.reason IN ('question', 'approval'))"
+WAITING_PERSON = (
+    "(SELECT 1 FROM hub.task_attention a WHERE a.task_id = %s AND a.category = 'needs_decision'"
+    " AND a.reason IN ('question', 'approval'))"
+)
 """The task waits for a person's answer: its attention record names an open `human.question` or `human.approval`."""
+PULL_LOCK = 742181088
+"""The advisory lock class of one pull request's auto-fix rows, with `hashtext(pull_id)` (`hold`)."""
 METRIC = "agent_auto_fix_total"
 COUNTS: Counter[str] = Counter()
 _lock = threading.Lock()
@@ -117,416 +116,215 @@ def enabled(switches: Switches | None) -> bool:
 
 
 def count(event: str) -> None:
-    """Count one event of `agent_auto_fix_total` after the commit (the log line and the process counter, as
-    `agent_hub.automerge.metrics`)."""
+    """Count one event of `agent_auto_fix_total` after the commit (the log line and the process counter)."""
     with _lock:
         COUNTS[event] += 1
     LOG.info("metric %s event=%s", METRIC, event)
 
 
-def pusher_sql(link: str) -> str:
-    """SQL of the task of the newest `pushed` or `rebased` involvement row of the link `link` (an alias of
-    `hub.pr_link`), null without one."""
-    roles = ", ".join(f"'{role}'" for role in PUSHER_ROLES)
-    return (
-        f"(SELECT p.task_id FROM hub.pr_involvement p WHERE p.wg_id = {link}.wg_id AND p.epoch = {link}.epoch"
-        f" AND p.tag = {link}.tag AND p.role IN ({roles}) ORDER BY p.at DESC, p.id DESC LIMIT 1)"
-    )
-
-
-def watcher_sql(link: str) -> str:
-    """The condition on an involvement row `i` that makes the watching task of a closed task's link the open task of
-    rule 2 when there is one (module docstring); without one any row of ADR-608's choice stays."""
-    pusher = pusher_sql(link)
-    return (
-        f" AND (i.task_id = {pusher} OR NOT EXISTS (SELECT 1 FROM hub.task pt WHERE pt.id = {pusher}"
-        " AND pt.state <> 'closed'))"
-    )
-
-
-def setting_sql(link: str) -> str:
-    """SQL of the setting of the link `link` (`on` without a row)."""
-    return (
-        f"COALESCE((SELECT s.setting FROM hub.pr_link_auto_fix s WHERE s.wg_id = {link}.wg_id"
-        f" AND s.epoch = {link}.epoch AND s.tag = {link}.tag), 'on')"
-    )
-
-
-READ_ONLY_SQL = (
-    "(t.state = 'closed' AND i.task_id IS NULL AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
-    " AND {setting} = 'on' AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement ro JOIN hub.task rt ON rt.id = ro.task_id"
-    " WHERE ro.wg_id = l.wg_id AND ro.epoch = l.epoch AND ro.tag = l.tag AND rt.state <> 'closed')"
-    " AND EXISTS (SELECT 1 FROM hub.wg_access a JOIN hub.wg g ON g.id = a.wg_id JOIN hub.org_member m"
-    " ON m.org_id = g.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL WHERE a.wg_id = l.wg_id"
-    " AND a.user_id = t.owner_id AND a.revoked_seq IS NULL AND a.access = 'write' AND g.archived_seq IS NULL))"
-).format(setting=setting_sql("l"))
-"""A closed task's link assigned for reading only (decision 2), over `hub.pr_link l`, its `hub.task t`, the watching
-row `i` of `contexts.watch` and `hub.pr_link_watch w`: no outcome, not reported merged, auto-fix `on`, no open task took
-part in it, and the task's owner still writes in the workgroup (an active member with `write` on a live workgroup)."""
-
-
-@dataclass(frozen=True)
-class Facts:
-    """`auto_fix.facts` of a report item (ADR-1088 section 5)."""
-
-    head_key: str
-    writable: bool
-    unwritable: str | None
-    sealed_step: str | None
-
-
-@dataclass(frozen=True)
-class Outcome:
-    """`auto_fix.outcome` of a report item."""
-
-    id: UUID
-    outcome: str
-    session_id: UUID | None
-    code: str | None
-
-
-@dataclass(frozen=True)
-class Report:
-    """`auto_fix` of a report item."""
-
-    facts: Facts | None
-    outcome: Outcome | None
-
-
-@dataclass(frozen=True)
-class Reporter:
-    """Who reported (the device and the newest main session of the watching task), the watching task, its state and
-    whether the link is assigned for reading only."""
-
-    device: UUID
-    session_id: UUID
-    session_state: str
-    task_id: UUID
-    task_open: bool
-    read_only: bool = False
-
-
-@dataclass(frozen=True)
-class Link:
-    """What the hub decides auto-fix of one link by."""
-
-    key: Key
-    org_id: UUID
-    task_id: UUID
-    task_open: bool
-    pusher: UUID | None
-    pusher_open: bool
-    adopted: bool
-    setting: str
-    ended: bool
-
-    @property
-    def responsible(self) -> tuple[UUID | None, str]:
-        """The responsible task and its case (module docstring)."""
-        if self.task_open:
-            return self.task_id, "link_task"
-        if self.pusher is not None and self.pusher_open:
-            return self.pusher, "last_pusher"
-        return None, "none"
-
-    @property
-    def effective(self) -> bool:
-        """Auto-fix is in effect for the link (the switch is the caller's)."""
-        return self.setting == ON and (self.task_open or self.adopted) and not self.ended
-
-
 @dataclass(frozen=True)
 class Order:
-    """A row of `hub.pr_link_fix`."""
+    """A row of `hub.pr_fix`."""
 
     id: UUID
+    pull_id: UUID
+    org_id: UUID
     task_id: UUID
-    conflict_key: str
-    head_key: str | None
+    head_sha: str
+    base_sha: str
+    base_ref: str
     state: str
     reason: str | None
+    text: str | None
     session_id: UUID | None
     started_session_id: UUID | None
-    sealed_step: str | None
+    error_code: str | None
     ordered_at: datetime
+    handed_at: datetime | None
     taken_at: datetime | None
+    ended_at: datetime | None
     cleared_at: datetime | None
     notified_at: datetime | None
 
 
-_ORDER_COLUMNS = (
-    "id, task_id, conflict_key, head_key, state, reason, session_id, started_session_id, sealed_step, ordered_at,"
-    " taken_at, cleared_at, notified_at"
+COLUMNS = (
+    "id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, reason, text, session_id, started_session_id,"
+    " error_code, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at"
 )
-_SCAN = "SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[])"
 
 
-def _keys(keys: list[Key]) -> tuple[list[str], list[int], list[str]]:
-    return [key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys]
-
-
-def _links_sql() -> str:
-    from agent_hub.contexts.watch import WORKING_ROLES  # noqa: PLC0415 - the watch imports this module
-
-    roles = ", ".join(f"'{role}'" for role in WORKING_ROLES)
-    return (
-        "SELECT l.wg_id, l.epoch, l.tag, t.org_id, l.task_id, t.state <> 'closed', p.task_id,"
-        " COALESCE(pt.state <> 'closed', false), EXISTS (SELECT 1 FROM hub.pr_involvement i JOIN hub.task it"
-        " ON it.id = i.task_id WHERE i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag"
-        f" AND it.state <> 'closed' AND i.role IN ({roles})), {setting_sql('l')},"
-        " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged'"
-        f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id LEFT JOIN LATERAL (SELECT {pusher_sql('l')}"
-        " AS task_id) p ON true LEFT JOIN hub.task pt ON pt.id = p.task_id"
-        " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-        f" WHERE (l.wg_id, l.epoch, l.tag) IN ({_SCAN})"
-    )
-
-
-def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
-    """The facts of each known link of `keys`."""
-    wanted = list(dict.fromkeys(keys))
-    if not wanted:
-        return {}
-    rows = connection.execute(_links_sql(), _keys(wanted)).fetchall()
-    found: dict[Key, Link] = {}
-    for row in rows:
-        key = (str(row[0]), row[1], row[2])
-        found[key] = Link(key, row[3], row[4], bool(row[5]), row[6], bool(row[7]), bool(row[8]), row[9], bool(row[10]))
-    return found
-
-
-def _orders(connection: Connection, key: Key, *, lock: bool = False) -> list[Order]:
-    """The rows of the link, newest first."""
+def orders(connection: Connection, pull_id: UUID, *, lock: bool = False) -> list[Order]:
+    """The rows of the pull request, newest first."""
     rows = connection.execute(
-        f"SELECT {_ORDER_COLUMNS} FROM hub.pr_link_fix WHERE wg_id = %s AND epoch = %s AND tag = %s"
-        f" ORDER BY ordered_at DESC, id DESC{' FOR UPDATE' if lock else ''}",
-        key,
+        f"SELECT {COLUMNS} FROM hub.pr_fix WHERE pull_id = %s ORDER BY ordered_at DESC, id DESC"
+        f"{' FOR UPDATE' if lock else ''}",
+        (pull_id,),
     ).fetchall()
     return [Order(*row) for row in rows]
 
 
-def _newest(connection: Connection, keys: list[Key]) -> dict[Key, tuple[Order, datetime | None]]:
-    """The newest row of each link and the time of its newest order (not a blocked row)."""
-    if not keys:
-        return {}
-    rows = connection.execute(
-        f"SELECT DISTINCT ON (f.wg_id, f.epoch, f.tag) f.wg_id, f.epoch, f.tag, {_columns('f')},"
-        " (SELECT max(o.ordered_at) FROM hub.pr_link_fix o WHERE o.wg_id = f.wg_id AND o.epoch = f.epoch"
-        " AND o.tag = f.tag AND o.state <> 'blocked') FROM hub.pr_link_fix f"
-        f" WHERE (f.wg_id, f.epoch, f.tag) IN ({_SCAN}) ORDER BY f.wg_id, f.epoch, f.tag, f.ordered_at DESC, f.id DESC",
-        _keys(keys),
-    ).fetchall()
-    return {(str(row[0]), row[1], row[2]): (Order(*row[3:16]), row[16]) for row in rows}
-
-
-def _columns(alias: str) -> str:
-    return ", ".join(f"{alias}.{column.strip()}" for column in _ORDER_COLUMNS.split(","))
-
-
-def _state(order: Order | None) -> str:
-    if order is None or order.state not in SHOWN or order.cleared_at is not None:
-        return IDLE
-    return order.state
-
-
-def _view(link: Link, newest: tuple[Order, datetime | None] | None) -> dict[str, Any]:
-    order = None if newest is None else newest[0]
-    state = _state(order)
-    blocked = state == BLOCKED and order is not None
-    return {
-        "setting": link.setting,
-        "effective": link.effective,
-        "state": state,
-        "reason": order.reason if blocked and order is not None else None,
-        "last_ordered_at": None if newest is None or newest[1] is None else format_time(newest[1]),
-        "order": None
-        if order is None
-        else {"id": str(order.id), "state": order.state, "at": format_time(order.ordered_at)},
-        "step": (
-            {"task_id": str(order.task_id), "sealed": order.sealed_step}
-            if blocked and order is not None and order.sealed_step is not None
-            else None
-        ),
-    }
-
-
-def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]) -> dict[tuple[int, str], Any]:
-    """`auto_fix` of each link `(epoch, tag)` of the workgroup (`api/objects.json#/$defs/pr_link_auto_fix`): the link
-    reads and the frame `pr_watch` while the feature is on."""
-    wanted = [(str(wg_id), epoch, tag) for epoch, tag in keys]
-    found = links(connection, wanted)
-    newest = _newest(connection, list(found))
-    return {(key[1], key[2]): _view(link, newest.get(key)) for key, link in found.items()}
-
-
-def _wire(order: Order) -> dict[str, Any]:
-    """An open order as the device carries it out (`auto_fix_order`)."""
-    return {
-        "id": str(order.id),
-        "conflict_key": order.conflict_key,
-        "head_key": order.head_key,
-        "priority": PRIORITY,
-        "state": order.state,
-    }
-
-
-def _open_for(orders: list[Order], task_id: UUID) -> Order | None:
-    """The newest open order of the watching task `task_id`."""
-    return next((order for order in orders if order.state in OPEN and order.task_id == task_id), None)
-
-
-def assignments(connection: Connection, items: Iterable[tuple[Key, UUID, bool]]) -> dict[Key, dict[str, Any]]:
-    """`auto_fix` of the assignment items `(link, watching task, read_only)` (`auto_fix_assignment`): only for a link
-    in effect and for a link assigned for reading only."""
-    wanted = list(items)
-    found = links(connection, (key for key, _task, _read_only in wanted))
-    answers: dict[Key, dict[str, Any]] = {}
-    for key, task_id, read_only in wanted:
-        link = found.get(key)
-        if link is None or not (read_only or link.effective):
-            continue
-        order = None if read_only else _open_for(_orders(connection, key), task_id)
-        answers[key] = {
-            "in_effect": link.effective and not read_only,
-            "read_only": read_only,
-            "responsible": link.responsible[1],
-            "order": None if order is None else _wire(order),
-        }
-    return answers
-
-
-def _audit(
-    connection: Connection,
-    link: Link,
-    order: Order,
-    actor: tuple[str, UUID | None, UUID | None],
-    event: str,
-    *,
-    now: datetime,
-    code: str | None = None,
-) -> None:
-    """`pr.auto_fix` on the order's task (actor `(kind, id, device)`; target the link)."""
-    kind, actor_id, device = actor
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind=kind,
-            actor_id=actor_id,
-            action=AUDIT,
-            result="ok",
-            org_id=link.org_id,
-            wg_id=UUID(link.key[0]),
-            task_id=order.task_id,
-            session_id=order.session_id,
-            device_id=device,
-            target_kind="pr_link",
-            target_id=link.key[2],
-            detail={
-                "epoch": link.key[1],
-                "event": event,
-                "order_id": str(order.id),
-                "reason": order.reason if event in (BLOCKED, "notified") else None,
-                "code": code,
-            },
-        ),
-    )
-
-
-def _set(connection: Connection, order: Order, **values: Any) -> Order:
-    """Update the row (`values` by column) and return it as stored."""
-    names = ", ".join(f"{name} = %s" for name in values)
+def order_of(connection: Connection, order_id: UUID, *, lock: bool = False) -> Order | None:
     row = connection.execute(
-        f"UPDATE hub.pr_link_fix SET {names} WHERE id = %s RETURNING {_ORDER_COLUMNS}", (*values.values(), order.id)
+        f"SELECT {COLUMNS} FROM hub.pr_fix WHERE id = %s{' FOR UPDATE' if lock else ''}", (order_id,)
     ).fetchone()
-    return Order(*cast(tuple[Any, ...], row))
+    return None if row is None else Order(*row)
 
 
-def _insert(connection: Connection, key: Key, values: dict[str, Any], now: datetime) -> Order:
-    order_id = UUID(uuid7(int(now.timestamp() * 1000)))
-    row = connection.execute(
-        "INSERT INTO hub.pr_link_fix (id, wg_id, epoch, tag, task_id, conflict_key, head_key, state, reason,"
-        " sealed_step, ordered_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-        f" RETURNING {_ORDER_COLUMNS}",
-        (
-            order_id,
-            *key,
-            values["task_id"],
-            values["conflict_key"],
-            values["head_key"],
-            values["state"],
-            values.get("reason"),
-            values.get("sealed_step"),
-            now,
-        ),
-    ).fetchone()
-    return Order(*cast(tuple[Any, ...], row))
+def setting(connection: Connection, pull_id: UUID) -> str:
+    row = connection.execute("SELECT setting FROM hub.pr_fix_setting WHERE pull_id = %s", (pull_id,)).fetchone()
+    return ON if row is None else cast(str, row[0])
 
 
 @dataclass
 class Decision:
-    """The state of one report item's decision: the link, who acts, the events audited (counted after the commit)."""
+    """One transaction's decisions: who acts, the time, the switches, the effects and the events audited."""
 
     connection: Connection
-    link: Link
-    actor: tuple[str, UUID | None, UUID | None]
     now: datetime
     switches: Switches
     effects: Effects
-    events: list[str]
+    actor: tuple[str, UUID | None, UUID | None] = ("hub", None, None)
+    events: list[str] = field(default_factory=list)
 
     def audit(self, order: Order, event: str, code: str | None = None) -> None:
-        _audit(self.connection, self.link, order, self.actor, event, now=self.now, code=code)
+        """`pr.auto_fix` on the order's task (actor `(kind, id, device)`; target the pull request)."""
+        kind, actor_id, device = self.actor
+        wg = self.connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (order.task_id,)).fetchone()
+        append_audit(
+            self.connection,
+            AuditRow(
+                at=self.now,
+                actor_kind=kind,
+                actor_id=actor_id,
+                action=AUDIT,
+                result="ok",
+                org_id=order.org_id,
+                wg_id=None if wg is None else cast(UUID, wg[0]),
+                task_id=order.task_id,
+                session_id=order.session_id,
+                device_id=device,
+                target_kind="pull",
+                target_id=str(order.pull_id),
+                detail={
+                    "pull_id": str(order.pull_id),
+                    "event": event,
+                    "order_id": str(order.id),
+                    "reason": order.reason if event in (BLOCKED, "notified", LOST) else None,
+                    "code": code,
+                },
+            ),
+        )
         self.events.append(event)
 
 
-def _end(decision: Decision, orders: list[Order], states: tuple[str, ...], into: str) -> None:
-    """End the orders of the link in `states` as `into` (`outdated`, `superseded`), audited."""
-    for order in orders:
+def set_row(connection: Connection, order: Order, **values: Any) -> Order:
+    """Update the row (`values` by column) and return it as stored."""
+    names = ", ".join(f"{name} = %s" for name in values)
+    row = connection.execute(
+        f"UPDATE hub.pr_fix SET {names} WHERE id = %s RETURNING {COLUMNS}", (*values.values(), order.id)
+    ).fetchone()
+    return Order(*cast(tuple[Any, ...], row))
+
+
+def _insert(connection: Connection, pull: port.Pull, values: dict[str, Any], now: datetime) -> Order | None:
+    """A new row; None when `pr_fix_once` holds one of the same pull request, head and base already (a concurrent
+    decision made it)."""
+    order_id = UUID(uuid7(int(now.timestamp() * 1000)))
+    text = values.get("text")
+    if callable(text):
+        text = text(order_id)
+    row = connection.execute(
+        "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, reason, text,"
+        " ordered_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING"
+        f" RETURNING {COLUMNS}",
+        (
+            order_id,
+            pull.id,
+            pull.org_id,
+            values["task_id"],
+            pull.head_sha,
+            pull.base_sha,
+            pull.base_ref,
+            values["state"],
+            values.get("reason"),
+            text,
+            now,
+        ),
+    ).fetchone()
+    return None if row is None else Order(*row)
+
+
+def end(decision: Decision, found: Iterable[Order], states: tuple[str, ...], into: str) -> None:
+    """End the orders in `states` as `into` (`outdated`, `superseded`), audited."""
+    for order in found:
         if order.state in states:
-            decision.audit(_set(decision.connection, order, state=into, ended_at=decision.now), into)
+            decision.audit(set_row(decision.connection, order, state=into, ended_at=decision.now), into)
 
 
-def _notify(decision: Decision, order: Order) -> None:
-    """Tell a person of a blocked row once per link, head and reason (`pr.conflict_unfixable`): the task's assignee,
-    else its owner (the task the row names); `notified_at` is set also when the person reads no more."""
+def notify(decision: Decision, order: Order) -> None:
+    """Tell a person of a blocked or undelivered occasion once per pull request, head and reason
+    (`pr.conflict_unfixable`): the task's assignee, else its owner; `notified_at` is set also when that person reads
+    the workgroup no more, so nothing is told in a loop."""
     connection, now = decision.connection, decision.now
     told = connection.execute(
-        "SELECT 1 FROM hub.pr_link_fix WHERE wg_id = %s AND epoch = %s AND tag = %s AND state = 'blocked'"
-        " AND reason = %s AND head_key IS NOT DISTINCT FROM %s AND notified_at IS NOT NULL",
-        (*decision.link.key, order.reason, order.head_key),
+        "SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND reason = %s AND head_sha = %s AND notified_at IS NOT NULL"
+        " AND id <> %s",
+        (order.pull_id, order.reason, order.head_sha, order.id),
     ).fetchone()
-    if told is not None:
-        return
-    row = connection.execute(
-        "SELECT id, org_id, wg_id, owner_id, state, state_reason, assignee_id FROM hub.task WHERE id = %s",
-        (order.task_id,),
-    ).fetchone()
-    task = TaskRow(*cast(tuple[Any, ...], row)[:6])
-    recipient = cast(UUID, cast(tuple[Any, ...], row)[6] or task.owner_id)
-    ref = f"{order.reason}:{order.id}:"
-    if notices.notify(connection, decision.switches, NOTIFICATION, task, [recipient], actor=None, now=now, ref=ref):
-        notices.announce(decision.effects, task.id, now)
-    decision.audit(_set(connection, order, notified_at=now), "notified")
+    if told is None:
+        row = cast(
+            tuple[Any, ...],
+            connection.execute(
+                "SELECT id, org_id, wg_id, owner_id, state, state_reason, assignee_id FROM hub.task WHERE id = %s",
+                (order.task_id,),
+            ).fetchone(),
+        )
+        task = TaskRow(*row[:6])
+        recipient = cast(UUID, row[6] or task.owner_id)
+        ref = f"{order.reason}:{order.id}:{order.pull_id}"
+        if notices.notify(connection, decision.switches, NOTIFICATION, task, [recipient], actor=None, now=now, ref=ref):
+            notices.announce(decision.effects, task.id, now)
+    decision.audit(set_row(connection, order, notified_at=now), "notified")
 
 
-def _block(decision: Decision, values: dict[str, Any]) -> None:
-    """A conflict the hub cannot order (module docstring, "Blocked"): one row per link, head and reason."""
-    connection, key = decision.connection, decision.link.key
-    found = connection.execute(
-        "SELECT 1 FROM hub.pr_link_fix WHERE wg_id = %s AND epoch = %s AND tag = %s AND state = 'blocked'"
-        " AND reason = %s AND head_key IS NOT DISTINCT FROM %s",
-        (*key, values["reason"], values["head_key"]),
+def block(decision: Decision, pull: port.Pull, task_id: UUID, reason: str) -> None:
+    """A conflict the hub cannot order: one blocked row per pull request, head and reason, told once."""
+    found = decision.connection.execute(
+        "SELECT 1 FROM hub.pr_fix WHERE pull_id = %s AND state = 'blocked' AND reason = %s AND head_sha = %s",
+        (pull.id, reason, pull.head_sha),
     ).fetchone()
     if found is not None:
         return
-    order = _insert(connection, key, {**values, "state": BLOCKED}, decision.now)
-    decision.audit(order, BLOCKED)
-    _notify(decision, order)
+    row = cast(
+        Order,
+        _insert(decision.connection, pull, {"task_id": task_id, "state": BLOCKED, "reason": reason}, decision.now),
+    )
+    decision.audit(row, BLOCKED)
+    notify(decision, row)
+
+
+def responsible(connection: Connection, links: Sequence[port.Link]) -> tuple[UUID | None, UUID | None]:
+    """The responsible task of a pull request over its links and the task of its newest link: the conflict watch's rule
+    (`contexts.watch.WATCHER`, `WATCHING_TASK`, imported), the newest link first; `(None, newest)` without an open
+    one."""
+    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this package for its assignment
+
+    if not links:
+        return None, None
+    rows = connection.execute(
+        f"SELECT {watch.WATCHING_TASK}, t.state <> 'closed' OR i.task_id IS NOT NULL, l.task_id"
+        f" FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{watch.WATCHER}"
+        " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%s::uuid[], %s::int[], %s::text[]))"
+        " ORDER BY l.created_at DESC, l.epoch DESC, l.tag",
+        ([link[0] for link in links], [link[1] for link in links], [link[2] for link in links]),
+    ).fetchall()
+    if not rows:
+        return None, None
+    chosen = next((cast(UUID, row[0]) for row in rows if row[1]), None)
+    return chosen, cast(UUID, rows[0][2])
 
 
 def _turn_ended(connection: Connection, order: Order) -> bool:
-    """The turn that took the order ended: its session went to a state that ends a turn after it took it."""
     found = connection.execute(
         "SELECT 1 FROM hub.session_transition WHERE session_id = %s AND at >= %s AND state = ANY(%s) LIMIT 1",
         (order.session_id, order.taken_at, list(TURN_ENDED)),
@@ -534,12 +332,13 @@ def _turn_ended(connection: Connection, order: Order) -> bool:
     return found is not None
 
 
-def _may_order(decision: Decision, orders: list[Order], conflict_key: str, head_key: str, task_id: UUID) -> bool:
-    """No repeats (module docstring, "The order"; decision 4)."""
-    made = [order for order in orders if order.state != BLOCKED]
-    if any(order.conflict_key == conflict_key and order.cleared_at is None for order in made):
+def _may_order(decision: Decision, found: list[Order], pull: port.Pull, task_id: UUID, stale: set[UUID]) -> bool:
+    """No repeats (module docstring; decision 4); `stale` are the orders this decision ends anyway."""
+    made = [order for order in found if order.state != BLOCKED and order.id not in stale]
+    key = (pull.head_sha, pull.base_sha)
+    if any((order.head_sha, order.base_sha) == key and order.cleared_at is None for order in made):
         return False
-    same = [order for order in made if order.head_key == head_key]
+    same = [order for order in made if order.head_sha == pull.head_sha]
     if any(order.state in OPEN for order in same):
         return False
     taken = next((order for order in same if order.taken_at is not None), None)
@@ -551,344 +350,212 @@ def _may_order(decision: Decision, orders: list[Order], conflict_key: str, head_
     return connection.execute(f"SELECT EXISTS {WAITING_PERSON}", (task_id,)).fetchone() == (False,)
 
 
-def _conflict(decision: Decision, item: Any, reporter: Reporter, facts: Facts | None) -> None:
-    """The order or the blocked row of a confirmed conflict (module docstring)."""
-    link, key = decision.link, item.conflict_key
-    task_id, _case = link.responsible
-    head = None if facts is None else facts.head_key
-    if task_id is None:
-        _block(decision, {"task_id": link.task_id, "conflict_key": key, "head_key": head, "reason": NO_TASK})
-        return
-    if facts is None or task_id != reporter.task_id:
-        return  # nothing measured, or a watching task that is not the responsible one: nothing to decide
-    if not facts.writable:
-        reason = facts.unwritable if facts.unwritable in UNWRITABLE else "identity"
-        step = facts.sealed_step
-        _block(
-            decision, {"task_id": task_id, "conflict_key": key, "head_key": head, "reason": reason, "sealed_step": step}
-        )
-        return
-    orders = _orders(decision.connection, link.key, lock=True)
-    if not _may_order(decision, orders, key, facts.head_key, task_id):
-        return
-    _end(decision, [order for order in orders if order.head_key != facts.head_key], (ORDERED,), SUPERSEDED)
-    order = _insert(
-        decision.connection,
-        link.key,
-        {"task_id": task_id, "conflict_key": key, "head_key": facts.head_key, "state": ORDERED},
-        decision.now,
-    )
-    decision.audit(order, ORDERED)
-
-
-def _outcome(decision: Decision, outcome: Outcome, reporter: Reporter) -> None:
-    """The outcome of an order of the link the device carried out or dropped (module docstring, "Outcomes"); an
-    outcome of an order that is not open, or of another link, changes nothing."""
-    connection = decision.connection
-    orders = _orders(connection, decision.link.key, lock=True)
-    order = next((found for found in orders if found.id == outcome.id and found.state in OPEN), None)
-    if order is None:
-        return
-    now = decision.now
-    if outcome.outcome == "handed" and order.state == ORDERED:
-        decision.audit(_set(connection, order, state=HANDED, session_id=outcome.session_id, handed_at=now), HANDED)
-    elif outcome.outcome == "taken":
-        session = outcome.session_id or order.session_id or reporter.session_id
-        taken = _set(connection, order, state=TAKEN, session_id=session, taken_at=now, handed_at=now)
-        decision.audit(taken, TAKEN)
-        # a taken order counts as told (ADR-608): `untold` and `blocked/conflict_untold` see it
-        connection.execute(
-            "UPDATE hub.pr_link_watch SET told_key = %s, told_at = %s, told_session_id = %s WHERE wg_id = %s"
-            " AND epoch = %s AND tag = %s AND state = 'conflict' AND conflict_key = %s",
-            (order.conflict_key, now, session, *decision.link.key, order.conflict_key),
-        )
-    elif outcome.outcome == "outdated":
-        decision.audit(_set(connection, order, state=OUTDATED, ended_at=now), OUTDATED)
-    elif outcome.outcome == "lost":
-        # the session ended before its agent took it: ordered again, for the next session (wake)
-        decision.audit(_set(connection, order, state=ORDERED, session_id=None, handed_at=None), LOST)
-    elif outcome.outcome == "refused":
-        decision.audit(_set(connection, order, state=LOST, ended_at=now), LOST, outcome.code)
-
-
-def _pending(connection: Connection, item: Any, effective: bool) -> int | None:
-    """`again_s` of the item, and the count of reports in a row of `checking` with reason `pending`."""
-    key = (item.wg_id, item.epoch, item.tag)
-    if not (effective and item.state == "checking" and item.reason == "pending"):
-        connection.execute(
-            "UPDATE hub.pr_link_watch SET pending_reads = 0 WHERE wg_id = %s AND epoch = %s AND tag = %s"
-            " AND pending_reads <> 0",
-            key,
-        )
-        return None
+def newest_session(connection: Connection, task_id: UUID) -> tuple[UUID, str, UUID | None] | None:
+    """`(id, state, device_id)` of the task's newest main session."""
     row = connection.execute(
-        "UPDATE hub.pr_link_watch SET pending_reads = pending_reads + 1 WHERE wg_id = %s AND epoch = %s AND tag = %s"
-        " RETURNING pending_reads",
-        key,
+        "SELECT id, state, device_id FROM hub.session WHERE task_id = %s AND depth = 0"
+        " ORDER BY created_at DESC, id DESC LIMIT 1",
+        (task_id,),
     ).fetchone()
-    reads = 0 if row is None else int(row[0])
-    return AGAIN_S[reads - 1] if 1 <= reads <= len(AGAIN_S) else None
+    return None if row is None else (cast(UUID, row[0]), cast(str, row[1]), cast(UUID | None, row[2]))
 
 
-def decide(
-    connection: Connection,
-    item: Any,
-    report: Report | None,
-    reporter: Reporter,
-    *,
-    switches: Switches,
-    now: datetime,
-    effects: Effects,
-    wake_allowed: bool,
-    online_seconds: int,
-) -> tuple[dict[str, Any] | None, list[str]]:
-    """Decide auto-fix of one report item of `contexts.watch.report` after its merge state was kept (module docstring):
-    the answer's `auto_fix` (None for a link whose assignment carried none) and the events audited."""
-    key: Key = (item.wg_id, item.epoch, item.tag)
-    link = links(connection, [key]).get(key)
-    if link is None:  # pragma: no cover - the watch found the link in this transaction
-        return None, []
-    decision = Decision(connection, link, ("device", reporter.device, reporter.device), now, switches, effects, [])
-    effective = link.effective and not reporter.read_only
-    if report is not None and report.outcome is not None and not reporter.read_only:
-        _outcome(decision, report.outcome, reporter)
-    orders = _orders(connection, key, lock=True)
-    if item.state == "clean":
-        connection.execute(
-            "UPDATE hub.pr_link_fix SET cleared_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s"
-            " AND cleared_at IS NULL",
-            (now, *key),
+def hint(decision: Decision, task_id: UUID) -> None:
+    """The content-free hint `fix_order_now` to the device of the task's newest main session (after the commit)."""
+    found = newest_session(decision.connection, task_id)
+    if found is not None and found[2] is not None:
+        decision.effects.hint(found[2], HINT, {})
+
+
+def _text(pull: port.Pull) -> Any:
+    """The builder of the order's instruction text (section 5): v2 with its reason line, from the central state. The
+    text's single source is `agent_core.fix_instruction` (ADR-1088 section 9, part B), read by name when an order is
+    made."""
+    fix_instruction = importlib.import_module("agent_core.fix_instruction")
+
+    def build(order_id: UUID) -> str:
+        return cast(
+            str,
+            fix_instruction.ordered(
+                pull.repo,
+                pull.number,
+                base_ref=pull.base_ref,
+                base_sha=pull.base_sha,
+                head_sha=pull.head_sha,
+                order_id=str(order_id),
+            ),
         )
-    if item.state in ("clean", "merged", "closed"):
-        _end(decision, orders, OPEN, OUTDATED)
-    elif not effective:
-        _end(decision, orders, (ORDERED,), OUTDATED)  # switched off per link, or no longer in effect
-    if item.state == "conflict" and (effective or reporter.read_only):
-        _conflict(decision, item, reporter, None if report is None else report.facts)
-    again = _pending(connection, item, effective) if reporter.task_open else None
-    if wake_allowed and effective:
-        wake(decision, reporter, online_seconds=online_seconds)
-    if not (effective or reporter.read_only):
-        return None, decision.events
-    orders = _orders(connection, key)
-    order = _open_for(orders, reporter.task_id)
-    shown = _view(link, _newest(connection, [key]).get(key))
-    answer = {
-        "state": shown["state"],
-        "reason": shown["reason"],
-        "order": None if order is None or reporter.read_only else _wire(order),
-        "again_s": again,
-    }
-    return answer, decision.events
+
+    return build
 
 
-def wake(decision: Decision, reporter: Reporter, *, online_seconds: int) -> None:
-    """Start the watching task whose newest main session ended while its order is `ordered` (module docstring,
-    "Wake"); at most once per link and head, then the order is `blocked` with `wake_failed` and told once."""
-    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this module
-    from agent_hub.sessions.derive import ENDING, STOPPING  # noqa: PLC0415 - as the watch
-    from agent_hub.sessions.taskstate import lock_task  # noqa: PLC0415 - as the watch
-
-    connection, link = decision.connection, decision.link
-    if reporter.session_state not in ENDING or reporter.session_state == STOPPING:
-        return
-    orders = _orders(connection, link.key, lock=True)
-    order = next((found for found in orders if found.state == ORDERED and found.task_id == reporter.task_id), None)
-    if order is None:
-        return
-    if any(found.started_session_id is not None and found.head_key == order.head_key for found in orders):
-        blocked = _set(decision.connection, order, state=BLOCKED, reason=WAKE_FAILED, ended_at=decision.now)
-        decision.audit(blocked, BLOCKED)
-        _notify(decision, blocked)
-        return
-    if not watch._task_free(connection, reporter.task_id, "UPDATE"):
-        return  # another writer holds the task row: the next report or the sweep wakes it
-    task = cast(TaskRow, lock_task(connection, reporter.task_id))
-    newest = connection.execute(watch.NEWEST_MAIN.format(task="%s"), (task.id,)).fetchone()
-    if task.state == "closed" or newest is None or newest[0] != reporter.session_id or newest[1] not in ENDING:
-        return
-    if newest[1] == STOPPING:  # pragma: no cover - the reporter's state said otherwise in this transaction
-        return
-    from agent_hub.sessions.prompts import CONFLICT_FIX_REASON  # noqa: PLC0415 - sessions import this area
-
-    watch._start(
-        connection,
-        task,
-        now=decision.now,
-        online_seconds=online_seconds,
-        effects=decision.effects,
-        reason=CONFLICT_FIX_REASON,
-    )
-    started = connection.execute(watch.NEWEST_MAIN.format(task="%s"), (task.id,)).fetchone()
-    decision.audit(_set(connection, order, started_session_id=cast(tuple[Any, ...], started)[0]), "started")
-
-
-def lock_audit(connection: Connection) -> None:
-    """The audit lock, taken before any row of the decision (the order of `contexts.watch._lock`)."""
-    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-
-
-def set_setting(
-    connection: Connection,
-    user: UUID,
-    link: tuple[UUID, int, str],
-    *,
-    setting: str,
-    now: datetime,
-    session: bool,
-    switches: Switches,
-) -> dict[str, Any]:
-    """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix` (a person with `wg:write`; ADR-1088 section 7): the
-    setting replaces the previous one in place; `off` outdates an open order not handed yet (a handed one runs to its
-    end). The same setting changes nothing. A session's request is `403 forbidden`; an unknown link `404`."""
-    wg, epoch, tag = link
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-    found = connection.execute(
-        "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
-    ).fetchone()
-    if found is None:
-        raise HubError("not_found")
-    if session:
-        raise HubError("forbidden")
-    lock_audit(connection)
-    key: Key = (str(wg), epoch, tag)
-    stored = connection.execute(
-        "SELECT setting FROM hub.pr_link_auto_fix WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE", key
-    ).fetchone()
-    current = links(connection, [key])[key]  # the link exists: its row is held above
-    if (ON if stored is None else stored[0]) == setting:
-        unchanged()
-        return _view_of(connection, link)
-    connection.execute(
-        "INSERT INTO hub.pr_link_auto_fix (wg_id, epoch, tag, setting, set_by, set_at) VALUES (%s, %s, %s, %s, %s, %s)"
-        " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET setting = EXCLUDED.setting, set_by = EXCLUDED.set_by,"
-        " set_at = EXCLUDED.set_at",
-        (*key, setting, user, now),
-    )
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=user,
-            action=AUDIT_SETTING,
-            result="ok",
-            org_id=current.org_id,
-            wg_id=wg,
-            task_id=current.task_id,
-            target_kind="pr_link",
-            target_id=tag,
-            detail={"epoch": epoch, "setting": setting},
-        ),
-    )
-    if setting == OFF:
-        decision = Decision(connection, current, ("user", user, None), now, switches, Effects(), [])
-        _end(decision, _orders(connection, key, lock=True), (ORDERED,), OUTDATED)
-    return _view_of(connection, link)
-
-
-def _view_of(connection: Connection, link: tuple[UUID, int, str]) -> dict[str, Any]:
-    """`auto_fix` of one known link."""
-    wg, epoch, tag = link
-    return cast(dict[str, Any], views(connection, wg, [(epoch, tag)])[(epoch, tag)])
-
-
-def recheck(
-    connection: Connection, user: UUID, link: tuple[UUID, int, str], *, now: datetime, effects: Effects
-) -> dict[str, Any]:
-    """`POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck` (`wg:write`; ADR-1088 section 2 point 4): the link
-    goes first in the next assignment of its watching device (`recheck_at`), which gets the hint `pr_watch_now`. The
-    hub decides nothing on the client's read; an unknown link `404`."""
-    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this module
-
-    wg, epoch, tag = link
-    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
-    row = connection.execute(watch.link_sql(auto_fix=True), (wg, epoch, tag)).fetchone()
-    if row is None:
-        raise HubError("not_found")
-    connection.execute(
-        "UPDATE hub.pr_link_watch SET recheck_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-        (now, wg, epoch, tag),
-    )
-    if row[4] is not None:
-        effects.hint(row[4], HINT, {})
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=user,
-            action=AUDIT_RECHECK,
-            result="ok",
-            org_id=row[5],
-            wg_id=wg,
-            task_id=row[0],
-            target_kind="pr_link",
-            target_id=tag,
-            detail={"epoch": epoch},
-        ),
-    )
-    return {"recheck_at": format_time(now)}
-
-
-def push_devices(connection: Connection, *, now: datetime, online_seconds: int) -> list[UUID]:
-    """The online devices to hint `pr_watch_now` after a stored `push` delivery (ADR-1088 section 2 point 3): those
-    that have a link with auto-fix in effect assigned, at most once every `HINT_GAP_S` each (`hub.pr_link_watch_hint`,
-    updated for those returned)."""
-    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this module
-    from agent_hub.scheduler import load  # noqa: PLC0415 - as the watch
-
-    online = load.online_after(now, online_seconds)
-    rows = connection.execute(watch.hinted_devices_sql(), (online, now - timedelta(seconds=HINT_GAP_S))).fetchall()
-    devices = sorted({cast(UUID, row[0]) for row in rows}, key=str)
-    for device in devices:
-        connection.execute(
-            "INSERT INTO hub.pr_link_watch_hint (device_id, hinted_at) VALUES (%s, %s) ON CONFLICT (device_id)"
-            " DO UPDATE SET hinted_at = EXCLUDED.hinted_at",
-            (device, now),
-        )
-    return devices
-
-
-def sweep(
-    connection: Connection, *, switches: Switches, now: datetime, online_seconds: int, effects: Effects
-) -> list[str]:
-    """One pass of the job `autofix.sweep` (ADR-1088 section 11): the blocked rows no person was told of yet are told,
-    and the tasks whose newest main session ended while their order waits are woken - those a report did not reach
-    (an ended session on a device that is away). The rows are taken `FOR UPDATE SKIP LOCKED` after the audit lock (the
-    order of `contexts.watch._lock`); a row another writer holds waits for the next pass. The events audited."""
-    from agent_hub.contexts import watch  # noqa: PLC0415 - the watch imports this module
-    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
-
-    found = connection.execute(
-        "SELECT f.id, f.wg_id, f.epoch, f.tag, f.task_id, f.state FROM hub.pr_link_fix f"
-        " WHERE f.state = 'ordered' OR (f.state = 'blocked' AND f.notified_at IS NULL) ORDER BY f.ordered_at, f.id"
-        " LIMIT 200"
-    ).fetchall()
-    tasks = sorted({cast(UUID, row[4]) for row in found if row[5] == ORDERED}, key=str)
-    for task_id in tasks:
-        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
-    lock_audit(connection)
-    events: list[str] = []
-    for row in found:
-        held = connection.execute(
-            f"SELECT {_ORDER_COLUMNS} FROM hub.pr_link_fix WHERE id = %s FOR UPDATE SKIP LOCKED", (row[0],)
+def hold(connection: Connection, pull_id: UUID, org_id: UUID, now: datetime, *, wait: bool = False) -> bool:
+    """Take the pull request's row of `hub.pr_fix_state` (created first when missing): every writer of `hub.pr_fix`
+    takes it before any order row, so the order rows of a pull request have one writer at a time. The decider and the
+    sweep never wait (`SKIP LOCKED`: False when another transaction holds it, which then decides); a person's or a
+    device's request waits (`wait`). The pull request's advisory lock (`PULL_LOCK`) comes first, tried unless `wait`:
+    so no decider waits either for another transaction's row of a pull request it sees for the first time, which that
+    transaction has inserted and not committed yet."""
+    if not wait:
+        tried = connection.execute(
+            "SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id))
         ).fetchone()
-        key: Key = (str(row[1]), row[2], row[3])
-        link = links(connection, [key]).get(key)
-        if held is None or link is None:  # pragma: no cover - another writer holds it, or the link went
-            continue
-        order = Order(*held)
-        decision = Decision(connection, link, ("hub", None, None), now, switches, effects, events)
-        if order.state == BLOCKED and order.notified_at is None:
-            _notify(decision, order)
-            continue
-        if order.state != ORDERED or not link.effective:
-            continue
-        # an order names a task whose session reported its conflict: the task has a main session
-        newest = cast(
-            tuple[Any, ...], connection.execute(watch.NEWEST_MAIN.format(task="%s"), (order.task_id,)).fetchone()
+        if not cast(tuple[bool], tried)[0]:
+            return False
+    else:
+        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id)))
+    connection.execute(
+        "INSERT INTO hub.pr_fix_state (pull_id, org_id, version, decided_at) VALUES (%s, %s, 0, %s)"
+        " ON CONFLICT (pull_id) DO NOTHING",
+        (pull_id, org_id, now),
+    )
+    row = connection.execute(
+        f"SELECT 1 FROM hub.pr_fix_state WHERE pull_id = %s FOR UPDATE{'' if wait else ' SKIP LOCKED'}", (pull_id,)
+    ).fetchone()
+    return row is not None
+
+
+def decide(decision: Decision, pull: port.Pull, links: Sequence[port.Link], *, installed: bool | None = None) -> None:
+    """Decide auto-fix of one pull request of the central state (module docstring). `links` are the links that map to
+    it (I-3); `installed` whether the platform's App is installed on the head's owner (I-6, None: not known)."""
+    connection, now = decision.connection, decision.now
+    if not hold(connection, pull.id, pull.org_id, now):
+        return
+    # the time of this decision moves the pull request to the end of the sweep's order, also when nothing changes
+    connection.execute(
+        "UPDATE hub.pr_fix_state SET version = GREATEST(version, %s), decided_at = %s WHERE pull_id = %s",
+        (pull.version, now, pull.id),
+    )
+    if not pull.live:  # a repository whose reconciliation stopped changes nothing (I-7)
+        return
+    found = orders(connection, pull.id, lock=True)
+    if pull.state != "open":
+        end(decision, found, OPEN, OUTDATED)
+        return
+    if not pull.consistent:
+        return
+    if setting(connection, pull.id) == OFF or not links:
+        end(decision, found, (ORDERED,), OUTDATED)
+        return
+    if pull.mergeable == "clean":
+        connection.execute(
+            "UPDATE hub.pr_fix SET cleared_at = %s WHERE pull_id = %s AND cleared_at IS NULL", (now, pull.id)
         )
-        reporter = Reporter(UUID(int=0), newest[0], newest[1], order.task_id, True)
-        wake(decision, reporter, online_seconds=online_seconds)
-    return events
+        end(decision, found, OPEN, OUTDATED)
+        return
+    _conflict(decision, pull, links, found, installed)
+
+
+def _conflict(
+    decision: Decision, pull: port.Pull, links: Sequence[port.Link], found: list[Order], installed: bool | None
+) -> None:
+    """A consistent conflict of a pull request in effect (module docstring, "Conflict")."""
+    connection, now = decision.connection, decision.now
+    stale = {o.id for o in found if o.state == ORDERED and (o.head_sha, o.base_sha) != (pull.head_sha, pull.base_sha)}
+    task_id, newest = responsible(connection, links)
+    reason = NO_TASK if task_id is None else FORK_UNWRITABLE if pull.head_is_fork and installed is False else None
+    if reason is not None:
+        end(decision, [o for o in found if o.id in stale], (ORDERED,), OUTDATED)
+        block(decision, pull, cast(UUID, task_id or newest), reason)
+        return
+    refused = any(o.state == BLOCKED and o.reason in HEAD_BLOCKED and o.head_sha == pull.head_sha for o in found)
+    order = None
+    if not refused and _may_order(decision, found, pull, cast(UUID, task_id), stale):
+        order = _insert(connection, pull, {"task_id": task_id, "state": ORDERED, "text": _text(pull)}, now)
+    end(decision, [o for o in found if o.id in stale], (ORDERED,), SUPERSEDED if order is not None else OUTDATED)
+    if order is not None:
+        decision.audit(order, ORDERED)
+        hint(decision, cast(UUID, task_id))
+
+
+# ------------------------------------------------------------------------------------------------------------ reads
+
+
+def _state_of(order: Order | None) -> str:
+    if order is None or order.state not in SHOWN or order.cleared_at is not None:
+        return IDLE
+    return order.state
+
+
+def _step(order: Order, pull: port.Pull | None) -> dict[str, Any] | None:
+    if order.reason == FORK_UNWRITABLE and pull is not None and pull.head_owner_id is not None:
+        url = f"https://github.com/apps/{port.APP_SLUG}/installations/new/permissions?target_id={pull.head_owner_id}"
+        return {"reason": order.reason, "url": url}
+    return {"reason": cast(str, order.reason), "url": None}
+
+
+def states(connection: Connection, pull_ids: Iterable[UUID]) -> dict[UUID, dict[str, Any]]:
+    """`auto_fix {setting, effective, state, reason, last_ordered_at, order, step}` per pull request (section 10): for
+    the repository overview of task `01a273cf` and, through `pull_of_link`, the link reads. While the central state is
+    not bound nothing is in effect."""
+    wanted = list(dict.fromkeys(pull_ids))
+    if not wanted:
+        return {}
+    state = port.bound()
+    known = {} if state is None else state.pulls(connection, wanted)
+    linked = {} if state is None else state.links_of(connection, wanted)
+    settings = dict(
+        connection.execute(
+            "SELECT pull_id, setting FROM hub.pr_fix_setting WHERE pull_id = ANY(%s)", (wanted,)
+        ).fetchall()
+    )
+    rows = connection.execute(
+        f"SELECT DISTINCT ON (pull_id) {COLUMNS}, (SELECT max(o.ordered_at) FROM hub.pr_fix o WHERE"
+        " o.pull_id = f.pull_id AND o.state <> 'blocked') FROM hub.pr_fix f WHERE pull_id = ANY(%s)"
+        " ORDER BY pull_id, ordered_at DESC, id DESC",
+        (wanted,),
+    ).fetchall()
+    newest = {cast(UUID, row[1]): (Order(*row[:19]), row[19]) for row in rows}
+    answer: dict[UUID, dict[str, Any]] = {}
+    for pull_id in wanted:
+        pull = known.get(pull_id)
+        value = settings.get(pull_id, ON)
+        order, last = newest.get(pull_id, (None, None))
+        shown = _state_of(order)
+        effective = (
+            value == ON and pull is not None and pull.state == "open" and pull.live and bool(linked.get(pull_id))
+        )
+        answer[pull_id] = {
+            "setting": value,
+            "effective": effective,
+            "state": shown,
+            "reason": order.reason if shown == BLOCKED and order is not None else None,
+            "last_ordered_at": None if last is None else format_time(last),
+            "order": (
+                None
+                if order is None
+                else {"id": str(order.id), "state": order.state, "at": format_time(order.ordered_at)}
+            ),
+            "step": _step(order, pull) if shown == BLOCKED and order is not None else None,
+        }
+    return answer
+
+
+def link_states(
+    connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, str]]
+) -> dict[tuple[int, str], dict[str, Any] | None]:
+    """`auto_fix` of each link `(epoch, tag)` of the workgroup through the pull request it maps to (I-3); None for a
+    link that maps to none (not a core repository's, or nothing bound)."""
+    wanted = [(UUID(str(wg_id)), epoch, tag) for epoch, tag in keys]
+    state = port.bound()
+    if state is None or not wanted:
+        return dict.fromkeys(((epoch, tag) for _wg, epoch, tag in wanted), None)
+    mapped = state.pull_of_link(connection, wanted)
+    found = states(connection, mapped.values())
+    return {(link[1], link[2]): found.get(mapped[link]) if link in mapped else None for link in wanted}
+
+
+def open_links(connection: Connection, keys: Iterable[port.Link]) -> dict[port.Link, bool]:
+    """`auto_fix.open` of ADR-608's assignment per link: an order of its pull request is open (`ordered`, `handed`), or
+    taken and its turn has not ended (section 6); the device then hands no conflict notice of its own."""
+    wanted = list(dict.fromkeys(keys))
+    state = port.bound()
+    if state is None or not wanted:
+        return dict.fromkeys(wanted, False)
+    mapped = state.pull_of_link(connection, wanted)
+    busy: set[UUID] = set()
+    for pull_id in set(mapped.values()):
+        for order in orders(connection, pull_id):
+            if order.state in OPEN or (order.state == TAKEN and not _turn_ended(connection, order)):
+                busy.add(pull_id)
+    return {link: mapped.get(link) in busy for link in wanted}

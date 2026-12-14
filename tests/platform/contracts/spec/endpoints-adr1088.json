@@ -1,27 +1,37 @@
 {
-  "description": "Endpoints added by ADR-1088 (contracts/changes/PR-AUTO-FIX.md; feature auto_fix_conflicts): the auto-fix setting of a pull-request link and the recheck after a client's fresh read (03-api.md section 4.6).",
+  "description": "Endpoints added by ADR-1088 (contracts/changes/PR-AUTO-FIX.md; feature auto_fix_conflicts): the auto-fix setting of a pull request of the central state (03-api.md section 4.6) and the hand-over of the hub's orders to the device (03-api.md section 6.1).",
   "rights": [
-    "wg:write"
+    "wg:write",
+    "device:wg"
   ],
   "auth": [
-    "browser"
+    "browser",
+    "device"
   ],
   "endpoints": [
     {
       "method": "PUT",
-      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix",
+      "path": "/v1/orgs/{org}/pulls/{pull_id}/auto-fix",
       "rights": [
         "wg:write"
       ],
       "section": "4.6"
     },
     {
-      "method": "POST",
-      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck",
+      "method": "GET",
+      "path": "/v1/device/fix-orders",
       "rights": [
-        "wg:write"
+        "device:wg"
       ],
-      "section": "4.6"
+      "section": "6.1"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/fix-orders/{id}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
     }
   ]
 }

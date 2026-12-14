@@ -1,7 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent.dfx.swiss/contracts/ws/device/pr_watch_now.json",
-  "title": "device hint pr_watch_now",
-  "description": "Hint frame pr_watch_now from the hub to a device that watches a linked pull request with auto-fix in effect (03-api.md section 6.2, ADR-1088 section 2): run the watch round now.",
-  "$ref": "objects.json#/$defs/hint_pr_watch_now"
-}

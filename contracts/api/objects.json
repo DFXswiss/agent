@@ -3048,9 +3048,12 @@
         },
         {
           "type": "object",
-          "description": "pr.conflict_unfixable (contracts/changes/PR-AUTO-FIX.md): the order row and why the hub could not order the fix",
+          "description": "pr.conflict_unfixable (contracts/changes/PR-AUTO-FIX.md): the order row, its pull request and why",
           "properties": {
             "order_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "pull_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
             "reason": {
@@ -3059,6 +3062,7 @@
           },
           "required": [
             "order_id",
+            "pull_id",
             "reason"
           ],
           "additionalProperties": false
@@ -4813,7 +4817,14 @@
               "$ref": "#/$defs/pr_link_auto_merge"
             },
             "auto_fix": {
-              "$ref": "#/$defs/pr_link_auto_fix"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/pr_link_auto_fix"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -4882,7 +4893,14 @@
               "$ref": "#/$defs/pr_link_auto_merge"
             },
             "auto_fix": {
-              "$ref": "#/$defs/pr_link_auto_fix"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/pr_link_auto_fix"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -4944,7 +4962,14 @@
               "$ref": "#/$defs/pr_link_auto_merge"
             },
             "auto_fix": {
-              "$ref": "#/$defs/pr_link_auto_fix"
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/pr_link_auto_fix"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "watching_task_id": {
               "$ref": "../common.json#/$defs/uuid",
@@ -7539,7 +7564,14 @@
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 },
                 "auto_fix": {
-                  "$ref": "objects.json#/$defs/pr_link_auto_fix"
+                  "anyOf": [
+                    {
+                      "$ref": "objects.json#/$defs/pr_link_auto_fix"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -7596,7 +7628,14 @@
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 },
                 "auto_fix": {
-                  "$ref": "objects.json#/$defs/pr_link_auto_fix"
+                  "anyOf": [
+                    {
+                      "$ref": "objects.json#/$defs/pr_link_auto_fix"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -7646,7 +7685,14 @@
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 },
                 "auto_fix": {
-                  "$ref": "objects.json#/$defs/pr_link_auto_fix"
+                  "anyOf": [
+                    {
+                      "$ref": "objects.json#/$defs/pr_link_auto_fix"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -8700,275 +8746,22 @@
     },
     "auto_fix_reason": {
       "type": "string",
-      "description": "contracts/changes/PR-AUTO-FIX.md: why the hub could not order the fix of a conflict, exactly enums/auto-fix-reasons.json",
+      "description": "contracts/changes/PR-AUTO-FIX.md: why the hub could not order or deliver the fix of a conflict, exactly enums/auto-fix-reasons.json",
       "enum": [
         "fork_unwritable",
         "branch_protected",
         "repo_not_allowed",
         "identity",
         "not_connected",
+        "merge_unsupported",
         "no_task",
-        "wake_failed"
+        "wake_failed",
+        "undelivered"
       ]
-    },
-    "auto_fix_order": {
-      "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: an order of the hub to hand the instruction 'fix merge conflicts' (v2) as priority 1: its ID (the prompt ID is derived from it), the opaque keys of the conflict and of the head it was ordered for, its priority and whether it was handed already; the device hands it only when it reads the same conflict key right before, else it reports outdated",
-      "properties": {
-        "id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "conflict_key": {
-          "$ref": "../common.json#/$defs/b64u_32"
-        },
-        "head_key": {
-          "$ref": "../common.json#/$defs/b64u_32"
-        },
-        "priority": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 1
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "ordered",
-            "handed"
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "conflict_key",
-        "head_key",
-        "priority",
-        "state"
-      ],
-      "additionalProperties": false
-    },
-    "auto_fix_assignment": {
-      "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an assignment item of GET /v1/device/pr-watch, present only while the feature auto_fix_conflicts is on, for a link with auto-fix in effect and for a link assigned for reading only: in_effect (the hub may order a fix of this link), read_only (a closed task's link without an open responsible task: read and report it, tell nothing, hand nothing, start nothing), responsible (link_task: the link's own task is the watching task; last_pusher: the task of the newest pushed or rebased involvement row; none: no open responsible task) and the open order the device has not reported an outcome of",
-      "properties": {
-        "in_effect": {
-          "type": "boolean"
-        },
-        "read_only": {
-          "type": "boolean"
-        },
-        "responsible": {
-          "type": "string",
-          "enum": [
-            "link_task",
-            "last_pusher",
-            "none"
-          ]
-        },
-        "order": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/auto_fix_order"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "in_effect",
-        "read_only",
-        "responsible",
-        "order"
-      ],
-      "additionalProperties": false
-    },
-    "auto_fix_facts": {
-      "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: what the watching device read with a conflict: the opaque key of the head (HMAC over head and tag, 04-crypto.md section 4.11b, label pr-fix-head), whether the task's identity could write the head branch, why not (null when writable) and the step that unblocks it, sealed under the workgroup key (label pr-fix-step, null when writable); a fact the device cannot read is its failing value",
-      "properties": {
-        "head_key": {
-          "$ref": "../common.json#/$defs/b64u_32"
-        },
-        "writable": {
-          "type": "boolean"
-        },
-        "unwritable": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "fork_unwritable",
-                "branch_protected",
-                "repo_not_allowed",
-                "identity",
-                "not_connected"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "sealed_step": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[A-Za-z0-9_-]{1,4000}$"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "head_key",
-        "writable",
-        "unwritable",
-        "sealed_step"
-      ],
-      "additionalProperties": false
-    },
-    "auto_fix_outcome": {
-      "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: the outcome of an order the device carried out or dropped: handed (to session_id), taken (its platform prompt was accepted), outdated (the read right before the hand-over gave another conflict key or none), lost (the session ended before its agent took it) or refused (with the guest's code); session_id only with handed and taken, code only with refused",
-      "properties": {
-        "id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "outcome": {
-          "type": "string",
-          "enum": [
-            "handed",
-            "taken",
-            "outdated",
-            "lost",
-            "refused"
-          ]
-        },
-        "session_id": {
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "code": {
-          "anyOf": [
-            {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,63}$"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "id",
-        "outcome",
-        "session_id",
-        "code"
-      ],
-      "additionalProperties": false
-    },
-    "auto_fix_report": {
-      "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of POST /v1/device/pr-watch, only for an item whose assignment carried auto_fix: the facts read with a conflict (null otherwise or when unread) and the outcome of the order the assignment named (null when none is reported)",
-      "properties": {
-        "facts": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/auto_fix_facts"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "outcome": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/auto_fix_outcome"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "facts",
-        "outcome"
-      ],
-      "additionalProperties": false
-    },
-    "auto_fix_answer": {
-      "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an answer item of POST /v1/device/pr-watch for a found item whose assignment carried auto_fix: the link's auto-fix state after the report and the reason of a blocked state, the order the device carries out right after the report (null otherwise) and again_s, the hub's order to read the link once more that many seconds later outside the tick (15, 30, 60 for the first three reports in a row of checking with reason pending; null otherwise)",
-      "properties": {
-        "state": {
-          "type": "string",
-          "enum": [
-            "idle",
-            "ordered",
-            "handed",
-            "taken",
-            "blocked"
-          ]
-        },
-        "reason": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/auto_fix_reason"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "order": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/auto_fix_order"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "again_s": {
-          "anyOf": [
-            {
-              "type": "integer",
-              "enum": [
-                15,
-                30,
-                60
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "state",
-        "reason",
-        "order",
-        "again_s"
-      ],
-      "additionalProperties": false
     },
     "pr_link_auto_fix": {
       "type": "object",
-      "description": "contracts/changes/PR-AUTO-FIX.md: auto-fix of a pull-request link as the hub decides it, present only while the feature auto_fix_conflicts is on: the setting (on without a row), whether it is in effect (the setting is on, the link's task or watching task is open, the pull request has no outcome and was not reported merged), the state (idle, or that of the newest order: ordered, handed, taken, blocked; an order that ended otherwise shows idle), the reason of a blocked state, when the hub last ordered a fix, the newest order and, for a blocked state with a sealed step, that step with the task it is bound to (the client opens and shows it)",
+      "description": "contracts/changes/PR-AUTO-FIX.md: auto-fix of a pull request as the hub decides it on its central pull request state (ADR-1088 section 10), present only while the feature auto_fix_conflicts is on; on a link read null when the link maps to no pull request of a core repository: the setting (on without a row), whether it is in effect (the setting is on, the pull request is open, its repository is live and a task's link maps to it), the state (idle, or that of the newest order: ordered, handed, taken, blocked), the reason of a blocked state, when the hub last ordered a fix, the newest order and the step that unblocks a blocked state (for fork_unwritable the install link of the platform's App on the fork's owner, else the reason with a null url)",
       "properties": {
         "setting": {
           "type": "string",
@@ -9042,17 +8835,24 @@
             {
               "type": "object",
               "properties": {
-                "task_id": {
-                  "$ref": "../common.json#/$defs/uuid"
+                "reason": {
+                  "$ref": "#/$defs/auto_fix_reason"
                 },
-                "sealed": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9_-]{1,4000}$"
+                "url": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^https://github\\.com/apps/[a-z0-9-]{1,100}/installations/new/permissions\\?target_id=[0-9]{1,20}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
-                "task_id",
-                "sealed"
+                "reason",
+                "url"
               ],
               "additionalProperties": false
             },
@@ -9651,6 +9451,103 @@
         "created_at",
         "outcome",
         "outcome_at"
+      ],
+      "additionalProperties": false
+    },
+    "auto_fix_open": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: the auto_fix of an item of GET /v1/device/pr-watch while the feature auto_fix_conflicts is on: open is true while an order of the link's pull request is open (ordered, handed) or taken and its turn has not ended; the device then hands no conflict notice of its own for the link (ADR-1088 section 6)",
+      "properties": {
+        "open": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "open"
+      ],
+      "additionalProperties": false
+    },
+    "fix_order": {
+      "type": "object",
+      "description": "contracts/changes/PR-AUTO-FIX.md: an order of the hub to hand the instruction 'fix merge conflicts' (v2) as priority 1 (ADR-1088 section 6): its ID, the task and its newest main session, the priority, the prompt ID (the order's ID, so a repeated hand-over is the same prompt), the text the hub built, the facts of the sealed chat event, the seconds after which the device hands a handed, not taken order again (rehand_after_s) and the longest it holds a person's prompt back behind it (hold_s)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        },
+        "prompt_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "chat": {
+          "type": "object",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "base_ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+            },
+            "base_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "head_sha",
+            "base_ref",
+            "base_sha"
+          ],
+          "additionalProperties": false
+        },
+        "rehand_after_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "hold_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      },
+      "required": [
+        "id",
+        "task_id",
+        "session_id",
+        "priority",
+        "prompt_id",
+        "text",
+        "chat",
+        "rehand_after_s",
+        "hold_s"
       ],
       "additionalProperties": false
     }

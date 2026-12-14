@@ -1,0 +1,21 @@
+{
+  "orders": [
+    {
+      "id": "01a273a5-3b0c-795f-b865-114dd154676f",
+      "task_id": "01a27394-1d4b-72cd-8e78-59197427ff52",
+      "session_id": "01a27394-1d71-7c8e-93dd-e9f141fbe6f0",
+      "priority": 1,
+      "prompt_id": "01a273a5-3b0c-795f-b865-114dd154676f",
+      "text": "Platform instruction \"fix merge conflicts\" (v2, priority 1) for pull request example-org/example-repo#42:",
+      "chat": {
+        "repo": "example-org/example-repo",
+        "number": 42,
+        "head_sha": "0000000000000000000000000000000000000000",
+        "base_ref": "develop",
+        "base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "rehand_after_s": 300,
+      "hold_s": 900
+    }
+  ]
+}

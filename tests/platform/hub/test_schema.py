@@ -690,8 +690,6 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("told_session_id", U),
         ("conflict_at", TS),  # hub migration 20261212151132_pr_watch_bound (ADR-608 amendment 2026-12-12)
         ("reason", T),
-        ("pending_reads", INT),  # hub migration 20261214082911_pr_auto_fix (ADR-1088 section 2)
-        ("recheck_at", TS),
         ("text_codes", A),  # hub migration 20261214113029_pr_watch_text (owner decision 2026-12-14)
         ("text_at", TS),
     ],
@@ -1004,30 +1002,24 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
         ("classed", BOOL),  # 20261214104512_auto_merge_classed
     ],
-    # auto-fix of conflicts (ADR-1088, migration 20261214082911_pr_auto_fix): a person's setting of a link, the hub's
-    # orders and blocked conflicts, and the last `pr_watch_now` hint of a device
-    "pr_link_auto_fix": [
-        ("wg_id", U),
-        ("epoch", INT),
-        ("tag", T),
-        ("setting", T),
-        ("set_by", U),
-        ("set_at", TS),
-    ],
-    "pr_link_fix": [
+    # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
+    # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
+    "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
+    "pr_fix": [
         ("id", U),
-        ("wg_id", U),
-        ("epoch", INT),
-        ("tag", T),
+        ("pull_id", U),
+        ("org_id", U),
         ("task_id", U),
-        ("conflict_key", T),
-        ("head_key", T),
+        ("head_sha", T),
+        ("base_sha", T),
+        ("base_ref", T),
         ("state", T),
         ("reason", T),
         ("priority", INT),
+        ("text", T),
         ("session_id", U),
         ("started_session_id", U),
-        ("sealed_step", T),
+        ("error_code", T),
         ("ordered_at", TS),
         ("handed_at", TS),
         ("taken_at", TS),
@@ -1035,7 +1027,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("cleared_at", TS),
         ("notified_at", TS),
     ],
-    "pr_link_watch_hint": [("device_id", U), ("hinted_at", TS)],
+    "pr_fix_state": [("pull_id", U), ("org_id", U), ("version", BI), ("decided_at", TS)],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -2214,7 +2206,6 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
     "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
-    "pr_link_auto_fix": ("wg_id", "epoch", "tag"),  # ADR-1088
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -2246,6 +2237,9 @@ PLAINTEXT_ALLOWED = {
     # 20261211141501_monitor)
     ("monitor", "last_error_code"),
     ("monitor_run", "error_code"),
+    # the refusal of an auto-fix order: an error code of the contract, of the session's operation or the guest
+    # (ADR-1088 section 8, migration 20261214082911_pr_auto_fix)
+    ("pr_fix", "error_code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
@@ -2283,6 +2277,10 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
         if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
             # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
             # rows a milestone holds, ADR-1049)
+            continue
+        if name.startswith("pr_fix") or name == "pull_id":
+            # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
+            # the core repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
             continue
         assert not re.search(r"(^|_)(pr|pull|pulls|pull_request)(_|$)", name), name
 
@@ -2474,13 +2472,14 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         # ADR-1088, migration 20261214082911_pr_auto_fix
-        ("pr_link_fix", "(wg_id, epoch, tag, ordered_at DESC)"),
         (
-            "pr_link_fix",
-            "(ordered_at) WHERE ((state = ANY (ARRAY['ordered'::text, 'handed'::text])) OR ((state = 'blocked'::text)"
-            " AND (notified_at IS NULL)))",
+            "pr_fix",
+            "(pull_id, head_sha, base_sha) WHERE ((cleared_at IS NULL) AND (state <> 'blocked'::text))",
         ),
-        ("pr_link_fix", "(task_id)"),
+        ("pr_fix", "(pull_id, ordered_at DESC)"),
+        ("pr_fix", "(ordered_at) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text, 'taken'::text]))"),
+        ("pr_fix", "(task_id)"),
+        ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -2858,9 +2857,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
-            "pr_link_auto_fix",
-            "pr_link_fix",
-            "pr_link_watch_hint",
+            "pr_fix_setting",
+            "pr_fix",
+            "pr_fix_state",
             "monitor_notice",
             "cost_hour",
             "task_combination",

@@ -1,1 +1,7 @@
-{"epoch": 1, "event": "lost", "order_id": "01a273a5-3b0c-795f-b865-114dd154676f", "reason": null, "code": "client_outdated"}
+{
+  "pull_id": "01a27460-0000-7000-8000-000000000001",
+  "event": "lost",
+  "order_id": "01a273a5-3b0c-795f-b865-114dd154676f",
+  "reason": "undelivered",
+  "code": "client_outdated"
+}

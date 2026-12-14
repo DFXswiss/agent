@@ -82,7 +82,7 @@ DEVICE_HINTS = frozenset(
         "browser",
         "github_events",
         "repo_overview",
-        "pr_watch_now",  # ADR-1088 section 2: run the watch round of linked pull requests now
+        "fix_order_now",  # ADR-1088 section 6: read GET /v1/device/fix-orders now
     }
 )
 PUBLISHED_HINTS = DEVICE_HINTS - {"hello"}

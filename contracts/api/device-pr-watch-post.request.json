@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-watch-post.request.json",
   "title": "POST /v1/device/pr-watch request",
-  "description": "Body of POST /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the merge state the watching device read per link - clean, conflict with its opaque conflict_key, checking (GitHub has not computed it, or the device could not read the link this round), merged or closed -, the session it told of the conflict, or the sealed notice for a conflict no live session could take (04-crypto.md section 4.11b). conflict_key is present exactly for a conflict; told_session_id and notice only with a conflict. contracts/changes/ADR-695.md: auto_merge (the facts of the head and the outcome of an attempt) only for an item whose assignment carried auto_merge. contracts/changes/PR-AUTO-FIX.md: auto_fix (the facts of a conflict and the outcome of an order) only for an item whose assignment carried auto_fix.",
+  "description": "Body of POST /v1/device/pr-watch (03-api.md section 6.1, ADR-608): the merge state the watching device read per link - clean, conflict with its opaque conflict_key, checking (GitHub has not computed it, or the device could not read the link this round), merged or closed -, the session it told of the conflict, or the sealed notice for a conflict no live session could take (04-crypto.md section 4.11b). conflict_key is present exactly for a conflict; told_session_id and notice only with a conflict. contracts/changes/ADR-695.md: auto_merge (the facts of the head and the outcome of an attempt) only for an item whose assignment carried auto_merge.",
   "type": "object",
   "properties": {
     "items": {
@@ -64,9 +64,6 @@
           },
           "auto_merge": {
             "$ref": "objects.json#/$defs/auto_merge_report"
-          },
-          "auto_fix": {
-            "$ref": "objects.json#/$defs/auto_fix_report"
           },
           "text": {
             "description": "the device's judgement of the pull request's title and text under the binding rule of its repository (CONTRIBUTING.md \"Pull request text\"): the codes they break, empty when they keep it; null or absent: not judged this round (not read, or the rule or the changed files did not read)",

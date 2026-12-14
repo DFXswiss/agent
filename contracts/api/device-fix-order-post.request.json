@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-fix-order-post.request.json",
+  "title": "POST /v1/device/fix-orders/{id} request",
+  "description": "Body of POST /v1/device/fix-orders/{id} (03-api.md section 6.1, ADR-1088 section 6, contracts/changes/PR-AUTO-FIX.md): the outcome of an order of the device's sessions: handed (with session_id), taken (its platform prompt was accepted), lost (the session ended before its agent took it: ordered again for the next session) or refused (with the guest's code: the order ends lost/undelivered). Exists only while the feature auto_fix_conflicts is on.",
+  "type": "object",
+  "properties": {
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "handed",
+        "taken",
+        "lost",
+        "refused"
+      ]
+    },
+    "session_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "code": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "outcome"
+  ],
+  "additionalProperties": false
+}

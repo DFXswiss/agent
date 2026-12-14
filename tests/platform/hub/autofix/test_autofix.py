@@ -1,98 +1,105 @@
-"""U-HUB-autofix (ADR-1088): the hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1
-(`agent_hub.autofix.store`, behind the feature `auto_fix_conflicts`), against a real PostgreSQL.
+"""U-HUB-autofix (ADR-1088 as reworked onto the hub's central pull request state): the hub decides, orders, hands,
+wakes and reports the fix of a conflict as priority 1 (`agent_hub.autofix`), against a real PostgreSQL and the double of
+the central state's read functions (I-5, `pulls_double`).
 
-Red on the old state: the watch of ADR-608 only told a conflict; there was no order, no responsible task, no wake for
-it, no report of what cannot be done, no setting per pull request and no early read of an unknown state.
+Red on the old state: the hub only told a conflict the device watch had confirmed; there was no decision on the central
+state, no order a device fetches, no wake, no report of what cannot be done and no setting per pull request.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 from typing import Any, cast
+from uuid import UUID
 
-from agent_hub.autofix import jobs, notification_kinds
-from agent_hub.autofix import store as autofix
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.autofix import delivery, detect, jobs, notification_kinds, store
+from agent_hub.autofix import pulls as port
 from agent_hub.contexts import watch as hub_watch
-from agent_hub.crypto import context as crypto_context
 from agent_hub.crypto.ids import is_uuid7, uuid7
-from agent_hub.features import AUTO_FIX_CONFLICTS
 from agent_hub.sessions import prompts
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
-from tests.platform.hub.autofix.support import WITHOUT_AUTO_FIX
+from tests.platform.hub.autofix.pulls_double import BASE, BASE2, HEAD, HEAD2, PullsDouble
 from tests.platform.hub.automerge.test_decision import session_agent
-from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry, switched_off
-from tests.platform.hub.contexts.support import WK, Checkpoints, error
-from tests.platform.hub.contexts.test_pr_links import TAG, sealed
-from tests.platform.hub.contexts.test_pr_links import post as device_link
-from tests.platform.hub.contexts.test_pr_watch import (
-    KEY,
-    NEWER,
-    failed,
-    item,
-    links,
-    report,
-    scene,
-    state,
-    watched,
-)
-from tests.platform.hub.contexts.test_pr_watch_bound import involve, online
+from tests.platform.hub.conftest import contracts_registry, switched_off
+from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_watch import KEY, failed, item, report, scene, state, watched
+from tests.platform.hub.contexts.test_pr_watch_bound import involve
 from tests.platform.hub.tasks.support import audit_rows
 
-HEAD = "H" * 42 + "A"
-HEAD2 = "J" * 42 + "A"
-THIRD = "K" * 42 + "A"
-STEP = "c2VhbGVkLXN0ZXA"
+Pull = port.Pull
 
 
-def facts(head: str = HEAD, *, writable: bool = True, unwritable: str | None = None, step: str | None = None) -> Any:
-    return {"head_key": head, "writable": writable, "unwritable": unwritable, "sealed_step": step}
+# ---------------------------------------------------------------------------------------------------------- helpers
 
 
-def fix(
-    state_: str = "conflict",
-    *,
-    key: str = KEY,
-    head: str = HEAD,
-    found: Any = "default",
-    outcome: Any = None,
-    **extra: Any,
-) -> dict[str, Any]:
-    """A report item with `auto_fix` (the device's facts of a conflict, the outcome of an order)."""
-    measured = (facts(head) if state_ == "conflict" else None) if found == "default" else found
-    return item(state_, key=key, auto_fix={"facts": measured, "outcome": outcome}, **extra)
+def linked(checkpoints: Checkpoints, pulls: PullsDouble, **changes: Any) -> tuple[Pull, str, str]:
+    """A task with a working session on the scene's device, its link of `TAG` and a pull request of the central state
+    that the link maps to (I-3)."""
+    task, session = scene(checkpoints)
+    wg = checkpoints.outbox.desk.wg
+    pull = pulls.new(checkpoints.scene.org, wg, **changes)
+    pulls.link(pull, wg, 1, TAG)
+    return pull, task, session
 
 
-def fixed(checkpoints: Checkpoints, *items: dict[str, Any], device: Any = None) -> list[Any]:
-    """Report and return the `auto_fix` of each answer item (None where it has none), checked against the contract."""
-    status, body = report(checkpoints, *items, device=device)
-    assert status == 200, body
-    contracts_registry().validate("api/device-pr-watch-post.response.json", body)
-    return [answer.get("auto_fix") for answer in body["items"]]
+def decide(checkpoints: Checkpoints, *found: Pull) -> list[str]:
+    """The decider on a signal of the central state for these pull requests (I-4), in one transaction."""
+    hub, effects = checkpoints.outbox.hub, Effects()
+    with hub.pool.connection() as connection, connection.transaction():
+        events = detect.decide_pulls(
+            connection, [pull.id for pull in found], switches=hub.config.features, now=hub.clock(), effects=effects
+        )
+    effects.flush()
+    return events
 
 
-def orders(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
+def job(checkpoints: Checkpoints, switches: Any = None) -> Any:
+    hub = checkpoints.outbox.hub
+    config = hub.config if switches is None else dataclasses.replace(hub.config, features=switches)
+    return type("Job", (), {"config": config, "pool": hub.pool, "clock": hub.clock})()
+
+
+def rows(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     return checkpoints.outbox.desk.rows(
-        "SELECT state, reason, conflict_key, head_key, task_id::text FROM hub.pr_link_fix ORDER BY ordered_at, id"
+        "SELECT state, reason, head_sha, base_sha, task_id::text FROM hub.pr_fix ORDER BY ordered_at, id"
     )
 
 
 def events(checkpoints: Checkpoints) -> list[tuple[Any, Any]]:
-    rows = audit_rows(checkpoints.outbox.desk, autofix.AUDIT)
-    return [(row[3]["event"], row[3]["reason"]) for row in rows]
+    return [(row[3]["event"], row[3]["reason"]) for row in audit_rows(checkpoints.outbox.desk, store.AUDIT)]
 
 
 def notified(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
     return checkpoints.outbox.desk.rows(
-        "SELECT recipient_id::text, ref, task_id::text FROM hub.notification WHERE kind = %s ORDER BY created_at",
-        autofix.NOTIFICATION,
+        "SELECT recipient_id::text, ref FROM hub.notification WHERE kind = %s ORDER BY created_at", store.NOTIFICATION
     )
 
 
-def outcome(order_id: str, kind: str, session: str | None = None, code: str | None = None) -> dict[str, Any]:
-    return {"id": order_id, "outcome": kind, "session_id": session, "code": code}
+def owner(checkpoints: Checkpoints, task: str) -> str:
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
+    return cast(str, found)
+
+
+def fetch(checkpoints: Checkpoints, device: Any = None) -> list[dict[str, Any]]:
+    status, body = error(checkpoints.client(device).get("/v1/device/fix-orders"))
+    assert status == 200, body
+    return cast(list[dict[str, Any]], body["orders"])
+
+
+def answer(checkpoints: Checkpoints, order: str, outcome: str, device: Any = None, **extra: Any) -> tuple[int, Any]:
+    checkpoints.outbox.hub.clock.advance(1)
+    path = f"/v1/device/fix-orders/{order}"
+    return cast(tuple[int, Any], error(checkpoints.client(device).post(path, json={"outcome": outcome, **extra})))
 
 
 def turn_ended(checkpoints: Checkpoints, session: str) -> None:
-    """The session's turn ended: a transition `idle` after the order was taken."""
+    """The session's turn ended: a transition `idle` now."""
     desk, now = checkpoints.outbox.desk, checkpoints.outbox.hub.clock()
     desk.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
@@ -106,11 +113,30 @@ def turn_ended(checkpoints: Checkpoints, session: str) -> None:
     )
 
 
+def operation(checkpoints: Checkpoints, session: str, kind: str, code: str) -> None:
+    """An operation of the session at the hub's time, failed with `code`."""
+    now = checkpoints.outbox.hub.clock()
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+        " error_code, created_at, finished_at) SELECT %s, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, t.owner_id,"
+        " %s, 'failed', %s, %s, %s FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
+        uuid7(),
+        kind,
+        code,
+        now,
+        now,
+        session,
+    )
+
+
+def later(checkpoints: Checkpoints, seconds: int) -> None:
+    checkpoints.outbox.hub.clock.advance(seconds)
+
+
 KEPT: dict[str, tuple[Any, ...]] = {}
 
 
 def waits_for_person(checkpoints: Checkpoints, task: str, waiting: bool) -> None:
-    """The task's attention record says that it waits for a person's answer (`human.question`), or what it said."""
     desk = checkpoints.outbox.desk
     if waiting:
         [KEPT[task]] = desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
@@ -120,288 +146,284 @@ def waits_for_person(checkpoints: Checkpoints, task: str, waiting: bool) -> None
     desk.execute("UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", category, reason, task)
 
 
-def owner(checkpoints: Checkpoints, task: str) -> str:
-    [(found,)] = checkpoints.outbox.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
-    return cast(str, found)
-
-
 def close(checkpoints: Checkpoints, task: str) -> None:
     response = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
     assert response.status_code == 200, response.text
 
 
-def setting(checkpoints: Checkpoints, value: str, client: Any = None) -> tuple[int, Any]:
-    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links/1/{TAG}/auto-fix"
-    return cast(tuple[int, Any], error((client or checkpoints.scene.writer.browser).put(path, json={"setting": value})))
+def setting(checkpoints: Checkpoints, pull: Pull, value: str, client: Any = None, org: Any = None) -> tuple[int, Any]:
+    path = f"/v1/orgs/{org or checkpoints.scene.org}/pulls/{pull.id}/auto-fix"
+    found = (client or checkpoints.scene.writer.browser).put(path, json={"setting": value})
+    return cast(tuple[int, Any], error(found))
 
 
-def recheck(checkpoints: Checkpoints, tag: str = TAG, client: Any = None) -> tuple[int, Any]:
-    path = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links/1/{tag}/recheck"
-    return cast(tuple[int, Any], error((client or checkpoints.scene.writer.browser).post(path, json={})))
+# -------------------------------------------------------------------------------------------- part A: detection
 
 
-# ------------------------------------------------------------------------------------------------------- detection
-
-
-def test_only_a_confirmed_conflict_orders_and_an_unknown_state_is_read_again(checkpoints: Checkpoints) -> None:
-    """Point 1: `checking` with reason `pending` (GitHub's unknown `mergeable`) is never a conflict: no order, and the
-    answer orders an early read at 15, 30 and 60 seconds, then none (the tick reads on); a confirmed `conflict` of the
-    responsible task on a writable branch makes an order of priority 1, which every later assignment carries."""
-    assert links(checkpoints) == []  # a workgroup without links: an empty list with the feature on
-    task, _session = scene(checkpoints)
-    [entry] = watched(checkpoints)["items"]
-    assert entry["auto_fix"] == {"in_effect": True, "read_only": False, "responsible": "link_task", "order": None}
-    unknown = fix("checking", reason="pending", found=facts())  # measured facts change nothing without a conflict
-    assert [fixed(checkpoints, unknown)[0]["again_s"] for _ in range(4)] == [15, 30, 60, None]
-    assert orders(checkpoints) == []
-    # another reason, or a clean read, ends the row: a later unknown state is read early again
-    assert fixed(checkpoints, fix("checking", reason="github", found=None))[0]["again_s"] is None
-    assert fixed(checkpoints, unknown)[0]["again_s"] == 15
-    assert fixed(checkpoints, fix("clean"))[0] == {"state": "idle", "reason": None, "order": None, "again_s": None}
-    assert fixed(checkpoints, unknown)[0]["again_s"] == 15
-    # a conflict the device has not measured (an older device) orders nothing
-    assert fixed(checkpoints, fix(found=None))[0]["order"] is None
-    [answer] = fixed(checkpoints, fix(key=NEWER))
-    order = answer["order"]
-    assert is_uuid7(order["id"])  # the device derives the prompt ID from it (ADR-1088 section 6)
-    assert (answer["state"], order["conflict_key"], order["head_key"], order["priority"], order["state"]) == (
-        "ordered",
-        NEWER,
-        HEAD,
-        1,
-        "ordered",
-    )
-    assert orders(checkpoints) == [("ordered", None, NEWER, HEAD, task)]
-    assert watched(checkpoints)["items"][0]["auto_fix"]["order"] == order
-    assert events(checkpoints) == [("ordered", None)]
-    [link] = links(checkpoints)
-    assert link["auto_fix"]["state"] == "ordered"
-    assert link["auto_fix"]["order"]["id"] == order["id"]
-    assert link["auto_fix"]["last_ordered_at"] is not None
-
-
-def test_the_recheck_puts_the_link_first_and_hints_its_device(
-    checkpoints: Checkpoints, published: publish.MemoryPublisher
+def test_a_consistent_conflict_orders_the_responsible_tasks_session(
+    checkpoints: Checkpoints, pulls: PullsDouble, published: publish.MemoryPublisher
 ) -> None:
-    """Point 1 (section 2 point 4): a client's fresh read that finds a conflict asks the hub to read again; the hub
-    decides nothing on it, sets the link first in the next assignment and hints the watching device."""
-    task, session = scene(checkpoints)
-    other = crypto_context.pr_link_tag(crypto_context.pr_link_key(WK), "example-org/example-repo", 5)
-    assert device_link(checkpoints, session, tag=other, sealed=sealed(task, f"device:{session}", tag=other))[0] == 200
-    idle = {"state": "idle", "reason": None, "order": None, "again_s": None}
-    assert fixed(checkpoints, fix("clean")) == [idle]
-    assert fixed(checkpoints, fix("clean", tag=other)) == [idle]
-    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, other]
+    """Section 2 and 4: a consistent conflict of a pull request a task's link maps to makes one order of priority 1
+    with the hub's text; the device of the task's newest main session gets the hint and fetches it; the order's ID is a
+    UUIDv7, and its prompt ID is derived from the order and the session (part B's device keys the prompt by it)."""
+    pull, task, session = linked(checkpoints, pulls)
     published.clear()
-    status, body = recheck(checkpoints, other)
-    assert status == 200, body
-    contracts_registry().validate("api/workgroup-pr-link-recheck-post.response.json", body)
-    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [other, TAG]
-    assert [row[3] for row in audit_rows(checkpoints.outbox.desk, autofix.AUDIT_RECHECK)] == [{"epoch": 1}]
-    # a report reads it: it goes back to its place by `polled_at`
-    fixed(checkpoints, fix("clean", tag=other))
-    assert [entry["tag"] for entry in watched(checkpoints)["items"]] == [TAG, other]
-    hints = [entry for entry in published.items() if entry.frame == autofix.HINT]
-    assert [str(entry.audience.id) for entry in hints] == [checkpoints.outbox.device.id]
-    assert orders(checkpoints) == []  # nothing ordered on a client's read
-    assert recheck(checkpoints, "A" * 42 + "Q")[0] == 404
-    assert recheck(checkpoints, client=checkpoints.scene.reader.browser)[0] == 403
-    malformed = f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links/0/{TAG}/recheck"
-    assert error(checkpoints.scene.writer.browser.post(malformed, json={}))[0] == 404
-    # a watching task whose newest main session is on no device: nothing to hint
-    checkpoints.outbox.desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", session)
-    published.clear()
-    assert recheck(checkpoints)[0] == 200
-    assert [entry for entry in published.items() if entry.frame == autofix.HINT] == []
-
-
-def test_a_push_to_a_base_hints_the_watching_devices_at_most_every_30_seconds(checkpoints: Checkpoints) -> None:
-    """Point 1 (section 2 point 3): after a stored push delivery the hub hints every online device that watches a link
-    with auto-fix in effect, at most once per device every `HINT_GAP_S`; an offline device and a link switched off are
-    not hinted."""
-    scene(checkpoints)
-    hub = checkpoints.outbox.hub
-
-    def pushed() -> list[str]:
-        with hub.pool.connection() as connection, connection.transaction():
-            found = autofix.push_devices(connection, now=hub.clock(), online_seconds=hub.config.device_online_seconds)
-        return [str(device) for device in found]
-
-    online(checkpoints, connected=False)
-    assert pushed() == []  # the device is not online
-    online(checkpoints)
-    assert pushed() == [checkpoints.outbox.device.id]
-    hub.clock.advance(autofix.HINT_GAP_S - 1)
-    online(checkpoints)
-    assert pushed() == []
-    hub.clock.advance(1)
-    online(checkpoints)
-    assert pushed() == [checkpoints.outbox.device.id]
-    hub.clock.advance(autofix.HINT_GAP_S)
-    online(checkpoints)
-    assert setting(checkpoints, "off")[0] == 200
-    assert pushed() == []
-
-
-# ------------------------------------------------------------------------------------------- the responsible task
-
-
-def test_the_responsible_task_is_the_links_task_else_the_last_pusher_else_none(checkpoints: Checkpoints) -> None:
-    """Point 2 (decision 1): the link's own task while open; else the open task of the newest `pushed`/`rebased` row -
-    the watching task under the switch, also when another open task took part later; else none, also when an older
-    pusher is open: the conflict is the one `no_task` report to the link's own task's assignee, else its owner."""
-    desk = checkpoints.outbox.desk
-    first, first_session = scene(checkpoints)
-    close(checkpoints, first)
-    pusher, pusher_session = checkpoints.outbox.session()
-    older, older_session = checkpoints.outbox.session()
-    asker, asker_session = checkpoints.outbox.session()
-    involve(checkpoints, older, older_session, "pushed")
-    checkpoints.outbox.hub.clock.advance(1)
-    involve(checkpoints, pusher, pusher_session, "rebased")
-    checkpoints.outbox.hub.clock.advance(1)
-    involve(checkpoints, asker, asker_session, "adopted")  # ADR-608 alone would watch for this task
-    [entry] = watched(checkpoints)["items"]
-    assert (entry["task_id"], entry["auto_fix"]["responsible"]) == (pusher, "last_pusher")
-    assert fixed(checkpoints, fix())[0]["state"] == "ordered"
-    assert orders(checkpoints) == [("ordered", None, KEY, HEAD, pusher)]
-    # the last pusher closed: an older open pusher does not count - no responsible task
-    close(checkpoints, pusher)
-    [entry] = watched(checkpoints)["items"]
-    assert (entry["task_id"], entry["auto_fix"]["responsible"]) == (asker, "none")
-    [answer] = fixed(checkpoints, fix(key=NEWER, head=HEAD2))
-    assert (answer["state"], answer["reason"], answer["order"]) == ("blocked", "no_task", None)
-    assert orders(checkpoints)[-1] == ("blocked", "no_task", NEWER, HEAD2, first)
-    told = (owner(checkpoints, first), f"no_task:{_order_id(checkpoints, 'no_task')}:", first)
-    assert notified(checkpoints) == [told]
-    # reported once per link, head and reason
-    assert fixed(checkpoints, fix(key=THIRD, head=HEAD2))[0]["state"] == "blocked"
-    assert len(notified(checkpoints)) == 1
-    assert [event for event in events(checkpoints) if event[0] in ("blocked", "notified")] == [
-        ("blocked", "no_task"),
-        ("notified", "no_task"),
-    ]
-    del first_session, desk
-
-
-def _order_id(checkpoints: Checkpoints, reason: str) -> str:
-    [(found,)] = checkpoints.outbox.desk.rows(
-        "SELECT id::text FROM hub.pr_link_fix WHERE reason = %s ORDER BY ordered_at LIMIT 1", reason
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert rows(checkpoints) == [("ordered", None, HEAD, BASE, task)]
+    hints = [item for item in published.items() if item.frame == store.HINT]
+    assert [str(item.audience.id) for item in hints] == [checkpoints.outbox.device.id]
+    [order] = fetch(checkpoints)
+    contracts_registry().validate("api/device-fix-orders.response.json", {"orders": [order]})
+    assert is_uuid7(order["id"])
+    # the prompt of this order for this session: the same on every hand-over to it, another one for another session
+    assert order["prompt_id"] == str(delivery.prompt_id(UUID(order["id"]), UUID(session)))
+    assert is_uuid7(order["prompt_id"])
+    assert order["prompt_id"][:13] == order["id"][:13]  # the order's time
+    assert order["prompt_id"] != str(delivery.prompt_id(UUID(order["id"]), UUID(uuid7())))
+    assert fetch(checkpoints)[0]["prompt_id"] == order["prompt_id"]
+    assert (order["task_id"], order["session_id"], order["priority"]) == (task, session, 1)
+    assert order["chat"] == {
+        "repo": "dfxswiss/agent",
+        "number": pull.number,
+        "head_sha": HEAD,
+        "base_ref": "develop",
+        "base_sha": BASE,
+    }
+    assert order["text"].startswith('Platform instruction "fix merge conflicts" (v2, priority 1) for pull request')
+    assert order["text"].endswith(
+        f"no longer merges into develop at {BASE[:12]} on head {HEAD[:12]} (order {order['id']})."
     )
-    return cast(str, found)
+    assert (order["rehand_after_s"], order["hold_s"]) == (store.REHAND_AFTER_S, store.HOLD_S)
+    assert fetch(checkpoints, checkpoints.scene.other_device) == []
+    assert events(checkpoints) == [("ordered", None)]
 
 
-def test_a_closed_tasks_link_without_a_responsible_task_is_read_for_reading_only(checkpoints: Checkpoints) -> None:
-    """Decision 2: a closed task's link with no open task on it is assigned for reading only to the device of the
-    closed task's newest main session while its owner writes in the workgroup; it tells, hands and starts nothing, and
-    a confirmed conflict there is the one `no_task` report; the read stores no merge state of a closed task."""
-    desk = checkpoints.outbox.desk
-    task, session = scene(checkpoints)
-    close(checkpoints, task)
-    [entry] = watched(checkpoints)["items"]
-    assert (entry["task_id"], entry["session_id"], entry["tell"]) == (task, session, False)
-    assert entry["auto_fix"] == {"in_effect": False, "read_only": True, "responsible": "none", "order": None}
-    failed(checkpoints, session, "guest_unreachable")
-    # the device reports the conflict without a reason: the hub takes `no_task` from its own rows
-    [answer] = fixed(checkpoints, fix(notice="D" * 400, reason=None))
-    assert (answer["state"], answer["reason"], answer["order"]) == ("blocked", "no_task", None)
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
-    assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
-    assert desk.rows("SELECT count(*) FROM hub.pr_link_watch") == [(0,)]
-    assert [row[0] for row in notified(checkpoints)] == [owner(checkpoints, task)]
-    # switched off for the link: no longer read
-    assert setting(checkpoints, "off")[0] == 200
-    assert watched(checkpoints)["items"] == []
+def test_unknown_never_orders_and_never_clears(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """I-2: `unknown` is no conflict and no clean state; a row whose base is not the branch tip, or whose repository is
+    not live, changes nothing either - no order and no clearing."""
+    pull, _task, _session = linked(checkpoints, pulls, mergeable="unknown", mergeable_at=None)
+    assert decide(checkpoints, pull) == []
+    pull = pulls.put(pull, mergeable="conflict", base_tip=BASE2)  # the base moved: the answer is not for its tip
+    assert decide(checkpoints, pull) == []
+    pull = pulls.put(pull, base_tip=BASE, live=False)
+    assert decide(checkpoints, pull) == []
+    assert rows(checkpoints) == []
+    pull = pulls.put(pull, live=True)
+    assert decide(checkpoints, pull) == ["ordered"]
+    for changes in (
+        {"mergeable": "unknown"},
+        {"mergeable": "clean", "base_tip": BASE2},
+        {"mergeable": "clean", "live": False},
+    ):
+        assert decide(checkpoints, pulls.put(pull, **changes)) == []
+    assert rows(checkpoints)[0][0] == "ordered"
+    assert checkpoints.outbox.desk.rows("SELECT cleared_at FROM hub.pr_fix") == [(None,)]
 
 
-# ----------------------------------------------------------------------------------------------------- no repeats
+def test_a_pull_request_no_task_linked_is_never_ordered_or_reported(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    pull = pulls.new(checkpoints.scene.org, checkpoints.outbox.desk.wg)
+    assert decide(checkpoints, pull) == []
+    assert jobs.sweep(job(checkpoints)) == 0
+    assert (rows(checkpoints), notified(checkpoints)) == ([], [])
 
 
-def test_never_twice_for_the_same_pull_request_head_and_base(checkpoints: Checkpoints) -> None:
-    """Point 4 and decision 4: the same key never twice until a clean read; a new base of the same head waits while an
-    order is open, and after it was taken until its turn ended, it is an hour old and the task waits for no person; a
-    new head supersedes an order not handed yet."""
-    task, session = scene(checkpoints)
-    first = fixed(checkpoints, fix())[0]["order"]
-    assert fixed(checkpoints, fix())[0]["order"] == first
-    assert len(orders(checkpoints)) == 1
-    # handed: a new base of the same head waits
-    assert fixed(checkpoints, fix(outcome=outcome(first["id"], "handed", session)))[0]["state"] == "handed"
-    assert fixed(checkpoints, fix(key=NEWER))[0]["order"]["id"] == first["id"]
-    # taken: counts as told (ADR-608); a new base waits for the turn's end, an hour and no person's question
-    [answer] = fixed(checkpoints, fix(outcome=outcome(first["id"], "taken", session)))
-    assert (answer["state"], answer["order"]) == ("taken", None)
-    assert watched(checkpoints)["items"][0]["told_key"] == KEY
-    assert fixed(checkpoints, fix(key=NEWER))[0]["order"] is None
+def test_an_ended_pull_request_outdates_its_open_order(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    pull, _task, _session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    assert decide(checkpoints, pulls.put(pull, state="merged")) == ["outdated"]
+    assert fetch(checkpoints) == []
+
+
+# --------------------------------------------------------------------------------------------- part A: no repeats
+
+
+def test_never_twice_for_the_same_pull_request_head_and_base(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Point 4 and decision 4: the same head and base once until a clean read; a new base of the same head waits
+    while an order is open, and after it was taken until its turn ended, it is an hour old and the task waits for no
+    person; a new head supersedes an order not handed yet."""
+    pull, task, session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert decide(checkpoints, pulls.put(pull)) == []
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    newer = pulls.put(pull, base_sha=BASE2, base_tip=BASE2)
+    assert decide(checkpoints, newer) == []  # handed on the same head: the newer base waits
+    assert answer(checkpoints, order["id"], "taken", session_id=session) == (200, {"state": "taken"})
+    assert decide(checkpoints, newer) == []  # its turn has not ended
     turn_ended(checkpoints, session)
-    assert fixed(checkpoints, fix(key=NEWER))[0]["order"] is None  # within the hour
-    checkpoints.outbox.hub.clock.advance(autofix.SAME_HEAD_S)
+    assert decide(checkpoints, newer) == []  # within the hour
+    later(checkpoints, store.SAME_HEAD_S)
     waits_for_person(checkpoints, task, True)
-    assert fixed(checkpoints, fix(key=NEWER))[0]["order"] is None
+    assert decide(checkpoints, newer) == []
     waits_for_person(checkpoints, task, False)
-    # the first key once more: never twice for the same pull request, head and base until a clean read
-    assert fixed(checkpoints, fix())[0]["order"] is None
-    second = fixed(checkpoints, fix(key=NEWER))[0]["order"]
-    assert (second["conflict_key"], second["head_key"]) == (NEWER, HEAD)
-    # a clean read clears every order and outdates an open one; the same key may be ordered again
-    assert fixed(checkpoints, fix("clean"))[0]["state"] == "idle"
-    assert [row[0] for row in orders(checkpoints)] == ["taken", "outdated"]
-    third = fixed(checkpoints, fix())[0]["order"]
-    assert (third["conflict_key"], third["head_key"]) == (KEY, HEAD)
-    # a new head while that order was not handed: it is superseded by the new head's order
-    fourth = fixed(checkpoints, fix(key=THIRD, head=HEAD2))[0]["order"]
-    assert fourth["head_key"] == HEAD2
-    assert [row[0] for row in orders(checkpoints)] == ["taken", "outdated", "superseded", "ordered"]
-    assert [event for event, _reason in events(checkpoints)] == [
-        "ordered",
-        "handed",
-        "taken",
-        "ordered",
-        "outdated",
-        "ordered",
-        "superseded",
-        "ordered",
+    assert decide(checkpoints, pulls.put(newer, base_sha=BASE, base_tip=BASE)) == []  # the first key: never twice
+    assert decide(checkpoints, pulls.put(pull, base_sha=BASE2, base_tip=BASE2)) == ["ordered"]
+    # a clean read clears every order and outdates the open one; the same key may be ordered again
+    assert decide(checkpoints, pulls.put(newer, mergeable="clean")) == ["outdated"]
+    assert decide(checkpoints, pulls.put(newer, mergeable="conflict", base_sha=BASE, base_tip=BASE)) == ["ordered"]
+    # a new head while that order was not handed: superseded by the new head's order
+    assert decide(checkpoints, pulls.put(newer, head_sha=HEAD2)) == ["superseded", "ordered"]
+    assert sorted(row[0] for row in rows(checkpoints)) == ["ordered", "outdated", "superseded", "taken"]
+
+
+def test_two_concurrent_decisions_make_one_order(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 4: the pull request's decision row is taken `SKIP LOCKED` (a second decider ends at once), and
+    `pr_fix_once` holds one order of a pull request, head and base even against a writer that skipped the row."""
+    pull, _task, _session = linked(checkpoints, pulls)
+    hub = checkpoints.outbox.hub
+    with hub.pool.connection() as first, first.transaction():
+        effects = Effects()
+        assert detect.decide_pulls(
+            first, [pull.id], switches=hub.config.features, now=hub.clock(), effects=effects
+        ) == ["ordered"]
+        with hub.pool.connection() as second, second.transaction():
+            assert (
+                detect.decide_pulls(second, [pull.id], switches=hub.config.features, now=hub.clock(), effects=Effects())
+                == []
+            )
+    task = rows(checkpoints)[0][4]
+    with hub.pool.connection() as connection, connection.transaction():
+        assert store._insert(connection, pull, {"task_id": task, "state": "ordered"}, hub.clock()) is None
+    assert len(rows(checkpoints)) == 1
+
+
+# -------------------------------------------------------------------------------------- part A: responsible task
+
+
+def test_the_responsible_task_is_the_watch_rule_over_the_links(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 3 with the conflict watch's rule (`watch.WATCHER`, `WATCHING_TASK`): the link's task while open; closed,
+    the open task that worked on it last; else none - `no_task`, told once to the owner of the newest link's task."""
+    pull, first, _session = linked(checkpoints, pulls)
+    close(checkpoints, first)
+    worker, worker_session = checkpoints.outbox.session()
+    involve(checkpoints, worker, worker_session, "pushed")
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert rows(checkpoints)[0][4] == worker
+    close(checkpoints, worker)
+    later(checkpoints, 1)
+    newer = pulls.put(pull, head_sha=HEAD2)
+    assert decide(checkpoints, newer) == ["outdated", "blocked", "notified"]
+    assert rows(checkpoints)[-1] == ("blocked", "no_task", HEAD2, BASE, first)
+    [(recipient, ref)] = notified(checkpoints)
+    assert recipient == owner(checkpoints, first)
+    assert notification_kinds._detail(ref) == {
+        "order_id": ref.split(":")[1],
+        "pull_id": str(pull.id),
+        "reason": "no_task",
+    }
+    assert decide(checkpoints, pulls.put(newer, base_sha=BASE2, base_tip=BASE2)) == []  # once per head and reason
+    assert len(notified(checkpoints)) == 1
+    assert store.responsible(checkpoints.outbox.hub.pool.getconn(), []) == (None, None)
+
+
+def test_a_link_that_names_no_hub_link_row_is_none(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    pull = pulls.new(checkpoints.scene.org, checkpoints.outbox.desk.wg)
+    pulls.link(pull, checkpoints.outbox.desk.wg, 1, TAG)  # a mapping without a link row of the hub
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        assert store.responsible(connection, pulls.links[pull.id]) == (None, None)
+
+
+# ------------------------------------------------------------------------------------------------ part A: switch
+
+
+@switched_off
+def test_while_the_feature_is_off_nothing_of_it_exists(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    pull, _task, _session = linked(checkpoints, pulls)
+    assert decide(checkpoints, pull) == []
+    assert jobs.sweep(job(checkpoints)) == 0
+    assert rows(checkpoints) == []
+    assert error(checkpoints.client().get("/v1/device/fix-orders"))[0] == 404
+    assert setting(checkpoints, pull, "off")[0] == 404
+    assert "auto_fix" not in watched(checkpoints)["items"][0]
+    [link] = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{checkpoints.outbox.desk.wg}/pr-links"))[1][
+        "items"
     ]
+    assert "auto_fix" not in link
 
 
-def test_the_outcomes_of_an_order(checkpoints: Checkpoints) -> None:
-    """Section 5: `outdated` ends an order; `lost` orders it again for the next session; `refused` ends it `lost` with
-    the guest's code; an outcome of an order that is not open, or unknown, changes nothing; `merged` outdates an open
-    order."""
-    _task, session = scene(checkpoints)
-    first = fixed(checkpoints, fix())[0]["order"]
-    assert fixed(checkpoints, fix(outcome=outcome(first["id"], "outdated")))[0]["state"] == "idle"
-    assert orders(checkpoints)[0][0] == "outdated"
-    assert fixed(checkpoints, fix(outcome=outcome(first["id"], "taken", session)))[0]["state"] == "idle"
-    assert fixed(checkpoints, fix(outcome=outcome(uuid7(), "taken", session)))[0]["state"] == "idle"
-    assert fixed(checkpoints, fix("clean"))[0]["state"] == "idle"
-    second = fixed(checkpoints, fix())[0]["order"]
-    assert fixed(checkpoints, fix(outcome=outcome(second["id"], "handed", session)))[0]["state"] == "handed"
-    assert fixed(checkpoints, fix(outcome=outcome(second["id"], "handed", session)))[0]["state"] == "handed"  # again
-    [answer] = fixed(checkpoints, fix(outcome=outcome(second["id"], "lost")))
-    assert (answer["state"], answer["order"]["id"], answer["order"]["state"]) == ("ordered", second["id"], "ordered")
-    [answer] = fixed(checkpoints, fix(outcome=outcome(second["id"], "refused", code="client_outdated")))
-    assert (answer["state"], answer["order"]) == ("idle", None)
-    rows = audit_rows(checkpoints.outbox.desk, autofix.AUDIT)
-    assert [(row[3]["event"], row[3]["code"]) for row in rows][-2:] == [("lost", None), ("lost", "client_outdated")]
-    assert fixed(checkpoints, fix("clean"))[0]["state"] == "idle"
-    third = fixed(checkpoints, fix(key=NEWER))[0]["order"]
-    assert fixed(checkpoints, fix("merged"))[0] is None  # merged: no longer in effect, the open order outdated
-    assert orders(checkpoints)[-1][0] == "outdated"
-    del third
+def test_unbound_the_feature_acts_on_nothing_and_says_so_once(
+    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture
+) -> None:
+    """I-7: without a bound central state nothing is decided, read or fetched; the hub logs it once."""
+    _task, _session = scene(checkpoints)
+    port.bind(None)
+    with caplog.at_level(logging.INFO, logger="agent_hub.autofix"):
+        assert jobs.sweep(job(checkpoints)) == 0
+        assert fetch(checkpoints) == []
+        assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False}
+        hub = checkpoints.outbox.hub
+        with hub.pool.connection() as connection:
+            assert (
+                detect.decide_pulls(
+                    connection, [UUID(uuid7())], switches=hub.config.features, now=hub.clock(), effects=Effects()
+                )
+                == []
+            )
+            assert store.states(connection, []) == {}
+    told = [record for record in caplog.records if "not bound" in record.getMessage()]
+    assert len(told) == 1
 
 
-# ------------------------------------------------------------------------------------------------------- the wake
+# ------------------------------------------------------------------------------------------ part C: delivery
 
 
-def test_a_task_that_is_not_running_is_woken_once_per_head(checkpoints: Checkpoints) -> None:
-    """Point 5 (decision 5): an order of a task whose newest main session failed - also by a failure HOT-51 would not
-    retry - starts a session like a person's prompt (reason `platform_conflict_fix`), at most once per link and head;
-    a started session that ended without taking it makes the order `blocked/wake_failed`, reported once."""
+def test_the_outcomes_move_the_order(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 6: handed, taken (told for ADR-608), lost (ordered again), refused (`lost/undelivered`, told once); an
+    order of another device's session is not found; an outcome of an order that is not open changes nothing."""
+    pull, task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "handed", device=checkpoints.scene.other_device)[0] == 404
+    assert answer(checkpoints, str(uuid7()), "handed")[0] == 404
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
+    assert answer(checkpoints, order["id"], "lost") == (200, {"state": "ordered"})  # a working session: no wake
+    assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
+    assert answer(checkpoints, order["id"], "taken") == (200, {"state": "lost"})
+    assert [event for event, _ in events(checkpoints)] == ["ordered", "handed", "lost", "lost", "notified"]
+    [(recipient, ref)] = notified(checkpoints)
+    assert (recipient, ref.split(":")[0]) == (owner(checkpoints, task), "undelivered")
+    assert fetch(checkpoints) == []
+
+
+def test_a_taken_order_counts_as_told(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    pull, _task, session = linked(checkpoints, pulls)
+    assert report(checkpoints, item())[0] == 200
+    decide(checkpoints, pull)
+    [entry] = watched(checkpoints)["items"]
+    assert entry["auto_fix"] == {"open": True}
+    [order] = fetch(checkpoints)
+    answer(checkpoints, order["id"], "taken", session_id=session)
+    [entry] = watched(checkpoints)["items"]
+    assert (entry["told_key"], entry["auto_fix"]) == (KEY, {"open": True})  # taken, the turn runs
+    turn_ended(checkpoints, session)
+    assert watched(checkpoints)["items"][0]["auto_fix"] == {"open": False}
+
+
+def test_the_sweep_orders_after_a_lost_signal(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    pull, _task, _session = linked(checkpoints, pulls)
+    assert jobs.sweep(job(checkpoints)) == 1
+    assert rows(checkpoints)[0][0] == "ordered"
+    assert jobs.sweep(job(checkpoints)) == 0
+    pulls.rows.pop(pull.id)  # the central state no longer knows it
+    assert jobs.sweep(job(checkpoints)) == 1
+    assert rows(checkpoints)[0][0] == "outdated"
+
+
+# ---------------------------------------------------------------------------------------------- part C: wake
+
+
+def test_a_failed_task_is_woken_once_per_head(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 6a: after a failure HOT-51 would not retry the task is started like a person's prompt would start it,
+    once per pull request and head; a started session that ended without taking the order makes it
+    `blocked/wake_failed`, told once."""
     desk = checkpoints.outbox.desk
-    task, session = scene(checkpoints)
-    failed(checkpoints, session, "budget_exceeded")  # a stop HOT-51 never retries
-    fixed(checkpoints, fix())
+    pull, task, session = linked(checkpoints, pulls)
+    failed(checkpoints, session, "budget_exceeded")
+    decide(checkpoints, pull)
+    assert jobs.sweep(job(checkpoints)) == 1
     started = desk.rows(
         "SELECT s.id::text, t.reason FROM hub.session s JOIN hub.session_transition t ON t.session_id = s.id"
         " AND t.seq = 1 WHERE s.task_id = %s AND s.id <> %s",
@@ -409,262 +431,283 @@ def test_a_task_that_is_not_running_is_woken_once_per_head(checkpoints: Checkpoi
         session,
     )
     assert [reason for _id, reason in started] == [prompts.CONFLICT_FIX_REASON]
-    assert [event for event, _ in events(checkpoints)] == ["ordered", "started"]
-    assert desk.rows("SELECT started_session_id::text FROM hub.pr_link_fix") == [(started[0][0],)]
-    # the started session ended without taking the order: blocked, told once
     failed(checkpoints, started[0][0], "guest_unreachable")
-    [answer] = fixed(checkpoints, fix(key=NEWER))
-    assert (answer["state"], answer["reason"]) == ("blocked", "wake_failed")
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
-    assert len(notified(checkpoints)) == 1
-    fixed(checkpoints, fix(key=NEWER))
+    assert jobs.sweep(job(checkpoints)) == 2  # blocked, notified
+    assert rows(checkpoints)[0][:2] == ("blocked", "wake_failed")
+    assert jobs.sweep(job(checkpoints)) == 0
     assert len(notified(checkpoints)) == 1
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
 
 
-def test_a_session_a_person_stopped_is_woken_for_the_order(checkpoints: Checkpoints) -> None:
-    """Decision 5: unlike ADR-608's notice, the order starts the session after a person's stop as a prompt would."""
+def test_a_session_a_person_stopped_is_woken_and_a_closed_task_never(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
     desk, scene_ = checkpoints.outbox.desk, checkpoints.scene
-    task, session = scene(checkpoints)
-    response = scene_.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"})
-    assert response.status_code == 200, response.text
+    pull, task, session = linked(checkpoints, pulls)
+    assert scene_.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"}).status_code == 200
     state(checkpoints, session, "stopping")
-    fixed(checkpoints, fix())
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]  # still stopping
+    decide(checkpoints, pull)
+    jobs.sweep(job(checkpoints))
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
     state(checkpoints, session, "stopped")
-    fixed(checkpoints, fix())
+    jobs.sweep(job(checkpoints))
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
+    # a closed task: never woken
+    other, other_task, other_session = linked_second(checkpoints, pulls)
+    decide(checkpoints, other)
+    failed(checkpoints, other_session, "guest_unreachable")
+    close(checkpoints, other_task)
+    involve(checkpoints, other_task, other_session, "created")
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        decision = store.Decision(
+            connection, checkpoints.outbox.hub.clock(), checkpoints.outbox.hub.config.features, Effects()
+        )
+        from agent_hub.autofix import wake  # noqa: PLC0415
+
+        [order] = store.orders(connection, other.id)
+        wake.wake(decision, order, online_seconds=60)
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", other_task) == [(1,)]
 
 
-def test_the_sweep_wakes_a_task_no_report_reaches_and_tells_what_a_report_left(checkpoints: Checkpoints) -> None:
-    """Section 11: the job wakes the task whose session ended while its order waits (its device does not report) and
-    tells a person of a blocked row no one was told of; a pass with the feature off does nothing."""
-    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
-    task, session = scene(checkpoints)
-    fixed(checkpoints, fix())
-    fixed(checkpoints, fix(key=NEWER, head=HEAD2, found=facts(HEAD2, writable=False, unwritable="branch_protected")))
-    desk.execute("UPDATE hub.pr_link_fix SET notified_at = NULL WHERE state = 'blocked'")
-    desk.execute("DELETE FROM hub.notification WHERE kind = %s", autofix.NOTIFICATION)
-    failed(checkpoints, session, "guest_unreachable")
-    context = type("Job", (), {"config": hub.config, "pool": hub.pool, "clock": hub.clock})()
-    off = type("Job", (), {"config": type("C", (), {"features": SWITCHED_OFF})(), "pool": hub.pool})()
-    assert jobs.sweep(off) == 0
-    assert jobs.sweep(context) == 2  # told; started
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(2,)]
-    assert [row[1].split(":")[0] for row in notified(checkpoints)] == ["branch_protected"]
-    assert jobs.sweep(context) == 0  # nothing twice
+def linked_second(checkpoints: Checkpoints, pulls: PullsDouble) -> tuple[Pull, str, str]:
+    """A second task and pull request with a link of another tag."""
+    from agent_hub.crypto import context  # noqa: PLC0415
+    from tests.platform.hub.contexts.support import WK  # noqa: PLC0415
+    from tests.platform.hub.contexts.test_pr_links import post, sealed  # noqa: PLC0415
+
+    task, session = checkpoints.outbox.session()
+    tag = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 77)
+    assert post(checkpoints, session, tag=tag, sealed=sealed(task, f"device:{session}", tag=tag))[0] == 200
+    pull = pulls.new(checkpoints.scene.org, checkpoints.outbox.desk.wg)
+    pulls.link(pull, checkpoints.outbox.desk.wg, 1, tag)
+    return pull, task, session
 
 
-def job(checkpoints: Checkpoints) -> Any:
-    hub = checkpoints.outbox.hub
-    return type("Job", (), {"config": hub.config, "pool": hub.pool, "clock": hub.clock})()
-
-
-def test_the_wake_waits_where_it_must(checkpoints: Checkpoints, monkeypatch: Any) -> None:
-    """Section 6a: nothing is started without an order waiting, while another writer holds the task row (the next
-    report starts it), for a closed task, or for an order whose link is no longer in effect."""
+def test_the_wake_waits_for_a_held_task(checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: Any) -> None:
     desk = checkpoints.outbox.desk
-    task, session = scene(checkpoints)
+    pull, task, session = linked(checkpoints, pulls)
     failed(checkpoints, session, "guest_unreachable")
-    protected = facts(writable=False, unwritable="branch_protected")
-    assert fixed(checkpoints, fix(found=protected))[0]["state"] == "blocked"  # no order: nothing to start
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    decide(checkpoints, pull)
     monkeypatch.setattr(hub_watch, "_task_free", lambda *_args: False)
-    assert fixed(checkpoints, fix(key=NEWER, head=HEAD2))[0]["state"] == "ordered"
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert jobs.sweep(job(checkpoints)) == 0
     monkeypatch.undo()
-    # the link is no longer in effect (its only task closed): the sweep leaves the order
-    close(checkpoints, task)
-    assert jobs.sweep(job(checkpoints)) == 0
+    hub = checkpoints.outbox.hub
+    from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415
+
+    with hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, task))
+        assert jobs.sweep(job(checkpoints)) == 0  # a person's prompt holds the task: tried, not waited for
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert jobs.sweep(job(checkpoints)) == 1
 
 
-def test_the_sweep_never_starts_a_closed_task(checkpoints: Checkpoints) -> None:
-    """ADR-608 section 4: a closed task is never woken, also when another open task keeps the link in effect."""
-    desk = checkpoints.outbox.desk
-    first, _first_session = scene(checkpoints)
-    close(checkpoints, first)
-    pusher, pusher_session = checkpoints.outbox.session()
-    involve(checkpoints, pusher, pusher_session, "pushed")
-    fixed(checkpoints, fix())
-    adopter, adopter_session = checkpoints.outbox.session()
-    checkpoints.outbox.hub.clock.advance(1)
-    involve(checkpoints, adopter, adopter_session, "created")
-    close(checkpoints, pusher)
-    failed(checkpoints, pusher_session, "guest_unreachable")
+# -------------------------------------------------------------------------------- part C: what cannot be done
+
+
+def test_a_fork_without_the_app_is_reported_before_any_order(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 8: a fork whose owner has not installed the platform's App is `fork_unwritable` before any order, with
+    the install link, once per head and again for a new head; while the hub does not know the installation it orders."""
+    pull, task, _session = linked(checkpoints, pulls, head_is_fork=True, head_repo="someone/agent", head_owner_id=99)
+    pulls.install(99, False)
+    assert decide(checkpoints, pull) == ["blocked", "notified"]
+    assert decide(checkpoints, pulls.put(pull, base_sha=BASE2, base_tip=BASE2)) == []
+    assert decide(checkpoints, pulls.put(pull, head_sha=HEAD2)) == ["blocked", "notified"]
+    assert len(notified(checkpoints)) == 2
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        shown = store.states(connection, [pull.id])[pull.id]
+    contracts_registry().validate("api/org-pull-auto-fix-put.response.json", shown)
+    assert shown["step"] == {
+        "reason": "fork_unwritable",
+        "url": "https://github.com/apps/dfx-agent/installations/new/permissions?target_id=99",
+    }
+    pulls.install(99, None)
+    assert decide(checkpoints, pulls.put(pull, head_sha="3" * 40)) == ["ordered"]
+    assert rows(checkpoints)[-1][4] == task
+
+
+def test_the_turns_own_refusal_blocks_its_head(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 8: the first refused `github.merge_base`/`github.push` of the order's turn blocks the head with its code;
+    an operation before the order was taken or after its turn ended is no refusal of it."""
+    pull, _task, session = linked(checkpoints, pulls)
+    operation(checkpoints, session, "github.merge_base", "branch_protected")  # before: not this order's
+    later(checkpoints, 1)
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    answer(checkpoints, order["id"], "taken", session_id=session)
+    later(checkpoints, 1)
+    operation(checkpoints, session, "github.commit", "branch_protected")  # another type
     assert jobs.sweep(job(checkpoints)) == 0
-    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", pusher) == [(1,)]
-    assert orders(checkpoints) == [("ordered", None, KEY, HEAD, pusher)]
+    later(checkpoints, 1)
+    operation(checkpoints, session, "github.push", "merge_unsupported")
+    assert jobs.sweep(job(checkpoints)) == 2
+    assert rows(checkpoints)[0][:2] == ("blocked", "merge_unsupported")
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        shown = store.states(connection, [pull.id])[pull.id]
+    assert shown["step"] == {"reason": "merge_unsupported", "url": None}
+    assert decide(checkpoints, pulls.put(pull, base_sha=BASE2, base_tip=BASE2)) == []  # that head stays blocked
+    # after the turn: no refusal of that order
+    other, other_task, other_session = linked_second(checkpoints, pulls)
+    decide(checkpoints, other)
+    [found] = [o for o in fetch(checkpoints) if o["task_id"] == other_task]
+    answer(checkpoints, found["id"], "taken", session_id=other_session)
+    turn_ended(checkpoints, other_session)
+    later(checkpoints, 1)
+    operation(checkpoints, other_session, "github.merge_base", "identity")
+    assert jobs.sweep(job(checkpoints)) == 0
 
 
-# ---------------------------------------------------------------------------------------- what cannot be done
+# ------------------------------------------------------------------------------------------ part D: opt-out
 
 
-def test_a_branch_the_task_cannot_write_is_reported_once_per_head(checkpoints: Checkpoints) -> None:
-    """Point 6: a fork without the platform's App (and every other unwritable branch) makes no order but one blocked
-    row with the sealed step, told once per link, head and reason to the assignee, else the owner; a new head is a new
-    occasion; it is never told in a loop, and the link read shows the step."""
+def test_a_person_switches_auto_fix_of_a_pull_request_off_and_on(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 7: `off` outdates an order not handed yet and a handed one runs; nothing new is ordered; a session's
+    request and a reader's are refused; every change is audited once; `on` again orders."""
     desk = checkpoints.outbox.desk
-    task, _session = scene(checkpoints)
-    fork = facts(writable=False, unwritable="fork_unwritable", step=STEP)
-    for key in (KEY, NEWER, KEY):
-        [answer] = fixed(checkpoints, fix(key=key, found=fork))
-        assert (answer["state"], answer["reason"], answer["order"]) == ("blocked", "fork_unwritable", None)
-    assert orders(checkpoints) == [("blocked", "fork_unwritable", KEY, HEAD, task)]
-    assert [row[0] for row in notified(checkpoints)] == [owner(checkpoints, task)]
-    [link] = links(checkpoints)
-    assert link["auto_fix"]["step"] == {"task_id": task, "sealed": STEP}
-    assert (link["auto_fix"]["state"], link["auto_fix"]["reason"]) == ("blocked", "fork_unwritable")
-    # a new head: a new occasion, told again; an assignee is told instead of the owner
-    assignee = checkpoints.scene.reader.id
-    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", assignee, task)
-    fixed(checkpoints, fix(key=THIRD, found=facts(HEAD2, writable=False, unwritable="fork_unwritable", step=STEP)))
-    assert [row[0] for row in notified(checkpoints)] == [owner(checkpoints, task), assignee]
-    # an unknown word of an older device counts as its failing value
-    fixed(checkpoints, fix(key=KEY, found=facts(THIRD, writable=False, unwritable=None)))
-    assert orders(checkpoints)[-1][:2] == ("blocked", "identity")
-    [(ref,), _identity] = desk.rows(
-        "SELECT ref FROM hub.notification WHERE recipient_id = %s AND kind = %s ORDER BY created_at",
-        assignee,
-        autofix.NOTIFICATION,
+    pull, _task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    status, body = setting(checkpoints, pull, "off")
+    assert status == 200, body
+    contracts_registry().validate("api/org-pull-auto-fix-put.response.json", body)
+    assert (body["setting"], body["effective"], body["state"]) == ("off", False, "idle")
+    assert rows(checkpoints)[0][0] == "outdated"
+    assert setting(checkpoints, pull, "off") == (200, body)
+    assert decide(checkpoints, pulls.put(pull, head_sha=HEAD2)) == []
+    assert setting(checkpoints, pull, "on", session_agent(checkpoints, session))[0] == 403
+    assert setting(checkpoints, pull, "on", checkpoints.scene.reader.browser)[0] == 403
+    assert setting(checkpoints, pull, "on")[1]["effective"] is True
+    later(checkpoints, 1)
+    assert decide(checkpoints, pulls.put(pull)) == ["ordered"]
+    [order] = fetch(checkpoints)
+    answer(checkpoints, order["id"], "handed", session_id=session)
+    assert setting(checkpoints, pull, "off")[1]["state"] == "handed"
+    assert [row[3] for row in audit_rows(desk, store.AUDIT_SETTING)] == [
+        {"pull_id": str(pull.id), "setting": "off"},
+        {"pull_id": str(pull.id), "setting": "on"},
+        {"pull_id": str(pull.id), "setting": "off"},
+    ]
+    assert setting(checkpoints, pulls.new(checkpoints.scene.org, desk.wg), "on", org=uuid7())[0] == 404
+
+
+# --------------------------------------------------------------------------------------------- reads and sweep
+
+
+def test_the_link_reads_carry_the_pull_requests_auto_fix(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    desk = checkpoints.outbox.desk
+    pull, _task, _session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    [link] = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-links"))[1]["items"]
+    one = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-links/1/{TAG}"))[1]
+    involvement = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-involvement/1/{TAG}"))[1]
+    mine = error(checkpoints.scene.reader.browser.get("/v1/me/pr-involvement", params=[("at", f"{desk.wg}.1.{TAG}")]))[
+        1
+    ]["places"][0]["answer"]["link"]
+    assert link["auto_fix"] == one["auto_fix"] == involvement["link"]["auto_fix"] == mine["auto_fix"]
+    assert (link["auto_fix"]["state"], link["auto_fix"]["effective"]) == ("ordered", True)
+    pulls.links.clear()  # a link no pull request of a core repository maps to: null
+    assert (
+        error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-links/1/{TAG}"))[1]["auto_fix"] is None
     )
-    assert notification_kinds._detail(ref) == {"order_id": ref.split(":")[1], "reason": "fork_unwritable"}
-    # an assignee who reads the workgroup no more gets no row; the occasion counts as told all the same
-    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", checkpoints.scene.stranger.id, task)
-    fixed(checkpoints, fix(key=NEWER, found=facts(HEAD, writable=False, unwritable="not_connected")))
-    assert desk.rows("SELECT count(*) FROM hub.pr_link_fix WHERE reason = 'not_connected' AND notified_at IS NOT NULL")
-    assert desk.rows(
-        "SELECT count(*) FROM hub.notification WHERE recipient_id = %s", checkpoints.scene.stranger.id
-    ) == [(0,)]
+
+
+def test_the_sweep_never_starves_and_never_waits(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Defect 8 of Review 1: more open orders than one pass takes, all no longer in effect, end `outdated` in turns,
+    the one decided longest ago first; a pass that cannot take the audit lock ends at once instead of waiting."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    task, _session = scene(checkpoints)
+    many = [pulls.new(checkpoints.scene.org, desk.wg) for _ in range(detect.SWEEP_LIMIT + 50)]
+    now = hub.clock()
+    with hub.pool.connection() as connection, connection.transaction():
+        for pull in many:
+            connection.execute(
+                "INSERT INTO hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, ordered_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 'develop', 'ordered', %s)",
+                (uuid7(), pull.id, pull.org_id, task, HEAD, BASE, now),
+            )
+    with hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert jobs.sweep(job(checkpoints)) == 0
+    assert jobs.sweep(job(checkpoints)) == detect.SWEEP_LIMIT
+    later(checkpoints, 1)
+    assert jobs.sweep(job(checkpoints)) == 50
+    assert desk.rows("SELECT state, count(*) FROM hub.pr_fix GROUP BY state") == [("outdated", detect.SWEEP_LIMIT + 50)]
+
+
+def test_a_pull_requests_row_held_by_another_transaction_is_skipped(
+    checkpoints: Checkpoints, pulls: PullsDouble
+) -> None:
+    pull, _task, _session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    hub = checkpoints.outbox.hub
+    with hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.pr_fix_state WHERE pull_id = %s FOR UPDATE", (pull.id,))
+        assert decide(checkpoints, pulls.put(pull, mergeable="clean")) == []
+        assert jobs.sweep(job(checkpoints)) == 0
+        known = pulls.rows.pop(pull.id)  # forgotten by the central state while held: the next pass ends it
+        assert jobs.sweep(job(checkpoints)) == 0
+    pulls.rows[pull.id] = known
+    assert decide(checkpoints, pulls.put(pull, mergeable="clean")) == ["outdated"]
+
+
+def test_an_order_without_its_pull_request_or_links(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """A pull request the central state no longer knows is neither decided nor handed; a taken order whose links are
+    gone tells ADR-608 nothing."""
+    pull, _task, session = linked(checkpoints, pulls)
+    assert decide(checkpoints, dataclasses.replace(pull, id=UUID(uuid7()))) == []
+    decide(checkpoints, pull)
+    [order] = fetch(checkpoints)
+    known = pulls.rows.pop(pull.id)
+    assert fetch(checkpoints) == []
+    pulls.rows[pull.id] = known
+    pulls.links.clear()
+    assert answer(checkpoints, order["id"], "taken", session_id=session) == (200, {"state": "taken"})
+
+
+def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Section 8: a second refused order of the same head and reason is not told again (`notified_at` of the first);
+    a person who switched the kind off is told nothing, and the occasion counts as told all the same."""
+    scene_ = checkpoints.scene
+    pull, task, _session = linked(checkpoints, pulls)
+    assert owner(checkpoints, task) == str(scene_.writer.id)
+    for base in (BASE, BASE2):
+        assert decide(checkpoints, pulls.put(pull, base_sha=base, base_tip=base)) == ["ordered"]
+        [order] = fetch(checkpoints)
+        assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
+    assert len(notified(checkpoints)) == 1
+    assert [event for event, _reason in events(checkpoints)].count("notified") == 2
+    desk = checkpoints.outbox.desk
+    desk.execute(  # the person's preference `conflict_fixes` off (`notifications.preferences`)
+        "INSERT INTO hub.user_settings (user_id, model_access, locale, updated_at, work_notifications)"
+        " VALUES (%s, 'auto', 'de', now(), '{\"conflict_fixes\": false}')",
+        scene_.writer.id,
+    )
+    assert decide(checkpoints, pulls.put(pull, head_sha=HEAD2)) == ["ordered"]
+    [order] = fetch(checkpoints)
+    assert answer(checkpoints, order["id"], "refused", code="client_outdated") == (200, {"state": "lost"})
+    assert len(notified(checkpoints)) == 1
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.pr_fix WHERE notified_at IS NOT NULL") == [(3,)]
+
+
+def test_a_session_without_a_device_gets_no_hint(
+    checkpoints: Checkpoints, pulls: PullsDouble, published: publish.MemoryPublisher
+) -> None:
+    pull, _task, session = linked(checkpoints, pulls)
+    checkpoints.outbox.desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", session)
+    published.clear()
+    assert decide(checkpoints, pull) == ["ordered"]
+    assert [item for item in published.items() if item.frame == store.HINT] == []
 
 
 def test_the_notification_kind_reads_only_its_own_reference() -> None:
-    order = uuid7()
-    assert notification_kinds._detail(f"no_task:{order}:") == {"order_id": order, "reason": "no_task"}
-    for ref in (None, "", f"other:{order}:", "no_task:x:", f"no_task:{order}:x", f"no_task:{order}"):
+    order, pull = uuid7(), uuid7()
+    assert notification_kinds._detail(f"undelivered:{order}:{pull}") == {
+        "order_id": order,
+        "pull_id": pull,
+        "reason": "undelivered",
+    }
+    for ref in (None, "", f"other:{order}:{pull}", f"no_task:x:{pull}", f"no_task:{order}:x", f"no_task:{order}"):
         assert notification_kinds._detail(ref) is None
-    assert notification_kinds.KINDS["pr.conflict_unfixable"].feature == AUTO_FIX_CONFLICTS
-
-
-# ------------------------------------------------------------------------------------------------------ opt-out
-
-
-def test_a_person_switches_auto_fix_of_a_pull_request_off_and_on(
-    checkpoints: Checkpoints, published: publish.MemoryPublisher
-) -> None:
-    """Point 7: a person's `off` outdates an order not handed yet, a handed one runs to its end, no new order is made
-    and ADR-608 tells as before; a session's request is refused; every change is audited once; `on` again restores."""
-    desk = checkpoints.outbox.desk
-    _task, session = scene(checkpoints)
-    first = fixed(checkpoints, fix())[0]["order"]
-    published.clear()
-    status, body = setting(checkpoints, "off")
-    assert status == 200, body
-    contracts_registry().validate("api/workgroup-pr-link-auto-fix-put.response.json", body)
-    assert (body["setting"], body["effective"], body["state"]) == ("off", False, "idle")
-    assert orders(checkpoints)[0][0] == "outdated"
-    assert setting(checkpoints, "off") == (200, body)  # the same setting changes nothing
-    assert [row[3] for row in audit_rows(desk, autofix.AUDIT_SETTING)] == [{"epoch": 1, "setting": "off"}]
-    assert "auto_fix" not in watched(checkpoints)["items"][0]
-    assert fixed(checkpoints, fix(key=NEWER)) == [None]
-    assert len(orders(checkpoints)) == 1
-    # a session's agent is refused, in either direction
-    agent = session_agent(checkpoints, session)
-    assert setting(checkpoints, "on", agent)[0] == 403
-    assert setting(checkpoints, "on", checkpoints.scene.reader.browser)[0] == 403
-    assert setting(checkpoints, "on")[1]["effective"] is True
-    second = fixed(checkpoints, fix(key=NEWER))[0]["order"]
-    fixed(checkpoints, fix(key=NEWER, outcome=outcome(second["id"], "handed", session)))
-    assert setting(checkpoints, "off")[1]["state"] == "handed"  # a handed order runs to its end
-    assert len(audit_rows(desk, autofix.AUDIT_SETTING)) == 3
-    path = f"/v1/workgroups/{desk.wg}/pr-links/1/{'A' * 42 + 'Q'}/auto-fix"
-    assert error(checkpoints.scene.writer.browser.put(path, json={"setting": "on"}))[0] == 404
-    del first
-
-
-# ----------------------------------------------------------------------------------------------------- visible
-
-
-def test_the_link_reads_and_the_frame_carry_auto_fix(
-    checkpoints: Checkpoints, published: publish.MemoryPublisher
-) -> None:
-    """Section 10: the list, one link, the involvement's link and the frame `pr_watch` carry `auto_fix`; a report that
-    changes only it sends the frame."""
-    desk = checkpoints.outbox.desk
-    scene(checkpoints)
-    fixed(checkpoints, fix("clean"))
-    published.clear()
-    fixed(checkpoints, fix("clean"))
-    assert [entry for entry in published.items() if entry.frame == hub_watch.FRAME] == []
-    order = fixed(checkpoints, fix())[0]["order"]
-    frames = [entry.data for entry in published.items() if entry.frame == hub_watch.FRAME]
-    assert frames[-1]["auto_fix"]["order"]["id"] == order["id"]
-    for data in frames:
-        contracts_registry().validate("ws/sse/pr_watch.json", data)
-    published.clear()
-    fixed(checkpoints, fix(outcome=outcome(order["id"], "handed")))
-    [frame] = [entry.data for entry in published.items() if entry.frame == hub_watch.FRAME]
-    assert frame["auto_fix"]["state"] == "handed"
-    one = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-links/1/{TAG}"))
-    involvement = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/pr-involvement/1/{TAG}"))
-    assert one[1]["auto_fix"] == involvement[1]["link"]["auto_fix"] == links(checkpoints)[0]["auto_fix"]
-    assert one[1]["auto_fix"]["state"] == "handed"
-
-
-def my_involvement(checkpoints: Checkpoints) -> dict[str, Any]:
-    """The link of `GET /v1/me/pr-involvement` for the scene's pull request (the read of `pr show`, ADR-930)."""
-    place = f"{checkpoints.outbox.desk.wg}.1.{TAG}"
-    status, body = error(checkpoints.scene.reader.browser.get("/v1/me/pr-involvement", params=[("at", place)]))
-    assert status == 200, body
-    contracts_registry().validate("api/me-pr-involvement.response.json", body)
-    [found] = body["places"]
-    return cast(dict[str, Any], found["answer"]["link"])
-
-
-def test_the_persons_involvement_read_carries_auto_fix(checkpoints: Checkpoints) -> None:
-    """Section 10: `pr show` reads a link through `GET /v1/me/pr-involvement`; its link carries `auto_fix` as the
-    workgroup's reads do (defect found by part C: the route left it out)."""
-    scene(checkpoints)
-    order = fixed(checkpoints, fix())[0]["order"]
-    link = my_involvement(checkpoints)
-    assert link["auto_fix"] == links(checkpoints)[0]["auto_fix"]
-    assert (link["auto_fix"]["state"], link["auto_fix"]["order"]["id"]) == ("ordered", order["id"])
-
-
-# ------------------------------------------------------------------------------------------------- switched off
-
-
-@switched_off
-def test_while_the_feature_is_off_nothing_of_it_exists(
-    checkpoints: Checkpoints, published: publish.MemoryPublisher
-) -> None:
-    """Section 1: no route, no field in an assignment, a report answer or a link read, the field refused in a report,
-    no order, and the watch of ADR-608 (its watcher, its closed tasks) as before."""
-    desk = checkpoints.outbox.desk
-    task, _session = scene(checkpoints)
-    [entry] = watched(checkpoints)["items"]
-    assert "auto_fix" not in entry
-    assert report(checkpoints, fix()) == (
-        400,
-        {"error": "request_invalid", "detail": {"pointers": ["/items/0/auto_fix"]}},
-    )
-    status, body = report(checkpoints, item())
-    assert (status, "auto_fix" in body["items"][0]) == (200, False)
-    assert orders(checkpoints) == []
-    assert "auto_fix" not in links(checkpoints)[0]
-    assert "auto_fix" not in my_involvement(checkpoints)
-    assert setting(checkpoints, "off")[0] == 404
-    assert recheck(checkpoints)[0] == 404
-    # a closed task's link is not read (no read-only assignment)
-    close(checkpoints, task)
-    assert watched(checkpoints)["items"] == []
-    assert [frame for frame in published.items() if "auto_fix" in getattr(frame, "data", {})] == []
-    assert hub_watch._fixed(None, ("", 1, TAG), WITHOUT_AUTO_FIX) is hub_watch._ABSENT  # type: ignore[arg-type]
-    del desk
 
 
 def test_constants_of_the_decision() -> None:
-    """Section 2 and decision 4: the early reads, the hint gap and the hour of the same head; no switch, no feature."""
-    assert (autofix.AGAIN_S, autofix.HINT_GAP_S, autofix.SAME_HEAD_S) == ((15, 30, 60), 30, 3600)
-    assert autofix.enabled(None) is False
-    assert autofix.enabled(WITHOUT_AUTO_FIX) is False
+    assert (store.SAME_HEAD_S, store.REHAND_AFTER_S, store.HOLD_S, detect.SWEEP_LIMIT) == (3600, 300, 900, 200)
+    assert store.enabled(None) is False

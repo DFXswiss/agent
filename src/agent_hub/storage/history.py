@@ -469,10 +469,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
-        # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a link, overwritten by a
-        # person's next change, and the hub's orders, which end by their state (autofix/store.py)
-        "pr_link_auto_fix": (Kept(WG, ("wg_id", "epoch", "tag")),),
-        "pr_link_fix": (Kept(WG, ("id",)),),
+        # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
+        # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
+        "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
+        "pr_fix": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
         # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
@@ -564,7 +564,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
-        "pr_link_watch_hint": ("3c", "the time of the last content-free hint to a device, void after 30 s (ADR-1088)"),
+        "pr_fix_state": ("cursor", "the newest version of a pull request auto-fix decided, its lock row (ADR-1088)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),

@@ -116,13 +116,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   main session, a session on no device or on a device that is not online, a session that ended while the conflict
   waits - then the device's; the job
   `contexts.pr_watch_untold` audits it on the task once per reason (`untold_pass`), also when no device reports at all.
-- **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`; `agent_hub.autofix.store`): while the switch is on, the watching
-  task of a closed task's link is the open task of the newest `pushed` or `rebased` involvement row when there is one
-  (`autofix.watcher_sql`), a closed task's link without an open responsible task is assigned for reading only to the
-  device of the closed task's newest main session (`autofix.READ_ONLY_SQL`; no `tell`, no notice, no start), a link a
-  client asked to read again (`recheck_at`) comes first in the assignment, an item carries `auto_fix`, a report item's
-  `auto_fix` is decided in the same transaction after its merge state was kept (`autofix.decide`), and the frame
-  `pr_watch` carries the link's `auto_fix`. While it is off, none of this exists.
+- **Auto-fix** (ADR-1088, feature `auto_fix_conflicts`): the decision is the hub's own on its central pull request state
+  (`agent_hub.autofix`); here, while the switch is on, an item carries `auto_fix {open}` - an order of its pull request
+  is open, or taken and its turn not ended (`autofix.store.open_links`) - so the device hands no conflict notice of its
+  own for it, and the frame `pr_watch` carries the link's `auto_fix` (`autofix.store.link_states`). The responsible task
+  of auto-fix is this watch's rule (`WATCHER`, `WATCHING_TASK`). A session auto-fix started
+  (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`).
 - **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
   item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
   repository as the watching device judged them (`TEXT_CODES`; empty: they keep it) - also a text changed on GitHub
@@ -144,7 +143,6 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.autofix import store as autofix
 from agent_hub.automerge import store as automerge
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -251,23 +249,14 @@ TextCode = Literal[
 HUB_REASONS = ("unsealed", "no_session", "unplaced", "device_away", "session_ended", "unreported", "untold", "unread")
 """Why a link is `untold`, decided by the hub from its own rows before a device's reason (`_reason`)."""
 _PENDING = automerge.OUTCOME_PENDING.format(link="l")
-
-
-def _watcher(auto_fix: bool = False) -> str:
-    """The open task a link of a closed task is watched for (`i`, none for a link of an open task or with a pending
-    auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`. With `auto_fix` (the
-    feature on) it is the open task of the newest `pushed` or `rebased` row when there is one (ADR-1088 section 3)."""
-    chosen = autofix.watcher_sql("l") if auto_fix else ""
-    return (
-        " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
-        " JOIN hub.task it ON it.id = i.task_id WHERE t.state = 'closed' AND l.outcome IS NULL"
-        f" AND NOT {_PENDING} AND i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag AND it.state <> 'closed'"
-        f" AND i.role IN ({{roles}}){chosen} ORDER BY i.at DESC, i.id DESC LIMIT 1) i ON true"
-    ).format(roles=", ".join(f"'{role}'" for role in WORKING_ROLES))
-
-
-_WATCHER = _watcher()
-"""The watching row of ADR-608 (`_watcher` without auto-fix)."""
+_WATCHER = (
+    " LEFT JOIN LATERAL (SELECT i.task_id, i.sealed, i.session_id, i.user_id FROM hub.pr_involvement i"
+    " JOIN hub.task it ON it.id = i.task_id WHERE t.state = 'closed' AND l.outcome IS NULL"
+    f" AND NOT {_PENDING} AND i.wg_id = l.wg_id AND i.epoch = l.epoch AND i.tag = l.tag AND it.state <> 'closed'"
+    " AND i.role IN ({roles}) ORDER BY i.at DESC, i.id DESC LIMIT 1) i ON true"
+).format(roles=", ".join(f"'{role}'" for role in WORKING_ROLES))
+"""The open task a link of a closed task is watched for (`i`, none for a link of an open task or with a pending
+auto-merge outcome): with `hub.pr_link l` and its `hub.task t`; the watching task is `_TASK`."""
 
 
 def watched_for(link: str) -> str:
@@ -287,6 +276,9 @@ def watched_for(link: str) -> str:
 
 
 _TASK = "COALESCE(i.task_id, l.task_id)"
+WATCHER, WATCHING_TASK = _WATCHER, _TASK
+"""`_WATCHER` and the watching task `_TASK`, imported by the responsible task of auto-fix (`agent_hub.autofix.store.
+responsible`, ADR-1088 section 3), so auto-fix names the task this watch watches a link for."""
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task
@@ -310,33 +302,22 @@ HUB_OUTCOME = (
 watch settles"):a device's link whose session ran `github.merge_base` on the pull request (`resolved_conflicts`) and
 neither created nor adopted it - the link `involvement.register` made, which no device reports to
 `POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`)."""
-
-
-def _assigned_sql(auto_fix: bool = False) -> str:
-    """The assignment of a device (module docstring); with `auto_fix` (ADR-1088) the watching task of rule 2, the links
-    assigned for reading only (the last column) and a link a client asked to read again first."""
-    read_only = autofix.READ_ONLY_SQL if auto_fix else "false"
-    first = "(w.recheck_at >= w.polled_at) IS TRUE DESC, " if auto_fix else ""
-    also = f" OR {read_only}" if auto_fix else ""
-    return (
-        f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
-        " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
-        " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
-        f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
-        " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
-        f" AND p.task_id = {_TASK}), {read_only} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
-        f"{_watcher(auto_fix)} JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
-        " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-        " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
-        " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
-        f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
-        f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING}{also})"
-        f" AND n.device_id = %s ORDER BY {first}w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
-        ' l.tag COLLATE "C" DESC LIMIT %s'
-    )
-
-
-_ASSIGNED = _assigned_sql()
+_ASSIGNED = (
+    f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
+    " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
+    " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
+    f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
+    " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
+    f" AND p.task_id = {_TASK}) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    f" JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+    " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
+    " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
+    f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
+    f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
+    " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
+    ' l.tag COLLATE "C" DESC LIMIT %s'
+)
 _NOTICES = (
     "SELECT p.wg_id, p.epoch, p.tag, p.task_id, p.conflict_key, p.sealed, n.id FROM hub.pr_link_notice p"
     " JOIN hub.pr_link l ON l.wg_id = p.wg_id AND l.epoch = p.epoch AND l.tag = p.tag"
@@ -354,38 +335,14 @@ against a notice that can be handed out.
 A notice of a conflict that a newer one replaced since is still handed out: the device hands its
 text only for the conflict it names and otherwise takes only the person sealed into it (a session the hub started has
 no turn of its own, and `develop` moves while it starts)."""
-
-
-def link_sql(auto_fix: bool = False) -> str:
-    """The watching task of a link (its own, else the open task that adopted it, `_watcher`), that task's state (an
-    adopting task is open), its newest main session, that session's device, the organization, whether its auto-merge
-    outcome is pending and - with `auto_fix` (ADR-1088) - whether it is assigned for reading only."""
-    read_only = autofix.READ_ONLY_SQL if auto_fix else "false"
-    return (
-        f"SELECT {_TASK}, CASE WHEN i.task_id IS NULL THEN t.state ELSE 'open' END, n.id, n.state, n.device_id,"
-        f" t.org_id, {_PENDING}, {read_only} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
-        f"{_watcher(auto_fix)} LEFT JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
-        " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-        " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
-    )
-
-
-_LINK = link_sql()
-
-
-def hinted_devices_sql() -> str:
-    """The online devices (`%s` the oldest heartbeat that counts) that watch a link with auto-fix in effect and were
-    not hinted `pr_watch_now` since `%s` (ADR-1088 section 2 point 3, `autofix.push_devices`)."""
-    return (
-        "SELECT DISTINCT n.device_id FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
-        f"{_watcher(True)} JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
-        " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-        " LEFT JOIN hub.pr_link_watch_hint h ON h.device_id = n.device_id"
-        f" WHERE l.sealed IS NOT NULL AND {_OPEN} AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
-        f" AND {autofix.setting_sql('l')} = 'on' AND n.device_id IS NOT NULL AND EXISTS (SELECT 1"
-        " FROM hub.device_presence p WHERE p.device_id = n.device_id AND p.disconnected_at IS NULL"
-        " AND p.last_heartbeat_at > %s) AND (h.hinted_at IS NULL OR h.hinted_at <= %s)"
-    )
+_LINK = (
+    f"SELECT {_TASK}, CASE WHEN i.task_id IS NULL THEN t.state ELSE 'open' END, n.id, n.state, n.device_id, t.org_id,"
+    f" {_PENDING} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
+    f" LEFT JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
+    " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
+)
+"""The watching task of a link (its own, else the open task that adopted it, `_WATCHER`), that task's state (an
+adopting task is open), its newest main session, the organization and whether its auto-merge outcome is pending."""
 
 
 @dataclass(frozen=True)
@@ -406,8 +363,6 @@ class Item:
     text: tuple[str, ...] | None = None
     """The codes of the rules the pull request's title and text break (`TEXT_CODES`, empty: they keep the rule), None
     when the device did not judge them this round (module docstring, "Pull request text")."""
-    auto_fix: autofix.Report | None = None
-    """The facts of a conflict and the outcome of an order (ADR-1088 section 5), only while the feature is on."""
 
 
 def _tell(row: tuple[Any, ...], now: datetime) -> bool:
@@ -424,11 +379,10 @@ def assigned(
 ) -> dict[str, Any]:
     """`{items, notices}` of `GET /v1/device/pr-watch` (module docstring, "Assignment"); the item of a candidate for
     auto-merge carries `auto_merge` (`agent_hub.automerge.store.assignments`, ADR-695 section 10 point 2); every item
-    carries `tell` (`_tell`, module docstring, "Bound"); while auto-fix is on (`switches`), an item with auto-fix in
-    effect or assigned for reading only carries `auto_fix` (`agent_hub.autofix.store.assignments`)."""
+    carries `tell` (`_tell`, module docstring, "Bound"), and `auto_fix {open}` while auto-fix is on (`switches`, module
+    docstring "Auto-fix")."""
     wgs = [UUID(wg) for _org, wg in view.assigned()]
-    fix = autofix.enabled(switches)
-    rows = connection.execute(_assigned_sql(fix), (wgs, device, ASSIGNED_MAX)).fetchall()
+    rows = connection.execute(_ASSIGNED, (wgs, device, ASSIGNED_MAX)).fetchall()
     candidates = automerge.assignments(connection, ((str(row[0]), row[1], row[2]) for row in rows))
     items = [
         {
@@ -451,13 +405,12 @@ def assigned(
         candidate = candidates.get((item["wg_id"], item["epoch"], item["tag"]))
         if candidate is not None:
             item["auto_merge"] = candidate
-    if fix:
-        wanted = [((str(row[0]), row[1], row[2]), cast(UUID, row[4]), bool(row[16])) for row in rows]
-        fixes = autofix.assignments(connection, wanted)
+    if autofix_on(switches):
+        from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
+
+        opened = autofix.open_links(connection, [(UUID(i["wg_id"]), i["epoch"], i["tag"]) for i in items])
         for item in items:
-            fixing = fixes.get((item["wg_id"], item["epoch"], item["tag"]))
-            if fixing is not None:
-                item["auto_fix"] = fixing
+            item["auto_fix"] = {"open": opened[(UUID(item["wg_id"]), item["epoch"], item["tag"])]}
     found = connection.execute(_NOTICES, (wgs, device, list(ENDING), NOTICES_MAX)).fetchall()
     notices = [
         {
@@ -649,8 +602,7 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
         (session,),
     ).fetchone()
     if row is None or row[2] in (WAKE_REASON, prompts.CONFLICT_FIX_REASON) or row[3]:
-        # a session the watch or auto-fix (ADR-1088) started, or one the closing of the task ended (a reopened task
-        # waits for a person)
+        # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
         return False
     if row[0] != "failed":
         return True
@@ -668,9 +620,9 @@ def _start(
     reason: str = WAKE_REASON,
 ) -> str:
     """A new main session of the task for the notice (or, `reason` `platform_conflict_fix`, for an order of auto-fix,
-    ADR-1088 section 6a), created at least one tick after the task's newest main session (as
-    `agent_hub.tasks.service._prompt_time`: the order of the sessions never depends on a clock read before the locks
-    were taken)."""
+    ADR-1088 section 6a), created at least one tick after the task's newest main session
+    (as `agent_hub.tasks.service._prompt_time`: the order of the sessions never depends on a clock read before the
+    locks were taken)."""
     from agent_hub.tasks.service import TICK  # noqa: PLC0415 - the tasks area imports this one
 
     newest = connection.execute(
@@ -702,26 +654,21 @@ class Watched:
     session_id: UUID
     session_state: str
     task_open: bool = True
-    read_only: bool = False
-    """A closed task's link assigned for reading only (ADR-1088 decision 2): its report only decides auto-fix."""
 
 
-def _watched(
-    connection: Connection, view: DeviceView, device: UUID, item: Item, *, auto_fix: bool = False
-) -> Watched | None:
+def _watched(connection: Connection, view: DeviceView, device: UUID, item: Item) -> Watched | None:
     """The scope of a link the device watches (module docstring, "Report"), else None: outside its workgroups, unknown,
-    of a closed task without a pending auto-merge outcome (and, with `auto_fix`, not assigned for reading only), of a
-    task whose newest main session is on another device, or told to a session that is not that one."""
+    of a closed task without a pending auto-merge outcome, of a task whose newest main session is on another device,
+    or told to a session that is not that one."""
     if not view.reads_wg(item.wg_id):
         return None
-    row = connection.execute(link_sql(auto_fix), (item.wg_id, item.epoch, item.tag)).fetchone()
-    closed = row is not None and row[1] == "closed"
-    if row is None or (closed and not row[6] and not row[7]) or row[2] is None or str(row[4]) != str(device):
+    row = connection.execute(_LINK, (item.wg_id, item.epoch, item.tag)).fetchone()
+    if row is None or (row[1] == "closed" and not row[6]) or row[2] is None or str(row[4]) != str(device):
         return None
     if item.told_session_id is not None and item.told_session_id != str(row[2]):
         return None
     scope = (cast(UUID, row[5]), cast(UUID, row[0]), cast(UUID, row[2]), cast(str, row[3]))
-    return Watched(*scope, task_open=not closed, read_only=closed and bool(row[7]))
+    return Watched(*scope, task_open=row[1] != "closed")
 
 
 def _audit(connection: Connection, device: UUID, item: Item, scope: Watched, *, event: str, now: datetime) -> None:
@@ -784,26 +731,22 @@ def _one(
     effects: Effects,
     locked: frozenset[UUID],
     switches: Switches | None = None,
-) -> tuple[dict[str, Any], list[str], list[str], list[str]]:
-    """The answer of one item, the `pr.conflict` events it audited, the auto-merge events and the auto-fix events it
-    audited (counted after the commit); a session is started only for a task whose prompt lock the report took first
-    (`locked`) - a session that ended after the report took its locks waits for the next report. An item with
-    `auto_merge` is decided by `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge
-    state was kept; the item of a closed task (found only while its auto-merge outcome is pending, or assigned for
-    reading only by auto-fix) is only decided and renews `polled_at`: no merge state, no notice, no session, no
-    `pr.conflict` audit (module docstring, "Closed tasks"). While auto-fix is on (`switches`), every found item is
-    decided by `agent_hub.autofix.store.decide` after its merge state was kept (ADR-1088 section 4)."""
+) -> tuple[dict[str, Any], list[str], list[str]]:
+    """The answer of one item, the `pr.conflict` events it audited and the auto-merge events it audited (counted after
+    the commit); a session is started only for a task whose prompt lock the report took first (`locked`) - a session
+    that ended after the report took its locks waits for the next report. An item with `auto_merge` is decided by
+    `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept; the item of
+    a closed task (found only while its auto-merge outcome is pending) is only decided and renews `polled_at`: no merge
+    state, no notice, no session, no audit (module docstring, "Closed tasks")."""
     answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
-    fix = autofix.enabled(switches)
-    scope = _watched(connection, view, device, item, auto_fix=fix)
+    scope = _watched(connection, view, device, item)
     if scope is None:
-        return answer, [], [], []
+        return answer, [], []
     answer["found"] = True
     previous: tuple[Any, ...] | None = None
     told_key: str | None = None
     before: Any = None
     key = (item.wg_id, item.epoch, item.tag)
-    fixed_before = autofix.views(connection, item.wg_id, [key[1:]]).get(key[1:]) if fix else None
     texted = False
     if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
         previous = connection.execute(
@@ -818,29 +761,12 @@ def _one(
         _polled(connection, item, now)
     merged: list[str] = []
     if item.auto_merge is not None:
+        key = (item.wg_id, item.epoch, item.tag)
         reporter = automerge.Scope(device, scope.session_id)
         answer["auto_merge"], merged = automerge.decide(connection, key, item.auto_merge, reporter, now=now)
-    fixed: list[str] = []
-    if fix:
-        decided = autofix.Reporter(
-            device, scope.session_id, scope.session_state, scope.task_id, scope.task_open, scope.read_only
-        )
-        found, fixed = autofix.decide(
-            connection,
-            item,
-            item.auto_fix,
-            decided,
-            switches=cast(Switches, switches),
-            now=now,
-            effects=effects,
-            wake_allowed=scope.task_id in locked and scope.task_open,
-            online_seconds=online,
-        )
-        if found is not None:
-            answer["auto_fix"] = found
     events: list[str] = []
     if not scope.task_open:  # a closed task: no notice, no session, no audit, no frame (its stored state stays)
-        return answer, events, merged, fixed
+        return answer, events, merged
     if item.state == "conflict":
         events = _conflict_events(
             connection,
@@ -856,10 +782,9 @@ def _one(
     # the live frame of what the report changed of the link (PR-LIST-OPEN): its kept state, or its `untold` - also a
     # session told or another reason, which leave the state as it was
     shown = _untold_of(connection, item.wg_id, (item.epoch, item.tag), now, online)
-    fixed_after = autofix.views(connection, item.wg_id, [key[1:]]).get(key[1:]) if fix else None
-    if _shown_anew(previous, item, now) or shown != before or texted or fixed_after != fixed_before:
+    if _shown_anew(previous, item, now) or shown != before or texted:
         link_frame(connection, effects, scope.org_id, key, now=now, shown=shown, switches=switches)
-    return answer, events, merged, fixed
+    return answer, events, merged
 
 
 def _conflict_events(
@@ -920,6 +845,26 @@ def _untold_of(connection: Connection, wg_id: str, key: tuple[int, str], now: da
     return untold(connection, UUID(wg_id), [key], now=now, online_seconds=online).get(key)
 
 
+def autofix_on(switches: Switches | None) -> bool:
+    """Whether auto-fix is on for the hub of `switches` (ADR-1088; None: a caller without switches, off)."""
+    from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
+
+    return autofix.enabled(switches)
+
+
+def _fixed(connection: Connection, link: tuple[str, int, str], switches: Switches | None) -> Any:
+    """`auto_fix` of the link for its frame (`autofix.store.link_states`), `_ABSENT` while auto-fix is off."""
+    if not autofix_on(switches):
+        return _ABSENT
+    from agent_hub.autofix import store as autofix  # noqa: PLC0415 - auto-fix imports this module
+
+    wg_id, epoch, tag = link
+    return autofix.link_states(connection, wg_id, [(epoch, tag)])[(epoch, tag)]
+
+
+_ABSENT = object()
+
+
 def link_frame(
     connection: Connection,
     effects: Effects,
@@ -932,29 +877,17 @@ def link_frame(
 ) -> None:
     """The `pr_watch` frame `{wg_id, epoch, tag, watch, untold}` of the link `(wg, epoch, tag)` with its `watch` as the
     list serves it and its `untold` (`shown`, null within the bound), sent after the commit (`effects`): a client sets
-    or clears both from it, so the line never mixes a new state with an old reason. While auto-fix is on (`switches`)
-    it carries the link's `auto_fix` as well (ADR-1088 section 10)."""
+    or clears both from it, so the line never mixes a new state with an old reason."""
     wg_id, epoch, tag = link
     kept = watches(connection, UUID(wg_id), [(epoch, tag)], now=now).get((epoch, tag))
     _send(effects, org_id, link, kept, shown, fixed=_fixed(connection, link, switches))
-
-
-def _fixed(connection: Connection, link: tuple[str, int, str], switches: Switches | None) -> Any:
-    """`auto_fix` of the link for its frame, `_ABSENT` while the feature is off."""
-    if not autofix.enabled(switches):
-        return _ABSENT
-    wg_id, epoch, tag = link
-    return autofix.views(connection, wg_id, [(epoch, tag)]).get((epoch, tag), _ABSENT)
-
-
-_ABSENT = object()
 
 
 def _send(
     effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any, *, fixed: Any = _ABSENT
 ) -> None:
     """Queue the `pr_watch` frame of the link with its `watch` (`kept`), `untold` (`shown`) and, while auto-fix is
-    on, `auto_fix` (`fixed`) (`link_frame`)."""
+    on, its `auto_fix` (`fixed`; ADR-1088 section 10) (`link_frame`)."""
     wg_id, epoch, tag = link
     data = {"wg_id": wg_id, "epoch": epoch, "tag": tag, "watch": kept, "untold": shown}
     if fixed is not _ABSENT:
@@ -962,9 +895,7 @@ def _send(
     effects.org_frame(org_id, FRAME, data, wg_id=wg_id)
 
 
-def _lock(
-    connection: Connection, view: DeviceView, device: UUID, items: list[Item], *, auto_fix: bool = False
-) -> frozenset[UUID]:
+def _lock(connection: Connection, view: DeviceView, device: UUID, items: list[Item]) -> frozenset[UUID]:
     """The locks of the report, taken before any other lock of the transaction: the prompt locks, then a key share of
     the reported links' rows, then the audit lock - before any watch, notice or task row (`agent_hub.tasks.service.
     _prompt_time` takes the prompt lock, then the audit lock, then rows):
@@ -981,24 +912,15 @@ def _lock(
       for the audit lock (`agent_hub.automerge.store.set_link` takes the link's key share and then the audit lock
       before its rows as well).
 
-    With `auto_fix` (ADR-1088) the prompt locks also cover the tasks auto-fix may wake (a conflict or an order's
-    outcome of a task whose newest main session ended), and the audit lock is taken for every item that is not
-    `checking` or carries `auto_fix` (an order, an outcome, a clean read that outdates an order).
-
     Task rows come after the audit lock and are never waited for (`_task_free`): a session's transition and
     `POST /v1/device/pr-outcomes` lock the task row first and audit afterwards."""
     from agent_hub.tasks.service import PROMPT_LOCK  # noqa: PLC0415 - the tasks area imports this one
 
-    def wakes(item: Item) -> bool:
-        return item.notice is not None or (
-            auto_fix and (item.state == "conflict" or (item.auto_fix is not None and item.auto_fix.outcome is not None))
-        )
-
     tasks = frozenset(
         scope.task_id
         for item in items
-        if wakes(item)
-        and (scope := _watched(connection, view, device, item, auto_fix=auto_fix)) is not None
+        if item.notice is not None
+        and (scope := _watched(connection, view, device, item)) is not None
         and scope.session_state in ENDING
     )
     for task_id in sorted(tasks, key=str):
@@ -1008,8 +930,7 @@ def _lock(
             "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE",
             (wg_id, epoch, tag),
         )
-    fixing = auto_fix and any(item.state != "checking" or item.auto_fix is not None for item in items)
-    if fixing or any(item.state == "conflict" or item.auto_merge is not None for item in items):
+    if any(item.state == "conflict" or item.auto_merge is not None for item in items):
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
     return tasks
 
@@ -1025,19 +946,16 @@ def report(
     effects: Effects,
     counted: list[str] | None = None,
     switches: Switches | None = None,
-    fixed: list[str] | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
     conflict, a session told and a session started are audited `pr.conflict`, an order or outcome of auto-merge
-    `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit), and - while
-    auto-fix is on (`switches`) - an order, its outcome, a blocked conflict, a start or a notification `pr.auto_fix`
-    (appended to `fixed`); a report that only confirms or refreshes a state is the device's metadata and audits nothing
-    (`unchanged`)."""
-    locked = _lock(connection, view, device, items, auto_fix=autofix.enabled(switches))
+    `pr.auto_merge` (its events are appended to `counted`, which the caller counts after the commit); a report that
+    only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`)."""
+    locked = _lock(connection, view, device, items)
     answers: list[dict[str, Any]] = []
     audited = False
     for item in items:
-        answer, events, merged, fixes = _one(
+        answer, events, merged = _one(
             connection,
             view,
             device,
@@ -1049,11 +967,9 @@ def report(
             switches=switches,
         )
         answers.append(answer)
-        audited = audited or bool(events) or bool(merged) or bool(fixes)
+        audited = audited or bool(events) or bool(merged)
         if counted is not None:
             counted.extend(merged)
-        if fixed is not None:
-            fixed.extend(fixes)
     if not audited:
         unchanged()
     return {"items": answers}

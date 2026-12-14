@@ -156,7 +156,7 @@ def subscribe(callback: Callable[[Sequence[UUID]], None]) -> None: ...  # agent_
 
 ### 1. Feature switch
 
-- The feature is `auto_fix_conflicts` (`agent_hub.features.AUTO_FIX_CONFLICTS`, a row of `src/agent_hub/features.json`): on in `dev` and `local`, off in `stg` and `prd`.
+- The feature is `auto_fix_conflicts` (`agent_hub.features.AUTO_FIX_CONFLICTS`); where it is on is a row of `src/agent_hub/features.json`.
 - While it is off nothing of this decision exists: no route of it, no field in an assignment, a link read or the repository overview, no notification kind, no sealed event kind (`KIND_FEATURES`), and ADR-608's watch works exactly as it says.
 - The agent tool and the web read the switch from `GET /v1/config` (`features.auto_fix_conflicts`) and hold none of their own.
 
@@ -170,11 +170,11 @@ def subscribe(callback: Callable[[Sequence[UUID]], None]) -> None: ...  # agent_
 
 ### 3. The responsible task (point 2)
 
-The hub decides it in `agent_hub.autofix.store.responsible`, over the links the mapping names for the pull request (I-3), with the shared rule `agent_hub.contexts.responsible.responsible_many` (pull request #1116):
+The hub decides it in `agent_hub.autofix.store.responsible`, over the links the mapping names for the pull request (I-3), with the conflict watch's rule imported from `agent_hub.contexts.watch` (`WATCHER`, `WATCHING_TASK`) and not copied (pull request #1116, which was to share it as a module of its own, is closed):
 
 1. The link's own task (`hub.pr_link.task_id`) while it is open.
    This is the task whose session created the pull request: a device's link replaces a person's (ADR-084 section 1), and a person's link names the task a person said works on it.
-2. Else the task of the newest `hub.pr_involvement` row in a working role (`contexts.watch.WORKING_ROLES`, as #1116 reads it), if that task is open.
+2. Else the task of the newest `hub.pr_involvement` row in a working role (`contexts.watch.WORKING_ROLES`), if that task is open.
 3. Else none.
 
 There is no further fallback (decision 1 below).
@@ -184,7 +184,7 @@ Several links of different workgroups or epochs that map to the same pull reques
 
 A pull request has auto-fix **in effect** while the switch is on, its setting is `on` (section 7), and it is in scope (section 2).
 
-On every decision (`agent_hub.autofix.store.decide(connection, pull)`, called by the signal's worker and the sweep, the pull request's row in `hub.pr_fix_state` taken `FOR UPDATE`):
+On every decision (`agent_hub.autofix.store.decide(connection, pull)`, called by the signal's worker and the sweep, the pull request's advisory lock tried and its row in `hub.pr_fix_state` taken `FOR UPDATE SKIP LOCKED`, so a decider never waits and the holder decides):
 
 1. A consistent `conflict` makes an order (`hub.pr_fix`, state `ordered`, a new UUIDv7 `id`) when all of these hold:
    - a responsible task exists (section 3);
@@ -211,8 +211,8 @@ No device measures facts, seals a step or builds a text any more.
 The hub hands an order to the device of the responsible task's newest main session:
 
 - `GET /v1/device/fix-orders` answers the device the open orders of the sessions it runs: `{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}` (section 13); the hub sends the content-free hint `fix_order_now` to that device when it makes or re-opens an order.
-- The prompt ID is derived by the hub from the order's ID and the session's ID (`autofix.prompt_id`), so a repeated hand-over to the same session is the same prompt and the guest takes it once, and a new session of the same order gets a prompt ID of its own.
-- The hub sets both times of the hand-over on the order, the device sets none (E-76): `rehand_after_s`, after which an order an idle or suspended session left untaken (the guest withdrew it) is handed again, and `hold_s`, how long a person's prompt not handed yet waits behind a handed order that is not accepted.
+- The prompt ID is derived by the hub from the order's ID and the session's ID (`agent_hub.autofix.delivery.prompt_id`, a UUIDv7 with the order's time and bits of SHA-256 over both IDs), so a repeated hand-over to the same session is the same prompt and the guest takes it once, and a new session of the same order gets a prompt ID of its own.
+- The hub sets both times of the hand-over on the order, the device sets none (E-76): `rehand_after_s` (300 s, `agent_hub.autofix.store.REHAND_AFTER_S`), after which an order an idle or suspended session left untaken (the guest withdrew it) is handed again, and `hold_s` (900 s, `store.HOLD_S`), how long a person's prompt not handed yet waits behind a handed order that is not accepted.
 - The device (`agent_runner.github.autofix.deliver`) hands the text, unchanged, by the state of the session:
   - `working`, `agent_starting`, `prompt_delivering`: to the guest at once with `first: true`.
     The guest's queue (`agent_guest.delivery.Delivery.submit`) puts a `first` prompt behind the prompt it is typing now and ahead of every other waiting one.
@@ -234,7 +234,7 @@ A taken order counts as told for ADR-608 (`told_session_id`), so `untold` and `b
 A task whose newest main session ended while an order of it is `ordered` (never handed, or `lost`) is woken by the hub like a person's prompt would wake it (`agent_hub.autofix.wake`, from the outcome and from the job of section 11):
 
 - the hub starts a new main session of the open task (`contexts.watch._start` with the reason `platform_conflict_fix`, one of `prompts.RETRY_REASONS`, so it takes over the prompts its predecessor did not deliver), also after a person's stop and after a failure HOT-51 would not retry, because a person's prompt starts one then too;
-- at most once per pull request and `head_sha` (`hub.pr_fix.started_session_id`): a session the hub started for an order of the same head that ended without taking it is not followed by another start, so a failing task never loops; the order then is `blocked` with reason `wake_failed` and reported (section 8);
+- at most once per pull request and `head_sha` (`hub.pr_fix.started_session_id`): a session the hub started for an order of the same head that ended without taking it is not followed by another start, so a failing task never loops; the order then is `blocked` with reason `wake_failed` and reported (section 8), and no new order is made for that head;
 - a credit, budget or quota stop holds the new session as it holds a person's prompt;
 - a closed task is never woken (ADR-608 section 4).
 
@@ -258,15 +258,16 @@ A `blocked` row carries `reason`:
 - `fork_unwritable`: the hub knows it before ordering, when `head_is_fork` is true and `installed("dfx-agent", head_owner_id)` is false (I-6);
 - `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`: the session's own `github.merge_base` or `github.push` of the order's turn ended with that error code.
   The hub reads the code from the task's operation rows (type, state and error code are in the clear, 04-crypto.md section 7): the first such operation of the session between `taken_at` and the end of that turn.
-  It needs no device and no GitHub read;
+  It needs no device and no GitHub read; no new order is made for that head, and a new head is ordered again;
 - `no_task` (no open responsible task) and `wake_failed` (section 6a).
 
 The hub tells a person once per pull request, `head_sha` and reason, never in a loop (`hub.pr_fix.notified_at`; a new head is a new occasion):
 
-- the notification kind `pr.conflict_unfixable` (`agent_hub/autofix/notification_kinds.py`, feature `auto_fix_conflicts`, preference key `conflict_fixes`, `ref` `<reason>:<row ID>:`, `detail {order_id, pull_id, reason}`), written by `agent_hub.notifications.work.notify`; the central state's per-person notices (task `01a273cf`) show "could not be delivered" from this kind and do not add their own;
+- the notification kind `pr.conflict_unfixable` (`agent_hub/autofix/notification_kinds.py`, feature `auto_fix_conflicts`, preference key `conflict_fixes`, `ref` `<reason>:<order ID>:<pull ID>`, `detail {order_id, pull_id, reason}`), written by `agent_hub.notifications.work.notify`;
+  the central state's per-person notices (task `01a273cf`) show "could not be delivered" from this kind and do not add their own;
 - an order that ends `lost` with a `refused` outcome is reported the same way with reason `undelivered`;
 - to the responsible task's assignee, else its owner; for `no_task` to the assignee, else the owner, of the task of the newest link of the pull request;
-- the step that unblocks it is the hub's, in the clear: for `fork_unwritable` the install link of the App on the fork's owner (`https://github.com/apps/<slug>/installations/new/permissions?target_id=<head_owner_id>`, the slug from `hub.github_app`), for the other reasons the refusal's code with the matching text of the client.
+- the step that unblocks it is the hub's, in the clear: for `fork_unwritable` the install link of the App on the fork's owner (`https://github.com/apps/<slug>/installations/new/permissions?target_id=<head_owner_id>`, the slug `agent_hub.autofix.pulls.APP_SLUG`, the one I-6 names), for the other reasons the refusal's code with the matching text of the client.
 
 A blocked conflict is still told by ADR-608 to the watching task's session, as before.
 
@@ -308,15 +309,16 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 ### 11. Hub job
 
 `autofix.sweep` (every 60 seconds, `agent_hub/autofix/jobs.py`) decides every consistent conflicting pull request of `conflicting()` and every pull request with an open order (a lost signal, another hub process).
-It also wakes the tasks of section 6a whose device does not report, reads the operation outcomes of section 8 and writes the notifications a decision could not write (a task row another writer held).
-It takes its rows `FOR UPDATE SKIP LOCKED` in the lock order of ADR-608 (the task's prompt lock, the pull request's fix row, the audit lock) and never waits for a row.
+It also wakes the tasks of section 6a whose device does not report and reads the operation outcomes of section 8; a person is told in the transaction that blocks the order, so the job has no notification left to write.
+It tries the audit lock first and ends the pass at once when another transaction holds it; it then tries each pull request's lock and takes its rows `FOR UPDATE SKIP LOCKED` (the task's prompt lock is tried too), so it never waits for a lock.
+It takes at most `SWEEP_LIMIT` (200) pull requests per pass, the one decided longest ago first (`hub.pr_fix_state.decided_at`, which every decision moves): an order whose pull request is no longer in effect ends `outdated` (audited), one whose pull request the central state no longer knows too, so no row starves the others.
 
 ### 12. Data, contracts, metric
 
-- Hub migration, series `hub`, an ID (`scripts/new_migration.py hub pr_auto_fix`), with `-- requires:` the central state's migration that creates `hub.pull` (it is no migration of the base yet, so this one is rewritten in place before its merge):
-  - `hub.pr_fix_setting (pull_id, setting, set_by, set_at)` (section 7);
-  - `hub.pr_fix (id, pull_id, task_id, head_sha, base_sha, base_ref, state, reason, priority, text, session_id, started_session_id, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at)` with the unique index `pr_fix_once` (section 4);
-  - `hub.pr_fix_state (pull_id, version, decided_at)`: the newest `version` of `hub.pull` decided, the lock row of section 4;
+- Hub migration `20261214082911_pr_auto_fix`, series `hub` (no migration of the base yet, so it is reworked in place before its merge; the wiring pull request adds `-- requires:` of the central state's migration that creates `hub.pull`):
+  - `hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at)` (section 7);
+  - `hub.pr_fix (id, pull_id, org_id, task_id, head_sha, base_sha, base_ref, state, reason, priority, text, session_id, started_session_id, error_code, ordered_at, handed_at, taken_at, ended_at, cleared_at, notified_at)` with the unique index `pr_fix_once` (section 4);
+  - `hub.pr_fix_state (pull_id, org_id, version, decided_at)`: the newest `version` of `hub.pull` decided, the lock row of section 4;
   - the kind `pr.conflict_unfixable` in `notification_kind_check`, built on the newest migration that changes that constraint (task `01a273cf`'s notices add kinds too: the second to merge requires the first).
   The first version's columns `pr_link_watch.pending_reads` and `recheck_at` and the table `pr_link_watch_hint` are not created.
 - Runner migration (series `runner`, an ID): the cause `fix_order` and the columns `priority`, `handed_at` and `hold_until` of `runner.platform_prompt`.
@@ -331,7 +333,7 @@ Parts build against these shapes; `contracts/changes/PR-AUTO-FIX.md` and `contra
 Every field below exists only while the switch is on.
 
 - `GET /v1/device/fix-orders` answers `{orders: [{id, task_id, session_id, priority, prompt_id, text, chat, rehand_after_s, hold_s}]}`; an order with any field missing or malformed is not handed:
-  - `id` a UUIDv7; `task_id`, `session_id` and `prompt_id` UUIDs; `priority` 1; `text` the hub-built instruction (not empty);
+  - `id` and `prompt_id` UUIDv7s; `task_id` and `session_id` UUIDs; `priority` 1; `text` the hub-built instruction (not empty);
   - `chat` `{repo, number, head_sha, base_ref, base_sha}` for the sealed chat event: `repo` `<owner>/<name>`, `number` at least 1, both commits 40 lower-case hex characters, `base_ref` a valid branch name;
   - `rehand_after_s` and `hold_s` whole seconds from 1 to 86400.
 - The device hint `fix_order_now` `{type}` has no content.
@@ -373,9 +375,11 @@ The main session of the task decided the points the draft left open; the section
 No code of this decision merges before the interface it calls is merged.
 
 1. Pull request #1088 carries now, behind `auto_fix_conflicts` and independent of the central state: the guest's `first`, the deliverer's lock and `runner.platform_prompt.priority`, `agent_core.fix_instruction` (v2), the device routes and the delivery of section 6, the setting, wake and report machinery with their tables, the notification kind, the chat event, the agent tool and the web.
-   Its decider (`agent_hub.autofix.detect`) and the link and overview reads are built and tested against the double of I-5 in the same branch, but their wiring (the subscription of I-4, the sweep's call of `conflicting()`, the `-- requires:` of `hub.pull`) is a second pull request.
-2. That second pull request opens when task `01a273cf`'s central state with I-1 to I-6 is merged into `develop`, takes its final names, replaces the double's imports and runs its tests against the real store.
-3. While only step 1 is merged, the switch is on nowhere but `dev` and `local`, nothing orders a fix, and ADR-608 works as before.
+   Its decider (`agent_hub.autofix.detect`) and the link and overview reads read the central state only through the port `agent_hub.autofix.pulls` (`PullState`, I-5) and are tested against its double (`tests/platform/hub/autofix/pulls_double.py`).
+   Their wiring (`pulls.bind` of the central state's store at the hub's start, the subscription of I-4, the `-- requires:` of `hub.pull`) is a second pull request.
+   While nothing is bound, auto-fix acts on nothing and the hub logs that once (I-7).
+2. That second pull request opens when task `01a273cf`'s central state with I-1 to I-6 is merged into `develop`, takes its final names, binds the port and runs the same tests against the real store.
+3. While only step 1 is merged, nothing orders a fix wherever the switch is on (`src/agent_hub/features.json`), and ADR-608 works as before.
 
 ## Work breakdown
 

@@ -812,7 +812,7 @@ def list_links(
     found = watch.watches(connection, wg_id, keys, now=now)
     untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
     merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
-    fixes = autofix.views(connection, wg_id, keys) if auto_fix else {}  # ADR-1088 section 10
+    fixes = autofix.link_states(connection, wg_id, keys) if auto_fix else {}  # ADR-1088 section 10
     return {
         "items": [
             {

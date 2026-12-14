@@ -1,7 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-auto-fix-put.response.json",
-  "title": "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix response",
-  "description": "Body of a successful response to PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix: the link's auto-fix as the hub decides it now.",
-  "$ref": "objects.json#/$defs/pr_link_auto_fix"
-}

@@ -1127,42 +1127,20 @@
     },
     {
       "method": "PUT",
-      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-fix",
-      "name": "workgroup-pr-link-auto-fix-put",
+      "path": "/v1/orgs/{org}/pulls/{pull_id}/auto-fix",
+      "name": "org-pull-auto-fix-put",
       "section": "4.6",
       "auth": "browser",
       "rights": [
         "wg:write"
       ],
       "path_params": {
-        "wg": "uuid",
-        "epoch": "q_epoch",
-        "tag": "b64u_32"
+        "org": "uuid",
+        "pull_id": "uuid"
       },
       "request_kind": "body",
-      "request": "api/workgroup-pr-link-auto-fix-put.request.json",
-      "response": "api/workgroup-pr-link-auto-fix-put.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-1088"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck",
-      "name": "workgroup-pr-link-recheck-post",
-      "section": "4.6",
-      "auth": "browser",
-      "rights": [
-        "wg:write"
-      ],
-      "path_params": {
-        "wg": "uuid",
-        "epoch": "q_epoch",
-        "tag": "b64u_32"
-      },
-      "request_kind": "body",
-      "request": "api/workgroup-pr-link-recheck-post.request.json",
-      "response": "api/workgroup-pr-link-recheck-post.response.json",
+      "request": "api/org-pull-auto-fix-put.request.json",
+      "response": "api/org-pull-auto-fix-put.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1088"
@@ -2151,6 +2129,42 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-695"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/device/fix-orders",
+      "name": "device-fix-orders",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/device-fix-orders.request.json",
+      "response": "api/device-fix-orders.response.json",
+      "read_resource": "device.fix_orders",
+      "streaming": false,
+      "owner": "ADR-1088"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/fix-orders/{id}",
+      "name": "device-fix-order-post",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-fix-order-post.request.json",
+      "response": "api/device-fix-order-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1088"
     },
     {
       "method": "POST",

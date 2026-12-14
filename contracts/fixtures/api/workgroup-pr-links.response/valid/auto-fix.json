@@ -28,14 +28,17 @@
         "setting": "on",
         "effective": true,
         "state": "blocked",
-        "reason": "no_task",
+        "reason": "fork_unwritable",
         "last_ordered_at": null,
         "order": {
           "id": "01a273a5-3b0c-795f-b865-114dd154676f",
           "state": "blocked",
           "at": "2026-12-14T10:02:00.000Z"
         },
-        "step": null
+        "step": {
+          "reason": "fork_unwritable",
+          "url": "https://github.com/apps/dfx-agent/installations/new/permissions?target_id=12345"
+        }
       }
     },
     {

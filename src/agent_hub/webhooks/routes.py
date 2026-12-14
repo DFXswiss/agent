@@ -22,11 +22,8 @@ failure is refused, counted per reason (`store.count`, outcome `refused`) and no
 
 An event the platform does not subscribe to is answered `{status: "ignored"}` and not stored. Every other one is
 stored (`store.record`, its routed fields only) and counted, and after the commit every active platform device gets
-the content-free hint `github_events`; it reads the feed. While the feature `auto_fix_conflicts` is on, a stored `push`
-also hints `pr_watch_now` to every online device that watches a link with auto-fix in effect, at most once per device
-every 30 seconds (`agent_hub.autofix.store.push_devices`, ADR-1088 section 2 point 3): the hub cannot tell which link a
-push concerns, so the device runs its watch round. The answer is `{status: "stored", seq}`; GitHub only looks at the
-status code.
+the content-free hint `github_events`; it reads the feed. The answer is `{status: "stored", seq}`; GitHub only looks at
+the status code.
 
 **The feed** (`GET /v1/device/github-events`): `store.feed` - the deliveries after `after` (none without it: a device
 that starts reads from the current end), `next`, `more` and the owners of the active hooks with their last delivery.
@@ -53,7 +50,6 @@ from fastapi import Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.autofix import store as autofix
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
@@ -156,26 +152,18 @@ async def post_delivery(request: Request, context: Context) -> dict[str, Any]:
         return {"status": "ignored"}
     found = deliveries.extract(event, payload)
 
-    fixing = found.event == "push" and autofix.enabled(context.config.features)
-    online = context.config.device_online_seconds
-
-    def work(connection: Any) -> tuple[int | None, list[UUID], list[UUID]]:
+    def work(connection: Any) -> tuple[int | None, list[UUID]]:
         seq = store.record(connection, delivery_id, hook.id, found, now)
         if seq is None:
-            return None, [], []
+            return None, []
         store.count(connection, "received", found.event, now)
-        # a push may have moved a base of a linked pull request (ADR-1088 section 2 point 3): the watching devices
-        # of links with auto-fix in effect run their round now
-        watching = autofix.push_devices(connection, now=now, online_seconds=online) if fixing else []
-        return seq, _platform_devices(connection), watching
+        return seq, _platform_devices(connection)
 
-    seq, devices, watching = await _in_transaction(context, work)
+    seq, devices = await _in_transaction(context, work)
     if seq is None:
         raise await _refuse(context, "replay")
     for device in devices:
         hint(device, HINT)
-    for device in watching:
-        hint(device, autofix.HINT)
     return {"status": "stored", "seq": seq}
 
 

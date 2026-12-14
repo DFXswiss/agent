@@ -13,16 +13,7 @@
       "told_key": null,
       "checked_at": "2026-12-04T10:00:00.000Z",
       "auto_fix": {
-        "in_effect": true,
-        "read_only": false,
-        "responsible": "link_task",
-        "order": {
-          "id": "01a273a5-3b0c-795f-b865-114dd154676f",
-          "conflict_key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-          "head_key": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBA",
-          "priority": 1,
-          "state": "ordered"
-        }
+        "open": true
       }
     }
   ],
