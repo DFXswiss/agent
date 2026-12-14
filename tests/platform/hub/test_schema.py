@@ -1164,6 +1164,138 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("from_value", T),
         ("to_value", T),
     ],
+    # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,
+    # migration 20261214110324_core_pulls)
+    "core_repo": [
+        ("id", U),
+        ("org_id", U),
+        ("full_name", T),
+        ("alias", T),
+        ("github_id", BI),
+        ("private", BOOL),
+        ("default_branch", T),
+        ("listed_at", TS),
+        ("unlisted_at", TS),
+        ("read_at", TS),
+        ("read_error", T),
+        ("open_issues", INT),
+        ("reader", T),
+        ("reader_reset_at", TS),
+        ("reconcile_seconds", INT),
+    ],
+    "core_branch": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("name", T),
+        ("listed_at", TS),
+        ("unlisted_at", TS),
+        ("head_sha", T),
+        ("ci", T),
+        ("ci_counts", J),
+        ("read_at", TS),
+    ],
+    "core_pull": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("title", T),
+        ("author", T),
+        ("draft", BOOL),
+        ("labels", A),
+        ("state", T),
+        ("base", T),
+        ("head", T),
+        ("head_sha", T),
+        ("merged_by", T),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("merged_at", TS),
+        ("closed_at", TS),
+        ("review_decision", T),
+        ("mergeable", T),
+        ("mergeable_head_sha", T),
+        ("mergeable_base_sha", T),
+        ("mergeable_current", BOOL),
+        ("mergeable_pending_since", TS),
+        ("ci", T),
+        ("ci_counts", J),
+        ("review1_count", INT),
+        ("review1_result", T),
+        ("review1_head_sha", T),
+        ("review1_on_head", BOOL),
+        ("review2_count", INT),
+        ("review2_result", T),
+        ("review2_head_sha", T),
+        ("review2_on_head", BOOL),
+        ("comments", INT),
+        ("comment_id", BI),
+        ("comment_author", T),
+        ("comment_at", TS),
+        ("class", T),
+        ("counted", BOOL),
+        ("merge_ready", BOOL),
+        ("release", BOOL),
+        ("read_at", TS),
+        ("written_by", T),
+        ("delivery_seq", BI),
+    ],
+    "core_check": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("head_sha", T),
+        ("kind", T),
+        ("workflow", T),
+        ("name", T),
+        ("status", T),
+        ("conclusion", T),
+        ("github_id", BI),
+        ("started_at", TS),
+        ("completed_at", TS),
+        ("updated_at", TS),
+        ("heavy", BOOL),
+        ("read_at", TS),
+    ],
+    "core_review": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("comment_id", BI),
+        ("run", SI),
+        ("head_sha", T),
+        ("result", T),
+        ("defects", INT),
+        ("author", T),
+        ("at", TS),
+        ("read_at", TS),
+    ],
+    "core_pull_change": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("at", TS),
+        ("kind", T),
+        ("from_value", T),
+        ("to_value", T),
+        ("cause", T),
+        ("delivery_seq", BI),
+    ],
+    "core_pull_task": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("task_id", U),
+        ("session_id", U),
+        ("operation_id", U),
+        ("role", T),
+        ("source", T),
+        ("at", TS),
+    ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -2131,6 +2263,10 @@ APPEND_ONLY = (
     "milestone_transition",
     # the kept answer of a session's link to a milestone (ADR-1049 section 8, migration 20261212151830_milestones)
     "milestone_operation",
+    # every change of a core pull request the hub wrote and every task link of one (ADR-1137 section 4, migration
+    # 20261214110324_core_pulls)
+    "core_pull_change",
+    "core_pull_task",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -2246,6 +2382,26 @@ PLAINTEXT_ALLOWED = {
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
     # (ADR-798 A1.2, 04-crypto.md section 7); no user's or organization's secret, it never leaves the hub
     ("github_hook", "secret"),
+    # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8, migration
+    # 20261214110324_core_pulls): a repository's row ID, its default branch, a pull request's title (300 characters at
+    # most) and the newest comment's ID, author and time - never a comment's text
+    ("core_repo", "default_branch"),
+    ("core_branch", "repo_id"),
+    ("core_pull", "repo_id"),
+    ("core_pull", "title"),
+    ("core_pull", "comment_id"),
+    ("core_pull", "comment_author"),
+    ("core_pull", "comment_at"),
+    ("core_pull", "review1_result"),  # closed list no_defect/defects/invalid
+    ("core_pull", "review2_result"),
+    ("core_pull", "labels"),  # the names of a pull request's labels (ADR-1137 sections 4 and 8)
+    ("core_pull", "review_decision"),  # GitHub's closed list APPROVED/CHANGES_REQUESTED/REVIEW_REQUIRED, display only
+    ("core_check", "repo_id"),
+    ("core_review", "repo_id"),
+    ("core_review", "comment_id"),
+    ("core_review", "result"),  # closed list no_defect/defects/invalid
+    ("core_pull_change", "repo_id"),
+    ("core_pull_task", "repo_id"),
 }
 
 
@@ -2277,6 +2433,10 @@ def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[An
         if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
             # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
             # rows a milestone holds, ADR-1049)
+            continue
+        if name.startswith("core_pull"):
+            # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
+            # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
             continue
         if name.startswith("pr_fix") or name == "pull_id":
             # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
@@ -2939,7 +3099,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "milestone_pr",
             "milestone_task",
             "milestone_item",
+            "core_repo",
+            "core_branch",
+            "core_pull",
+            "core_check",
+            "core_review",
         ):
+            # the current rows of the core repositories' pull requests are overwritten, every version kept by
+            # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
+            # 20261214110324_core_pulls);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);

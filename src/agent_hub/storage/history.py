@@ -474,6 +474,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
         "pr_fix": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
+        # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
+        # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
+        # `core_pull_change` and `core_pull_task` are append-only
+        "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq")),),
+        "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
         # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
         # (agents/defaults.py)
