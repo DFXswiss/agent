@@ -608,8 +608,9 @@ def asking(hub: HubFake, task: str, reason: str = "question") -> None:
     )
 
 
+@pytest.mark.parametrize(("reason", "action"), [("question", "answer"), ("approval", "approve")])
 def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, reason: str, action: str
 ) -> None:
     """2026-12-14 (task 01a27503, ADR-076 addendum 2026-12-14): an orchestrator watching with `task wait` must see that
     the task waits for a person - the answer names `agent_state` and `next_action` as `task show` does, and the open
@@ -623,7 +624,7 @@ def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
     stamp[0] = "2026-12-14T15:15:00.000Z"
     write("session.output", output(REVIEW, 1), session=child)
     hub.tasks[task]["task"]["state"] = "idle"
-    asking(hub, task)
+    asking(hub, task, reason)
     reads = queue(hub, task, [[]])
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task)[1]
@@ -634,7 +635,7 @@ def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
         0,
         [1],
     )
-    assert (waited["agent_state"], waited["next_action"]) == ("question", "answer")
+    assert (waited["agent_state"], waited["next_action"]) == ("question", action)
 
 
 def test_a_prompt_in_the_queue_holds_the_wait_of_a_task_with_an_open_question(
