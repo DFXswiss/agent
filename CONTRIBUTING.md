@@ -263,9 +263,10 @@ Owner rule of 2026-12-14 ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-11
 > es ist ganz simple, ein api call bei agent hub darf nie länger brauchen als 100ms, alle api calls oder datenbank sachen die einen längere verarbeitungszeit benötigen müssen umgebaut werden, alles was länger als 100ms zum antworten braucht ist verboten und muss repariert werden, bitte sicherstellen dass das als regel im projekt verankert wird und das es korrekt umgesetzt wird
 
 - No API call of the hub takes longer than 100 ms, and no database statement behind it either.
-- The measure is the time at the hub from the request received to the last byte of the answer handed to the transport, per route and for every single request; a percentile is a reporting aid, never the bound.
+- The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request; receiving the body and every wait inside the hub count (ADR-1191 section 2).
+  It is taken per route and for every single request; a percentile is a reporting aid, never the bound.
 - Work that needs longer is rebuilt so that the call answers within the bound (ADR-1191 section 4); the bound is never raised.
-- Only the owner exempts a call; until the owner decides, a call that cannot end with one answer within the bound by its nature (a live channel, a long poll or held request, a transfer declared large in bytes, a call to another system inside the request) is listed as open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
+- Only the owner exempts a call; until the owner decides, a call that cannot end with one answer within the bound by its nature (a live channel, a long poll or held request, a transfer large in bytes, a call to another system inside the request) is listed as open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
   Being listed there is no exemption: a change that touches a listed call shows its figures before and after, must not make it slower, and repairs it where the change's topic is that call.
 - A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
 - A pull request that adds or changes a hub route or a statement shows that it holds the bound at a volume like production's (a listed call that the change does not repair: the point above).

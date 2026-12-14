@@ -348,7 +348,8 @@ Each of these is a defect:
 
 ## Every hub call within 100 ms (E-87)
 
-This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-100-ms)): no API call of the hub takes longer than 100 ms, measured at the hub from the request received to the last byte of the answer handed to the transport, for every single request.
+This is a rule of the owner ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-100-ms)): no API call of the hub takes longer than 100 ms, for every single request.
+The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or to the end of the hub's work when the client leaves first, receiving the body and every wait inside the hub included (ADR-1191 section 2).
 For a change that adds or changes a hub route or a database statement of the hub, each of these is a defect:
 
 - The pull request does not show, with figures measured that way at a volume like production's, that the call answers within 100 ms and that no statement behind it takes longer.

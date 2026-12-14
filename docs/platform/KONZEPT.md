@@ -3675,7 +3675,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-87 – Jeder API-Aufruf des Hubs antwortet innerhalb von 100 ms
 
 - **Datum:** 2026-12-14
-- **Regel:** Kein API-Aufruf des Hubs darf länger als 100 Millisekunden brauchen, gemessen am Hub vom Eingang der Anfrage bis zur Übergabe des letzten Bytes der Antwort an den Transport, für jede einzelne Anfrage jeder Route.
+- **Regel:** Kein API-Aufruf des Hubs darf länger als 100 Millisekunden brauchen, für jede einzelne Anfrage jeder Route.
+  Gemessen wird am Hub von dem Moment, in dem sein Server die Anfrage (Anfragezeile und Kopfzeilen) an die Anwendung übergibt, bis zur Übergabe des letzten Bytes der Antwort an den Transport, oder, wenn der Client vorher geht, bis zum Ende der Arbeit des Hubs an der Anfrage; der Empfang des Körpers und jedes Warten im Hub zählen mit.
   Das gilt für jede Route (Browser-API, Geräte-API, die Aufrufe des Agent-Werkzeugs, die Synchronisierung, die Live-Kanäle) und für jede Datenbankanweisung dahinter: eine Anweisung, die allein länger braucht, bricht die Regel.
   Was länger braucht, wird umgebaut, sodass der Aufruf trotzdem innerhalb der Grenze antwortet; die Grenze wird nie angehoben, und eine Ausnahme entscheidet nur der Auftraggeber.
   Ein Aufruf über der Grenze ist ein Bug und wird in einem eigenen Pull Request mit Zahlen vorher und nachher behoben.
@@ -3980,7 +3981,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s; Terminal und Fernbildschirm warten bis zu 120 s auf ihr anderes Ende (`agent_hub.vnc.relay.PAIR_SECONDS`).
     `POST /v1/device/host/request` hält die Anfrage des Geräts nach der Zulassung bis zu 20 s, bis die Brücke geantwortet hat (`agent_hub.hostbridge.routes.HOLD`).
     `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf und wartet bis zu 20 s auf ihn (`agent_hub.loki.client.TIMEOUT_SECONDS`); es ist der einzige Aufruf eines anderen Systems innerhalb einer Anfrage des Hubs.
-    Grosse Körper: der Download des Runner-Pakets; die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
+    Ganze Dateien in einer Antwort, ohne Grenze ihrer Grösse: `GET /downloads/runner/{name}` und die Auslieferung des Web-Builds (`GET /assets/{name:path}`, `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, die Seite `index.html` für jede Route von `SPA_ROUTES` und die Auffangroute `GET /{rest:path}`).
+    Grosse Körper: die Chunks von Kontexten (bis 2 MiB), Anhängen (bis 1 MiB) und Laufprotokollen (bis 256 KiB), je mit 28 B Versiegelung.
     Ebenso 17 weitere Routen mit Körpern bis 4 MiB (`EVENT_BATCH_BYTES`), darunter `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps` und `POST /v1/device/pr-watch`; der Bericht eines Monitor-Laufs (etwa 1,85 MiB).
     Grosse Antworten: `GET /v1/device/pull` und `GET /v1/scopes/{scope_id}/events` (bis 4 MiB gespeicherter Ereignisbytes je Seite, `agent_hub.events.read.PAGE_BYTES`); die Antwort des Log-Speichers an `POST /v1/device/loki/query` (bis 16 MiB gelesen, `agent_hub.loki.client.MAX_BODY_BYTES`).
     Listen ohne Seite oder mit grosser Seite und Anfragen, die viele Zeilen schreiben, gehören nicht hierher: sie sind gewöhnliche Aufrufe der Regel und halten die Grenze oder werden umgebaut (ADR-1191 Abschnitt 4).

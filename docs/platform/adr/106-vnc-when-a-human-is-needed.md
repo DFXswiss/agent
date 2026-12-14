@@ -75,6 +75,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   is let go, a record sent right after its pairing is handed on) and then copies binary records unchanged until one end
   leaves or the request expires.
   The pairing lives in the memory of the hub process (the hub runs as one process).
+  The wait of up to 120 s for the other end is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 9).
 - **End to end encrypted**: each direction has its own key `HKDF-SHA256(key, salt = request ID, "agent-vnc-v1\0" ‖
   c2d|d2c)`; a record is `AES-256-GCM` of a chunk of at most 16 KiB of the RFB stream with the record's number as
   nonce, so the hub can neither read nor reorder, drop or repeat records unnoticed; an empty chunk ends a direction.

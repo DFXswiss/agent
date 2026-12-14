@@ -5,7 +5,7 @@ Supersedes nothing; the page budget of [06-web.md section 12.2a](../spec/06-web.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-19](../KONZEPT.md#e-19), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: No API call of the hub may take longer than 100 ms from the moment the hub received the request to the moment it handed the last byte of its answer to the transport, for every single request of every route.
+- Summary: No API call of the hub may take longer than 100 ms, measured from the moment the hub's server hands the request (request line and headers) to the application to the moment the hub hands the last byte of the answer to the transport, receiving the body and every wait inside the hub included, for every single request of every route.
   Work that needs longer is rebuilt so that the call still answers within 100 ms; nothing raises the bound and nobody but the owner exempts a call.
   A call over the bound is a bug, repaired in its own pull request with figures before and after.
 
@@ -42,9 +42,12 @@ The rule says "never": one request over 100 ms breaks it.
 
 ### 2. What is measured
 
-The measure is the time at the hub from the moment the request was received to the moment the last byte of the answer was handed to the transport.
+The measure starts when the hub has received the request line and the headers of the request: the moment the hub's server hands the request to the application.
+It ends when the hub has handed the last byte of the answer to the transport.
+When the client leaves before that, it ends when the hub stops working on that request, and the time up to that moment counts.
+Everything between start and end counts: the time the request waits inside the hub before its handler runs (queued in the server after the hand-over, for a worker thread or for a database connection), receiving the request body, authentication, the read log and the write audit, every statement, every call to another system and the sending of the answer.
 It is taken per route and for every single request.
-The time of the network before and after the hub does not count; everything inside the hub counts: authentication, the read log and the write audit, waiting for a database connection, every statement, every call to another system and the sending of the body.
+Only the time of the network before the request line and headers reached the hub and after the last byte was handed to the transport does not count.
 A median, a 95th or a 99th percentile is only an aid for reports, never the bound.
 The header `Server-Timing` ends at the start of the response, so it is narrower than this measure and does not show that a call holds the rule.
 
@@ -81,12 +84,12 @@ They are not among the calls of section 5, and no exemption applies to them.
 
 ### 5. Calls whose nature does not fit a 100 ms answer
 
-Four kinds of calls cannot answer within 100 ms by their nature: a live channel that stays open, a held request or long poll that waits on purpose, a transfer whose body or answer is declared large in bytes, and a call to another system inside the request.
+Four kinds of calls cannot answer within 100 ms by their nature: a live channel that stays open, a held request or long poll that waits on purpose, a transfer that is large in bytes (a body or answer declared large by a limit, or a whole file in one answer), and a call to another system inside the request.
 Only the owner decides an exemption for such a call; for a call to another system the way of section 4 (accept and return, or a job) is the proposal, and nothing here implies an exemption.
 No exemption is granted by this decision.
 Until the owner decides, each such call is open, with its reason and a proposal, in [part D of the concept file](../KONZEPT.md#d-offen) under rule E-87.
 The list of each kind is derived from the code with the searches named in the pull request that wrote it.
-The live channels come from the streaming and WebSocket routes, the held requests from the waits inside requests, the large transfers from every route with a body limit above the default of 1 MiB, the chunk and download routes and the answers bounded in bytes, and the calls to another system from the outbound clients.
+The live channels come from the streaming and WebSocket routes, the held requests from the waits inside requests, the large transfers from every route with a body limit above the default of 1 MiB, the chunk routes, every route that answers a file and the answers bounded in bytes, and the calls to another system from the outbound clients.
 The calls of these kinds:
 
 - `GET /v1/stream` (the browser live channel, server-sent events, 03-api.md section 5).
@@ -101,23 +104,24 @@ The calls of these kinds:
 - `POST /v1/device/host/request` (the device's request of a host operation, 03-api.md section 6.1).
   - Reason: after the admission the hub holds the request up to 20 s (`agent_hub.hostbridge.routes.HOLD`, a look at the stored state every 0.5 s) until the bridge answered, and answers `pending` after that, so the device asks again.
   - Proposal: accept and return - the admission answers at once with `pending`, and the device asks for the outcome with calls that each answer within 100 ms, or the outcome reaches the device over its WebSocket.
-- `GET /downloads/runner/{name}` for the runner package.
-  - Reason: the whole package in one answer.
-  - Proposal: the start of the response within 100 ms, the transfer bounded by its size and the network.
+- The routes that answer a whole file of the disk in one answer, without a bound on its size: `GET /downloads/runner/{name}` (`agent_hub.downloads.routes`: the runner package as a file answer, `latest.json` and its signature read whole) and the delivery of the web build (`agent_hub.static_routes`).
+  The latter are `GET /assets/{name:path}` (a file answer of the build's files; the screens chunk alone is 519 KiB gzip by 06-web.md section 12.2a), `GET /build-manifest.json`, `GET /agents.md`, `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icons/{name}`, the page `index.html` for every route of `SPA_ROUTES` and the catch-all `GET /{rest:path}` (the page with status 404), each read whole.
+  - Reason: the whole file goes out in one answer, and its size is set by the file, not by a bound of the hub.
+  - Proposal, for the owner to decide: the start of the response within 100 ms and the transfer bounded by the file's size and the network (narrower than section 2), or files small enough that the measure of section 2 stays within 100 ms.
 - The chunked transfers: `PUT` and `GET` of `/v1/device/contexts/{object}/chunks/{index}`, `PUT` and `GET` of `/v1/workgroups/{wg}/attachments/{object}/chunks/{index}`, `GET /v1/device/attachments/{object}/chunks/{index}` and `GET /v1/tasks/{task}/logs/{object}/chunks/{index}`.
   - Reason: a chunk of a context holds up to 2 MiB of plaintext (`agent_hub.crypto.context.CHUNK_BYTES`), one of an attachment up to 1 MiB (`agent_hub.crypto.attachment.CHUNK_BYTES`) and one of a run log up to 256 KiB (`agent_hub.crypto.runlog.CHUNK_BYTES`), each sealed with 28 B more, and the body of a `PUT` may be up to 4 MiB (`EVENT_BATCH_BYTES`).
-  - Proposal: a chunk size at which the hub's whole time, the body included, stays within 100 ms.
+  - Proposal: a chunk size at which the measure of section 2, receiving the body and sending the answer included, stays within 100 ms.
 - The other routes whose request body may be up to 4 MiB (`max_body=EVENT_BATCH_BYTES`, `agent_hub.http.routing`; `event_batch_bytes` in `agent_hub.config`), against the default of 1 MiB.
   They are `POST /v1/events`, `POST /v1/device/outbox`, `POST /v1/orgs`, `POST /v1/orgs/{org}/log`, `POST /v1/wraps`, `POST /v1/device/pr-watch`, `POST /v1/device/renewal-handovers`, `POST /v1/device/platform-key/wraps` and `POST /v1/platform/key`.
   Likewise `POST /v1/me/agents`, `POST /v1/agent/identity`, `POST /v1/me/credentials/rotate`, `PUT /v1/personal-rules/{id}`, `PUT /v1/github-identities/{id}`, `PUT /v1/mailboxes/{id}`, `PUT /v1/subscriptions/{id}` and `PUT /v1/vault/items/{id}`.
   - Reason: a batch of events or log entries, wraps or sealed records of up to 4 MiB is received, checked and stored in one request.
-  - Proposal: a body bound at which the hub's whole time, receiving and storing included, stays within 100 ms, with larger batches split by the client.
+  - Proposal: a body bound at which the measure of section 2, receiving the body and storing it included, stays within 100 ms, with larger batches split by the client.
 - `PUT /v1/device/tasks/{task}/monitor/runs/{run}`.
   - Reason: the report of a monitor run may be about 1.85 MiB (`REPORT_BODY_MAX` in `agent_hub.monitor.routes`), above the default of 1 MiB.
   - Proposal: as for the other large bodies.
 - `GET /v1/device/pull` and `GET /v1/scopes/{scope_id}/events`.
   - Reason: a page holds up to 4 MiB of stored event bytes (`agent_hub.events.read.PAGE_BYTES`, used by `agent_hub.device.pull`), below 6 MiB of JSON by the comment of that constant.
-  - Proposal: a page bound in bytes at which the hub's whole time, the body included, stays within 100 ms.
+  - Proposal: a page bound in bytes at which the measure of section 2, sending the answer included, stays within 100 ms.
 - `POST /v1/device/loki/query` (production logs, 03-api.md section 6.1, ADR-775).
   - Reason: the hub sends the query to the log store inside the request and waits up to 20 s for its answer (`agent_hub.loki.client.TIMEOUT_SECONDS`, used in `agent_hub.loki.routes`); it reads up to 16 MiB of it (`agent_hub.loki.client.MAX_BODY_BYTES`).
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
@@ -160,11 +164,12 @@ Texts:
 
 - [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions) and [ADR-906](906-work-management.md) §6: a statement of a task query may take 10 s, and a request may take a multiple of that.
 - [03-api.md section 4.1](../spec/03-api.md#41-configuration-and-identity) `POST /v1/me/host/poll`: the long poll of the laptop bridge, held up to 20 s; [11-agent-access.md](../spec/11-agent-access.md) (`host on`) describes the same long poll.
-- [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/host/request`: the device's request, held up to 20 s.
+- [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/host/request`: the device's request, held up to 20 s; [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) (stage S4a) describes both holds.
 - [03-api.md section 6.1](../spec/03-api.md#61-endpoints) `POST /v1/device/loki/query`: the hub sends the query to the log store inside the request and answers with its result ([ADR-775](775-production-logs-through-the-hub.md)); the request to the log store may take 20 s (`agent_hub.loki.client.TIMEOUT_SECONDS`).
 - [03-api.md section 5](../spec/03-api.md#5-browser-live-channel), [01-requirements.md](../spec/01-requirements.md) and [09-milestones.md](../spec/09-milestones.md): an event reaches the browser's live channel within 300 ms at the 95th percentile.
 - [07-testing.md](../spec/07-testing.md) PERF-03 (and PERF-05, which holds PERF-03), restated by [ADR-048](048-outbox-push-pacing-start-to-start.md) and [ADR-050](050-hedged-outbox-push.md): runner outbox write to browser frame within 300 ms at the 95th percentile, a chain that holds the outbox push and the live channel of the hub.
 - [05-runner.md section 7](../spec/05-runner.md#7-terminal-recording-adr-016): pane to browser within 1 s at the 95th percentile, a chain that holds the same calls of the hub.
+- [ADR-106](106-vnc-when-a-human-is-needed.md) ("pairs them (at most 120 s)") and [05-runner.md](../spec/05-runner.md) sections 11.3a and 11.3b (`unpaired` after 120 s): the terminal and remote screen channels wait up to 120 s for their other end (`agent_hub.vnc.relay.PAIR_SECONDS`).
 - [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed): it states a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes.
   At the time of this decision neither its routes nor that test, the histogram `agent_hub_pulls_read_seconds` or the alert exist in the code (no route of `src/agent_hub` serves `pulls`, and the name of the histogram appears only in that ADR).
 - [07-testing.md](../spec/07-testing.md) PERF-06: the hub's health may take 1 s at the 95th percentile.
@@ -183,6 +188,7 @@ Settings of the hub without a text of the specification:
   Also `TASK_CREATE_LOCK` events/store.py:298, the CI check key events/store.py:410, `hub.host.<id>` hostbridge/service.py:213, `hub.loki.query` loki/service.py:60, `PLATFORM_LOG_LOCK` platform/log.py:221, the sync key pulls/sync.py:136, `hub.repo_watch` repos/store.py:194, `OWNER_LOCK` sessions/model_retry.py:56 and the day key telemetry/store.py:77.
   Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:44 and :70, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
   A lock taken only by a job still makes a request that takes the same lock wait (section 3).
+  The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at commit 2850bfc, the state of `develop` this decision was written against, and the lock keys and modules stay the way to find them when lines move.
 
 Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; all but `tests/platform/hub/stream/test_latency.py` are marked `timing`:
 
