@@ -28,6 +28,7 @@ const REASONS = [
   'compare_failed',
   'merge_commit_unknown',
   'history_rewritten',
+  'carrier_unknown',
   'not_checked',
   'base_not_listed',
 ] as const;
@@ -128,7 +129,7 @@ test('the head shows the pull requests and where each change is, and follows a n
   const open = page.getByTestId('glance.pull');
   await expect(open).toHaveCount(1);
   await expect(open).toHaveAttribute('data-state', 'open');
-  await expect(open.getByTestId('glance.pull.link')).toHaveText(/^dfxswiss\/agent #\d+$/);
+  await expect(open.getByTestId('glance.pull.name')).toHaveText(/^dfxswiss\/agent#\d+$/);
   await expect(open.getByTestId('glance.pull.title')).toHaveText('Open change');
   await expect(open.getByTestId('glance.pull.review1')).toHaveText('Review 1 passed');
   await expect(open.getByTestId('glance.pull.review2')).toHaveText('Review 2 not yet');
@@ -160,6 +161,8 @@ test('the head shows the pull requests and where each change is, and follows a n
   await expect(develop.getByTestId('glance.stage').nth(2).getByTestId('glance.stage.none')).toHaveText(
     'No release open',
   );
+  // a stage not reached says when the hub last checked it
+  await expect(develop.getByTestId('glance.stage.checked')).toHaveCount(2);
   expect(await layoutProblems(page)).toEqual([]);
 
   // on staging with the merged release, main outstanding

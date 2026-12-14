@@ -467,6 +467,7 @@ It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
 Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
 A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
+`outstanding` means the hub knows the change is not in that branch; where it cannot know it, the stage is `unknown` (for example `carrier_unknown`), so never report an unknown stage as missing.
 A stage says only that the change is contained in that branch; the platform does not know a deployment, so never report one from it.
 `release_pull` names the release pull request that carried the change, or the open one that would; `reverted_by` names a merged revert.
 When your user asks whether a pull request exists, what state it is in or whether a change is on `develop`, `staging` or `main`, answer from `glance` and give the task's link.

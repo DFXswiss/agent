@@ -381,6 +381,7 @@
                 "compare_failed",
                 "merge_commit_unknown",
                 "history_rewritten",
+                "carrier_unknown",
                 "not_checked"
               ]
             },

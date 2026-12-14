@@ -23,19 +23,24 @@ on the base it is the pull request's merge commit `M`):
    in `P`'s head, the one that contains the other is the one fewer commits behind it: `R`'s head contains `C` exactly
    when `behindBy(R.head) <= behindBy(C)`. A release pull request merged before the pull request cannot contain it and
    is never asked. The first such `R` (by its merge time) also gives the time a stage was reached, for both ways.
-3. **Outstanding**: neither holds. Every later stage is then asked only whether `C` is contained (point 1), since no
-   release pull request from a branch without the change can carry it.
+3. **Outstanding**: neither holds, and both were asked. Every later stage is then asked only whether `C` is contained
+   (point 1), since no release pull request from a branch without the change can carry it; where it is not, that stage
+   is outstanding as well.
 4. **Unknown** with its reason: GitHub answers no comparison (`compare_failed`), names no merge commit of the pull
    request or of the carrying release pull request (`merge_commit_unknown`), or the carrier is no longer contained in
    the branch it was on, or a merged release pull request's commit is not contained in its base
-   (`history_rewritten`, a force push). Later stages are then asked as in point 3.
+   (`history_rewritten`, a force push). Later stages are then asked only whether `C` is contained (point 6).
 5. **The carrier of the next stage** must be a commit on the line of heads of `S`, or the rule of point 2 does not
    hold there: `C` is on the line of `P`, and on `S` its `behindBy` counts commits of `S` alone (earlier release
    merges), so an older release from `S` merged before the change reached `S` could pass as carrying it. After point
    2 the next carrier is `M_R`. After point 1 it is the merge commit of the carrying release pull request found on
    `S` (valid there, because `C` was on the line of `P`): GitHub's merge commit of a release merged with a merge
    commit is a head of `S`. When no carrying release was found, or GitHub names no merge commit of it, the later
-   stages are asked as in point 3, only whether `C` is contained.
+   stages are asked only whether `C` is contained (point 6).
+6. **The carrier is unknown** (`carrier_unknown`): after a stage reached without a carrier on its line of heads (point
+   5) or after an unknown stage (point 4), a later stage that does not contain `C` is `unknown`, never `outstanding`:
+   a squash- or rebase-merged release pull request from the stage before could have carried the change without `C`,
+   and the commit to ask for is not known. Every stage after that one is `carrier_unknown` too, unless it contains `C`.
 
 `decide` asks the `Source` once per stage and once more for the commit of a carrying release pull request; the
 caller (`agent_hub.glance.check`) stores the outcomes. The tests feed it the answers of real git repositories.
@@ -44,7 +49,7 @@ caller (`agent_hub.glance.check`) stores the outcomes. The tests feed it the ans
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
 
@@ -121,11 +126,13 @@ def _carrying(
 
 @dataclass
 class _Walk:
-    """The state of the walk along the flow: the branch before, the carrier, and whether the carrier is on it."""
+    """The state of the walk along the flow: the branch before, the carrier, whether the carrier is on it, and whether
+    the commit that carries the change on the branch before is unknown (module docstring, point 6)."""
 
     prev: str
     carrier: str
     chain: bool = True
+    lost: bool = False
 
 
 async def decide(
@@ -155,6 +162,8 @@ async def decide(
         # the next stage goes on only with a commit on this branch's line of heads (module docstring, point 5)
         if follow is None:
             walk.chain = False
+            # only a stage known to lack the change keeps the later ones knowable (module docstring, point 6)
+            walk.lost = walk.lost or outcome.state != "outstanding"
         else:
             walk.carrier = follow
         walk.prev = branch
@@ -200,7 +209,9 @@ async def _stage(
     if walk.chain and own is not None and own.status not in CONTAINED:
         return Outcome(branch, "unknown", reason="history_rewritten", branch_sha=head), None
     if carried is None:
-        return Outcome(branch, "outstanding", branch_sha=head), None
+        # outstanding only where knowable: not after a stage without a known carrier (module docstring, point 6)
+        missing = Outcome(branch, "unknown", reason="carrier_unknown") if walk.lost else Outcome(branch, "outstanding")
+        return replace(missing, branch_sha=head), None
     outcome = await _squashed(source, branch, carried, answer.merges.get(carried.number), head)
     return outcome, outcome.carrier_sha if outcome.state == "reached" else None
 

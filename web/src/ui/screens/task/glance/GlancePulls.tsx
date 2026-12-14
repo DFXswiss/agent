@@ -15,6 +15,7 @@ import { Disclosure } from '../../../calm/Disclosure';
 import { TimeLabel } from '../../../calm/TimeLabel';
 import type { Tone } from '../../../calm/tone';
 import { useI18n } from '../../../i18n';
+import { PullName } from '../../../pulls/PullRow';
 import { Icon, type IconName, Pill } from './marks';
 
 /** Pull requests on the page before "Show all" (06-web.md section 12.3c, C3). */
@@ -159,6 +160,13 @@ function Stage({ stage, last }: { readonly stage: GlanceStage; readonly last: bo
           </span>
         )}
         <ReleaseLink stage={stage} testId={`${testId}.release`} />
+        {/* when the hub last asked about a stage it has not reached: "not yet" and "not known" are as of then */}
+        {stage.state !== 'reached' && stage.checked_at !== null && (
+          <span className="flex flex-wrap items-center gap-x-1 text-gray-600" data-testid={`${testId}.checked`}>
+            <span>{t('glance.stage.checked')}</span>
+            <TimeLabel at={parseTime(stage.checked_at)} testId={`${testId}.checked.at`} />
+          </span>
+        )}
       </div>
     </li>
   );
@@ -186,7 +194,6 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
   const [ciTone, ciIcon] = CI_MARK[pull.ci];
   const [mergeTone, mergeIcon] = MERGE_MARK[pull.mergeable];
   const open = pull.state === 'open' || pull.state === 'draft';
-  const ref = t('glance.pull.ref', { repo: pull.repo, number: pull.number });
   const headingId = useId();
   return (
     <article
@@ -199,20 +206,14 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
     >
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-1">
-          <a
-            className="inline-flex min-h-11 items-center gap-1 self-start break-all font-mono text-sm text-blue-800 underline"
-            href={pull.url}
-            target="_blank"
-            rel={LINK_REL}
-            aria-label={`${ref} – ${t('glance.pull.github')}`}
-            data-testid="glance.pull.link"
-          >
-            {ref}
-            <Icon name="external" className="h-3.5 w-3.5" />
-          </a>
-          <h3 id={headingId} className="break-words font-semibold text-gray-900" data-testid="glance.pull.title">
-            {pull.title === '' ? t('glance.pull.untitled') : pull.title}
-          </h3>
+          {/* the identity of the pull request as its row on the tab "Pull requests" shows it (one rendering) */}
+          <PullName
+            pull={{ repo: pull.repo, number: pull.number }}
+            url={pull.url}
+            title={pull.title === '' ? t('glance.pull.untitled') : pull.title}
+            testId="glance.pull"
+            titleId={headingId}
+          />
           <p className="flex flex-wrap items-center gap-x-2 text-sm text-gray-600">
             <span data-testid="glance.pull.branches">
               <span className="font-mono">{pull.head}</span> → <span className="font-mono">{pull.base}</span>

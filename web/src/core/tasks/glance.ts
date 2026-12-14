@@ -42,6 +42,7 @@ export const STAGE_REASONS = [
   'compare_failed',
   'merge_commit_unknown',
   'history_rewritten',
+  'carrier_unknown',
   'not_checked',
 ] as const;
 export type StageReason = (typeof STAGE_REASONS)[number];

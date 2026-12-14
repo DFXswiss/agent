@@ -9,10 +9,14 @@ Every `PASS_SECONDS`, while the feature `task_glance` is on, one hub process (an
 2. **Stages**, only with the hub's GitHub App (ADR-1137 section 2) and only while its rate guard is `ok` (at least
    1,000 remaining points; below that, in `slow` and `throttled`, the job yields the budget to the pull reader and
    asks again before every pull request; budget at `TAKE`): the
-   `TAKE` newest due pull requests of a listed repository without a read error - merged, into a branch of its flow
-   that has a later branch, merged within `HORIZON`, and linked to a task (a `hub.core_pull_task` row or a title
-   with a task prefix). A pull request is due while it has no stage row, or while a stage is not reached and it was
-   checked `RECHECK` ago or its branch's head moved (`hub.core_branch.head_sha` differs from the head the check saw).
+   `TAKE` due pull requests of a listed repository without a read error that need it most - merged, into a branch of
+   its flow that has a later branch, merged within `HORIZON`, and linked to a task (a `hub.core_pull_task` row or a
+   title with a task prefix). A pull request is due while it has no stage row; while a stage is not reached and its
+   branch's head moved (`hub.core_branch.head_sha` differs from the head the check saw), the only way an
+   `outstanding` stage can change; or while a stage is `unknown` and was checked `RECHECK` ago (an `outstanding` one
+   only when the hub knows no head of its branch). The order is the need, so no pull request starves behind newer
+   ones: never checked first (the newest merge first), then a moved branch head, then the oldest check of a stage
+   not reached.
    Its merge commit is asked once and kept in its rows; `agent_hub.glance.stages.decide` decides every later branch,
    and the rows of `hub.core_pull_stage` are written (a re-check that changes only its time and the head it saw
    keeps no version: bump columns of `hub.keep_row()`).
@@ -130,21 +134,30 @@ _REPOS = (
 )
 _DUE = (
     "SELECT p.repo_id, p.number, p.base, p.merged_at FROM hub.core_pull p"
+    " CROSS JOIN LATERAL (SELECT count(s.id) AS checked,"
+    # a stage not reached whose branch head moved since its check (a release may have carried the change)
+    " COALESCE(bool_or(s.state <> 'reached' AND b.head_sha IS NOT NULL"
+    " AND b.head_sha IS DISTINCT FROM s.branch_sha), false) AS moved,"
+    # an unknown stage, or an outstanding one whose branch head the hub does not know, checked `RECHECK` ago
+    " COALESCE(bool_or(s.checked_at <= %(due)s AND (s.state = 'unknown'"
+    " OR (s.state = 'outstanding' AND b.head_sha IS NULL))), false) AS stale,"
+    " min(s.checked_at) FILTER (WHERE s.state <> 'reached') AS oldest"
+    " FROM hub.core_pull_stage s LEFT JOIN hub.core_branch b ON b.repo_id = s.repo_id"
+    " AND b.name = s.branch AND b.unlisted_at IS NULL"
+    " WHERE s.repo_id = p.repo_id AND s.number = p.number) n"
     " WHERE p.state = 'merged' AND p.merged_at >= %(horizon)s"
     " AND (p.repo_id::text || ':' || p.base) = ANY(%(keys)s)"
     " AND (p.title ~ '^[0-9a-f]{8} - '"
     " OR EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = p.repo_id AND x.number = p.number))"
-    " AND (NOT EXISTS (SELECT 1 FROM hub.core_pull_stage s WHERE s.repo_id = p.repo_id AND s.number = p.number)"
-    " OR EXISTS (SELECT 1 FROM hub.core_pull_stage s LEFT JOIN hub.core_branch b ON b.repo_id = s.repo_id"
-    " AND b.name = s.branch AND b.unlisted_at IS NULL"
-    " WHERE s.repo_id = p.repo_id AND s.number = p.number AND s.state <> 'reached'"
-    " AND (s.checked_at <= %(due)s OR (b.head_sha IS NOT NULL AND b.head_sha IS DISTINCT FROM s.branch_sha))))"
-    " ORDER BY p.merged_at DESC, p.number DESC LIMIT %(take)s"
+    " AND (n.checked = 0 OR n.moved OR n.stale)"
+    " ORDER BY n.checked = 0 DESC, n.moved DESC, n.oldest ASC NULLS FIRST, p.merged_at DESC, p.number DESC"
+    " LIMIT %(take)s"
 )
 
 
 def due(connection: Connection, now: datetime, found: Mapping[str, tuple[str, ...]], take: int = TAKE) -> list[Due]:
-    """The pull requests to check now (module docstring, point 2), the newest merge first."""
+    """The pull requests to check now (module docstring, point 2), in the order of their need: never checked (the
+    newest merge first), then those whose branch head moved since the check, then the oldest check first."""
     repos: dict[UUID, tuple[UUID, str, tuple[str, ...]]] = {}
     keys: list[str] = []
     for repo_id, org_id, full_name, alias in connection.execute(_REPOS).fetchall():

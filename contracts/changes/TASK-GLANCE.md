@@ -40,6 +40,8 @@ The route belongs to the feature switch `task_glance` (`src/agent_hub/features.j
 - Every later branch is checked by the hub in the background, never in the request path, with its own read-only GitHub App (`via: "ancestor"` or `via: "release_pull"`, contracts of the stored rows in the migration `core_pull_stages`).
 - `release_pull` names the release pull request that carried the change, or the open release pull request into the branch while the stage is outstanding.
 - The hub knows no deployment of a branch; a stage says only that the change is contained in the branch.
+- The background check takes the due pull requests by need: never checked first, then those whose branch head moved since the check, then the oldest check; an `unknown` stage is checked again after 30 minutes, an `outstanding` one only when the head of its branch moved.
+- `checked_at` of a stage not reached is the time of its last check; the page shows it.
 - The background check spends at most about 600 GraphQL points an hour of the App's budget: one pass every 150 seconds with at most 5 pull requests of at most 5 queries each.
   It runs only while the App's rate guard is `ok` and yields below 1,000 remaining points (`slow`) and while `throttled`, so the pull reader of ADR-1137 keeps its share (4,320 at 120 pushes an hour, 4,920 of 5,000 together).
 
@@ -52,6 +54,7 @@ Reasons of an unknown stage:
 - `compare_failed`: GitHub's comparison failed or answered something else.
 - `merge_commit_unknown`: GitHub names no merge commit of the pull request.
 - `history_rewritten`: the commit is no longer contained in the branch it was merged into.
+- `carrier_unknown`: the change's commit is not contained in the branch, but the branch before reached it without a known carrier (or is unknown), so a squash- or rebase-merged release pull request may have carried it; the hub says `outstanding` only where it can know it.
 - `not_checked`: the hub has not checked the stage yet.
 
 ## Audit (`audit/read.task.glance.json`, `enums/audit-actions.json`)

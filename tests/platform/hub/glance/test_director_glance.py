@@ -105,6 +105,7 @@ def test_each_scenario_shows_its_pull_requests_and_stages(ops: Ops, origin: str,
         "compare_failed",
         "merge_commit_unknown",
         "history_rewritten",
+        "carrier_unknown",
         "base_not_listed",
     ],
 )

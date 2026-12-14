@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -21,7 +22,7 @@ from agent_hub.glance.stages import Compared
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, GraphQLAnswer, GraphQLIssue
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import FIXED_NOW
-from tests.platform.hub.glance.core import SHA_C, Core, minutes
+from tests.platform.hub.glance.core import SHA_C, SHA_D, Core, minutes
 from tests.platform.hub.glance.gitrepo import GitRepo, GitSource
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import frames
@@ -262,6 +263,80 @@ def test_a_pull_request_not_due_is_left_alone(ops: Ops, monkeypatch: pytest.Monk
     core.pull(repo_id, 7, state="merged", title=f"{task[:8]} - By its title")
     with ops.hub.pool.connection() as connection:
         assert [d.number for d in check.due(connection, FIXED_NOW, check.flows())] == [7]
+
+
+def _checked(source: GitSource, since: int) -> list[int]:
+    """The pull requests whose merge commit the source was asked for after its first `since` questions."""
+    return [number for _, pulls in source.asked[since:] for number in pulls]
+
+
+def test_more_due_pull_requests_than_a_pass_takes_are_checked_by_need_and_none_starves(
+    ops: Ops, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1175: the due list is ordered by need, not by the merge time alone, so an older pull request is
+    never starved by newer ones, and an outstanding stage is checked again only when its branch head moved."""
+    task, core, repo_id = _scene(ops)
+    git = GitRepo(tmp_path / "repo")
+    merge = git.merge("develop", git.feature("feature"))
+    core.branch(repo_id, "staging", git.head("staging"))
+    core.branch(repo_id, "main", git.head("main"))
+    numbers = list(range(1, check.TAKE + 4))
+    for number in numbers:
+        core.pull(repo_id, number, state="merged")
+        core.link(repo_id, number, task)
+    source = GitSource(git, dict.fromkeys(numbers, merge))
+    _use(monkeypatch, source)
+    clock = [FIXED_NOW]
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: clock[0], config=ops.hub.app.state.hub.config)
+    newest = sorted(numbers, reverse=True)
+
+    def run(seconds: float) -> set[int]:
+        """One pass `seconds` after the last one; the pull requests it checked."""
+        clock[0] += timedelta(seconds=seconds)
+        check.run_pass(context, _App())
+        found = ops.desk.rows("SELECT DISTINCT number FROM hub.core_pull_stage WHERE checked_at = %s", clock[0])
+        return {int(number) for (number,) in found}
+
+    # never checked first, the newest merge first, over two passes
+    assert run(0) == set(newest[: check.TAKE])
+    assert run(check.PASS_SECONDS) == set(newest[check.TAKE :])
+    assert sorted(_checked(source, 0)) == numbers
+    assert {_stages(ops, repo_id, n)["main"][0] for n in numbers} == {"outstanding"}
+    # an outstanding stage whose branch head did not move is not checked again, however long ago its check was
+    assert run(3 * check.RECHECK.total_seconds()) == set()
+    # main moves: every pull request is due, the oldest check first, and each one is checked within two passes
+    git.commit("main", "hotfix.txt")
+    ops.desk.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'main'", git.head("main"))
+    assert run(check.PASS_SECONDS) == set(newest[: check.TAKE])
+    assert run(check.PASS_SECONDS) == set(newest[check.TAKE :])
+    assert run(check.PASS_SECONDS) == set()
+
+
+def test_an_unknown_stage_is_checked_again_after_recheck_and_an_outstanding_one_only_when_its_head_moved(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, core, repo_id = _scene(ops)
+    core.branch(repo_id, "staging", SHA_C)
+    core.branch(repo_id, "main", SHA_C)
+    old = FIXED_NOW - check.RECHECK - timedelta(minutes=1)
+    fresh = FIXED_NOW - check.RECHECK + timedelta(minutes=1)
+    for number, state, at in ((1, "outstanding", old), (2, "unknown", old), (3, "unknown", fresh)):
+        core.pull(repo_id, number, state="merged")
+        core.link(repo_id, number, task)
+        reason = "compare_failed" if state == "unknown" else None
+        core.stage(repo_id, number, "staging", "reached")
+        core.stage(repo_id, number, "main", state, reason=reason, checked_at=at)
+    # 4: main's head moved since its check (the newest check of all, still first after the never-checked ones)
+    core.pull(repo_id, 4, state="merged")
+    core.link(repo_id, 4, task)
+    core.stage(repo_id, 4, "staging", "reached")
+    core.stage(repo_id, 4, "main", "outstanding", branch_sha=SHA_D, checked_at=FIXED_NOW)
+    # 5: never checked
+    core.pull(repo_id, 5, state="merged")
+    core.link(repo_id, 5, task)
+    _use(monkeypatch, _Failing("timeout"))
+    with ops.hub.pool.connection() as connection:
+        assert [d.number for d in check.due(connection, FIXED_NOW, check.flows())] == [5, 4, 2]
 
 
 def test_the_job_runs_only_while_the_feature_is_on_and_in_one_process(

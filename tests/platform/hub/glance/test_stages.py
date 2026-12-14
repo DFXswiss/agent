@@ -72,15 +72,47 @@ def test_merged_on_develop_only_is_outstanding_on_staging_and_main(repo: GitRepo
 def test_a_release_with_a_merge_commit_reaches_staging_at_its_merge_time(repo: GitRepo) -> None:
     merge = merged(repo)
     head = repo.head("develop")
-    repo.merge("staging", "develop")
+    staging = repo.merge("staging", "develop")
     release = Release(11, "staging", "develop", head, at(10))
-    found = decide(GitSource(repo), merge, [release])
+    found = decide(GitSource(repo, {11: staging}), merge, [release])
     assert by_branch(found) == {
         "staging": ("reached", "ancestor", None, 11),
         "main": ("outstanding", None, None, None),
     }
     assert found[0].reached_at == at(10)
     assert found[0].carrier_sha == merge
+
+
+def test_without_a_carrier_on_staging_main_is_unknown_not_outstanding(repo: GitRepo) -> None:
+    """Review 2 of #1175: staging is reached through the merge commit of a release develop -> staging the hub does not
+    know (no carrier on staging's line), and staging -> main is squash-merged. The change is on main, but its merge
+    commit is not contained there and no commit to ask for is known: main is `carrier_unknown`, never `outstanding`."""
+    merge = merged(repo)
+    repo.merge("staging", "develop")
+    repo.squash("main", "staging")
+    assert not repo.ancestor(merge, repo.head("main"))
+    assert (repo.root / "feature.txt").exists()
+    found = decide(GitSource(repo), merge, [])
+    assert by_branch(found) == {
+        "staging": ("reached", "ancestor", None, None),
+        "main": ("unknown", None, "carrier_unknown", None),
+    }
+    assert found[1].branch_sha == repo.head("main")
+
+
+def test_without_the_merge_commit_of_the_carrying_release_main_is_unknown(repo: GitRepo) -> None:
+    merge = merged(repo)
+    head = repo.head("develop")
+    repo.merge("staging", "develop")
+    found = decide(GitSource(repo, {11: None}), merge, [Release(11, "staging", "develop", head, at(10))])
+    assert by_branch(found)["main"] == ("unknown", None, "carrier_unknown", None)
+
+
+def test_after_an_outstanding_stage_a_later_one_stays_knowable(repo: GitRepo) -> None:
+    merge = merged(repo)
+    repo.commit("main", "hotfix.txt")
+    found = decide(GitSource(repo), merge, [])
+    assert [o.state for o in found] == ["outstanding", "outstanding"]
 
 
 def test_both_releases_reach_production(repo: GitRepo) -> None:
@@ -199,8 +231,8 @@ def test_a_change_no_longer_on_develop_is_history_rewritten(repo: GitRepo) -> No
     repo.commit("develop", "after")
     found = decide(GitSource(repo), merge, [])
     assert by_branch(found)["staging"] == ("unknown", None, "history_rewritten", None)
-    # a later stage is only asked whether the commit is contained
-    assert by_branch(found)["main"] == ("outstanding", None, None, None)
+    # a later stage is only asked whether the commit is contained; it is not, and no carrier is known
+    assert by_branch(found)["main"] == ("unknown", None, "carrier_unknown", None)
 
 
 def test_main_reached_directly_while_staging_is_outstanding(repo: GitRepo) -> None:

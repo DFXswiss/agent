@@ -30,7 +30,7 @@ CREATE TABLE hub.core_pull_stage (
   via             text        CHECK (via IN ('ancestor', 'release_pull')),
   reached_at      timestamptz,
   reason          text        CHECK (reason IN ('compare_failed', 'merge_commit_unknown', 'history_rewritten',
-                                                'not_installed', 'forbidden')),
+                                                'carrier_unknown', 'not_installed', 'forbidden')),
   release_number  integer     CHECK (release_number > 0),
   merge_sha       text        CHECK (merge_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   carrier_sha     text        CHECK (carrier_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),

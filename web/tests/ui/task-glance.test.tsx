@@ -389,10 +389,13 @@ describe('the pull requests', () => {
     expect(screen.getByTestId('glance.pulls.count')).toHaveTextContent('1 pull request');
     const pull = screen.getByTestId('glance.pull');
     expect(pull).toHaveAccessibleName('01930003 - Draft of the change');
-    const link = within(pull).getByTestId('glance.pull.link');
-    expect(link).toHaveTextContent('dfxswiss/agent #12');
+    // the identity as the row of the tab "Pull requests" renders it (`PullName` of `ui/pulls/PullRow.tsx`)
+    const link = within(pull).getByTestId('glance.pull.github');
+    expect(within(link).getByTestId('glance.pull.name')).toHaveTextContent('dfxswiss/agent#12');
+    expect(link).toHaveAccessibleName('dfxswiss/agent#12 on GitHub');
     expect(link).toHaveAttribute('href', 'https://github.com/dfxswiss/agent/pull/12');
     expect(link).toHaveAttribute('target', '_blank');
+    expect(within(pull).getByTestId('glance.pull.title')).toHaveTextContent('01930003 - Draft of the change');
     expect(within(pull).getByTestId('glance.pull.state')).toHaveTextContent('Draft');
     expect(within(pull).getByTestId('glance.pull.review1')).toHaveTextContent('Review 1 passed');
     expect(within(pull).getByTestId('glance.pull.review1')).toHaveAttribute('data-tone', 'good');
@@ -545,6 +548,7 @@ describe('the pull requests', () => {
       'compare_failed',
       'merge_commit_unknown',
       'history_rewritten',
+      'carrier_unknown',
       'not_checked',
     ];
     await glancePage({
@@ -567,6 +571,34 @@ describe('the pull requests', () => {
     const texts = screen.getAllByTestId('glance.stage.reason').map((node) => node.textContent);
     expect(texts).toHaveLength(reasons.length);
     for (const text of texts) expect(text).not.toMatch(/_/);
+  });
+
+  it('shows when the hub last checked a stage it has not reached, and no check time for a reached one', async () => {
+    await glancePage({ glance: (_w, row) => ({ ...fixture('carrier-unknown'), task: row }) });
+    await shown();
+    const [develop, staging, main] = screen.getAllByTestId('glance.stage');
+    expect(within(develop!).queryByTestId('glance.stage.checked')).toBeNull();
+    expect(within(staging!).queryByTestId('glance.stage.checked')).toBeNull();
+    expect(main).toHaveAttribute('data-state', 'unknown');
+    expect(within(main!).getByTestId('glance.stage.reason')).toHaveAttribute('data-reason', 'carrier_unknown');
+    expect(within(main!).getByTestId('glance.stage.reason')).toHaveTextContent(
+      'the commit that brought the change to the branch before is not known',
+    );
+    const checked = within(main!).getByTestId('glance.stage.checked');
+    expect(checked).toHaveTextContent(/^checked/);
+    expect(within(checked).getByTestId('glance.stage.checked.at')).toBeInTheDocument();
+  });
+
+  it('shows the check time of an outstanding stage', async () => {
+    await glancePage({
+      glance: (w, row) =>
+        base(w, row, {
+          pulls: [merged(31, [DEVELOP, stage('staging', 'outstanding'), stage('main', 'outstanding')])],
+          pulls_total: 1,
+        }),
+    });
+    await shown();
+    expect(screen.getAllByTestId('glance.stage.checked')).toHaveLength(2);
   });
 
   it('shows the newest ten and the rest on request, and says when the hub cut the list', async () => {

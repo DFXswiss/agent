@@ -17,7 +17,7 @@ director writes the rows they would write, straight into the hub's tables with t
   - `unknown` with `reason`: a merged pull request whose later stages are unknown for that reason - the repository's
     reader state or read error (`reader_not_configured`, `throttled`, `not_installed`, `forbidden`: a repository of its
     own in that state, no stage row), no check yet (`not_checked`), a stage row's reason (`compare_failed`,
-    `merge_commit_unknown`, `history_rewritten`), or a base outside the flow (`base_not_listed`).
+    `merge_commit_unknown`, `history_rewritten`, `carrier_unknown`), or a base outside the flow (`base_not_listed`).
 - The repository is `dfxswiss/agent` (flow `develop`, `staging`, `main` of `core_repos.json`) of the task's
   organization, made once (`reader` `ok`); the reasons of a repository state use `dfxswiss/app` in that state.
   Numbers are the next free ones of the repository.
@@ -48,7 +48,7 @@ REPO_STATES: dict[str, tuple[str, str | None]] = {
     "forbidden": ("ok", "forbidden"),
 }
 """The reasons that come from the repository: its reader state and read error."""
-ROW_REASONS = ("compare_failed", "merge_commit_unknown", "history_rewritten")
+ROW_REASONS = ("compare_failed", "merge_commit_unknown", "history_rewritten", "carrier_unknown")
 REASONS = (*REPO_STATES, *ROW_REASONS, "not_checked", "base_not_listed")
 
 
