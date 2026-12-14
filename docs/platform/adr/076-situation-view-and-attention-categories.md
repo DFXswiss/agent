@@ -268,10 +268,12 @@ Nothing of it is open also means that no work below it was open when its rest be
 Open work below it is a subagent of its tree whose newest turn had not ended by then (it worked, had not taken its first instruction, or the platform cut its turn), unless that subagent had ended before the rest began.
 Open work below it is also an operation of its tree that was not final by then (`received`, `accepted`, `executing`, or final only later).
 Such work keeps the task `failed` as before: the runner stops the subagents of a failed session and their end pings no ended parent, and the runner finishes an operation of a failed session but its `operation.finished` wakes only a live main session, so nothing would wake the task.
+Such a task is a failed task like any other: its record is `blocked/session_failed`, or the open question first (section 10, rule 3a), and `task.failed` is sent in both cases.
 A session a person stopped is `stopping` before it fails (`agent_hub.tasks.service.control`), so its turn never counts as ended this way.
 The continuation is the one the hub knew when the session ended: the hub keeps `session.retry_wait_until` of an ended session (`agent_hub.models.outbox.LIVE_ONLY`), because the runner reports null when it drops the continuation of a failed session.
 Such a task shows `failed` and stays `failed`; its continuation is lost with the session and a person's next prompt goes on.
 Then the task is `idle` like after any ended turn (`agent_hub.sessions.derive.task_state`): rule 2 does not apply, the record is the one rule 3 or rule 6 gives (`done/idle`, the state word `result`, or an open question, a pull request waiting for its merge), and `task.failed` is not sent.
+An open question of the resting session shows by rule 3a of section 10 and stays until a person answers it; since the task did not fail, the owner gets only the question's `task.attention` of when it opened, neither `task.failed` (which section 10 adds for a failed task with a question) nor `task.idle`.
 The session row keeps `failed` and its reason: the hub does not rewrite what a device reported (E-66), and the runner passes the guest's report on unchanged (E-76, ADR-820).
 A prompt to such a task starts a new main session restored from the newest context checkpoint, as after every ended main session (ADR-072).
 A conflict notice of the pull request watch starts one as well (`agent_hub.contexts.watch`, ADR-608).
