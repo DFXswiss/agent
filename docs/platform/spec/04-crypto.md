@@ -1002,6 +1002,8 @@ Like the conflict key the format is runner-only and has no reference in `agent_h
 > it sealed to the central executor's key.
 > This section describes today's state.
 
+No log is written in this format any more (ADR-080, addendum of 2026-12-12: the hub stores no full log);
+it is kept for reading the logs the hub stored before.
 A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 

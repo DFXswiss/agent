@@ -1259,11 +1259,11 @@ The work VM stays unrestricted (E-08).
   `timed_out`), additionally by `RuntimeMaxSec` in the VM.
   A session that ends (`session_ended`), a task that closes
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
-- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the log
+- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the tail
   never needs the VM again (HOT-45).
   A poll without an answer (30 s) does not end the run: the runner asks again, the
   alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
-  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail and log.
+  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail.
   A
   job whose end was reported keeps its result when only the rest of its output does not come over.
   A job the VM no

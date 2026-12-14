@@ -2655,6 +2655,13 @@ with the workgroup key of the manifest's epoch (`src/core/crypto/runlog.ts`, `04
 lines (never the whole log in the page), jumps to the end and downloads the whole log as a file chunk by chunk.
 A
 truncated log says how much was kept.
+Since the ADR-080 addendum of 2026-12-12 the hub stores no full log:
+a log reference without an object (`{bytes, kept}`) offers no viewer;
+in its place the card says "Full log not kept by the hub" / "Volles Log nicht im Hub gespeichert" with the size of the
+output and where the complete output is - "it stays in the work VM or on the Mac while that runs" (`machine`) or "the
+complete output ended with its VM" (`nowhere`) - never an error (`ui/logs/LogView.tsx`, `UnkeptLog`,
+`data-testid="log.not-kept"`).
+Logs stored before open as described.
 A work VM that starts implicitly (`workvm.state` `starting`) counts down like an
 open `workvm.request`; a stopped one (paused session) reads "stopped – starts again on the next use".
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
@@ -2902,7 +2909,8 @@ Every frame
   commit, the run's state (red as soon as one check is red, green only when every check passed, else in progress) and
   when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
-  ended (the log viewer of §5.2, text only, one page at a time).
+  ended for a log stored before 2026-12-12 (the log viewer of §5.2, text only, one page at a time);
+  a check since then names only the size of its output and says "Full log not kept by the hub" (§5.4a).
   There is no live log: a running check shows "After
   the end".
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row

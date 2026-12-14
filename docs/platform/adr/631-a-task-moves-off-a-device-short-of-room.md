@@ -569,6 +569,10 @@ what names a file is used as it is:
 
 ### 8. A test run on a device with room
 
+*Withdrawn by the addendum of 2026-12-12 (the hub stores no copy of code):*
+*a test run and a CI check stay on the device that holds their code.*
+*The text below records what was decided before.*
+
 A `test.run` whose device is short starts on a device with room for its VM.
 The session's device packs the copy of the
 workspace it would give the run, encrypts it with the key of the task's workgroup scope and uploads it as an object,
