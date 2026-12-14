@@ -6,7 +6,10 @@ Status: Accepted (2026-12-12, owner decision 12.12.2026 on pull request #1027, d
 [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2; supersedes the draft ADR-431 of pull request #431,
 which never landed. Built behind the feature switch `multi_agent` (section 8); the runtime of the new programs needs
 the central model relay of ADR-538 P3, built in this task by #1028, #1029 and #1030, which land before this pull
-request (section 7).
+request (section 7). Amended 2026-12-14 (owner decision 14.12.2026, pull request #1069): the second agent program
+(`codex-app-server`, family `openai`) runs exactly like the first; this supersedes decision 1 for the family `openai`,
+sections 3 and 7 for its credentials, settles open points c and d of section 12 for it and lifts section 13 for it
+except the window (section "Amendment (2026-12-14, pull request #1069)").
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -27,8 +30,8 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
   rules decided since (E-62 with ADR-538, ADR-791, ADR-818). Pull request #1027 replaces it; section 10 lists what
   was carried over.
 - On 2026-12-12 the owner decided the seven points of the next section. They are rule
-  [E-81](../KONZEPT.md#e-81) of KONZEPT part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
-  wording, KONZEPT part D rule 4).
+  [E-81](../KONZEPT.md#e-81) of part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
+  wording, [part D](../KONZEPT.md#teil-d--pflege) rule 4).
 
 ## Decision
 
@@ -37,6 +40,8 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
 1. **No exception to E-62** (owner decision 12.12.2026, [ADR-538](538-a-runner-is-only-hardware.md)). OpenAI and
    Google keys and logins never go through a runner device. They are carried by the central model relay of ADR-538 §3
    (package P3). The runner never opens, checks, stores or provisions them.
+   *Superseded for the family `openai` by the owner decision of 14.12.2026 (section "Amendment (2026-12-14, pull
+   request #1069)", point 2): its keys and logins take the first program's dual path. It holds for `google`.*
 2. **Further agent programs** (owner decision 12.12.2026, [KONZEPT §4 Punkt B1](../KONZEPT.md#k-4-b1),
    [ADR-021](021-single-agent-software-v1.md), R-4.1). Codex (OpenAI) and the Antigravity CLI `agy` (Google, model
    Gemini 4 Neon) are allowed agent programs next to Claude Code.
@@ -94,6 +99,11 @@ Every other triple is refused (`400 request_invalid`).
   takes the program's own headless or device-code flow where the provider offers one (sources, section 11). Until the
   owner decides section 12 b and c, the hub takes no record of `openai_subscription` or `google_subscription` and no
   `model.login` (`409 combination_unavailable`, `detail.reason` `owner_decision_open`).
+- *Amended 2026-12-14 (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)", point 2):
+  `openai_api_key` and `openai_subscription` are owner records under the owner's credential key `CK`, exactly like
+  `claude_subscription` and `anthropic_api_key`, with the same check, login and renewal; the hub takes
+  `openai_subscription` and its login, and `owner_decision_open` no longer applies to `openai`. The bullets above
+  hold for `google_api_key` and `google_subscription`.*
 
 ### 4. Contract: API and CLI
 
@@ -158,7 +168,8 @@ Every other triple is refused (`400 request_invalid`).
   profile (detail `profile`) and a re-placement that continues another session from its checkpoint - a successor after
   a device failure or a move (detail `restore`) - are refused by the hub before any device is asked: the order of
   such a session names no access, and the runner ends it with `combination_unavailable` and that detail, never
-  `sandbox_failed`. The guest refuses the same starts with the same cause should one come.
+  `sandbox_failed`. The guest refuses the same starts with the same cause should one come. *Since the amendment of
+  2026-12-14 (point 1) this holds for the third program only.*
 - **No fallback.** When the combination cannot run, the session fails with `combination_unavailable` and its `detail`:
   `feature_off` (the switch `multi_agent` is off), `credential` (the owner has no record of the pinned kind for the
   family), `relay` (no central model relay serves the session, section 7), `subagents`, `profile` or `restore` (above);
@@ -177,6 +188,10 @@ Every other triple is refused (`400 request_invalid`).
 - For `openai` and `google` the access order of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 has
   exactly one route: `relay`, with the pinned access kind and the owner's credential record of the matching kind. No
   own key on a device, no organization subscription, no operator pool, no platform access.
+  *Amended 2026-12-14 for `openai` (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)",
+  point 2): its access takes the first program's dual path - the relay while a relay is online (ADR-538 §3a,
+  "Rollout"), the direct path otherwise - and the hub walks the pinned access kind as for the family `claude`. The
+  sentence above and the failure `combination_unavailable` `relay` hold for `google` only.*
 - The fields and the route are part of the API contract in [03-api.md](../spec/03-api.md) §4.6.8.
 - **The relay is built in this task, in three pull requests before this one** (owner decision 12.12.2026: the scope
   of the closed pull requests #944 and #945 is part of this task; they are not continued):
@@ -261,14 +276,18 @@ the owner's and are not decided here; each is applied in its most restrictive re
 |---|---|---|
 | a | May a Google AI Pro/Ultra login (`google` / `subscription`) serve sessions of the platform at all? Google's FAQ permits the unmodified `agy` through its supported interfaces - the Agent Client Protocol (`agy acp`, the mode of section 9), headless mode, as a tool or subagent of another harness - but forbids repurposing the harness as a raw model proxy and sharing or pooling individual entitlements across users. | A login serves only its owner's own tasks; no pooling, no organization subscription of this family. |
 | b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. The row `google` of ADR-538 §3a (#1030) injects a Google access token on the `gemini` wire to `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`; whether a Google AI Pro/Ultra login is served there is not documented by Google. | Refused until the owner decides: a task pin or workgroup default `google` / `subscription`, `PUT /v1/me/model-credentials/google_subscription` and a `model.login` are `409 combination_unavailable` with `detail.reason` `owner_decision_open`; a task pinned before fails with `combination_unavailable` `relay`. `google` / `api_key` is the path of the first relay. |
-| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex, as the row `openai` of ADR-538 §3a (#1030) foresees with `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`. | As (b): `openai` / `subscription` and `openai_subscription` are refused with `owner_decision_open`; `openai` / `api_key` is the path of the first relay. |
-| d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
+| c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex, as the row `openai` of ADR-538 §3a (#1030) foresees with `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`. | **Decided 2026-12-14** by the owner's requirement of 12.12.2026 (decision 5) and the parity decision of 14.12.2026: allowed like a Claude subscription; the gateway or the relay injects the token, never the program (section "Amendment (2026-12-14, pull request #1069)", points 3 and 5). |
+| d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. **Decided 2026-12-14 for the second program**: its login takes the first program's login path (same amendment, point 2); open for `agy`. |
 | e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default (Medium, `gemini-4-neon-medium`, by Google's model page). |
 | f | Does `agy acp` of the pinned binary honour the effort setting (the `-low` … `-xhigh` model IDs or `--effort`), the switch-off of its automatic update and the telemetry setting (`--disable-telemetry`), and does it support `session/set_model` for a change of model inside the pinned family? Google's ACP page lists the flags, but not how they act in an ACP session. | To be checked against the pinned binary before a device announces `agent.antigravity-cli` (part of the sandbox acceptance of ADR-021); where one is not honoured, the driver ends the ACP session and starts a new one with the new model, and the golden blocks the update and telemetry endpoints by its egress rule (only port 7700). |
 
 ### 13. Tasks that run only the first agent program for now
 
-The hosted orchestrator, a captured task, an analysis, a window of the agent tool (`start: true`, KONZEPT E-56 and
+*Amended 2026-12-14 (owner decision 14.12.2026, section "Amendment (2026-12-14, pull request #1069)", point 1): for
+the second program this section is lifted except the window (`start: true`), which stays a follow-up. Both paragraphs
+below hold for the third program.*
+
+The hosted orchestrator, a captured task, an analysis, a window of the agent tool (`start: true`, [E-56](../KONZEPT.md#e-56) and
 ADR-544: the person attaches to the first program's terminal and types) and a session that becomes the main
 orchestrator run only `claude-code` for now: the orchestrator's second MCP server is wired for the first program only,
 and a window is that program's terminal. A request that names another program for such a task is `400
@@ -426,3 +445,65 @@ The attack-suite gate of the program (`docs/platform/atk/PROGRAMS.md`) holds the
 `wire:provider_tools`, the file change decisions (`protocol:edit_git`, `protocol:edit_program_config`,
 `protocol:edit_instructions`, `protocol:edit_outside`, `protocol:edit_rename_target`, `protocol:edit_unannounced` and
 the control `control:edit_inside`) and the read-only binds (`unit:protected_names_read_only`).
+
+## Amendment (2026-12-14, pull request #1069): the second agent program runs exactly like the first
+
+Owner decision 14.12.2026, verbatim: „codex und claude vollständig identisch machen". It builds on the owner's
+requirement of 12.12.2026 (decision 5: the second program by a ChatGPT plan login or an OpenAI API key) and supersedes
+decision 1 of 12.12.2026 for the family `openai`. It concerns the second program (`codex-app-server`, family `openai`)
+only; the third program (`antigravity-cli`, family `google`) keeps every section above unchanged.
+
+1. **Same platform, same session kinds.** The second program runs exactly like the first: on the same runner devices
+   and in the same work VMs (the platform's golden contains and attests both programs, so a device that runs the first
+   announces `agent.codex-app-server` as well; the placement check of section 6 stays a check, never a host of its
+   own), with the same placement, start, sessions (resume, restart, re-placement, failover successor), tools (the
+   platform's MCP server and its operations), subagents (`subagent.request`), rights profiles, restore of a checkpoint
+   into a new sandbox, the hosted orchestrator and the main orchestrator, captured tasks and analyses. The refusals
+   `combination_unavailable` with the details `subagents`, `profile` and `restore` (sections 6 and 13), `400
+   request_invalid` at `/agent_program` for a captured task, an analysis or the hosted orchestrator, and `409
+   orchestrator_unavailable` with reason `program` no longer apply to the second program; a workgroup default of the
+   second program applies to captured tasks and analyses as to every task. The model access page shows and edits its
+   records and its access exactly as those of the first program. A difference that the implementation finds is a
+   defect to be fixed, not a rule.
+2. **Credentials: owner records under `CK`, the first program's dual path.** `openai_api_key` and
+   `openai_subscription` are records of the owner sealed under the owner's credential key `CK`, exactly like
+   `claude_subscription` and `anthropic_api_key` (supersedes the first bullet of section 3 for these two kinds). Their
+   check, login and renewal take the first program's paths (`credential.check`, the subscription login as `claude.login`
+   runs it, the renewal of the subscription token), never a path of their own. The access takes the first program's
+   dual path:
+   - **relay** while a central executor that announced `central.relay` is online (the hub names `relay` in
+     `central.functions`, [ADR-538](538-a-runner-is-only-hardware.md) §3a, "Rollout"): the relay opens the record and
+     injects it by the row `openai` of ADR-538 §3a;
+   - **direct** otherwise: the runner opens the record under `CK`, hands it to the guest's gateway with `PUT
+     /v1/sessions/{id}/credential` (05-runner.md §10.2), and the gateway injects it towards the family's upstream; the
+     program holds only the session's gateway token.
+
+   The hub walks the pinned access kind with the rules of ADR-818 §2 as for the family `claude` (supersedes the single
+   route `relay` of section 7 for `openai`); decision 6 holds: no fallback to another program, family or access kind.
+   The failure `combination_unavailable` `relay` no longer applies to `openai`. There is no program-only host, path or
+   operator step: the direct path's upstreams and headers are part of the gateway's family table like those of
+   `claude`, shipped with the golden. The direct path opens the record on a runner device exactly as the first
+   program's direct path does; that is part of the open deviation of rule [E-62](../KONZEPT.md#e-62) ([open deviations](../KONZEPT.md#d-offen))
+   and ends for both programs with the same package P6 of ADR-538, not earlier and not later.
+3. **The OpenAI subscription is allowed.** A ChatGPT plan login (`openai` / `subscription`) is allowed like a Claude
+   subscription. This settles open point c of section 12 (and point d for the second program) as decided by the
+   owner's requirement of 12.12.2026 and this decision; `owner_decision_open` no longer applies to `openai`.
+4. **Model access page and credential handling.** The owner adds, checks, renews and removes both records on the same
+   page and with the same commands as the first program's records; the session context and the task page name the
+   access as for the first program.
+5. **Security exceptions kept** (each holds for the second program although the rest is identical):
+   1. *Attack-suite gate per pinned binary.* Every pinned version of the program passes its own run of the attack suite
+      before a device announces it (ADR-021, line 39: "its own run of the attack suite (ATK) as a gate, for the
+      program and for every upgrade of it"), run the way the first program's acceptance ran - `scripts/run-atk.sh` on a
+      runner device ([M0](../atk/M0.md), line 3; [PROGRAMS](../atk/PROGRAMS.md), line 56) - and it covers the direct
+      credential form (gateway provisioned with an opened record) as well as the relay form.
+   2. *The subscription token never enters the program's sandbox.* The gateway (direct) or the relay injects it, as for
+      the first program's OAuth token; the program never signs in natively inside the VM (no `codex login`, no
+      `requires_openai_auth`) and holds only the gateway token (section 9: "never holds a provider credential";
+      ADR-021, lines 37 and 38).
+   3. *The program's own multi-agent, shell and sandbox stay off.* `codex_runtime.DISABLED_FEATURES` keeps
+      `multi_agent` and `shell_tool` off, and the program's sandbox stays off with every file change decided by the
+      guest (amendment of 2026-12-13, point 5); subagents come only through `subagent.request`, as for the first program.
+6. **Follow-up, not decided here.** The window of the agent tool (`start: true`, section 13) for the second program;
+   until it is built, such a request stays `400 request_invalid` at `/agent_program`. The feature switch of section 8
+   is unchanged by this amendment.

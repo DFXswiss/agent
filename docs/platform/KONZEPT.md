@@ -2777,6 +2777,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3,
   das dieselbe Aufgabe vorher baut: #1028 (P2) und #1029 (P3 Teil 1, Boot-Schlüssel), dann #1030 (P3 Teil 2, das Relay
   mit einer Schnittstelle je Providerfamilie), danach #1027.
+- **Nachtrag 2026-12-14 (owner decision 14.12.2026, Pull Request #1069):** „codex und claude vollständig identisch
+  machen“. Codex läuft genau wie Claude Code: dieselben Runner-Geräte und Work-VMs, dieselbe Platzierung, derselbe
+  Start, dieselben Sessions, Werkzeuge, Subagenten, Rechteprofile und Wiederherstellung aus dem Checkpoint, der
+  gehostete und der Haupt-Orchestrator, erfasste Aufgaben und Analysen, dieselbe Seite für den Modellzugang und
+  derselbe Umgang mit Zugangsdaten. `openai_api_key` und `openai_subscription` sind Datensätze des Owners unter
+  seinem `CK` wie die Claude-Datensätze und nehmen den doppelten Weg des ersten Programms: das zentrale Modell-Relay,
+  solange eines online ist, sonst den direkten Weg (der Runner öffnet den Datensatz und gibt ihn dem Gateway der VM,
+  das ihn einsetzt; Codex hält nur das Gateway-Token). Damit gilt Punkt 1 für OpenAI nicht mehr; der direkte Weg ist
+  wie beim ersten Programm Teil der offenen Abweichung von [E-62](#e-62) und endet mit P6 von ADR-538. Der
+  ChatGPT-Plan-Login ist erlaubt wie ein Claude-Abo. Es bleiben drei Sicherheitsausnahmen: das Abnahme-Gate der
+  Angriffssuite je gepinnter Version, kein Abo-Token in der Sandbox des Programms und dessen eigene Subagenten, Shell
+  und Sandbox ausgeschaltet. Offen als Folgearbeit: das Fenster (`start: true`) für Codex. Für die Antigravity CLI
+  bleibt alles wie oben ([ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Nachtrag vom
+  2026-12-14; [ADR-538](adr/538-a-runner-is-only-hardware.md) §3).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -3005,7 +3019,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 |---|---|---|
 | [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
 | [E-69](#e-69) Token im Gespräch | Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log | Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt |
-| [E-81](#e-81) Weitere Agentenprogramme | Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029). Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und die Abo-Zugänge der neuen Familien (Entscheid des Owners) | [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugänge nach ADR-1027 Abschnitt 12 b und c |
+| [E-81](#e-81) Weitere Agentenprogramme | Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029). Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners). Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht | [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069 |
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |
