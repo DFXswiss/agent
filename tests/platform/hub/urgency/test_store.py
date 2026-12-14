@@ -327,12 +327,40 @@ def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, mon
         "member_orgs",
         lambda _connection, _user: [SimpleNamespace(id=org) for org in (second, idle, scene, first)],
     )
+    writer = keys.bill.scene.writer.id
+    # each further organization has a workgroup the writer reads, as a member, and its held tasks are there
+    readable: dict[UUID, str | None] = {scene: None}
+    for org in (first, second, idle):
+        readable[org] = str(uuid7())
+        keys.execute(
+            "INSERT INTO hub.org (id, private, default_wg, created_by, created_at, log_head_seq, log_head_hash)"
+            " SELECT %s, private, %s, created_by, created_at, 0, 'h' FROM hub.org WHERE id = %s",
+            org,
+            readable[org],
+            keys.org,
+        )
+        keys.execute(
+            "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", readable[org], org
+        )
+        keys.execute(
+            "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user',"
+            " 'member', 0)",
+            org,
+            writer,
+        )
+        keys.execute(
+            "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 0)",
+            readable[org],
+            writer,
+        )
     for org, count in ((scene, 2), (second, 1), (first, 1)):
         for _ in range(count):
             task, session = started(keys)
+            if readable[org] is not None:
+                keys.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", readable[org], task)
             assert recorded(keys, subject(keys, session, task, org=org), 5.0).hold
     with keys.hub.pool.connection() as connection:
-        orgs = store.summary_holds(connection, keys.bill.scene.writer.id, now(keys), None)["orgs"]
+        orgs = store.summary_holds(connection, writer, now(keys), None)["orgs"]
     assert [(entry["org_id"], entry["held"]) for entry in orgs] == [
         (str(scene), 2),
         (str(first), 1),
