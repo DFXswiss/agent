@@ -111,6 +111,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "conflict": (409,),
     "combination_fixed": (409,),
     "combination_unavailable": (409,),
+    "backup_unhealthy": (503,),
 }
 
 # The detail keys of `contracts/common.json#/$defs/error` (closed).
@@ -128,6 +129,11 @@ DETAIL_KEYS = frozenset(
         "modes",
         "conditions",
         "readers",
+        "status",
+        "reasons",
+        "last_success_at",
+        "last_dump_at",
+        "generations_fit",
     }
 )
 INTERNAL_ERROR = "unavailable"

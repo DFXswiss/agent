@@ -821,6 +821,14 @@
       ],
       "origin": "hub",
       "source": "ADR-1027 §8"
+    },
+    {
+      "code": "backup_unhealthy",
+      "statuses": [
+        503
+      ],
+      "origin": "hub",
+      "source": "03-api §4.1"
     }
   ]
 }

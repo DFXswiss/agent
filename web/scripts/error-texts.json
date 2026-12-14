@@ -275,6 +275,18 @@
       "action": "Lade die Seite neu und versuche es noch einmal."
     }
   },
+  "backup_unhealthy": {
+    "en": {
+      "title": "Backup not healthy",
+      "body": "The daily backup of the hub database failed, is too old, or its state is not known.",
+      "action": "Tell the operator of the hub."
+    },
+    "de": {
+      "title": "Sicherung nicht in Ordnung",
+      "body": "Die tägliche Sicherung der Hub-Datenbank ist gescheitert, zu alt oder ihr Zustand ist unbekannt.",
+      "action": "Melde es dem Betreiber des Hubs."
+    }
+  },
   "combination_fixed": {
     "en": {
       "title": "Agent of the task is fixed",

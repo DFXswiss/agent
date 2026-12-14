@@ -7,24 +7,28 @@ other file. An outside HTTP monitor watches the route and alerts; the hub sends 
 
 `parse_gauges` turns the text into gauges (strict: a line out of form or a gauge named twice makes the whole file
 unparsable); `backup_state` is the pure rule from the gauges and the time to the state; `read_status` is the one
-bounded read of the file. The rule (contracts/changes/HEALTH-BACKUP.md):
+bounded, non-blocking read of the file. The rule (contracts/changes/HEALTH-BACKUP.md):
 
-- `unknown`: no file, an unreadable, oversized or unparsable file (`status_unreadable`), or no gauges of a full run
-  (`no_run_recorded`: `last_run_success` or `last_run_timestamp_seconds` absent);
+- `unknown`: no file, an unreadable, oversized, unparsable or non-regular file (`status_unreadable`), no gauges of a
+  full run (`no_run_recorded`: `last_run_success` or `last_run_timestamp_seconds` absent), or a timestamp more than
+  `CLOCK_SKEW_SECONDS` ahead of the hub's time (`clock_skew`);
 - `failed`: the last full run was not successful (`last_run_failed`), or the free space plus what the next run may
   prune, less the reserve, does not hold the next dump (`no_space_for_dump`);
 - `stale`: the last complete backup is older than `STALE_AFTER_SECONDS` (`last_success_too_old`) or there is none
   (`no_success_recorded`: absent or 0);
 - `degraded`: fewer than `MIN_GENERATIONS` further full backups fit (`space_low`);
-- `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space, reserve, the
-  estimate of the next full run or of the next dump there is no verdict on that figure and `space_unknown` is listed
-  without changing the state.
+- `ok` otherwise. Several reasons may hold; the worst state wins (`SEVERITY`). Without free space, prunable space or
+  reserve there is no space verdict at all, without the estimate of the next full run no generations and without that
+  of the next dump no dump verdict; each such case lists `space_unknown` once, without changing the state. The script
+  leaves the prunable space out when it cannot size a folder, so an absent figure is not known, never 0.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import re
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -38,6 +42,8 @@ MAX_STATUS_BYTES = 64 * 1024
 """A larger status file is no status file of the script (a few hundred bytes): `unknown`, never read further."""
 STALE_AFTER_SECONDS = 26 * 3600
 """The daily backup plus two hours of slack: the same bound as the rule for a missing complete backup."""
+CLOCK_SKEW_SECONDS = 3600
+"""A timestamp of the file further than this ahead of the hub's time is no time of a run: `clock_skew`."""
 MIN_GENERATIONS = 2
 """Fewer further full backups than this that fit into the free space is `degraded`."""
 CACHE_SECONDS = 30
@@ -48,6 +54,7 @@ LAST_RUN_SUCCESS = PREFIX + "last_run_success"
 LAST_RUN_TIMESTAMP = PREFIX + "last_run_timestamp_seconds"
 LAST_SUCCESS_TIMESTAMP = PREFIX + "last_success_timestamp_seconds"
 LAST_DUMP_TIMESTAMP = PREFIX + "last_dump_timestamp_seconds"
+TIMESTAMPS = (LAST_RUN_TIMESTAMP, LAST_SUCCESS_TIMESTAMP, LAST_DUMP_TIMESTAMP)
 FREE_BYTES = PREFIX + "free_bytes"
 PRUNABLE_BYTES = PREFIX + "prunable_bytes"
 RESERVE_BYTES = PREFIX + "reserve_bytes"
@@ -62,10 +69,11 @@ FAILED = "failed"
 SEVERITY = (OK, DEGRADED, STALE, UNKNOWN, FAILED)
 """The states from best to worst: a definite failure is worse than not knowing, not knowing worse than an old one."""
 HEALTHY = frozenset({OK, DEGRADED})
-"""The states answered with `200`; every other one is `503`."""
+"""The states answered with `200`; every other one is `503 backup_unhealthy`."""
 
 STATUS_UNREADABLE = "status_unreadable"
 NO_RUN_RECORDED = "no_run_recorded"
+CLOCK_SKEW = "clock_skew"
 LAST_RUN_FAILED = "last_run_failed"
 NO_SUCCESS_RECORDED = "no_success_recorded"
 LAST_SUCCESS_TOO_OLD = "last_success_too_old"
@@ -75,6 +83,7 @@ NO_SPACE_FOR_DUMP = "no_space_for_dump"
 REASON_STATE: Mapping[str, str] = {
     STATUS_UNREADABLE: UNKNOWN,
     NO_RUN_RECORDED: UNKNOWN,
+    CLOCK_SKEW: UNKNOWN,
     LAST_RUN_FAILED: FAILED,
     NO_SUCCESS_RECORDED: STALE,
     LAST_SUCCESS_TOO_OLD: STALE,
@@ -86,6 +95,9 @@ REASON_STATE: Mapping[str, str] = {
 
 _NAME_RE = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:]*")
 _VALUE_RE = re.compile(r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+_OPEN_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY
+"""Opening never waits (a FIFO without a writer, a device) and never takes a terminal; `read_status` then reads only a
+regular file."""
 
 
 class StatusUnparsable(ValueError):
@@ -113,15 +125,36 @@ def parse_gauges(text: str) -> dict[str, float]:
     return gauges
 
 
-def read_status(directory: Path) -> dict[str, float] | None:
-    """The gauges of `<directory>/agent_hub_backup.prom`; None for a missing, unreadable, oversized (more than
-    `MAX_STATUS_BYTES`), non-UTF-8 or unparsable file. At most `MAX_STATUS_BYTES + 1` bytes are read."""
+def _read_regular(path: Path) -> bytes | None:
+    """At most `MAX_STATUS_BYTES + 1` bytes of the regular file `path`; None when it is missing, unreadable or no
+    regular file (a FIFO, a device, a directory). The open never blocks (`_OPEN_FLAGS`)."""
     try:
-        with (directory / STATUS_FILE).open("rb") as handle:
-            raw = handle.read(MAX_STATUS_BYTES + 1)
+        descriptor = os.open(path, _OPEN_FLAGS)
     except OSError:
         return None
-    if len(raw) > MAX_STATUS_BYTES:
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            return None
+        chunks: list[bytes] = []
+        size = 0
+        while size <= MAX_STATUS_BYTES:
+            chunk = os.read(descriptor, MAX_STATUS_BYTES + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+
+
+def read_status(directory: Path) -> dict[str, float] | None:
+    """The gauges of `<directory>/agent_hub_backup.prom`; None for a missing, unreadable, non-regular, oversized (more
+    than `MAX_STATUS_BYTES`), non-UTF-8 or unparsable file."""
+    raw = _read_regular(directory / STATUS_FILE)
+    if raw is None or len(raw) > MAX_STATUS_BYTES:
         return None
     try:
         return parse_gauges(raw.decode("utf-8"))
@@ -141,11 +174,12 @@ class BackupState:
 
     @property
     def healthy(self) -> bool:
-        """`ok` or `degraded`: the route answers `200`, else `503`."""
+        """`ok` or `degraded`: the route answers `200`, else `503 backup_unhealthy`."""
         return self.status in HEALTHY
 
     def body(self) -> dict[str, Any]:
-        """The JSON body of the answer (contracts/api/health-backup.response.json)."""
+        """The fields of the answer: the `200` body (contracts/api/health-backup.response.json), or the `detail` of
+        the `503 backup_unhealthy` error body (contracts/common.json `error`)."""
         return {
             "status": self.status,
             "reasons": list(self.reasons),
@@ -173,17 +207,17 @@ def _instant(gauges: Mapping[str, float], name: str) -> datetime | None:
 def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None]:
     """The space reasons and the number of further full backups that fit (one decimal, rounded down, at least 0).
 
-    The headroom is the free space plus what the next run may prune (absent: 0) less the reserve. Without free space
-    or reserve there is no verdict at all; without the estimate of the next full run (or one of 0) no generations,
-    without that of the next dump no dump verdict; each missing figure lists `space_unknown` once."""
-    free, reserve = gauges.get(FREE_BYTES), gauges.get(RESERVE_BYTES)
+    The headroom is the free space plus what the next run may prune less the reserve. Without one of these three
+    figures there is no verdict at all; without the estimate of the next full run (or one of 0) no generations,
+    without that of the next dump no dump verdict; each case lists `space_unknown` once."""
+    free, prunable, reserve = gauges.get(FREE_BYTES), gauges.get(PRUNABLE_BYTES), gauges.get(RESERVE_BYTES)
     next_full, next_dump = gauges.get(NEXT_FULL_BYTES), gauges.get(NEXT_DUMP_BYTES)
     reasons: list[str] = []
-    if free is None or reserve is None or not next_full or next_dump is None:
+    if free is None or prunable is None or reserve is None or not next_full or next_dump is None:
         reasons.append(SPACE_UNKNOWN)
-    if free is None or reserve is None:
+    if free is None or prunable is None or reserve is None:
         return reasons, None
-    headroom = free + gauges.get(PRUNABLE_BYTES, 0.0) - reserve
+    headroom = free + prunable - reserve
     fit: float | None = None
     if next_full:
         fit = max(0.0, math.floor(headroom * 10 / next_full) / 10)
@@ -192,6 +226,14 @@ def _space(gauges: Mapping[str, float]) -> tuple[list[str], float | None]:
     if next_dump is not None and headroom < next_dump:
         reasons.append(NO_SPACE_FOR_DUMP)
     return reasons, fit
+
+
+def _ahead(gauges: Mapping[str, float], now: datetime) -> bool:
+    """A timestamp of the file lies more than `CLOCK_SKEW_SECONDS` after `now`."""
+    return any(
+        moment is not None and (moment - now).total_seconds() > CLOCK_SKEW_SECONDS
+        for moment in (_instant(gauges, name) for name in TIMESTAMPS)
+    )
 
 
 def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupState:
@@ -203,6 +245,8 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
         reasons.append(NO_RUN_RECORDED)
     elif gauges[LAST_RUN_SUCCESS] != 1:
         reasons.append(LAST_RUN_FAILED)
+    if _ahead(gauges, now):
+        reasons.append(CLOCK_SKEW)
     last_success = _instant(gauges, LAST_SUCCESS_TIMESTAMP)
     if last_success is None:
         reasons.append(NO_SUCCESS_RECORDED)

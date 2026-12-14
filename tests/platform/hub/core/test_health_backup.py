@@ -4,9 +4,11 @@ status file, the bounded read, the pure rule from gauges and time to the state, 
 from __future__ import annotations
 
 import dataclasses
+import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import psycopg
@@ -75,7 +77,8 @@ agent_hub_backup_last_dump_bytes {2 * GIB}
 
 
 def gauges(**changes: float | None) -> dict[str, float]:
-    """A healthy status (last run an hour ago, 90 GiB headroom, 8 GiB per full run) with `changes` by short name
+    """A healthy status (last run an hour ago, 90 GiB headroom, nothing to prune, 8 GiB per full run) with `changes` by
+    short name
     (`free`, `prunable`, `reserve`, `next_full`, `next_dump`, `run_success`, `run_at`, `success_at`, `dump_at`);
     None removes the gauge."""
     names = {
@@ -95,6 +98,7 @@ def gauges(**changes: float | None) -> dict[str, float]:
         LAST_SUCCESS_TIMESTAMP: T - HOUR,
         LAST_DUMP_TIMESTAMP: T - HOUR,
         FREE_BYTES: 100 * GIB,
+        PRUNABLE_BYTES: 0,
         RESERVE_BYTES: 10 * GIB,
         NEXT_FULL_BYTES: 8 * GIB,
         NEXT_DUMP_BYTES: 4 * GIB,
@@ -177,6 +181,24 @@ def test_stale_boundary() -> None:
     assert backup_state(gauges(success_at=T - 27 * HOUR), NOW).status == "stale"
 
 
+@pytest.mark.parametrize("name", ["run_at", "success_at", "dump_at"])
+def test_clock_skew_boundary(name: str) -> None:
+    """A time of the file up to 1 h after the hub's time is accepted; one second more is `clock_skew` (`unknown`), so
+    a time in the future never reads as fresh."""
+    accepted = backup_state(gauges(**{name: T + HOUR}), NOW)
+    assert (accepted.status, accepted.reasons) == ("ok", ())
+    ahead = backup_state(gauges(**{name: T + HOUR + 1}), NOW)
+    assert (ahead.status, ahead.reasons) == ("unknown", ("clock_skew",))
+    assert not ahead.healthy
+    far = backup_state(gauges(**{name: T + 30 * 24 * HOUR}), NOW)
+    assert (far.status, far.reasons) == ("unknown", ("clock_skew",))
+
+
+def test_clock_skew_with_a_failed_run_is_failed() -> None:
+    state = backup_state(gauges(run_success=0, success_at=T + 2 * HOUR), NOW)
+    assert (state.status, state.reasons) == ("failed", ("last_run_failed", "clock_skew"))
+
+
 def test_timestamp_beyond_the_calendar_counts_as_none() -> None:
     state = backup_state(gauges(success_at=1e20, dump_at=1e20), NOW)
     assert (state.status, state.reasons) == ("stale", ("no_success_recorded",))
@@ -198,11 +220,21 @@ def test_generations_boundary() -> None:
 
 
 def test_prunable_counts() -> None:
-    """What the next run may prune counts as free; absent it counts 0."""
-    without = backup_state(gauges(free=20 * GIB), NOW)  # (20 - 10) / 8 = 1.25
+    """What the next run may prune counts as free."""
+    without = backup_state(gauges(free=20 * GIB), NOW)  # (20 + 0 - 10) / 8 = 1.25
     assert (without.status, without.generations_fit) == ("degraded", 1.2)
     with_prunable = backup_state(gauges(free=20 * GIB, prunable=6 * GIB), NOW)  # (20 + 6 - 10) / 8 = 2
     assert (with_prunable.status, with_prunable.reasons, with_prunable.generations_fit) == ("ok", (), 2.0)
+
+
+def test_absent_prunable_is_not_known() -> None:
+    """The script leaves the prunable space out when it cannot size a folder: no space verdict, never 0 (with 0 the
+    same figures are a failed dump check)."""
+    absent = backup_state(gauges(free=13 * GIB, prunable=None), NOW)
+    assert (absent.status, absent.reasons, absent.generations_fit) == ("ok", ("space_unknown",), None)
+    assert absent.healthy
+    zero = backup_state(gauges(free=13 * GIB, prunable=0), NOW)
+    assert (zero.status, zero.reasons) == ("failed", ("space_low", "no_space_for_dump"))
 
 
 def test_reserve_counts() -> None:
@@ -228,8 +260,8 @@ def test_below_the_reserve_fits_nothing() -> None:
     assert (state.status, state.generations_fit) == ("failed", 0.0)
 
 
-@pytest.mark.parametrize("missing", ["free", "reserve"])
-def test_no_space_verdict_without_free_or_reserve(missing: str) -> None:
+@pytest.mark.parametrize("missing", ["free", "prunable", "reserve"])
+def test_no_space_verdict_without_free_prunable_or_reserve(missing: str) -> None:
     state = backup_state(gauges(**{missing: None}), NOW)
     assert (state.status, state.reasons, state.generations_fit) == ("ok", ("space_unknown",), None)
     # even with too little space by every other figure: no verdict
@@ -263,9 +295,17 @@ def test_the_worst_state_wins() -> None:
 
 
 def test_every_reason_names_a_state() -> None:
-    schema = contracts_registry().schemas[RESPONSE]
-    assert set(backup.REASON_STATE) == set(schema["properties"]["reasons"]["items"]["enum"])
-    assert set(backup.SEVERITY) == set(schema["properties"]["status"]["enum"])
+    """The `200` body holds the healthy states and their reasons, the `503 backup_unhealthy` detail every reason and
+    the other states."""
+    registry = contracts_registry()
+    healthy = registry.schemas[RESPONSE]["properties"]
+    detail = registry.schemas["common.json"]["$defs"]["error"]["properties"]["detail"]["properties"]
+    assert set(healthy["status"]["enum"]) == backup.HEALTHY
+    assert set(detail["status"]["enum"]) == set(backup.SEVERITY) - backup.HEALTHY
+    assert set(healthy["reasons"]["items"]["enum"]) == {
+        reason for reason, state in backup.REASON_STATE.items() if state in backup.HEALTHY
+    }
+    assert set(detail["reasons"]["items"]["enum"]) == set(backup.REASON_STATE)
     assert set(backup.REASON_STATE.values()) <= set(backup.SEVERITY)
 
 
@@ -309,13 +349,33 @@ def test_read_status(tmp_path: Path) -> None:
     assert read_status(tmp_path) is None  # no file
     write_status(tmp_path, gauges())
     assert read_status(tmp_path) == gauges()
-    (tmp_path / STATUS_FILE).write_bytes(b"a 1\n\xff\n")
-    assert read_status(tmp_path) is None  # no UTF-8
+    # no UTF-8: the byte sits in a comment, which the parser would skip, so only the decoding refuses it
+    (tmp_path / STATUS_FILE).write_bytes(b"# \xff\n" + status_text(gauges()).encode())
+    assert read_status(tmp_path) is None
     (tmp_path / STATUS_FILE).write_text("a 1\na 1\n", encoding="utf-8")
     assert read_status(tmp_path) is None  # a gauge twice
     (tmp_path / STATUS_FILE).unlink()
     (tmp_path / STATUS_FILE).mkdir()
     assert read_status(tmp_path) is None  # unreadable: a directory
+
+
+def test_read_status_refuses_a_fifo(tmp_path: Path) -> None:
+    """A FIFO without a writer would block a plain `open` for ever (and the thread pool `/v1/health` shares): it is
+    opened without waiting and refused as no regular file."""
+    os.mkfifo(tmp_path / STATUS_FILE)
+    assert read_status(tmp_path) is None
+
+
+def test_read_status_read_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_status(tmp_path, gauges())
+
+    def failing_read(_descriptor: int, _size: int) -> bytes:
+        raise OSError("read failed")
+
+    # only the module's view of `os` changes, never the process's `os.read`
+    fake_os = SimpleNamespace(open=os.open, fstat=os.fstat, read=failing_read, close=os.close)
+    monkeypatch.setattr(backup, "os", fake_os)
+    assert read_status(tmp_path) is None
 
 
 def test_read_status_size_cap(tmp_path: Path) -> None:
@@ -428,38 +488,51 @@ def test_route_degraded_is_200(backup_hub: HubHarness, status_dir: Path) -> None
         ({"free": 12 * GIB}, "failed", ["space_low", "no_space_for_dump"]),
         ({"success_at": 0}, "stale", ["no_success_recorded"]),
         ({"run_at": None}, "unknown", ["no_run_recorded"]),
+        ({"success_at": T + 2 * HOUR}, "unknown", ["clock_skew"]),
     ],
 )
 def test_route_bad_states_are_503(
     backup_hub: HubHarness, status_dir: Path, changes: dict[str, float | None], status: str, reasons: list[str]
 ) -> None:
+    """The error body of the contract (the hook validates it against `api/error.response.json`) with the state as
+    its detail."""
     write_status(status_dir, hub_gauges(**changes))
-    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
+    response = backup_hub.anon.get("/v1/health/backup")
     assert response.status_code == 503
     body = response.json()
-    contracts_registry().validate(RESPONSE, body)  # the same body as the 200, not the error body
-    assert (body["status"], body["reasons"]) == (status, reasons)
+    assert body["error"] == "backup_unhealthy"
+    assert (body["detail"]["status"], body["detail"]["reasons"]) == (status, reasons)
+    assert set(body["detail"]) == {"status", "reasons", "last_success_at", "last_dump_at", "generations_fit"}
     assert response.headers["cache-control"] == "public, max-age=30"
     assert str(status_dir) not in response.text
 
 
 def test_route_without_file_is_503_unknown(backup_hub: HubHarness, status_dir: Path) -> None:
-    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
+    response = backup_hub.anon.get("/v1/health/backup")
     assert response.status_code == 503
     assert response.json() == {
-        "status": "unknown",
-        "reasons": ["status_unreadable"],
-        "last_success_at": None,
-        "last_dump_at": None,
-        "generations_fit": None,
+        "error": "backup_unhealthy",
+        "detail": {
+            "status": "unknown",
+            "reasons": ["status_unreadable"],
+            "last_success_at": None,
+            "last_dump_at": None,
+            "generations_fit": None,
+        },
     }
     assert str(status_dir) not in response.text
 
 
 def test_route_oversized_file_is_unknown(backup_hub: HubHarness, status_dir: Path) -> None:
     (status_dir / STATUS_FILE).write_text(status_text(hub_gauges()) + "#" * MAX_STATUS_BYTES, encoding="utf-8")
-    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
-    assert (response.status_code, response.json()["status"]) == (503, "unknown")
+    response = backup_hub.anon.get("/v1/health/backup")
+    assert (response.status_code, response.json()["detail"]["status"]) == (503, "unknown")
+
+
+def test_route_fifo_is_unknown(backup_hub: HubHarness, status_dir: Path) -> None:
+    os.mkfifo(status_dir / STATUS_FILE)
+    response = backup_hub.anon.get("/v1/health/backup")
+    assert (response.status_code, response.json()["detail"]["reasons"]) == (503, ["status_unreadable"])
 
 
 def test_route_reads_at_most_every_30_seconds(backup_hub: HubHarness, status_dir: Path) -> None:
@@ -468,5 +541,5 @@ def test_route_reads_at_most_every_30_seconds(backup_hub: HubHarness, status_dir
     write_status(status_dir, hub_gauges(run_success=0))
     assert backup_hub.anon.get("/v1/health/backup").status_code == 200
     backup_hub.clock.advance(30)
-    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
-    assert (response.status_code, response.json()["status"]) == (503, "failed")
+    response = backup_hub.anon.get("/v1/health/backup")
+    assert (response.status_code, response.json()["detail"]["status"]) == (503, "failed")

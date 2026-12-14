@@ -181,15 +181,15 @@ The hub is operated as exactly one process
     The commit is that of a public repository and also in the public `build-manifest.json` of the web build, so the anonymous answer reveals nothing secret (contracts/changes/HEALTH-COMMIT.md)
 - Endpoint: `GET /v1/health/backup`
   - Right: anon
-  - Request → Response: → `{"status":"ok"|"degraded"|"stale"|"unknown"|"failed","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
-    The hub reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), at most 64 KiB and at most once in 30 seconds per process; no database access, and the hub sends nothing itself.
-    `ok` and `degraded` answer `200`; `failed`, `stale` and `unknown` answer `503` with the same body, not the error body.
-    `unknown`: no readable file (`status_unreadable`) or no gauges of a full run (`no_run_recorded`).
+  - Request → Response: → `{"status":"ok"|"degraded","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
+    The hub reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), only a regular file, at most 64 KiB and at most once in 30 seconds per process; no database access, and the hub sends nothing itself.
+    `failed`, `stale` and `unknown` are `503 backup_unhealthy` (§11), whose `detail` carries the same five fields with that `status`.
+    `unknown`: no readable file (`status_unreadable`), no gauges of a full run (`no_run_recorded`), or a time of the file more than 1 hour after the hub's time (`clock_skew`).
     `failed`: the last full run failed (`last_run_failed`), or free plus prunable space less the reserve is below the estimate of the next dump (`no_space_for_dump`).
     `stale`: no complete backup (`no_success_recorded`) or the last one is older than 26 hours (`last_success_too_old`).
     `degraded`: fewer than 2 further full backups fit (`space_low`); `generations_fit` is that number, one decimal rounded down.
-    `space_unknown`: a figure of the space is absent, so the verdict that needs it is not given; it changes no state.
-    The worst reason wins, and the answer carries `Cache-Control: public, max-age=30` and names no path, byte figure or host name.
+    `space_unknown`: free space, prunable space, reserve or an estimate is absent, so the verdict that needs it is not given; it changes no state, and an absent prunable space never counts as 0.
+    The worst reason wins, and both answers carry `Cache-Control: public, max-age=30` and name no path, byte figure or host name.
     Unset `AGENT_HUB_BACKUP_STATUS_DIR`: `404 not_found`
 - Endpoint: `GET /v1/config`
   - Right: anon
@@ -5221,6 +5221,7 @@ of `agent_core.passkey.errors` (`client_data_invalid`, `challenge_mismatch`, `or
 `device_not_assigned`. 404: `not_found`, `invite_unknown`. 409: `id_conflict`, `event_conflict`, `seq_conflict`,
 `version_conflict`, `origin_seq_gap`, `origin_seq_conflict`, `no_device` (no longer answered, ADR-075), `already_assigned`, `rotation_required`, `placement_invalid` (a chosen VM that is no live VM, or a chosen device closed for new sessions). 403 also: `placement_forbidden`.
 410: `invite_expired`. 413: `size_exceeded`, `quota_exceeded` (a context checkpoint over its quota, `detail.quota`, ADR-072 §6; the links of a task; a statement of a read with a query stopped at its time, scope `query`, ADR-906 §6). 429: `rate_limited`. 503: `unavailable` (with `detail.reason` `device_short` and `Retry-After` for an operation registration while its task moves, ADR-631, §8.3).
+Backup state (§4.1, contracts/changes/HEALTH-BACKUP.md): `backup_unhealthy` (503, `detail.status`, `detail.reasons`, `detail.last_success_at`, `detail.last_dump_at` and `detail.generations_fit`).
 Additional: `platform_invite_required` (403), `platform_access_denied` (403), `no_device_available` (409), `invite_registered` (409, invitation already bound to another user), and every code of `04-crypto.md` §8 (e.g. `author_not_writer`, `invite_not_in_log`) with status 400 unless listed above.
 Delegated agent access (`11-agent-access.md` §4): `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401); pairing from another computer (§5.4 there, ADR-072): `handover_required` (400), `handover_unexpected` (400).
 Own identity of the agent (ADR-082): `client_outdated` (409, the old confirmation form from a browser), `agent_batches_incomplete` (409, `detail.orgs` or the `CK` epoch in `detail.expected`), `agent_gen_mismatch` (409, the generation to sign in `detail.expected`);

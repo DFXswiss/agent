@@ -69,7 +69,9 @@ SPEC_ERRORS: dict[int, str] = {
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
-    503: "unavailable",
+    503: "unavailable"
+    # contracts/changes/HEALTH-BACKUP.md: the daily backup of the hub database is failed, stale or unknown
+    " backup_unhealthy",
 }
 SPEC_SIZE_EXCEEDED = [400, 413]  # listed under 400 and 413 in 03-api.md section 11
 SPEC_CLIENT_ONLY = "login_automation_failed prf_missing log_rollback log_fork platform_root_mismatch pairing_mismatch"
