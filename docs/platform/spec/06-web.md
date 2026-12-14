@@ -4527,7 +4527,7 @@ The long-task monitor
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
   The badge of the decisions on the user's own tasks (`needs_decision_mine`) stands on the entry Home, and on the entry Tasks instead while the feature `start_net_free` is on (§4.0, §5.1a, ADR-1189 §6).
-  The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub), although their way back leads to "Tasks" while it is on (open decision D-1189-5 of ADR-1189).
+  The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub), although their way back leads to "Tasks" while it is on (open decision D-1189-4 of ADR-1189).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
   pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
   reached from the link "All monitors" of a task's monitor block.

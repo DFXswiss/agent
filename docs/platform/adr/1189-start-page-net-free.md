@@ -144,8 +144,8 @@ So the text is true in both states of the switch, and switching it changes no te
 - **D-1189-2 – Notifications without a place of their own.**
   A notification whose target names only the organization opens `/o/:org` (`notificationTarget`, default case), which is now the net free page.
   Alternative: such notifications open "Tasks".
-- **D-1189-4 – The code of the situation view.**
+- **D-1189-3 – The code of the situation view.**
   Whether the start page of the situation view (`HomeScreen`) is removed once the switch is on in every environment, keeping its sub-pages, or stays as the page of the switch off.
-- **D-1189-5 – The current navigation entry of the sub-pages.**
+- **D-1189-4 – The current navigation entry of the sub-pages.**
   On the sub-pages `/o/:org/situation` and `/o/:org/people` the navigation entry "Home" is the current one in both states of the switch (its fixed list `also` in `web/src/ui/screens/home/nav.ts`), although their way back leads to "Tasks" while the switch is on.
   Making "Tasks" current there needs a change of the shell's fixed `also` lists, which `isCurrent` of `web/src/ui/nav.ts` reads without the hub's switches, and of the rule that each route belongs to exactly one navigation entry (ADR-642 §2, `web/tests/ui/one-place.test.tsx`).
