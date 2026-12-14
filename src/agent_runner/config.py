@@ -157,7 +157,8 @@ a context export."""
 _INTEGERS: dict[str, tuple[int, int, int]] = {
     # the cores of the session-VM warm pool and of the golden image (RAM and disk of that size in the table of the
     # device's class, `vm_size`); the size of a new workgroup VM is the hub's `vm_cpus` of its placement, a running VM
-    # keeps its size; 1 to the largest size of any class (16, class M5)
+    # keeps its size; 1 to the largest size of any class (16, class M5); a value no class table holds (3) or the
+    # device's class lacks (16 on M6) becomes `POOL_CPUS_FALLBACK` with a warning (`_pool_cpus`, `with_class`, D6)
     "VM_POOL_CPUS": (4, 1, 16),
     # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
     "VM_LOAD_MAX_PERCENT": (85, 10, 100),
@@ -602,9 +603,13 @@ def _pool_cpus(raw: Callable[[str], str], cpus: int) -> tuple[int, tuple[str, ..
     settings that were replaced: taken when the cores (default 4) and the RAM (default 8192) are one row of a class
     table (the class of the device may not be known yet at the update), else `POOL_CPUS_FALLBACK` and the former
     settings that were set - a warning, never a refused start (ADR-1085 D6). A former setting next to `VM_POOL_CPUS`
-    is `config_invalid` `VM_CPUS`; a value that is no number stays `config_invalid` as before the packages."""
+    is `config_invalid` `VM_CPUS`; a value that is no number stays `config_invalid` as before the packages. A
+    `VM_POOL_CPUS` within its bound that is no size of any class (3, for example) takes the same path: the fallback and
+    the warning (`size_replaced` names `VM_POOL_CPUS`); whether the device's class offers it `with_class` decides."""
     old_cpus, old_memory = raw("VM_CPUS"), raw("VM_MEMORY_MIB")
     if not old_cpus and not old_memory:
+        if cpus not in vm_size.ALL_SIZES:
+            return POOL_CPUS_FALLBACK, ("VM_POOL_CPUS",)
         return cpus, ()
     if raw("VM_POOL_CPUS"):
         raise RunnerError("config_invalid", "VM_CPUS" if old_cpus else "VM_MEMORY_MIB")
@@ -637,11 +642,24 @@ def _max_cpus(raw: Callable[[str], str], cpus: int) -> int:
 def with_class(config: Config, vm_class: str) -> Config:
     """`config` on a device of `vm_class` (the class the hub last named, `vm.device_class.read`): the class, and a
     former `WORKVM_MAX_SIZE` translated by that class's `legacy_names` (ADR-1085 D4, D7: `xlarge` is 12 cores on M6,
-    16 on M5), so the cap of an M5 device keeps the 16 cores it had."""
+    16 on M5), so the cap of an M5 device keeps the 16 cores it had. A `VM_POOL_CPUS` that the class's table does not
+    hold (12 on M5, 16 on M6) takes the path of ADR-1085 D6: the pool gets `POOL_CPUS_FALLBACK` cores and the daemon
+    warns at every start (`size_replaced` names the setting that was set: `VM_POOL_CPUS`, or the former `VM_CPUS` /
+    `VM_MEMORY_MIB` it was translated from) - never a refused start."""
+    found = replace(config, vm_class=vm_class)
+    if found.vm_pool_cpus not in vm_size.offered(vm_class):
+        former = tuple(name for name in found.translated if name in ("VM_CPUS", "VM_MEMORY_MIB"))
+        names = former or ("VM_POOL_CPUS",)
+        found = replace(
+            found,
+            vm_pool_cpus=POOL_CPUS_FALLBACK,
+            translated=tuple(name for name in found.translated if name not in names),
+            size_replaced=(*found.size_replaced, *(name for name in names if name not in found.size_replaced)),
+        )
     if config.workvm_max_size_name is None:
-        return replace(config, vm_class=vm_class)
+        return found
     cpus = vm_size.from_old_name(config.workvm_max_size_name, vm_class)  # a name `_max_cpus` took: of every class
-    return replace(config, vm_class=vm_class, workvm_max_cpus=cpus)
+    return replace(found, workvm_max_cpus=cpus)
 
 
 class _WorkVmSettings(TypedDict):
