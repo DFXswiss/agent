@@ -174,7 +174,8 @@ BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_clic
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
 REPORT_KIND = "ci.check"
 NOT_READY = "not_ready"
-"""The answer to a final report of a check the area has not ended yet (it still keeps the log): ask again."""
+"""The answer to a final report of a check the area has not ended yet (summary and log reference not taken): ask
+again."""
 REPORT_STATES = frozenset({"held", "queued", "running", "superseded"}) | FINAL
 """The states of a `ci.check` event (`contracts/events/objects.json#/$defs/body_ci_check`)."""
 REPORT_FINAL = REPORT_STATES - {"held", "queued", "running"}
@@ -1029,7 +1030,7 @@ class Area:
             raise LinkRefused("request_invalid")  # a check of another task or name is never reported under this one
         final = state in REPORT_FINAL
         if final and found is not None and found.ended_at is None:
-            # the area still keeps the check's log and deletes its VM: the controller asks again on its next tick
+            # the area still takes the check's summary and deletes its VM: the controller asks again on its next tick
             raise LinkRefused(NOT_READY)
         ended = None
         if final:  # the area's own end when it has one, else now (a check that never ran, or ended at the controller)

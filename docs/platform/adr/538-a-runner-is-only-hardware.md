@@ -1233,8 +1233,8 @@ path is removed only after every running session moved over by itself.
   pull-request links, involvement rows, the CI area's link reads and its `ci.check` events of section 4a (with (b)
   like the dedupe tags).
   The same decision places two paths of the work and test VMs: the logs of test runs and work
-  VM jobs, which the runner seals today under `k_log` from the workgroup key (`contexts/logs.py`) - the central
-  executor seals them, the runner carries what the VM gives it to the central executor sealed to its key - and the
+  VM jobs, which the runner sealed under `k_log` from the workgroup key until the ADR-080 addendum of 2026-12-12 (no log is stored since) - the central
+  executor would seal them, the runner carries what the VM gives it to the central executor sealed to its key - and the
   workspace mirror between a session VM and its work and test VMs, which have no boot key: until they get one (a step
   of P7), the runner carries that workspace in plaintext, a residual of section 8.
   It also places the two groups of

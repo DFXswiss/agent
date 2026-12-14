@@ -184,8 +184,8 @@ MANDATORY = [
     "gives its results in its answer (or on the task's whiteboard), never as files only",
     # ADR-080: tests, lint and formatting go through `test.run`; everything else stays free in the work VM
     "Run tests, lint and formatting checks with the operation `test.run`",
-    "its state, summary, exit code and complete log are kept and visible to the user (the tail",
-    "of its output reaches only you).",
+    "its state, summary, exit code and output size are kept and visible to the user (the tail",
+    "of its output reaches only you; the complete output goes with the run's VM).",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"

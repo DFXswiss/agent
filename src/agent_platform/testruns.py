@@ -473,7 +473,8 @@ def register(tree: Tree) -> None:
         group,
         "log",
         _log,
-        "the complete output of a test run or work VM job, decrypted: a window of it or the whole log into a file",
+        "the complete output of a test run or work VM job the hub stored before 2026-12-12, decrypted: a window of it "
+        "or the whole log into a file; a newer run or job names only the size and where its output stays",
         example="agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]",
         words="testprotokoll protokoll logdatei ausgabe herunterladen test log download output file",
     )

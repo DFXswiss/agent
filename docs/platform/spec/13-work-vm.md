@@ -1194,8 +1194,9 @@ business (addendum 1).
   site address.
 
 ## 12. Test runs (KOR-43, ADR-080)
-Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, log
-and exit code are kept outside the VM.
+Concept idea 27, interpretations A6, A8, A9: every test run is its own operation in its own throw-away VM; result, exit
+code and the log reference (the output's size, `kept: "nowhere"`) are kept outside the VM, the complete output goes with
+the VM (ADR-080 addendum of 2026-12-12).
 The work VM stays unrestricted (E-08).
 
 ### 12.1 Operation `test.run`
