@@ -116,15 +116,6 @@ interface Kept {
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string';
-
-/**
- * What a row was opened from (`Community.#opened`): its signature, which covers its header and ciphertext, the author's
- * signing key and agent certificate, and the epoch of the key. A row without a signature never matches: only a row that
- * passed the check, and so has one, is kept.
- */
-function proofOf(row: Row, author: Author, epoch: number): string {
-  return JSON.stringify([(row.message as { readonly sig?: unknown }).sig, author.sig_pub, author.agent, epoch]);
-}
 const count = (value: unknown, fallback: number): number =>
   Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : fallback;
 
@@ -267,15 +258,6 @@ export class Community {
   #kept: Kept | null = null;
   /** The loaded rows carry the actions of a moderator role the reader no longer has (`#refresh`). */
   #stale = false;
-  /**
-   * The text of every message opened by this client, by row ID, with the signed bytes, the author's key and agent
-   * certificate and the epoch it was opened under (`proofOf`). The row itself is read from the hub every time; only the
-   * check of unchanged bytes is not repeated, and removals, actions and the moderator mark come from the new row.
-   */
-  readonly #opened = new Map<
-    string,
-    { readonly proof: string; readonly name: string; readonly text: string; readonly agent: boolean }
-  >();
 
   constructor(deps: CommunityDeps) {
     this.#deps = deps;
@@ -575,12 +557,6 @@ export class Community {
     if (row.deleted !== null || row.message === null) return { ...base, removed: true, status: 'verified' };
     const failed = { ...base, removed: false, status: 'unverifiable' } as const;
     if (author === undefined) return failed;
-    // a row read again with the bytes it was opened from shows what they hold without a second check (a visit)
-    const proof = this.#key === null ? null : proofOf(row, author, this.#key.epoch);
-    const known = proof === null ? undefined : this.#opened.get(row.id);
-    if (known !== undefined && known.proof === proof) {
-      return { ...base, removed: false, status: 'verified', name: known.name, text: known.text, agent: known.agent };
-    }
     let header: Record<string, unknown>;
     let sigPublic: Uint8Array;
     try {
@@ -602,17 +578,18 @@ export class Community {
     if (header.epoch !== key.epoch) return failed;
     try {
       const body = await C.openMessage(key.secret, row.message, sigPublic);
-      this.#opened.set(row.id, { proof: proofOf(row, author, key.epoch), name: body.name, text: body.text, agent });
       return { ...base, removed: false, status: 'verified', name: body.name, text: body.text, agent };
     } catch {
       return failed;
     }
   }
 
+  /**
+   * The rows of a page checked and opened side by side (a page waits for its slowest row, not for the sum of them): an
+   * author's key is pinned on first sight, so two rows of one author pin the same key.
+   */
   async #ingest(page: Page): Promise<CommunityMessage[]> {
-    const out: CommunityMessage[] = [];
-    for (const row of page.rows) out.push(await this.#read(row, page.authors.get(row.author)));
-    return out;
+    return Promise.all(page.rows.map((row) => this.#read(row, page.authors.get(row.author))));
   }
 
   async #openPending(): Promise<void> {

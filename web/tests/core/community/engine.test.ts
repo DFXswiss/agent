@@ -431,22 +431,17 @@ describe('reading', () => {
     expect(state(A).messages[0]).toMatchObject({ removed: true, text: null });
   });
 
-  it('opens a message once: a row read again under the same signature keeps the text it was opened with', async () => {
+  it('checks every row of a visit again from the bytes the hub holds now', async () => {
     const { hub, a, A, raw } = await withHolder();
     const row = await hub.sealed(a, raw, body('Anna', 'x'));
-    const signed = row.message as { sig: string; ct: string };
+    const signed = row.message as { ct: string };
     await A.engine.pullNew();
-    // the same signature again, with bytes that would not open: the text opened before, not a second check; the
-    // moderator mark and the actions are the new row's
+    expect(state(A).messages[0]).toMatchObject({ status: 'verified', text: 'x' });
+    // other bytes under the same ID and signature: refused at the visit; the moderator mark is the new row's
     hub.moderators.add(a.id);
     row.message = { ...signed, ct: 'AAAA' };
     await A.engine.readLatest();
-    expect(state(A).messages[0]).toMatchObject({ status: 'verified', text: 'x', moderator: true, actions: ['delete'] });
-    // another signature under the same ID is checked again, and refused
-    row.message = { ...signed, sig: signed.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) };
-    await A.engine.readLatest();
-    expect(state(A).messages[0]).toMatchObject({ status: 'unverifiable', text: null });
-    // the signed bytes it was opened from: verified with their text again
+    expect(state(A).messages[0]).toMatchObject({ status: 'unverifiable', text: null, moderator: true });
     row.message = signed;
     await A.engine.readLatest();
     expect(state(A).messages[0]).toMatchObject({ status: 'verified', text: 'x' });
