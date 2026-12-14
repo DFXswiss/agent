@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -29,14 +30,26 @@ from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models import access as access_module
+from agent_hub.models import limits
 from agent_hub.models.access import RECHECK, SHARED, UNAVAILABLE, Order, relay_online
 from agent_hub.operations import placement as child_placement
 from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.sessions import rows
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.failover.test_sweep import fail, mains, sweep
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import CATALOG, DEEPSEEK, T0, _current, _decide, _further, _log, _settings
+from tests.platform.hub.models.test_access import (
+    CATALOG,
+    DEEPSEEK,
+    T0,
+    _current,
+    _decide,
+    _further,
+    _limit,
+    _log,
+    _settings,
+)
 from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows
@@ -651,6 +664,31 @@ def test_the_second_programs_record_the_device_cannot_open_waits_like_the_first(
     # the same rule as the first program's own API key on that device (the walk of an unpinned session)
     keys.execute("UPDATE hub.org_member SET consented = true WHERE principal_id = %s", writer)
     assert _decide(keys, session, T0) == Order("api_key", "own")
+
+
+def test_a_refused_claude_subscription_keeps_no_session_of_the_second_program(keys: Keys) -> None:
+    """The hold of ADR-081 section 4 point 7 (`_holds`: a session on the own subscription keeps its order while the
+    provider refuses that subscription and nothing else is allowed) is the first program's alone: a session pinned to
+    the second program's subscription whose record is gone gets no access with `credential`, also while the owner's
+    Claude subscription is refused - the refused Claude record never keeps its order."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, CODEX_LOGIN).status_code == 200
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    _record(keys, writer, "openai_subscription")
+    _task, session = desk.started()
+    assert _order(keys, session)[:2] == ("subscription", "own")
+    # the provider refused the owner's Claude subscription, and the second program's record is removed
+    _limit(keys, limits.own_key(writer), "blocked", session, at=T0 - timedelta(seconds=1))
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'openai_subscription'", writer)
+    # decided again against its current order (`decide_again`, the path `_holds` judges)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        access_module.decide_again(
+            connection, [UUID(session)], T0, trigger=access_module.STORED, effects=Effects(), notices=[]
+        )
+    assert _order(keys, session)[:3] == (None, None, None)
+    assert _order(keys, session)[3]["detail"] == "credential"
 
 
 OPEN_BODIES = ({"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "subscription"},)
