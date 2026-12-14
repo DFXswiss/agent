@@ -1,10 +1,11 @@
 """MCP tool ``workvm_browse`` (13-work-vm.md §3; ADR-059 decision 6; KOR-29).
 
 Forwarded as ``workvm.call`` (``_forward.workvm_tool``, no ``wait_seconds``: the guest waits up to 33 s). The runner
-drives the preinstalled Chromium of the session's work VM (obtaining a standard task VM first when the session has
-none) and answers with the page; a screenshot is brought into the workspace at ``path``. While the implicit start of
-the VM goes on the runner answers in time with ``state`` ``starting`` instead (13-work-vm.md §3). The result is
-checked against ``mcp/tools/workvm_browse.output.json``.
+drives the preinstalled Chromium of the session's work VM (obtaining a task VM of the call's ``cpus`` first when the
+session has none; without ``cpus`` such a start is ``vm_size_invalid``) and answers with the page; a screenshot is
+brought into the workspace at ``path``. While the implicit start of the VM goes on the runner answers in time with
+``state`` ``starting`` instead (13-work-vm.md §3). The result is checked against
+``mcp/tools/workvm_browse.output.json``.
 """
 
 from __future__ import annotations
@@ -17,7 +18,8 @@ TOOL = _forward.workvm_tool(
     "(default) returns the final URL, HTTP status, title and visible text; screenshot saves a full page PNG into "
     "your workspace at path (default .workvm/screenshots/<job_id>.png), view it with Read; click clicks selector, "
     "fill types text into selector, both then read the page. wait_ms waits after loading. Obtains a work VM "
-    "automatically if you have none; while it is still starting the answer is state starting: call again in a "
+    "automatically if you have none, of cpus cores (1 to 12, RAM twice as many GiB; without cpus such a start is "
+    "refused with vm_size_invalid); while it is still starting the answer is state starting: call again in a "
     "minute or follow the start with workvm_status. For complex flows (logins, several steps, assertions) write a "
     "Playwright script and run it with workvm_exec. This browser is neither recorded nor watched by the user and is "
     "meant for automation, tests and apps running in your work VM; for what a person would do in a browser "

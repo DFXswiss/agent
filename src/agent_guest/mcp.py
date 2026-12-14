@@ -8,7 +8,8 @@ JSON-RPC 2.0 over HTTP POST with JSON responses (no SSE, no MCP session IDs):
 * ``tools/list`` - the registered tools with the dereferenced ``mcp/tools/<tool>.input.json`` as ``inputSchema``
 * ``tools/call`` - arguments checked against the tool's input schema with the guest validator (integers never accept
   booleans, every argument object is closed); a mismatch is the tool error ``params_invalid``; an unknown tool is the
-  JSON-RPC error ``-32602``
+  JSON-RPC error ``-32602``. Before that, a ``workvm_exec`` or ``workvm_browse`` that names a size name or a ``cpus``
+  outside 1 to 12 is the tool error ``vm_size_invalid`` (``agent_guest.vmsize``), journaled like a refusal
 * ``ping`` - ``{}``; the lists of what the server does not offer answer empty (HOT-09: every method a client may ask
   while it connects gets an answer): ``resources/list`` ``{resources:[]}``, ``resources/templates/list``
   ``{resourceTemplates:[]}``, ``prompts/list`` ``{prompts:[]}``, ``logging/setLevel`` ``{}``; every other method
@@ -71,7 +72,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from agent_guest import __version__, registry
+from agent_guest import __version__, registry, vmsize
 from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.routing import parse_json
 from agent_guest.schema import SchemaError, SchemaSet
@@ -410,6 +411,10 @@ class McpServer:
                     self.refused(session_id, RATE_LIMITED, tool.name)
                 message = "Too many platform reads of this session; try again in a few seconds."
                 return _text({"error": RATE_LIMITED, "message": message}, error=True)
+        sized = vmsize.tool_refusal(tool.name, arguments)
+        if sized is not None:
+            self.refused(session_id, vmsize.CODE, tool.name)
+            return _text({"error": vmsize.CODE, "message": sized}, error=True)
         if not isinstance(arguments, dict) or self.schemas.errors(tool.input_schema, arguments):
             self.refused(session_id, "params_invalid", tool.name)
             return _text({"error": "params_invalid", "message": "The arguments do not match the tool."}, error=True)
