@@ -51,8 +51,12 @@ describe('the need of a subscription', () => {
     const refused = need({ cause: 'provider_refused', blocker: 'manual', since: AT });
     expect(refused).toEqual({ cause: 'provider_refused', blocker: 'manual', since: ms(AT) });
     expect(needStatus(refused!)).toBe('login_needed');
+    // as the hub lists one refused before any reading: no reading, the state of its block (`further_state`)
+    const blocked = { usable: false, binding: null, release: null };
     expect(
-      listedItems({ subscriptions: [item(1, { need: { cause: 'provider_refused', blocker: 'manual', since: AT } })] }),
+      listedItems({
+        subscriptions: [item(1, { state: blocked, need: { cause: 'provider_refused', blocker: 'manual', since: AT } })],
+      }),
     ).toMatchObject([{ need: { cause: 'provider_refused', blocker: 'manual' } }]);
     for (const bad of [
       null,

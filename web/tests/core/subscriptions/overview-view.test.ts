@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { leastFreeFirst, overviewCounts, rowAction, rowState } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
-import { account, answer, factor, figure, headline, part, ranked, section, variant } from './answer';
+import { account, answer, factor, figure, headline, iso, part, ranked, section, variant } from './answer';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 
@@ -42,7 +42,7 @@ function page() {
     row('new', 'logged_in'),
     row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, primary: true }),
     row('refused', 'login_needed', { need: { ...NEED, cause: 'provider_refused' } }),
-    row('renewed', 'renewing', { need: { ...NEED, blocker: null } }),
+    row('renewed', 'renewing', { need: { ...NEED, cause: 'token_expiring', blocker: null } }),
   ];
   const subs = [
     account('usable', { figure: figure(60, true, NOW) }),
@@ -54,15 +54,29 @@ function page() {
     account('windows', { factors: [factor('five_hour', 10, NOW, 90)] }),
     account('new'),
     account('checked', { figure: figure(30, true) }),
-    // as the hub sends one the provider refused: used up without a known release, 0 %
+    // as the hub sends one the provider refused before any reading: no reading, not usable without a release, 0 %
     account('refused', { state: 'exhausted', release: null, figure: figure(0, false, null) }),
-    account('renewed', { figure: figure(50, true) }),
+    // the platform renews a login that ends soon; its reading is usable
+    account('renewed', {
+      measured_at: iso(NOW),
+      state: 'usable',
+      figure: figure(50, true, NOW + 3600_000),
+      factors: [factor('five_hour', 50, NOW + 3600_000, 50)],
+    }),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
   ];
   const workspace = section(
     'workspace',
-    subs.filter((found) => found.category !== 'view').map((found) => part(String(found.key), 10)),
+    subs
+      .filter((found) => found.category !== 'view')
+      .map((found) =>
+        found.key === 'refused'
+          ? part('refused', 0)
+          : found.key === 'renewed'
+            ? part('renewed', 50)
+            : part(String(found.key), 10),
+      ),
     { headline: headline(41.5, 3, NOW), counted: 6, usable: 2, next_release: null },
   );
   const view = section('view', [part('view', 90), part('unlisted', null, 'unmeasured')]);

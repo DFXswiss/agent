@@ -34,6 +34,7 @@ import {
   figure,
   headline,
   part,
+  preview,
   ranked,
   section,
   SUMMARY,
@@ -1741,22 +1742,30 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   });
 
   /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`): the
-   *  hub sends it not usable without a known release, the figure 0 % until a new login; the own subscription, refused
-   *  as well; Checked: the provider asks for a check for humans while its figure is still usable; Fine: nothing
-   *  needed. */
+   *  hub sends it not usable without a known release, the figure 0 % until a new login; the own subscription, read
+   *  and refused as well; Checked: its login ends soon and the provider asks for a check for humans while its reading
+   *  is still usable; Fine: nothing needed. Every answer as the hub computes it from these rows (`rows_for`,
+   *  `need_of`, `subscription`, `totals`, `preview`). */
   async function refusedWorld(): Promise<CredWorld> {
     const t = await world();
     const need = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 2 * H) };
-    // the list row's `state` of a blocked one (`further_state` of the hub)
+    // the list row's `state` of a blocked one without a used-up window (`further_state`, `own_usage` of the hub)
     const blocked = { usable: false, binding: null, release: null };
+    const used = (percent: number, resets: number) => ({
+      windows: [{ window: 'five_hour', used_percent: percent, resets_at: iso(resets) }],
+    });
     t.client.on(LIST, () => ({
       subscriptions: [
         item(1, { reading: measured(), need, state: blocked }),
-        item(2, { primary: true, need, state: blocked }),
-        item(3, { reading: measured() }),
+        item(2, { primary: true, reading: measured(), need, state: blocked }),
+        item(3, {
+          reading: measured(used(30, NOW + 3 * H)),
+          state: { usable: true, binding: 'five_hour', release: null },
+        }),
         item(4, {
-          reading: measured(),
-          need: { cause: 'token_expired', blocker: 'human_check', since: iso(NOW - H) },
+          reading: measured(used(40, NOW + 2 * H)),
+          state: { usable: true, binding: 'five_hour', release: null },
+          need: { cause: 'token_expiring', blocker: 'human_check', since: iso(NOW - H) },
         }),
       ],
     }));
@@ -1770,13 +1779,47 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Checked', use: POOL });
     const subs = [
       sub(id(1), { measured_at: iso(FRESH), state: 'exhausted', release: null, figure: figure(0, false, null) }),
-      sub(id(2), { state: 'exhausted', release: null, figure: figure(0, false, null) }),
-      sub(id(3), { measured_at: iso(FRESH), state: 'usable', figure: figure(70, true, NOW + 3 * H) }),
-      sub(id(4), { measured_at: iso(FRESH), state: 'usable', figure: figure(60, true, NOW + 2 * H) }),
+      sub(id(2), { measured_at: iso(FRESH), state: 'exhausted', release: null, figure: figure(0, false, null) }),
+      sub(id(3), {
+        measured_at: iso(FRESH),
+        state: 'usable',
+        figure: figure(70, true, NOW + 3 * H),
+        factors: [factor('five_hour', 30, NOW + 3 * H, 70)],
+      }),
+      sub(id(4), {
+        measured_at: iso(FRESH),
+        state: 'usable',
+        figure: figure(60, true, NOW + 2 * H),
+        factors: [factor('five_hour', 40, NOW + 2 * H, 60)],
+      }),
     ];
     const parts = [part(id(1), 0), part(id(2), 0), part(id(3), 70), part(id(4), 60)];
+    // the mean of the four figures: (0 + 0 + 70 + 60) ÷ 4
     const counts = { headline: headline(32.5, 4, FRESH), counted: 4, usable: 2 };
-    summary(t, answer(NOW, variant(NOW, subs, { sections: [section('workspace', parts, counts)] })));
+    // the two refused ones count at now and leave the line just after it (`held`); the others recover at their resets
+    const line = {
+      category: 'workspace',
+      provider: 'claude',
+      values: [32.5, 65, 85, 100, 100],
+      milestones: [
+        { mark: 50, at: iso(NOW + 1) },
+        { mark: 75, at: iso(NOW + 2 * H) },
+        { mark: 100, at: iso(NOW + 3 * H) },
+      ],
+      held: [{ reason: 'blocked', count: 2, subscriptions: [id(1), id(2)] }],
+    };
+    const general = variant(NOW, subs, {
+      orders: {
+        least_free: ranked([[id(1), id(2)], id(4), id(3)]),
+        usable_again: ranked([
+          [id(3), id(4)],
+          [id(1), id(2)],
+        ]),
+      },
+      sections: [section('workspace', parts, counts)],
+      preview: preview(NOW, [line], [NOW, NOW + 1, NOW + 2 * H, NOW + 3 * H, NOW + 7 * DAY]),
+    });
+    summary(t, answer(NOW, general));
     return t;
   }
 
@@ -1806,7 +1849,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // one that asks for a check while its figure is still usable: what it needs and why, not "usable" and a reset
     const checked = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(4)}"]`)!;
     expect(within(checked).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Check needed$/);
-    expect(within(checked).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login has ended$/);
+    expect(within(checked).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login ends soon$/);
     expect(within(checked).getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 60% free$/);
     expect(within(checked).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
     // the one that needs nothing stays in the closed list
