@@ -709,6 +709,12 @@ account and platform of today, rounded up:
   (`list:subscriptions.shared`, measured there: the landing page shows the ten least free subscriptions only), and
   "Who used how much" lists the founder's 12 alone.
 - **Data set.**
+  `value_tasks` (1 200), `value_hours` (3), `value_people` (30) and `value_subscriptions` (12): the token consumption of the AI value overview (ADR-1164, `Seeder.value`).
+  1 200 old tasks have one stopped session each with three token hours of `hub.cost_hour` in the last 29 days, six models in turn and every fiftieth task's first hour without a model, so the full task list of the overview reaches past its cap of 1 000 (`tasks_truncated`).
+  Of every 31 tasks 30 name one of the first 30 members as assignee and one stays with the founder, so the people list reaches past the ten of the overview.
+  Twelve of the members' shared subscriptions were created every three days from 40 days ago on and carry the tiers in turn; four tiers have a price from before the 30 days and a newer one inside them, one has none.
+  The cost monitoring of ADR-1010 reads the same hours, so its pages show these tasks, people and models as well.
+- **Data set.**
   `fleet_devices` (4, three online, beside the offline volume device), `fleet_orgs` (6 foreign
   organizations, four of them private) and `fleet_vms` (235): of 20 VMs 10 run for a workgroup, 3 wait in the pool,
   4 are work VMs, 2 are stopped and 1 is broken; one in 23 carries a memory alarm.

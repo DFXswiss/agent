@@ -123,6 +123,10 @@ COUNTS: dict[str, int] = {
     "vault_items": 24,
     "direct_messages": 40,
     "monitors": 120,
+    "value_tasks": 1_200,
+    "value_hours": 3,
+    "value_people": 30,
+    "value_subscriptions": 12,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -132,7 +136,10 @@ the items of the joined user's personal vault collection (ADR-904 S1e), more tha
 of its full list show; they are sealed under the user's credential key, which this process never holds, so the user's
 own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count.
 `direct_messages`: the long messages of the founder to a joined user (ADR-1050), one conversation of more than ten
-messages, written when the user has joined (`joined`), since they are sealed to the user's key."""
+messages, written when the user has joined (`joined`), since they are sealed to the user's key.
+`value_*`: the token consumption of the AI value overview (ADR-1164, `Seeder.value`) - more tasks with tokens than its
+full list holds (`agent_hub.costs.value.TASKS_MAX`), each with `value_hours` token hours in the last 30 days, more
+responsible people than its overview shows, and `value_subscriptions` of the shared subscriptions with a tier."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0
@@ -159,6 +166,27 @@ BIG = 64 * 1024
 """The contract's largest text of a message, tool input or result, whiteboard entry (64 KiB)."""
 REPOSITORIES = 2_000
 """Repositories of the largest operation result (about 160 KB of JSON: close to the 256 KiB ciphertext bound)."""
+VALUE_MODELS = (
+    ("claude-opus-5-5", 15),
+    ("claude-sonnet-5-5", 3),
+    ("claude-haiku-5-5", 1),
+    ("claude-fable-5-2", 10),
+    ("claude-opus-4-8", 15),
+    ("deepseek/deepseek-v4-pro", 2),
+)
+"""The models of the volume org's token hours with their value in micro-USD per token (`Seeder.value`); every
+fiftieth task's first hour has no model (the unknown model of the list)."""
+VALUE_PRICES = (
+    ("pro", 18_000_000, 20_000_000),
+    ("max_5x", 90_000_000, 100_000_000),
+    ("max_20x", 180_000_000, 200_000_000),
+    ("team_standard", 25_000_000, 30_000_000),
+)
+"""The monthly prices per tier in micro-USD: one from before the 30 days, one set inside them (a price change)."""
+VALUE_TIERS = ("pro", "max_5x", "max_20x", "team_standard", "team_premium")
+"""The tiers of the counted subscriptions, in turn; `team_premium` has no price (a tier without a price)."""
+VALUE_SPAN_HOURS = 29 * 24
+"""The token hours lie within the last 29 days, inside the 30 days of the volume specs."""
 
 
 def now() -> datetime:
@@ -448,7 +476,7 @@ class Seeder:
         lap("org")
         members = self.members(founder, org, counts)
         lap("members")
-        self.shared_subscriptions(org, members, counts["shared_subscriptions"])
+        shared = self.shared_subscriptions(org, members, counts["shared_subscriptions"])
         lap("shared subscriptions")
         tasks = self.tasks(founder, org, counts["tasks"], 2 + counts["live_sessions"])
         lap("tasks")
@@ -471,6 +499,8 @@ class Seeder:
         lap("log queries")
         self.monitors(org, tasks, counts["monitors"])
         lap("monitors")
+        self.value(org, tasks[2 + counts["live_sessions"] :], [member.id for member in members], shared, counts)
+        lap("ai value")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
         self.community(founder, counts["community_messages"])
@@ -986,10 +1016,10 @@ class Seeder:
                 rows,
             )
 
-    def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> None:
+    def shared_subscriptions(self, org: Org, members: Sequence[Actor], count: int) -> list[str]:
         """`count` further subscriptions of the members, each released for the organization (rows without content: the
         list of "My subscriptions" names them by their ID and opens none), so the founder's page lists them all - far
-        more than one window of `subscriptions.shared` (ADR-788 section 2 l)."""
+        more than one window of `subscriptions.shared` (ADR-788 section 2 l). Their IDs, oldest first."""
         at = now()
         records = [(str(uuid7()), members[index % len(members)].id) for index in range(count)]
         with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
@@ -1005,6 +1035,97 @@ class Seeder:
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
                 " VALUES (%s, %s, false, %s, %s)",
                 [(record, owner, Jsonb([org.id]), at) for record, owner in records],
+            )
+        return [record for record, _owner in records]
+
+    def value(
+        self,
+        org: Org,
+        tasks: Sequence[str],
+        people: Sequence[str],
+        subscriptions: Sequence[str],
+        counts: Mapping[str, int],
+    ) -> None:
+        """The token consumption of the AI value overview (ADR-1164; rows without content, as the outbox stores them):
+
+        - the first `value_tasks` of `tasks` get one stopped session each with `value_hours` token hours of
+          `hub.cost_hour` (`source` `tokens`, the models of `VALUE_MODELS` in turn) in the last `VALUE_SPAN_HOURS`;
+        - the responsible person (`agent_hub.costs.attribution.RESPONSIBLE`): of every task but each
+          `value_people + 1`-th the next of the first `value_people` of `people` as its assignee, else the founder;
+        - the first `value_subscriptions` of `subscriptions` (counted by their use mirror) were created every three days
+          from 40 days ago on and get the tiers of `VALUE_TIERS` in turn, assigned by the founder; the tiers of
+          `VALUE_PRICES` have a price from before the 30 days and a newer one inside them."""
+        device = self.device.id if self.device is not None else None
+        founder = org.founder.id
+        top = now().replace(minute=0, second=0, microsecond=0)
+        chosen = list(people[: counts["value_people"]])
+        sessions: list[tuple[object, ...]] = []
+        transitions: list[tuple[object, ...]] = []
+        hours: list[tuple[object, ...]] = []
+        assignees: list[tuple[str, str]] = []
+        for index, task in enumerate(tasks[: counts["value_tasks"]]):
+            session = str(uuid7())
+            spots = sorted(
+                {
+                    top - timedelta(hours=1 + (index * 37 + step * 97) % VALUE_SPAN_HOURS)
+                    for step in range(counts["value_hours"])
+                }
+            )
+            started, ended = spots[0], spots[-1] + timedelta(minutes=50)
+            main_model = VALUE_MODELS[index % len(VALUE_MODELS)][0]
+            sessions.append((session, task, org.id, org.wg, founder, device, main_model, started, ended))
+            transitions.append((session, 1, "working", started, device))
+            transitions.append((session, 2, "stopped", ended, device))
+            for step, hour in enumerate(spots):
+                model, rate = VALUE_MODELS[(index + step) % len(VALUE_MODELS)]
+                if index % 50 == 0 and step == 0:
+                    model = ""
+                quantity = 20_000 + (index * 7_919 + step * 104_729) % 480_000
+                hours.append((hour, session, task, org.id, org.wg, model, quantity, quantity * rate))
+            turn = index % (len(chosen) + 1)
+            if turn:
+                assignees.append((task, chosen[turn - 1]))
+        counted = list(subscriptions[: counts["value_subscriptions"]])
+        at = now()
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, model_access,"
+                " model_id, created_at, ready_at, first_working_at, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 0, 'stopped', 'subscription', %s, %s, %s, %s, %s)",
+                [(*row[:-2], row[-2], row[-2], row[-2], row[-1]) for row in sessions],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at, reported_by)"
+                " VALUES (%s, %s, %s, NULL, %s, %s, %s)",
+                [(*row[:4], row[3], row[4]) for row in transitions],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, model_id, quantity,"
+                " value_micro_usd) VALUES (%s, %s, %s, %s, %s, 'tokens', %s, %s, %s)",
+                hours,
+            )
+            cursor.executemany("UPDATE hub.task SET assignee_id = %s WHERE id = %s", [(a, t) for t, a in assignees])
+            created = [(at - timedelta(days=40 - 3 * number), sub) for number, sub in enumerate(counted)]
+            cursor.executemany(
+                "UPDATE hub.credential SET created_at = %s, updated_at = %s WHERE id = %s",
+                [(moment, moment, sub) for moment, sub in created],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.subscription_tier_price (org_id, tier, valid_from, monthly_price_micro_usd, set_by)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                [
+                    (org.id, tier, at - timedelta(days=days), price, founder)
+                    for tier, before, inside in VALUE_PRICES
+                    for days, price in ((45, before), (10, inside))
+                ],
+            )
+            cursor.executemany(
+                "INSERT INTO hub.subscription_tier_assignment (org_id, credential_id, set_at, tier, set_by)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                [
+                    (org.id, sub, at, VALUE_TIERS[number % len(VALUE_TIERS)], founder)
+                    for number, sub in enumerate(counted)
+                ],
             )
 
     def task_of(self, session: str) -> str:
