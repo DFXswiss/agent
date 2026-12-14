@@ -177,7 +177,7 @@ function GroupedRows({
   // the collapsed group a row waits in: the row is named below its header, and the header - the control of that
   // target - holds the focus of the move meanwhile and names the row (the focus rule of `useDragDrop`)
   const waitsIn =
-    movable && drag.state.phase === 'pending' && group.collapsed.includes(drag.state.to) ? drag.state.to : null;
+    movable && drag.state.phase === 'pending' && group.collapsed.includes(drag.state.to) ? drag.state : null;
   return (
     <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
       <UnresolvedOpeners rows={unresolved} />
@@ -185,7 +185,7 @@ function GroupedRows({
       {groups.map(({ key, rows: members }) => {
         const collapsed = group.collapsed.includes(key);
         const home = homeGroups.get(key) ?? [];
-        const waitsHere = waitsIn === key;
+        const waitsHere = waitsIn?.to === key;
         return (
           <section
             key={key}
@@ -206,14 +206,14 @@ function GroupedRows({
               {...(waitsHere && { describedBy: pendingId })}
             />
             {/* a collapsed group hides its rows: a row waiting there is named below the header with its mark */}
-            {waitsHere && (
+            {waitsIn?.to === key && (
               <p
                 id={pendingId}
                 className="flex flex-wrap items-center gap-2 px-3 text-sm text-theme-text-muted"
                 data-testid="tasks.group.pending"
               >
                 <PendingMark testId="tasks.group.pending.mark" />
-                {drag.options.itemName(drag.state.item)}
+                {drag.options.itemName(waitsIn.item)}
               </p>
             )}
             {lifted && members.length === 0 && (
