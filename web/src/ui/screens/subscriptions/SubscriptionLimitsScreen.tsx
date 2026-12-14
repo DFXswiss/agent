@@ -57,6 +57,28 @@ function statusText(t: ReturnType<typeof useTexts>['t'], limit: Limit): string {
   return t('sublimits.status', { status: limit.status });
 }
 
+/** The reasons a limit may name: a provider's wait (`agent_hub.models.limits.RETRY_AFTER`) and the runner's reasons of
+ *  `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`). */
+const REASONS: readonly string[] = [
+  'retry_after',
+  'not_released',
+  'sealed_use',
+  'record_invalid',
+  'token_expired',
+  'unreadable',
+  'missing',
+  'order_invalid',
+  'model_not_served',
+  'logs_read',
+];
+
+/** The reason of a limit in words; one this page does not know is said as such, never as the hub's code. */
+function reasonText(t: ReturnType<typeof useTexts>['t'], reason: string): string {
+  return t('sublimits.reason', {
+    reason: t(REASONS.includes(reason) ? `sublimits.reason.${reason}` : 'sublimits.reason.other'),
+  });
+}
+
 /** What ended a limit, in words (the hub names it). */
 function endText(t: ReturnType<typeof useTexts>['t'], limit: Limit): string {
   const end = limit.end;
@@ -71,7 +93,7 @@ function LimitRow({ item }: RowProps<LimitItem>) {
   const facts = [
     ...(limit.model === null ? [] : [t('sublimits.model', { model: limit.model })]),
     ...(limit.identity === null ? [] : [t('sublimits.version', { version: limit.identity })]),
-    ...(limit.reason === null ? [] : [t('sublimits.reason', { reason: limit.reason })]),
+    ...(limit.reason === null ? [] : [reasonText(t, limit.reason)]),
   ];
   return (
     <div className="flex min-w-0 flex-col gap-0.5 text-sm">

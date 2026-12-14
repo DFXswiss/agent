@@ -160,7 +160,9 @@ describe('refusals and limits of a subscription', () => {
     expect(text(deferred!, 'sublimits.end')).toMatch(/^Still holds/);
     expect(within(deferred!).getByTestId('sublimits.until')).toHaveTextContent('in 4 min');
     expect(within(blocked!).queryByTestId('sublimits.until')).toBeNull();
-    expect(text(exhausted!, 'sublimits.facts')).toBe('Record version 3 · Reason: retry_after');
+    expect(text(exhausted!, 'sublimits.facts')).toBe('Record version 3 · Reason: the provider asked to wait');
+    // a reason the page does not know is said as such, never as the hub's code
+    expect(text(device!, 'sublimits.facts')).toBe('Record version 3 · Reason: a reason this page does not know');
     expect(text(exhausted!, 'sublimits.end')).toMatch(/^Ended by a newer reading/);
     expect(within(exhausted!).getByTestId('sublimits.end.at')).toHaveAttribute('data-variant', 'exact');
     expect(text(model!, 'sublimits.status')).toBe('Answer: model not in the plan');
@@ -313,6 +315,36 @@ describe('refusals and limits of a subscription', () => {
     act(() => void router.navigate(`/subscriptions/limits/${SUB}#q=model`));
     await waitFor(() => expect(kinds()).toEqual(['refused_model']));
   });
+
+  const REASONS: Readonly<Record<string, readonly [string, string]>> = {
+    retry_after: ['the provider asked to wait', 'der Anbieter bat zu warten'],
+    not_released: ["not released to the session's organization", 'nicht für die Organisation der Sitzung freigegeben'],
+    sealed_use: ['released for sealed use only', 'nur für versiegelte Nutzung freigegeben'],
+    record_invalid: ['the record is not valid', 'der Eintrag ist ungültig'],
+    token_expired: ['the token expired', 'das Token ist abgelaufen'],
+    unreadable: ['the device could not read the record', 'das Gerät konnte den Eintrag nicht lesen'],
+    missing: ['not on the device', 'nicht auf dem Gerät'],
+    order_invalid: ['the device could not carry the order out', 'das Gerät konnte den Auftrag nicht ausführen'],
+    model_not_served: ["it does not serve the session's model", 'es bedient das Modell der Sitzung nicht'],
+    logs_read: ['the task read production logs', 'die Aufgabe hat Produktionsprotokolle gelesen'],
+    guessed: ['a reason this page does not know', 'ein Grund, den diese Seite nicht kennt'],
+  };
+
+  for (const [locale, index, label] of [
+    ['en', 0, 'Reason'],
+    ['de', 1, 'Grund'],
+  ] as const) {
+    it(`says every reason in words (${locale})`, async () => {
+      const t = await world();
+      const codes = Object.keys(REASONS);
+      t.client.on(LIMITS, () => page(codes.map((reason, at) => limit(at + 1, { identity: null, reason }))));
+      open(t, '', locale);
+      await waitFor(() => expect(rows()).toHaveLength(codes.length));
+      expect(rows().map((row) => within(row).getByTestId('sublimits.facts').textContent)).toEqual(
+        codes.map((reason) => `${label}: ${REASONS[reason]![index]}`),
+      );
+    });
+  }
 
   it('says that a limit made for another version of the record does not hold', async () => {
     const t = await world();
