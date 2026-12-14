@@ -28,6 +28,7 @@ import argparse
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
+from agent_platform import weblinks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Parser, Tree
 from agent_platform.errors import PlatformError
@@ -166,7 +167,9 @@ def adopt(account: Account, task: str, level: str = "workgroup", notify: bool = 
     require_writer(account, location)
     output = _newest_output(account, (org, wg, task))
     added = board_add(account, location, output["body"]["text"], notify)
-    result = {**added, "analysis_task_id": task, "output_event_id": output["id"]}
+    # the analysis task with the link of its page (`agent_platform.weblinks`)
+    link = weblinks.task_url(account, org, task)
+    result = {**added, "analysis_task_id": task, "analysis_url": link, "output_event_id": output["id"]}
     return {**result, "notice": NOTICE_ORG} if level == "org" else result
 
 

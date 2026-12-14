@@ -38,7 +38,7 @@
       "type": "integer",
       "minimum": 1,
       "maximum": 2147483647,
-      "description": "present only for kind referral: the number of earnings (charges and purchases of referred organizations, hub.referral_credit) the entry books (ADR-1104)"
+      "description": "present only for kind referral: the number of earnings the entry books, summed over the booked hub.referral_earning day rows: one per charge of a referred organization (hub.charge_cover) and per purchase (hub.referral_paid) (ADR-1104)"
     }
   },
   "required": [
