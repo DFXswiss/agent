@@ -1,0 +1,83 @@
+"""The `limactl` calls of the runner never wait for a thread of the event loop's default pool (2026-12-14: long starts,
+stops and clones held every thread of it on the platform device, and the next start, its readiness probe and every
+VM shell waited behind them). Each test holds the only thread of the default pool for the whole step."""
+
+from __future__ import annotations
+
+import asyncio
+import concurrent.futures
+import dataclasses
+import threading
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from agent_runner.vm import lima
+from agent_runner.vm.pool import VmEnv
+from agent_runner.workvm.service import Bases
+
+
+def _with_default_pool_held[T](step: Callable[[], Awaitable[T]]) -> T:
+    """Run `step` while the only thread of the loop's default pool is held; a step that needs that thread runs into
+    the 10 s bound (`TimeoutError`)."""
+
+    async def scenario() -> T:
+        asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))
+        started, release = threading.Event(), threading.Event()
+
+        def hold() -> None:
+            started.set()
+            release.wait(30)
+
+        held = asyncio.ensure_future(asyncio.to_thread(hold))
+        while not started.is_set():
+            await asyncio.sleep(0.01)
+        try:
+            return await asyncio.wait_for(step(), 10)
+        finally:
+            release.set()
+            await held
+
+    return asyncio.run(scenario())
+
+
+class _BaseLima:
+    """The `Lima` of one slot as `Bases` uses it: the base of the image exists already."""
+
+    def __init__(self, calls: list[str]) -> None:
+        self.calls = calls
+
+    def name(self, suffix: str) -> str:
+        return "wp-t-" + suffix
+
+    def get(self, name: str) -> object:
+        self.calls.append(f"get {name} {threading.current_thread().name}")
+        return object()
+
+
+@dataclasses.dataclass
+class _Command:
+    calls: list[str]
+
+    def lima(self, slot: int, prefix: str) -> _BaseLima:
+        return _BaseLima(self.calls)
+
+
+def test_the_base_of_a_clone_is_looked_up_outside_the_default_pool(tmp_path: Path) -> None:
+    """`Bases` runs before every clone of a work VM (`deps.base_for`): its `limactl list` goes to the pool of
+    `limactl` calls. Red before: it waited for the held thread of the default pool."""
+    calls: list[str] = []
+    bases = Bases(_Command(calls), "wp-t-", tmp_path / "golden.yaml", images=tmp_path)  # type: ignore[arg-type]
+    name = _with_default_pool_held(lambda: bases(0, "wimg-1"))
+    assert name.startswith("wp-t-")
+    assert len(calls) == 1
+    assert calls[0].split()[-1].startswith("limactl_")
+
+
+def test_workgroup_vms_call_limactl_in_its_own_pool() -> None:
+    """The workgroup VMs' clone, start, stop and lists (`VmEnv.blocking`) use the pool of `limactl` calls by default,
+    which has a thread for every start the gate admits and more for the other calls."""
+    default: Any = VmEnv.__dataclass_fields__["blocking"].default
+    assert default is lima.blocking
+    assert lima.calls_at_once(36) == 36 + lima.OTHER_CALLS_AT_ONCE
+    assert _with_default_pool_held(lambda: default(threading.current_thread)).name.startswith("limactl")
