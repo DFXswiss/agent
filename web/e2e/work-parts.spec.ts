@@ -66,6 +66,18 @@ async function groupByStatus(page: Page): Promise<void> {
   await expect(page.getByTestId('tasks.groups')).toHaveAttribute('data-group-by', 'status');
 }
 
+/** `part` stands whole in the viewport, above a phone's bottom navigation (the refusal brings itself into view). */
+async function expectAboveBottomNav(page: Page, part: Locator): Promise<void> {
+  await expect
+    .poll(async () => {
+      const box = await part.boundingBox();
+      const nav = page.getByTestId('shell.bottom');
+      const bottom = (await nav.isVisible()) ? (await nav.boundingBox())!.y : page.viewportSize()!.height;
+      return box !== null && box.y >= 0 && box.y + box.height <= bottom;
+    })
+    .toBe(true);
+}
+
 const group = (page: Page, status: string) =>
   page.locator(`[data-testid="tasks.group.section"][data-group="${status}"]`);
 const header = (page: Page, status: string) => group(page, status).getByTestId('tasks.group.header');
@@ -265,6 +277,8 @@ test('a row moves between the status groups and waits for the hub, which may ref
     'PAY-5 Login fails on Safari was not moved to Completed: it first needs a person.',
   );
   await expect(group(page, 'todo').locator(`[data-task="${seed.bug}"]`).first()).toBeVisible();
+  // in view, whole, above a phone's bottom navigation
+  await expectAboveBottomNav(page, refused);
   await expect(page.getByTestId('tasks.move.live')).toHaveText(
     'PAY-5 Login fails on Safari was not moved to Completed: it first needs a person.',
   );
@@ -325,6 +339,61 @@ test('a row moves between the status groups and waits for the hub, which may ref
     await expect(control('inProgress', seed.open, 'tasks.move.handle')).toBeFocused();
   }
   expect(await layoutProblems(page)).toEqual([]);
+});
+
+test('a refusal kept while the person was away is in view on return, and its dismissal keeps the focus off the body', async ({
+  page,
+  baseURL,
+}) => {
+  test.setTimeout(90_000);
+  await addAuthenticator(page);
+  const ada = await onboard(page, { origin: baseURL! });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  const seed = await seedWork(user, ada.org);
+  // the list opens again without its grouping, then once grouped by status again
+  for (const regroup of [false, true]) {
+    await openList(page, seed);
+    await groupByStatus(page);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(`**/v1/tasks/${seed.bug}/fields`, async (route) => {
+      await held;
+      await route.continue();
+    });
+    // by keyboard: the bug to "Completed", which the workflow allows only with a person
+    const handle = group(page, 'todo').locator(`[data-task="${seed.bug}"]`).first().getByTestId('tasks.move.handle');
+    await handle.focus();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await expect(group(page, 'completed').getByTestId('tasks.move.pending')).toBeVisible();
+    // the person goes to the organization's home; the hub refuses meanwhile
+    await navigateInApp(page, `/o/${seed.org}`);
+    const answered = page.waitForResponse((response) => response.url().includes(`/v1/tasks/${seed.bug}/fields`));
+    release();
+    expect((await answered).status()).toBe(409);
+    await page.unroute(`**/v1/tasks/${seed.bug}/fields`);
+    // back on the list: the kept refusal is shown, in view above a phone's bottom navigation
+    await openList(page, seed);
+    if (regroup) await groupByStatus(page);
+    const refused = page.getByTestId('tasks.move.refused');
+    await expect(refused).toHaveAttribute('data-reason', 'condition');
+    await expectAboveBottomNav(page, refused);
+    // dismissed by keyboard: the row's handle (grouped by status), else the row's link has the focus - never the body
+    await refused.getByTestId('tasks.move.refused.dismiss').focus();
+    await page.keyboard.press('Enter');
+    await expect(refused).toHaveCount(0);
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+    if (regroup) {
+      await expect(
+        group(page, 'todo').locator(`[data-task="${seed.bug}"]`).first().getByTestId('tasks.move.handle'),
+      ).toBeFocused();
+    } else {
+      await expect(row(page, seed.bug).locator('a[href]').first()).toBeFocused();
+    }
+  }
+  expect(await axeViolations(page)).toEqual([]);
 });
 
 test('a move into a collapsed group keeps the focus on its header, which names the row, until the hub accepted', async ({

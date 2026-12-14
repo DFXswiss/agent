@@ -4796,6 +4796,7 @@ The parts live in `web/src/ui/work/`, their state in
   every answer but the opened task, also in Markdown when the names are read again (one link component there).
   The
   text itself is unchanged.
+  A task's description is plain text, not Markdown: a key between backticks there is a link like any other key.
 - **Lozenge, icons, avatar, progress, epic badge**: the lozenge is the calm `StateLabel` with `fill` (the status
   name on the colour of its category; the own status's sealed name, else "To do", "Begun", "Completed").
   Type icons
@@ -4834,8 +4835,14 @@ The parts live in `web/src/ui/work/`, their state in
   refusal the control the move came from has it again at the item's old place.
   A place that names itself (`place`; the task list by organization, list and workgroups) keeps a waiting or refused
   move in the store: a refusal that arrives after the person left the list is shown when the list is shown again, in
-  whatever grouping it opens (above the list where it is not grouped by status), and said by its live region once it
-  is shown; a sign-out lets it go.
+  whatever grouping it opens (above the list where it is not grouped by status, or where the status groups hold no row
+  of the task), and said by its live region once it is shown; a sign-out lets it go.
+  Its dismissal is a step of the move as well: where the item's handle is mounted (grouped by status) the handle has
+  the focus; where the place has no control of the item (another grouping, or a task the list does not hold) the
+  place's named element has it - the link of the task's row if the list shows it, else the list itself
+  (`tabindex=-1`) - never the page's body.
+  A refusal brings itself into view when it is shown (the hub's answer, or the list shown again with a kept one),
+  whole and above a phone's bottom navigation.
   A collapsed group names a row that waits there below its header, with the pending mark.
   This focus rule is part of the shared behaviour, not of a page.
   The first place that uses it is the task list grouped by status: a row moves to

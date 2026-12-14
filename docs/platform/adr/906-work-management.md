@@ -2075,8 +2075,8 @@ of work management").
   the center and in a toast, an audit row, a monitoring row, a session of "Who used how much" - has the row of a task
   the store does not hold read (`GET /v1/tasks/{task}` once per task and sign-in, through the client's one throttle,
   at most 50 a round), as the epic badge reads its epic, and shows the key once the row is there; until then, and for
-  a task the reader cannot read, the title as the hub answers it, no key and no error. A place that holds the row
-  (a list, a pull request's task) reads nothing. (2) The epic badge reads an epic the store does not hold once per
+  a task the reader cannot read, the title as the hub answers it, no key and no error.
+  A place that holds the row (a list, a pull request's task) reads nothing. (2) The epic badge reads an epic the store does not hold once per
   sign-in. (3) A reader without the
   organization key sees an own type by the icon of its level: the own type's icon is a hub code (invariant 16), but
   the route that answers it is org:member, which such a reader is not. (4) No drag-and-drop library was added
@@ -2086,7 +2086,10 @@ of work management").
   focus stays with a moved item - the control the move came from, at the item's new place, after every step of the
   move; while a move waits the controls stay focusable and ignore activation; where the new place hides its items (a
   collapsed group) its own control (the header, which names the waiting item) takes the focus and keeps it after the
-  hub accepted - and this rule is the shared behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
+  hub accepted; the dismissal of a refusal the place kept while the person was away gives the focus to the item's
+  handle where it is mounted, else to the place's named element (the task's row link, else the list itself with
+  `tabindex=-1`), never to the page's body; a refusal brings itself into view, above a phone's bottom navigation -
+  and this rule is the shared behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
   the fields it reads and keeps every other field as it came: the object is an extension point, and a closed check
   would drop every reader (and read it again in each round) as soon as the hub answers a later package's field.
   The

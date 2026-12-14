@@ -8,7 +8,7 @@
 // each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
 // at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`); "My tasks" is
 // a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
-import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import type { AttentionRow } from '../../../core/store/slices/attention';
@@ -44,7 +44,7 @@ import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, task
 import type { AppSession } from '../../../core/account/session';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
-import { isPending, placeOf } from '../../../core/work/dnd';
+import { type DragState, isPending, placeOf } from '../../../core/work/dnd';
 import { taskWords } from '../../../core/work/label';
 import { useWorkOn } from '../../work/hooks';
 import {
@@ -139,12 +139,14 @@ function GroupedRows({
   // a row moves only while it is shown, so its item is at hand; a move kept from before names a row the list may no
   // longer hold (`place`): the store's row then, else the words for a title not read yet
   const pendingId = useId();
+  const box = useRef<HTMLDivElement>(null);
   const drag = useDragDrop({
     targets: STATUSES,
     targetName: group.name,
     itemName: (task) => moveItemName(app.store.getState(), rows, task, t('tasks.title.loading')),
     onMove: statusWrite(app, rows),
     place,
+    focusFallback: (task) => rowOrList(box.current, task),
   });
   const homeOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
   // a row grouped by status is in one group: on its way it is shown at its drop place (`placeOf`)
@@ -179,7 +181,13 @@ function GroupedRows({
   const waitsIn =
     movable && drag.state.phase === 'pending' && group.collapsed.includes(drag.state.to) ? drag.state : null;
   return (
-    <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
+    <div
+      ref={box}
+      tabIndex={-1}
+      className={`flex flex-col gap-3 ${LIST_FOCUS}`}
+      data-testid="tasks.groups"
+      data-group-by={group.by}
+    >
       <UnresolvedOpeners rows={unresolved} />
       {movable && <Announcer drag={drag} testId="tasks.move.live" />}
       {groups.map(({ key, rows: members }) => {
@@ -267,12 +275,40 @@ function moveItemName(state: StoreState, rows: readonly TaskRow[], task: string,
   return row === undefined ? loading : taskWords(state, row, loading);
 }
 
+/** The task of a move a list keeps, null for none (the store keeps only a waiting or a refused move, which name one). */
+const keptTask = (move: DragState | undefined): string | null =>
+  (move as { readonly item?: string } | undefined)?.item ?? null;
+
+/** The focus ring of a list that takes the focus of a dismissed move (`tabindex=-1`, never in the tab order). */
+const LIST_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus';
+
 /**
- * The move the list keeps (`useDragDrop`, `place`) while it is not grouped by status: a refusal that arrived after
- * the person left the list stands above the list in whatever grouping it opens - the same `Refusal` with "Dismiss" -
- * and is said by the list's live region once it is shown. A move that still waits follows the hub's answer here.
+ * Where the focus of a move goes when no control of the moved task is mounted (`focusFallback` of `useDragDrop`):
+ * the link of the task's row in `list` when the list shows it, else the list itself - never the page's body.
  */
-function KeptMove({ place, rows }: { readonly place: string; readonly rows: readonly TaskRow[] }) {
+function rowOrList(list: HTMLElement | null, task: string): HTMLElement | null {
+  if (list === null) return null;
+  return list.querySelector<HTMLElement>(`[data-task="${task}"] a[href]`) ?? list;
+}
+
+/**
+ * The move the list keeps (`useDragDrop`, `place`) where the status groups do not show it: a refusal that arrived
+ * after the person left the list stands above the list in whatever grouping it opens - the same `Refusal` with
+ * "Dismiss" -, also grouped by status when the list holds no row of the task, and is said by the list's live region
+ * once it is shown (grouped by status the groups' own live region says it: `announce` false). A move that still waits
+ * follows the hub's answer here. Dismissed, the focus goes to the task's row (its link) in `list`, else to the list.
+ */
+function KeptMove({
+  place,
+  rows,
+  list,
+  announce,
+}: {
+  readonly place: string;
+  readonly rows: readonly TaskRow[];
+  readonly list: RefObject<HTMLElement | null>;
+  readonly announce: boolean;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const drag = useDragDrop({
@@ -282,10 +318,11 @@ function KeptMove({ place, rows }: { readonly place: string; readonly rows: read
     // nothing is moved from here (no handle, no menu): the write is the status groups' one
     onMove: statusWrite(app, rows),
     place,
+    focusFallback: (task) => rowOrList(list.current, task),
   });
   return (
     <>
-      <Announcer drag={drag} testId="tasks.move.live" />
+      {announce && <Announcer drag={drag} testId="tasks.move.live" />}
       <Refusal drag={drag} testId="tasks.move.refused" />
     </>
   );
@@ -452,10 +489,20 @@ export function TaskTable({
   // the move the list keeps (WM-06): the status groups show it themselves, every other grouping above the list
   const place = `tasks ${org} ${listId} ${wgsKey}`;
   const workOn = useWorkOn();
-  const kept = useStore((store) => store.work.moves[place] !== undefined, app.store);
-  const keptAbove = workOn && kept && limit === undefined && !(group !== null && group.by === STATUS_GROUP);
+  const keptItem = useStore((store) => keptTask(store.work.moves[place]), app.store);
+  // the status groups show a kept move at its row; a task they do not hold, and every other grouping, above the list
+  const byStatus = group !== null && group.by === STATUS_GROUP;
+  const inGroups = byStatus && rows.some((row) => row.task_id === keptItem);
+  const keptAbove = workOn && keptItem !== null && limit === undefined && !inGroups;
+  const table = useRef<HTMLDivElement>(null);
   return (
-    <div className="flex flex-col gap-2" data-testid="tasks.table" aria-busy={view.busy || scan.loading}>
+    <div
+      ref={table}
+      tabIndex={-1}
+      className={`flex flex-col gap-2 ${LIST_FOCUS}`}
+      data-testid="tasks.table"
+      aria-busy={view.busy || scan.loading}
+    >
       {view.code !== null && (
         <div role="alert" className="flex items-center gap-2 text-red-800" data-testid="tasks.error">
           <span>{error(view.code).title}</span>
@@ -478,7 +525,7 @@ export function TaskTable({
           {t('tasks.loading')}
         </p>
       )}
-      {keptAbove && <KeptMove place={place} rows={rows} />}
+      {keptAbove && <KeptMove place={place} rows={rows} list={table} announce={!byStatus} />}
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}

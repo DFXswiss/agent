@@ -12,6 +12,7 @@ import { keepMove } from '../../../src/core/store/slices/work';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { OverviewScreen } from '../../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
+import { showAboveBottomNav } from '../../../src/ui/work/DragDrop';
 import { taskRow } from '../../core/tasks/world';
 import { setSwitch } from '../../core/work/fixtures';
 import { workWorld, type WorkWorld } from './world';
@@ -61,6 +62,26 @@ const section = (status: string) =>
   document.querySelector<HTMLElement>(`[data-testid="tasks.group.section"][data-group="${status}"]`)!;
 const rowIn = (status: string, task: string) =>
   section(status)?.querySelector(`[data-testid="tasks.row"][data-task="${task}"]`) ?? null;
+
+/**
+ * A refusal kept while the person was away: row A moved to "Completed" by the menu, the list left, the hub refuses.
+ * Answers the list's place (the store's key of its kept move).
+ */
+async function keptRefusal(t: WorkWorld): Promise<string> {
+  serve(t);
+  let answer: (value: unknown) => void = () => undefined;
+  t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((_, reject) => (answer = reject)));
+  await mount(t);
+  await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+  fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Completed' }));
+  await waitFor(() => expect(rowIn('completed', A)).not.toBeNull());
+  cleanup();
+  await act(async () => answer(new HubError('conflict', 409, { reason: 'transition' })));
+  const places = Object.keys(t.store.getState().work.moves);
+  expect(places).toHaveLength(1);
+  return places[0]!;
+}
 
 describe('the status groups of the task list', () => {
   it('move a row by keyboard and wait for the hub, which refuses with a condition', async () => {
@@ -358,6 +379,87 @@ describe('the status groups of the task list', () => {
     fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'status' } });
     await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
     expect(screen.queryByTestId('tasks.move.refused')).toBeNull();
+  });
+
+  it('give the focus of a dismissed kept refusal to the row: its handle grouped by status, its link without grouping', async () => {
+    for (const by of ['status', '']) {
+      const t = await workWorld();
+      await keptRefusal(t);
+      await mount(t, by);
+      const dismiss = await screen.findByTestId('tasks.move.refused.dismiss');
+      dismiss.focus();
+      fireEvent.click(dismiss);
+      await waitFor(() => expect(screen.queryByTestId('tasks.move.refused')).toBeNull());
+      const row = document.querySelector<HTMLElement>(`[data-testid="tasks.row"][data-task="${A}"]`)!;
+      const expected =
+        by === 'status'
+          ? within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.handle')
+          : row.querySelector<HTMLElement>('a[href]')!;
+      expect(document.activeElement).toBe(expected);
+      cleanup();
+    }
+  });
+
+  it('give the focus of a dismissed kept refusal of a task the list does not hold to the list, in any grouping', async () => {
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    for (const by of ['status', '']) {
+      const t = await workWorld();
+      const place = await keptRefusal(t);
+      act(() =>
+        keepMove(t.store, place, {
+          phase: 'refused',
+          item: C,
+          from: 'todo',
+          to: 'completed',
+          reason: 'transition',
+          conditions: [],
+        }),
+      );
+      await mount(t, by);
+      // shown above the list also grouped by status, where no row of the task stands
+      const dismiss = await screen.findByTestId('tasks.move.refused.dismiss');
+      expect(screen.getByTestId('tasks.move.refused')).toHaveAttribute('data-item', C);
+      dismiss.focus();
+      fireEvent.click(dismiss);
+      await waitFor(() => expect(screen.queryByTestId('tasks.move.refused')).toBeNull());
+      expect(document.activeElement).toBe(screen.getByTestId('tasks.table'));
+      expect(screen.getByTestId('tasks.table')).toHaveAttribute('tabindex', '-1');
+      cleanup();
+    }
+  });
+
+  it('bring a refusal into view above the bottom navigation of a phone when it appears', async () => {
+    const scrolled: { element: Element; margin: string; options: unknown }[] = [];
+    const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: unknown) {
+      scrolled.push({ element: this, margin: this.style.scrollMarginBottom, options });
+    };
+    const nav = document.createElement('nav');
+    nav.setAttribute('data-testid', 'shell.bottom');
+    nav.getBoundingClientRect = () => ({ height: 64 }) as DOMRect;
+    try {
+      // without a bottom navigation (a wide screen): only the gap
+      showAboveBottomNav(null);
+      expect(scrolled).toHaveLength(0);
+      const t = await workWorld();
+      await keptRefusal(t);
+      await mount(t, '');
+      const refused = await screen.findByTestId('tasks.move.refused');
+      await waitFor(() => expect(scrolled.some((item) => item.element === refused)).toBe(true));
+      expect(scrolled.find((item) => item.element === refused)).toEqual({
+        element: refused,
+        margin: '8px',
+        options: { block: 'nearest' },
+      });
+      // on a phone: the navigation's height and the gap below the refusal
+      document.body.append(nav);
+      showAboveBottomNav(refused);
+      expect(scrolled.at(-1)).toEqual({ element: refused, margin: '72px', options: { block: 'nearest' } });
+    } finally {
+      nav.remove();
+      if (original === undefined) delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+      else Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', original);
+    }
   });
 
   it('show no handle and no menu while the switch is off', async () => {

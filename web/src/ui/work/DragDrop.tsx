@@ -54,6 +54,13 @@ export interface DragDropOptions {
    * arrived meanwhile. Without it (or outside the app) the move lives as long as the place.
    */
   readonly place?: string;
+  /**
+   * Where the focus goes when the control of the moved item is not mounted at the item's place and no target names it
+   * (a refusal kept from before, dismissed above a list that has no handles, or of an item the list does not show):
+   * the place's named element for the item - its row's link - else the place itself (focusable with `tabindex=-1`).
+   * Never the page's body; without it the focus stays where it is.
+   */
+  readonly focusFallback?: (item: string) => HTMLElement | null;
 }
 
 export interface DragDrop {
@@ -146,6 +153,13 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
   // item stands there, its control is not shown, and the focus goes to that target's control, which names the waiting
   // item - after the drop and after the hub accepted. The focus parked there is still the move's: when the item is
   // shown again (a refusal puts it back at its old place) its control takes the focus back.
+  // A refusal the place starts from (kept while the person was away) names no control yet: its dismissal names the
+  // item's handle at its old place, and where no control and no target is mounted the place's `focusFallback` takes the
+  // focus (parked there as well, so the item's control takes it once it is mounted).
+  const fallback = useRef(options.focusFallback);
+  useEffect(() => {
+    fallback.current = options.focusFallback;
+  });
   const controls = useRef(new Map<string, HTMLElement>());
   const wanted = useRef<string | null>(null);
   const parked = useRef<HTMLElement | null>(null);
@@ -185,6 +199,12 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
       } else if (target !== undefined) {
         target.focus();
         parked.current = target;
+      } else {
+        const named = fallback.current?.(key.slice(key.indexOf(' ') + 1)) ?? null;
+        if (named !== null) {
+          named.focus();
+          parked.current = named;
+        }
       }
     }
     if (state.phase === 'idle') {
@@ -241,7 +261,14 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
     dispatch({ type: 'cancel' });
     setMessage(t('work.dnd.cancelled', { task: itemName(state.item) }));
   };
-  const dismiss = () => dispatch({ type: 'dismiss' });
+  const dismiss = () => {
+    // a refusal kept from before: no step of this place named the control yet - the item's handle at its old place
+    if (state.phase === 'refused' && wanted.current === null) {
+      wanted.current = `handle ${state.item}`;
+      standsAt.current = state.from;
+    }
+    dispatch({ type: 'dismiss' });
+  };
   const move = (item: string, from: string, to: string) => {
     if (state.phase === 'pending' || to === from) return;
     wanted.current = `menu ${item}`;
@@ -521,15 +548,40 @@ export function PendingMark({ testId = 'work.dnd.pending' }: { readonly testId?:
   );
 }
 
-/** The hub's refusal of a move, beside the item at its old place, with "Dismiss". */
+/** The phone's bottom navigation (`ui/responsive/BottomNav.tsx`), which covers the bottom of the viewport below `md`. */
+const BOTTOM_NAV = '[data-testid="shell.bottom"]';
+/** Room kept between a refusal brought into view and the bottom navigation (CSS pixels). */
+const BOTTOM_GAP = 8;
+
+/**
+ * Brings a refusal into view where it is not: the nearest scroll that shows it whole above the bottom navigation of a
+ * phone (its height is the scroll margin below the refusal; the navigation is hidden - height 0 - from `md`).
+ */
+export function showAboveBottomNav(element: HTMLElement | null): void {
+  // jsdom has no `scrollIntoView`
+  if (element === null || typeof element.scrollIntoView !== 'function') return;
+  const nav = document.querySelector<HTMLElement>(BOTTOM_NAV);
+  const inset = nav === null ? 0 : nav.getBoundingClientRect().height;
+  element.style.scrollMarginBottom = `${inset + BOTTOM_GAP}px`;
+  element.scrollIntoView({ block: 'nearest' });
+}
+
+/** The hub's refusal of a move, beside the item at its old place, with "Dismiss". It brings itself into view when it
+ *  appears - the hub's answer, or the place shown again with a kept refusal - above a phone's bottom navigation. */
 export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: DragDrop; readonly testId?: string }) {
   const { t } = useI18n();
+  const box = useRef<HTMLDivElement>(null);
+  const shown = drag.state.phase === 'refused' ? `${drag.state.item} ${drag.state.to} ${drag.state.reason}` : '';
+  useEffect(() => {
+    if (shown !== '') showAboveBottomNav(box.current);
+  }, [shown]);
   if (drag.state.phase !== 'refused') return null;
   const { item, to, reason, conditions } = drag.state;
   const { itemName, targetName } = drag.options;
   // shown, not announced: the place's live region (`Announcer`) says the refusal once
   return (
     <div
+      ref={box}
       className="flex flex-wrap items-center gap-2 rounded border border-theme-danger-border bg-theme-danger-surface px-3 py-2 text-sm text-theme-danger-text"
       data-testid={testId}
       data-reason={reason}
