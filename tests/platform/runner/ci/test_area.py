@@ -21,7 +21,18 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
+from agent_runner.ci.area import (
+    NOT_READY,
+    TIME,
+    UNPACK_SCRIPT,
+    Area,
+    Owner,
+    bearer,
+    cpus_in,
+    memory_mib,
+    owner_of,
+    spec_of,
+)
 from agent_runner.ci.build import IMAGE_PATH
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
@@ -68,7 +79,7 @@ TAIL = b"collected 3 items\n...\n============ 3 passed in 0.12s ============\n"
 
 
 def check(name: str = "unit", command: str = PASSING, **changes: Any) -> dict[str, Any]:
-    spec: dict[str, Any] = {"name": name, "command": command, "cwd": ".", "size": "standard", "timeout_seconds": 600}
+    spec: dict[str, Any] = {"name": name, "command": command, "cwd": ".", "cpus": 4, "timeout_seconds": 600}
     spec.update(changes)
     return spec
 
@@ -308,9 +319,10 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
         return {"log_ref": "lg-1", "bytes": total}
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
-        with pytest.raises(LinkRefused, match="request_invalid"):
-            await area.handle("capacity", {"size": "huge"})
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True
+        for refused in ({}, {"cpus": 0}, {"cpus": 13}, {"cpus": None}, {"cpus": "4"}, {"size": "huge"}):
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("capacity", refused)
         check_id = (await area.handle("check", request(cwd="service")))["check_id"]
         assert (await area.handle("result", {"check_id": check_id}))["state"] in ("queued", "running")
         answer = await _ended(area, check_id)
@@ -885,7 +897,7 @@ def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, sp
         world.exhausted.add(ORG)
         found.append(await _ended(area, (await area.handle("check", request("a")))["check_id"]))
         world.exhausted.clear()
-        found.append(await _ended(area, (await area.handle("check", request("b", size="xlarge")))["check_id"]))
+        found.append(await _ended(area, (await area.handle("check", request("b", cpus=12)))["check_id"]))
         world.fail.add("start")
         found.append(await _ended(area, (await area.handle("check", request("c")))["check_id"]))
         world.fail.clear()
@@ -957,13 +969,25 @@ def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None
             request(cwd="/abs"),
             request(cwd="a/../b"),
             request(cwd="bad dir"),
-            request(size="huge"),
             request(timeout_seconds=5),
             request(timeout_seconds=True),
         ]
         for bad in bad_requests:
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("check", bad)
+        unsized = {key: value for key, value in check().items() if key != "cpus"}
+        for bad_check in (
+            unsized,
+            {**unsized, "cpus": 0},
+            {**unsized, "cpus": 13},
+            {**unsized, "cpus": None},
+            {**unsized, "cpus": True},
+            {**unsized, "size": "huge"},  # an older controller's size: only its three names are read as cores
+            {**unsized, "size": None},
+            {**unsized, "cpus": 4, "size": "standard"},  # both: which one counts would be a guess
+        ):
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("check", {**request(), "check": bad_check})
         for bad_id in ({"check_id": "nope"}, {"check_id": 5}):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("result", bad_id)
@@ -980,6 +1004,29 @@ def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None
     _run(world, body, spool=spool)
 
 
+@pytest.mark.parametrize("cpus", range(1, 13))
+def test_every_one_of_the_twelve_sizes_is_taken_by_the_area(cpus: int) -> None:
+    """A VM size is the number of CPU cores, 1 to 12, with twice the cores in GiB of RAM (owner rule of 2026-12-14)."""
+    assert cpus_in({"cpus": cpus}) == cpus
+    assert spec_of(check(cpus=cpus)).cpus == cpus
+    assert memory_mib(cpus) == 2048 * cpus
+
+
+@pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
+def test_the_size_of_an_earlier_controller_is_read_as_cores(name: str, cpus: int) -> None:
+    """D4: a controller not updated yet (or a check an earlier device handed over) names `size`: its three names are
+    read as cores, so the device keeps running until the controller is installed anew."""
+    unsized = {key: value for key, value in check().items() if key != "cpus"}
+    assert spec_of({**unsized, "size": name}).cpus == cpus
+    assert cpus_in({"size": name}) == cpus
+
+
+@pytest.mark.parametrize("body", [{}, {"cpus": 0}, {"cpus": 13}, {"cpus": None}, {"size": "huge"}, {"size": 4}])
+def test_cores_out_of_range_are_refused_vm_size_invalid(body: dict[str, Any]) -> None:
+    with pytest.raises(LinkRefused, match="vm_size_invalid"):
+        cpus_in(body)
+
+
 def test_without_a_spool_the_device_runs_no_checks(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         with pytest.raises(LinkRefused, match="checks_unavailable"):
@@ -990,7 +1037,7 @@ def test_without_a_spool_the_device_runs_no_checks(world: World) -> None:
 
 def test_a_work_vm_is_no_ci_vm(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        await area.workvms.obtain(bearer(PR_OWNER, START), scope="session", size="standard")
+        await area.workvms.obtain(bearer(PR_OWNER, START), scope="session", cpus=4)
         assert (await area.handle("vms", {}))["vms"] == []
 
     _run(world, body)
@@ -1139,7 +1186,7 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         "basis": None,
         "reason": "pull_request_not_from_agent",
         "result": None,
-        "size": None,
+        "cpus": None,
         "duration_ms": None,
         "workvm_id": None,
     }
@@ -1158,10 +1205,23 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
             }
         ]
         # JOB-TIMELINE: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
-        ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "job_id": "j-0123456789ab"}
+        ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "cpus": 8, "job_id": "j-0123456789ab"}
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": ended})
         assert audits[-1]["detail"] == ended
+        # a controller of an earlier version names the size: the hub gets its cores (D4), never the name
+        older = {key: value for key, value in ended.items() if key != "cpus"} | {"size": "large"}
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": older})
+        assert audits[-1]["detail"] == ended
+        unsized = {key: value for key, value in detail.items() if key != "cpus"}
+        await area.handle(
+            "audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": unsized | {"size": None}}
+        )
+        assert audits[-1]["detail"] == detail
+        for wrong in ({**ended, "cpus": 13}, {**ended, "cpus": "8"}, unsized | {"size": "huge"}):
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": wrong})
         for bad in (
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "size": "large"}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": "tr-0123456789ab"}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": 5}},
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
@@ -1400,7 +1460,7 @@ def build_request(key: str | None = None, **changes: Any) -> dict[str, Any]:
         "repo": REPO,
         "branch": "develop",
         "sha": SHA,
-        "size": "large",
+        "cpus": 8,
         "timeout_seconds": 1800,
         "max_bytes": 1024**2,
     }
@@ -1549,7 +1609,6 @@ def test_a_build_cancelled_while_its_archive_is_copied_leaves_no_file(world: Wor
         build_request(branch=5),
         build_request(sha="a" * 64),
         build_request(sha=None),
-        build_request(size="huge"),
         build_request(timeout_seconds=True),
         build_request(timeout_seconds="60"),
         build_request(timeout_seconds=59),
@@ -1567,6 +1626,19 @@ def test_a_build_request_that_does_not_fit_is_refused(world: World, spool: Path,
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         with pytest.raises(LinkRefused, match="request_invalid"):
             await area.handle("build", bad)
+        assert area.checks == {}
+
+    _run(world, body, spool=spool, images=images)
+
+
+@pytest.mark.parametrize("cpus", [None, 0, 13, True, "8"])
+def test_a_build_without_its_cores_is_refused_vm_size_invalid(
+    world: World, spool: Path, images: Path, cpus: object
+) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        for bad in (build_request(cpus=cpus), build_request(size="large")):  # `size` next to `cpus`: refused as well
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("build", bad)
         assert area.checks == {}
 
     _run(world, body, spool=spool, images=images)

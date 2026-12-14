@@ -44,9 +44,10 @@ Install, in this order:
    entry names no size for them, and the former `size=` is refused `vm_size_invalid`)), `task_url`, `poll_seconds`,
    `socket` (`<base>/run/ci.sock`), `spool`, `images` (`<base>/images`), `app.key_file` (`<base>/app.pem`) and, once a
    repository has build rules, the entry of Docker Hub in `registries` (`credential_file`
-   `<base>/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`; an existing entry stays). An existing configuration keeps its `app` entries (`client_id`, `app_id`, `slug`,
-   `key_file`) and the `installation_id` of every repository it names: install never overwrites what `agent-ci setup`
-   wrote. Without `--repository` the existing repositories stay.
+   `<base>/registry/registry-1.docker.io.json`, `token_host` `auth.docker.io`; an existing entry stays). An existing
+   configuration keeps its `app` entries (`client_id`, `app_id`, `slug`, `key_file`) and the `installation_id` of
+   every repository it names: install never overwrites what `agent-ci setup` wrote. Without `--repository` the
+   existing repositories stay.
 4. **The runner's switch** `<runner home>/ci/area.json` (`--runner-home`, default `<home of the runner account>/
    .local/share/agent-runner`; runner, 0640): `socket`, `gid` (the controller's group), `spool` and `images`; every
    other key - `merge_gate` above all - stays as it is and is never written by install. The runner reads it at its next

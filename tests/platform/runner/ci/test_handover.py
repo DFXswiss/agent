@@ -63,7 +63,7 @@ class Handover:
     def unanswered(self, _key: str) -> bool:
         return False
 
-    def waiting(self, _size: str) -> bool:
+    def waiting(self, _cpus: int) -> bool:
         return False
 
     def answer(self, handover: str) -> Mapping[str, Any] | None:
@@ -116,7 +116,7 @@ def _run(world: World, body: Any, **settings: Any) -> Any:
 async def _full(area: Area) -> None:
     """The admission would not start a VM now, and the pull request's session is one of this device's."""
 
-    async def no(_size: str, *, kind: str = "work") -> bool:
+    async def no(_cpus: int, *, kind: str = "work") -> bool:
         return False
 
     area.workvms.can_start = no  # type: ignore[method-assign,assignment]
@@ -294,7 +294,7 @@ def _no_vm_asked(area: Area) -> list[str]:
     obtain = area.workvms.obtain
 
     async def recording(*args: Any, **options: Any) -> Any:
-        asked.append(str(options.get("size")))
+        asked.append(str(options.get("cpus")))
         return await obtain(*args, **options)
 
     area.workvms.obtain = recording  # type: ignore[method-assign]
@@ -338,7 +338,7 @@ def test_a_check_no_device_ran_waits_queued_here_until_a_vm_would_start(
         task = found.task
         assert task is not None
         await task
-        assert asked == ["standard"]
+        assert asked == ["4"]
         return str((await area.handle("result", {"check_id": second}))["state"])
 
     assert _run(world, body, spool=spool, handover=handover) == "passed"
@@ -449,7 +449,7 @@ def test_a_handover_whose_answer_was_lost_is_sent_again_and_the_check_runs_once(
             await area.handle("check", request())
         assert area.checks == {}
         assert area._deferred == {}  # a lost answer backs off no size: the replay comes with the next check
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True
         hub.lose = False
         check_id = (await area.handle("check", request()))["check_id"]
         [first, second] = hub.targets("/v1/device/ci-handovers")
@@ -485,8 +485,8 @@ def test_a_lost_handover_is_sent_again_while_the_hint_is_off_and_joined_when_a_v
             await area.handle("check", request())
         [booked] = hub.bookings
         desired["handover_room"] = False  # the booking filled the target: no device has room now
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # the kept handover's size
-        assert (await area.handle("capacity", {"size": "large"}))["fits"] is False
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True  # the kept handover's size
+        assert (await area.handle("capacity", {"cpus": 8}))["fits"] is False
         with pytest.raises(LinkRefused, match="handover_deferred"):  # sent again, lost again: still kept
             await area.handle("check", request())
         assert handover.unanswered(request()["key"])
@@ -551,7 +551,7 @@ def test_a_lost_handover_listed_ended_before_the_next_check_is_joined_and_answer
         result = {"state": "passed", "exit_code": 0, "duration_ms": 900, "reason": None, "workvm_id": "vm-target"}
         ended = {"handover_id": booked, "target_id": HANDOVER, "state": "ended", "result": result}
         await handover.reconcile({**desired, "ci_handovers_out": [ended]}, area)
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # kept until the key's check
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True  # kept until the key's check
         await _room_here(area)
         check_id = (await area.handle("check", request()))["check_id"]
         assert area.checks[check_id].handover_id == booked
@@ -584,11 +584,11 @@ def test_a_lost_handover_the_hub_never_lists_is_dropped_after_the_hubs_hour(
         assert hub.bookings == {}
         desired["handover_room"] = False
         await handover.reconcile({**desired, "ci_handovers_out": []}, area)
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True
         now[0] += KEPT_S
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # no device state since: kept
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True  # no device state since: kept
         await handover.reconcile({**desired, "ci_handovers_out": []}, area)
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # dropped: the hint again
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is False  # dropped: the hint again
         assert handover.pending == {}
         assert len(hub.targets("/v1/device/ci-handovers")) == 1
 
@@ -680,7 +680,7 @@ def test_a_check_let_through_only_for_a_lost_handover_is_not_handed_without_the_
         with pytest.raises(LinkRefused, match="handover_deferred"):
             await area.handle("check", request())
         desired["handover_room"] = False
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True
         with pytest.raises(LinkRefused, match="handover_deferred"):  # another key of the size: no hint, no request
             await area.handle("check", request("lint"))
         assert counts() == (1, 1)
@@ -688,8 +688,8 @@ def test_a_check_let_through_only_for_a_lost_handover_is_not_handed_without_the_
         hub.lose, hub.target = False, None
         with pytest.raises(LinkRefused, match="handover_deferred"):  # handed, no device: its size backs off
             await area.handle("check", request("lint"))
-        assert (counts(), "standard" in area._deferred) == ((2, 2), True)
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # still the kept handover's
+        assert (counts(), 4 in area._deferred) == ((2, 2), True)
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True  # still the kept handover's
         with pytest.raises(LinkRefused, match="handover_deferred"):  # comes while held: no request
             await area.handle("check", request("lint"))
         assert counts() == (2, 2)
@@ -697,7 +697,7 @@ def test_a_check_let_through_only_for_a_lost_handover_is_not_handed_without_the_
             await area.handle("check", request())
         assert (handover.pending, hub.targets("/cancel")) == ({}, [])
         assert (counts(), len(uploads)) == ((3, 4), 3)
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # held, nothing kept
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is False  # held, nothing kept
         assert sum("reason=no_room" in line for line in world.logs) == 2
 
     _run(world, body, spool=spool, handover=handover)
@@ -711,12 +711,12 @@ def test_a_refused_handover_defers_the_check_and_a_hub_without_handovers_keeps_i
 
     async def body(area: Area) -> str:
         await _full(area)
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # the hub's hint
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True  # the hub's hint
         with pytest.raises(LinkRefused, match="handover_deferred"):  # the hub took none after all
             await area.handle("check", request())
         assert len(handover.handed) == 1
         handover.hint = False
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is False  # a probe again
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is False  # a probe again
         handover.taking = False  # a hub without handovers: the check waits for this device's VM as before
         check_id = (await area.handle("check", request()))["check_id"]
         assert len(handover.handed) == 1
@@ -740,14 +740,14 @@ def test_when_hint_and_decision_disagree_capacity_backs_off_until_the_hint_chang
     async def body(area: Area) -> None:
         await _full(area)
 
-        async def fits(size: str = "standard") -> bool:
-            return bool((await area.handle("capacity", {"size": size}))["fits"])
+        async def fits(cpus: int = 4) -> bool:
+            return bool((await area.handle("capacity", {"cpus": cpus}))["fits"])
 
         assert await fits()  # the hint
         with pytest.raises(LinkRefused, match="handover_deferred"):  # the decision for this task disagrees
             await area.handle("check", request())
         assert not await fits()  # the same hint: backed off
-        assert await fits("large")  # another size is not held
+        assert await fits(8)  # another size is not held
         now[0] += DEFER_S - 1
         assert not await fits()
         handover.room_epoch += 1  # the hint went off and came on again
@@ -795,8 +795,8 @@ def test_a_burst_of_checks_the_hub_refuses_stays_queued_at_the_controller(world:
     assert deferred == 12  # two checks of two heads over three ticks, each still queued
     # one upload per size, then the back-off holds that size: no upload, audit and delete per tick; the later head
     # stays queued behind the deferred one (strict order, ADR-817) and is never handed
-    handed = [(spec["size"], spec["head"]["number"]) for _owner, spec, _archive, _memory in handover.handed]
-    assert handed == [("standard", 7), ("large", 7)]
+    handed = [(spec["cpus"], spec["head"]["number"]) for _owner, spec, _archive, _memory in handover.handed]
+    assert handed == [(4, 7), (8, 7)]
     assert all(state == "pending" for state, _description in _statuses(github, "agent/unit"))
     assert all(state == "pending" for state, _description in _statuses(github, "agent/lint"))
 
@@ -969,7 +969,7 @@ def test_a_handed_check_stopped_while_it_reports_its_start_deletes_its_vm(world:
 async def _room_here(area: Area) -> None:
     """The admission would start a CI VM now (the counterpart of `_full`)."""
 
-    async def yes(_size: str, *, kind: str = "work") -> bool:
+    async def yes(_cpus: int, *, kind: str = "work") -> bool:
         return True
 
     area.workvms.can_start = yes  # type: ignore[method-assign,assignment]
@@ -982,7 +982,7 @@ async def _kept_then_started(area: Area, kept: Mapping[str, Any]) -> str:
         await area.handle("check", kept)
     assert all(found.key != kept["key"] for found in area.checks.values())  # nothing queued for a VM here
     assert area._deferred == {}  # no back-off
-    assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True  # the hint still counts for the size
+    assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True  # the hint still counts for the size
     await _room_here(area)
     check_id = (await area.handle("check", kept))["check_id"]
     assert area.checks[check_id].handover_id is None

@@ -7,8 +7,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
-| `capacity` | `size` | `fits`: a CI VM would start now (`can_start`), a lost handover answer or `handover_room` |
-| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, size, timeout_seconds), `head` | `check_id` |
+| `capacity` | `cpus` | `fits`: a CI VM would start now (`can_start`), a lost handover answer or `handover_room` |
+| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout_seconds), `head` | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -16,8 +16,14 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
-| `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
+| `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
+
+- **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores, 1 to 12, with twice the cores in
+  GiB of RAM (`agent_runner.vm_size`); a value out of range is refused `vm_size_invalid`. The controller of an earlier
+  version (and the spec of a check an earlier device handed over) names `size` instead: its old names are read as
+  cores - `standard` 4, `large` 8, `xlarge` 12 - so a device keeps running while its controller is not updated yet;
+  any other `size` is refused `vm_size_invalid` (`cpus_in`).
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -148,7 +154,7 @@ from typing import Any, BinaryIO, cast
 
 from psycopg.rows import dict_row
 
-from agent_runner import bulkio
+from agent_runner import bulkio, vm_size
 from agent_runner.admission import CI
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH
 from agent_runner.ci.build import SHA as BUILD_SHA
@@ -156,7 +162,7 @@ from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.repos import repo_name
+from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG
 from agent_runner.crypto.encoding import format_time
 from agent_runner.handover.ci import Forbidden
@@ -167,7 +173,7 @@ from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession, known_ids
 from agent_runner.workvm import full_suite, jobmemory, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
+from agent_runner.workvm.manager import CI_SCOPE, SYNC_TIMEOUT, WORKSPACE, CallFailed, Identity, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.testrun import ANSWER_MARGIN, LOST_SECONDS, TAIL_CHARS, Capture, summarize
 
@@ -204,8 +210,10 @@ check again under a new key (`Run.attempt`), but a restarted controller that no 
 that ended asks for the first key again (post-merge Review 1 of #895): joining would hand it the stopped check's
 `cancelled` instead of a result."""
 RESULTS = frozenset({"ok", "denied", "failed"})
-DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
-"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
+DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "cpus", "duration_ms", "workvm_id", "job_id")
+"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version). A
+controller of an earlier version names `size` instead of `cpus`: the area reads its old name as cores (`cpus_in`) and
+sends `cpus`, so the hub gets the cores only."""
 REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
@@ -293,6 +301,28 @@ def bearer(owner: Owner, at: datetime) -> LocalSession:
     )
 
 
+def cpus_in(value: Mapping[str, Any]) -> int:
+    """The cores a body names (module docstring, **cpus**): `cpus`, else the `size` of an earlier version read as cores;
+    `vm_size_invalid` otherwise (also for a body with neither, and for one with both: which one counts would be a
+    guess)."""
+    if "cpus" in value and "size" in value:
+        raise LinkRefused(SIZE_CODE)
+    if "cpus" in value:
+        try:
+            return cpus_of(value["cpus"])
+        except CpusInvalid:
+            raise LinkRefused(SIZE_CODE) from None
+    cpus = old_cpus(value.get("size"))
+    if cpus is None:
+        raise LinkRefused(SIZE_CODE)
+    return cpus
+
+
+def memory_mib(cpus: int) -> int:
+    """The RAM of a CI VM of `cpus` cores (twice the cores in GiB)."""
+    return vm_size.catalogue()[cpus][1]
+
+
 @dataclass(frozen=True)
 class Spec:
     """One check as the controller sends it (`definition.Check`)."""
@@ -300,16 +330,15 @@ class Spec:
     name: str
     command: str
     cwd: str
-    size: str
+    cpus: int
     timeout_seconds: int
 
 
 def spec_of(value: object) -> Spec:
     if not isinstance(value, dict):
         raise LinkRefused("request_invalid")
-    name, command, cwd, size, timeout = (
-        value.get(key) for key in ("name", "command", "cwd", "size", "timeout_seconds")
-    )
+    name, command, cwd, timeout = (value.get(key) for key in ("name", "command", "cwd", "timeout_seconds"))
+    cpus = cpus_in(value)
     if (
         not isinstance(name, str)
         or NAME.fullmatch(name) is None
@@ -318,13 +347,12 @@ def spec_of(value: object) -> Spec:
         or "\x00" in command
         or not isinstance(cwd, str)
         or (cwd != "." and (CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/")))
-        or size not in SIZES
         or not isinstance(timeout, int)
         or isinstance(timeout, bool)
         or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
     ):
         raise LinkRefused("request_invalid")
-    return Spec(name, command, cwd, str(size), timeout)
+    return Spec(name, command, cwd, cpus, timeout)
 
 
 def _create_image(path: Path) -> BinaryIO:
@@ -466,8 +494,8 @@ class Area:
     """ADR-631 section 8: the handover of checks to a device with room (`agent_runner.handover.ci.CiHandover`); None:
     every check runs here."""
     defer_s: float = DEFER_S
-    _deferred: dict[str, tuple[float, int]] = field(default_factory=dict)
-    """ADR-631 section 8: size -> clock and hint epoch of the last refused handover (the back-off of `capacity`)."""
+    _deferred: dict[int, tuple[float, int]] = field(default_factory=dict)
+    """ADR-631 section 8: cores -> clock and hint epoch of the last refused handover (the back-off of `capacity`)."""
     _keys: dict[str, tuple[asyncio.Lock, int]] = field(default_factory=dict)
     """Key -> the lock a `check` of it holds across its handover and the number of `check` calls that hold or wait for
     it (`check`)."""
@@ -562,22 +590,20 @@ class Area:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        size = body.get("size")
-        if size not in SIZES:
-            raise LinkRefused("request_invalid")
-        if await self.workvms.can_start(str(size), kind=CI):
+        cpus = cpus_in(body)
+        if await self.workvms.can_start(cpus, kind=CI):
             return {"fits": True}
-        if self.handover is not None and self.handover.waiting(str(size)):
+        if self.handover is not None and self.handover.waiting(cpus):
             return {"fits": True}  # a handover of this size whose answer was lost: the next `check` sends it again
         # ADR-631 section 8: the hub hints that another device would take the check now (`handover_room`); `check`
         # hands it over, and a refused handover leaves it queued at the controller (`DEFERRED`)
-        if self.handover is None or not self.handover.room() or self._held(str(size)):
+        if self.handover is None or not self.handover.room() or self._held(cpus):
             return {"fits": False}  # a held size: the hub refused it under the same hint, no upload per tick
         return {"fits": True}
 
-    def _held(self, size: str) -> bool:
-        """The hub refused a check of `size` within `defer_s` under the same hint (`DEFER_S`)."""
-        held = self._deferred.get(size)
+    def _held(self, cpus: int) -> bool:
+        """The hub refused a check of `cpus` cores within `defer_s` under the same hint (`DEFER_S`)."""
+        held = self._deferred.get(cpus)
         return held is not None and self.clock() - held[0] < self.defer_s and held[1] == self.handover.room_epoch
 
     async def app(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -648,16 +674,16 @@ class Area:
         owner, spec, archive, key = owner_of(body.get("owner")), body.get("build"), body.get("archive"), body.get("key")
         if not isinstance(spec, dict):
             raise LinkRefused("request_invalid")
-        repo, branch, sha, size, timeout, limit = (
-            spec.get(name) for name in ("repo", "branch", "sha", "size", "timeout_seconds", "max_bytes")
+        repo, branch, sha, timeout, limit = (
+            spec.get(name) for name in ("repo", "branch", "sha", "timeout_seconds", "max_bytes")
         )
+        cpus = cpus_in(spec)
         if (
             repo_name(repo) is None
             or not isinstance(branch, str)
             or REF.fullmatch(branch) is None
             or not isinstance(sha, str)
             or BUILD_SHA.fullmatch(sha) is None
-            or size not in SIZES
             or not isinstance(timeout, int)
             or isinstance(timeout, bool)
             or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
@@ -673,7 +699,7 @@ class Area:
         if self.spool is None or self.images is None:
             raise LinkRefused("builds_unavailable")
         spool, images = self.spool, self.images
-        task = Spec(BUILD_NAME, build_command(sha), ".", str(size), timeout)
+        task = Spec(BUILD_NAME, build_command(sha), ".", cpus, timeout)
         return await self._locked(
             key, lambda: self._build(key, owner, task, path=spool / archive, images=images, limit=limit)
         )
@@ -741,13 +767,13 @@ class Area:
             # its booking, so it is sent again (or joined once listed) and never cancelled for a check started here
             repeated = cast(str | None, await self.handover.repeat(found.key))
             if repeated is not None:
-                self._deferred.pop(found.spec.size, None)
+                self._deferred.pop(found.spec.cpus, None)
                 return repeated
             if self.handover.unanswered(found.key):  # lost again: kept, no back-off, the next `check` repeats it
                 self.log(f"runner.ci check_deferred check_id={found.check_id} reason=unanswered")
                 raise LinkRefused(DEFERRED)
             # refused (`4xx`: cancelled at the hub) or no target (nothing booked): decided as a new check below
-        if await self.workvms.can_start(found.spec.size, kind=CI) or not self.handover.available():
+        if await self.workvms.can_start(found.spec.cpus, kind=CI) or not self.handover.available():
             return None  # it runs here (without handed checks it waits for this device's VM as before ADR-631)
         owner = found.owner
         async with self.db.connection() as conn:
@@ -760,8 +786,8 @@ class Area:
             # and starts here once `can_start` holds (the admission line above)
             self.log(f"runner.ci check_kept check_id={found.check_id} reason=remote_owner")
             raise LinkRefused(DEFERRED)
-        size = found.spec.size
-        if self.handover.waiting(size) and (not self.handover.room() or self._held(size)):
+        cpus = found.spec.cpus
+        if self.handover.waiting(cpus) and (not self.handover.room() or self._held(cpus)):
             # `capacity` let it through for a lost handover of its size only (`CiHandover.waiting`): no hint, or the
             # hub refused this size under the same hint - no request, no upload per tick
             self.log(f"runner.ci check_deferred check_id={found.check_id} reason=no_room")
@@ -774,7 +800,7 @@ class Area:
                     # the head goes with the check (`take` gives its command `AGENT_CI_*`); none: an older controller
                     asdict(found.spec) | ({} if found.head is None else {"head": found.head}),
                     found.archive,
-                    SIZES[found.spec.size][1],
+                    memory_mib(cpus),
                     key=found.key,
                 ),
             )
@@ -783,16 +809,16 @@ class Area:
             raise LinkRefused(DEFERRED) from None
         if handed is None:  # the hub has no device with room (or the handover failed): queued at the controller
             if not self.handover.unanswered(found.key):  # a lost answer is repeated by the next `check`, no back-off
-                self._deferred[found.spec.size] = (self.clock(), self.handover.room_epoch)
+                self._deferred[cpus] = (self.clock(), self.handover.room_epoch)
             self.log(f"runner.ci check_deferred check_id={found.check_id}")
             raise LinkRefused(DEFERRED)
-        self._deferred.pop(found.spec.size, None)
+        self._deferred.pop(cpus, None)
         return handed
 
     async def _resume(self, found: Check) -> None:
         """Start a check taken back from a handover once the admission would start its VM (module docstring)."""
         waiting = found.handover_id is None and found.task is None and found.state == "queued"
-        if waiting and await self.workvms.can_start(found.spec.size, kind=CI):
+        if waiting and await self.workvms.can_start(found.spec.cpus, kind=CI):
             self._start(found)
             self.log(f"runner.ci check_started check_id={found.check_id} task_id={found.owner.task_id}")
 
@@ -913,7 +939,7 @@ class Area:
         begun = self.clock()
         try:
             vm = await self.workvms.obtain(
-                bearer(found.owner, self.workvms.deps.now()), scope=CI_SCOPE, size=found.spec.size, kind=CI
+                bearer(found.owner, self.workvms.deps.now()), scope=CI_SCOPE, cpus=found.spec.cpus, kind=CI
             )
         except asyncio.CancelledError:
             found.end("cancelled", reason=found.cancel or "stopped")
@@ -1189,6 +1215,10 @@ class Area:
             body.get("result"),
             body.get("detail"),
         )
+        if isinstance(detail, dict) and "size" in detail and "cpus" not in detail:  # a controller of an earlier version
+            detail = {key: value for key, value in detail.items() if key != "size"} | {
+                "cpus": None if detail["size"] is None else cpus_in(detail)
+            }
         if (
             not isinstance(task, str)
             or UUID.fullmatch(task) is None
@@ -1198,6 +1228,7 @@ class Area:
             or not isinstance(detail, dict)
             or set(detail) not in (set(DETAIL_KEYS), set(DETAIL_KEYS) - {"job_id"})
             or not (detail.get("job_id") is None or jobs.JOB_ID_RE.fullmatch(str(detail["job_id"])))
+            or not (detail["cpus"] is None or cpus_in(detail))
         ):
             raise LinkRefused("request_invalid")
         item = {

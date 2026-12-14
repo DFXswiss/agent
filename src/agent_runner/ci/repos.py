@@ -163,8 +163,11 @@ def cpus_of(value: object) -> int:
 
 
 def names_gone(name: object) -> CpusInvalid:
-    """The refusal of a size name where the cores are asked for (D2, `size names are gone: <name>`)."""
-    return CpusInvalid(vm_size.invalid_message(f"size names are gone: {name}"))
+    """The refusal of a size name where the cores are asked for (D2, `size names are gone: <name>`; a value that is no
+    text as JSON): the fixed sentence is the one `vm_size` words, taken from its refusal of no cores."""
+    head, sep, _reason = cpus_error(None).message.partition("(cores/GiB).")
+    shown = name if isinstance(name, str) else json.dumps(name, default=str)
+    return CpusInvalid(f"{head}{sep} size names are gone: {shown}")
 
 
 def old_cpus(name: object) -> int | None:
