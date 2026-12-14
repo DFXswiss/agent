@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access
 from agent_hub.operations import children, placement
 from agent_hub.operations.register import CHILD_MODEL_REFUSAL
@@ -64,6 +64,8 @@ def _parent(keys: Keys) -> str:
     _record(keys, keys.bill.scene.writer.id, "claude_subscription")
     parent = _session(keys)
     _obeys(keys, parent)
+    # ... and runs a task's chosen model (ADR-641 as amended 2026-12-12: else its subagents are denied)
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, TASK_MODEL], keys.device.id)
     return parent
 
 
