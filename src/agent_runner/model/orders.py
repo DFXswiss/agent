@@ -368,10 +368,14 @@ def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = Non
     whatever else a start that never comes leaves behind."""
     found = memory(context)
     listed_now = _entries(desired)
-    ended = {session for session in found.children if session in found.held and session not in keep}
+    ended = {session for session in found.held if session not in keep}
     for stale in [session for session in found.children if session in listed_now or session in ended]:
         del found.children[stale]
         found.models.pop(stale, None)
+    # the size of a child's new VM (ADR-1085, kept until the device state lists the child): the listed entry's
+    # `vm_cpus` counts from then on, and a child that ended starts no VM any more
+    for stale in [session for session in found.cpus if session in listed_now or session in ended]:
+        del found.cpus[stale]
     for kept in (found.reported, found.held, found.refusals):
         for stale in [session for session in kept if session not in keep]:
             del kept[stale]

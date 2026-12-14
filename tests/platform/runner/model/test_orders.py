@@ -1646,3 +1646,21 @@ def test_the_size_a_registration_answer_named_is_kept_bounded_and_dropped() -> N
     orders.remember_cpus(context, "newest", 8)
     assert len(found) == orders.MAX_CHILDREN
     assert (orders.remembered_cpus(context, "second"), orders.remembered_cpus(context, "child-0")) == (1, None)
+
+
+def test_the_size_of_a_child_is_forgotten_once_the_state_lists_it_or_it_ended() -> None:
+    """ADR-1085 (Review 1 of #1226, contracts/changes/ADR-1085-child-vm-cpus.md): the size is kept until the device
+    state lists the child - its entry's `vm_cpus` counts from then on - and dropped when a child provisioned under an
+    order ended; a child that is not live yet (no session row before its start) keeps it."""
+    context = SimpleNamespace()
+    for child in ("listed", "starting", "ended", "running"):
+        orders.remember_cpus(context, child, 8)
+    orders.memory(context).held.update({"ended": 1, "running": 1})
+    orders.forget(context, {"running"}, {"sessions": [{"session_id": "listed"}]})
+    sizes = [orders.remembered_cpus(context, child) for child in ("listed", "starting", "ended", "running")]
+    assert sizes == [None, 8, None, 8]
+    # with its order: both go together once the state lists the child
+    orders.remember(context, "starting", orders.parse(order()))
+    orders.forget(context, {"running"}, {"sessions": [{"session_id": "starting"}]})
+    assert (orders.remembered(context, "starting"), orders.remembered_cpus(context, "starting")) == (None, None)
+    assert orders.remembered_cpus(context, "running") == 8

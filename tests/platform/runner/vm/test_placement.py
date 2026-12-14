@@ -531,9 +531,7 @@ def test_a_test_task_session_whose_size_the_hub_named_nowhere_gets_only_the_task
     # with the task's VM: a child that prefers it lands there; one that names no VM of the task is refused
     async def body(manager: VmManager) -> Any:
         own = await manager.ensure_vm(ORG, WG_A, session_id=second, dedicated=task, cpus=4)
-        placed = await manager.ensure_vm(
-            ORG, WG_A, session_id=child, prefer=[own.id], dedicated=task, size_named=False
-        )
+        placed = await manager.ensure_vm(ORG, WG_A, session_id=child, prefer=[own.id], dedicated=task, size_named=False)
         return own, placed, await refused(manager, other, [])
 
     own, placed, unpreferred = harness.run(body)
