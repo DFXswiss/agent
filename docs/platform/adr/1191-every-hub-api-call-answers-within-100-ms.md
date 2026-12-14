@@ -31,7 +31,10 @@ What exists at the time of this decision and bears on the rule:
 - The page budget (`CONTRIBUTING.md`, "Every page within 100 ms"; 06-web.md section 12.2a): a held page shows its content within 100 ms, and every request it waits for answers within 50 ms at the hub, checked by the volume gate for the pages of `HELD`.
 - A statement timeout of 10 s for the task queries with `query`, `tz` or `group` (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions), [ADR-906](906-work-management.md) §6).
 - Tests, most of them marked `timing`, that hold single routes or the work behind them to time bounds, most of them longer than 100 ms or taken as a percentile; section 9 lists them.
-- No other statement timeout of a request, and no metric or alarm of the duration of a hub request.
+- For the four read routes of the core pull requests (`agent_hub.pulls.routes`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 7), the histogram `agent_hub_pulls_read_seconds` (`agent_hub.pulls.metrics`), which the job `storage.textfile` writes into the hub's textfile every minute (`agent_hub.storage.textfile`).
+  It is taken in the worker thread from just before the route's transaction opens to its end: the wait for a pool connection, the right's check and the statement count; receiving the request, the authentication, the wait for the worker thread and the encoding and sending of the answer do not.
+  The alert rule `agent-hub-pulls-read-slow` fires when the 95th percentile of one of these routes stays above 100 ms for 10 minutes, and two tests marked `timing`, which CI runs (job `timing` of `.github/workflows/test.yml`), hold the 95th percentile of 200 calls of each route, or of the read behind it, below 100 ms (section 9).
+- No other statement timeout of a request, no other metric of the duration of a hub request, no alarm for a single request over the bound and no test of the bound for every request of every route.
 
 ## Decision
 
@@ -128,7 +131,7 @@ The calls of these kinds:
     It is the only call to another system inside a request of the hub (search B4 of the pull request: the other outbound clients, web push and the GitHub App, run in a worker or a job).
   - Proposal: accept and return or a job (section 4) - the request records the query and answers at once, a job of the hub runs it, and the device fetches the result with calls that each answer within 100 ms.
 
-This section lists the calls of these kinds that exist on `develop` when this rule is anchored; after that, only a decision of the owner adds a call to it (section 6).
+This section lists the calls of these kinds that exist on `develop` when this rule is anchored, which is when the pull request that writes this decision is merged; after that, only a decision of the owner adds a call to it (section 6).
 A call of one of these kinds that existed then and is found later is reported for the owner's decision: the pull request that finds it adds a row of its own under rule E-87 to [part D of the concept file](../KONZEPT.md#d-offen), in the form of that list and closed by the owner's decision, and does not list the call here.
 A pull request that adds a call of one of these kinds does not list it here either; only the owner decides an exemption for it, asked before the call is built.
 
@@ -187,8 +190,8 @@ Texts:
   ADR-048 also chooses its push interval by keeping PERF-03 at the 95th percentile at or below 240 ms.
 - [05-runner.md section 7](../spec/05-runner.md#7-terminal-recording-adr-016): pane to browser within 1 s at the 95th percentile, a chain that holds the same calls of the hub.
 - [ADR-106](106-vnc-when-a-human-is-needed.md) ("pairs them (at most 120 s)") and [05-runner.md](../spec/05-runner.md) sections 11.3a and 11.3b (`unpaired` after 120 s): the terminal and remote screen channels wait up to 120 s for their other end (`agent_hub.vnc.relay.PAIR_SECONDS`).
-- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed): its summary states an answer within 100 ms at the 95th percentile, and its section on tests a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes.
-  At the time of this decision neither its routes nor that test, the histogram `agent_hub_pulls_read_seconds` or the alert exist in the code (no route of `src/agent_hub` serves `pulls`, and the name of the histogram appears in no file of `src/` or `tests/`).
+- [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed, built as `agent_hub.pulls`): its summary states an answer within 100 ms at the 95th percentile, and its section 7 a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes; both exist (the two tests below and the next entry).
+- [08-monitoring.md](../spec/08-monitoring.md) `agent-hub-pulls-read-slow` (its rule in `deploy/monitoring/alerting/agent-platform.yaml`): it alerts only when the 95th percentile of one of the four read routes of the core pull requests stays above 100 ms for 10 minutes, measured by the histogram `agent_hub_pulls_read_seconds`, which takes less than section 2 measures (Context).
 - [07-testing.md](../spec/07-testing.md) PERF-06: the hub's health may take 1 s at the 95th percentile.
 - [The runbook of the hub's storage](../runbooks/hub-storage.md) (`agent-hub storage-cleanup`, `agent_hub.storage.classes`, a manual step of the operator): a batch that lifts the refuse-change trigger of an archive table or of `hub.row_history` holds a SHARE ROW EXCLUSIVE lock on that table until its commit.
   Meanwhile the hub's own moves into that archive and every kept update of a table with a `hub.keep_row()` trigger wait for it.
@@ -211,13 +214,13 @@ Settings of the hub without a text of the specification:
 - Advisory locks: the hub takes transaction-level advisory locks (`pg_advisory_xact_lock`) at 55 places of the Python code of `src/agent_hub` and in two triggers of migration `20261212172315_issue_types`.
   No request path sets a `lock_timeout` (it is set only by backup, restore, migration, storage reclaim and storage cleanup), so a request waits for such a lock without a bound; only the statements of a task query end at their statement timeout of 10 s.
   The audit lock `AUDIT_LOCK` is taken by `agent_hub.audit.chain.append_audit` (chain.py:276), which the write audit and the first read of every read-log key run, so every request may wait for it; it is also taken at attention/store.py:253 and :338, automerge/store.py:769, capacity/marks.py:331, capacity/rebalance.py:106, capacity/stuck.py:273, contexts/watch.py:880 and :1112.
-  Further `AUDIT_LOCK` places: failover/sweep.py:306 and :347, failover/watchdog.py:184, handling/settings.py:106, milestones/service.py:673 and :738, models/access.py:744, operations/jobs.py:47, operations/register.py:915, sessions/overflow.py:124, whiteboards/projection.py:134.
-  The other locks, each a global key or a key per organization, workgroup, task, user or subject: `ACCESS_LOCK` models/access.py:745; `PAIRING_LOCK` agents/store.py:213 and :373; `ATTACHMENT_LOCK` attachments/store.py:98; `EVENT_BATCH_LOCK` audit/eventbatch.py:77; `CHECKPOINT_LOCK` audit/jobs.py:33; `MIGRATE_LOCK` backup/restore.py:869 and db/migrate.py:274.
+  Further `AUDIT_LOCK` places: failover/sweep.py:306 and :347, failover/watchdog.py:184, handling/settings.py:106, milestones/service.py:673 and :738, models/access.py:744, operations/jobs.py:73, operations/register.py:937, sessions/overflow.py:124, whiteboards/projection.py:134.
+  The other locks, each a global key or a key per organization, workgroup, task, user or subject: `ACCESS_LOCK` models/access.py:745; `PAIRING_LOCK` agents/store.py:213 and :373; `ATTACHMENT_LOCK` attachments/store.py:98; `EVENT_BATCH_LOCK` audit/eventbatch.py:77; `CHECKPOINT_LOCK` audit/jobs.py:33; `MIGRATE_LOCK` backup/restore.py:869 and db/migrate.py:300.
   Also `hub.fx_rate` billing/fx.py:111, `hub.price_list` billing/prices.py:375, `hub.market_price` consumption/prices.py:140, `EPOCH_LOCK` community/distribution.py:76, `MESSAGE_LOCK` community/store.py:339, `CONTEXT_LOCK` and `COMMIT_LOCK` contexts/store.py:336 and :447, `PROMPT_LOCK` contexts/watch.py:873, tasks/queue.py:230 and tasks/service.py:780.
   Also `TASK_CREATE_LOCK` events/store.py:298, the CI check key events/store.py:410, `hub.host.<id>` hostbridge/service.py:213, `hub.loki.query` loki/service.py:60, `PLATFORM_LOG_LOCK` platform/log.py:221, the sync key pulls/sync.py:136, `hub.repo_watch` repos/store.py:194, `OWNER_LOCK` sessions/model_retry.py:56 and the day key telemetry/store.py:77.
-  Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:44 and :70, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
+  Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:46 and :74, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
   A lock taken only by a job still makes a request that takes the same lock wait (section 3).
-  The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at commit 99cda77 of `develop`, whose `src/` this pull request carries unchanged, and the lock keys and modules stay the way to find them when lines move.
+  The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at commit fc514f6 of `develop`, which this pull request merged and whose `src/` it carries unchanged, and the lock keys and modules stay the way to find them when lines move.
 
 Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; all but `tests/platform/hub/stream/test_latency.py` are marked `timing`:
 
@@ -227,6 +230,8 @@ Tests that hold a hub route, or the work behind it, to a bound that does not fit
 - `tests/platform/hub/attention/test_volume.py`: every page of `GET /v1/orgs/{org}/attention` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/mainagents/test_volume.py`: `GET /v1/orgs/{org}/people/agents` and `GET /v1/orgs/{org}/main-agents` within 5 s (`PAGE_SECONDS`).
 - `tests/platform/hub/starts/test_volume.py`: `GET /v1/orgs/{org}/session-starts` within 5 s (`SECONDS`).
+- `tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: the four read routes of the core pull requests within 100 ms at the 95th percentile of 200 signed requests each (`P95_SECONDS`), not for every request.
+- `tests/platform/hub/pulls/test_pulls_read_timing.py`: the read behind each of these routes (`agent_hub.pulls.read`) within 100 ms at the 95th percentile of 200 calls each (`P95_SECONDS`), not for every request.
 - `tests/platform/hub/models/test_subscription_summary_rules.py`: the computation of `GET /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`) within 0.5 s, 2 s and 2.5 s.
 - `tests/platform/hub/stream/test_latency.py` (not marked `timing`): an event from the hub's receive to the browser's frame within 300 ms at the 95th percentile (`P95_LIMIT_SECONDS`).
 - `tests/platform/hub/stream/test_terminal_e2e.py`: the median time from a key to its echo through the hub's terminal WebSocket `/v1/sessions/{session}/terminal/{request}` below 1000 ms (line 436).
