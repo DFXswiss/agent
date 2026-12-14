@@ -405,6 +405,11 @@ const SUB_PAGES: Readonly<
     // the shared shell around a body of its own: the three levels of `SectionList` (ADR-091 section 3)
     module: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   },
+  // the refusals and limits of one own subscription (SUB-LIMITS), from its third level on the full list
+  '/subscriptions/limits/:subscription': {
+    landing: '/subscriptions',
+    module: 'src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx',
+  },
   '/subscriptions/usage/people': {
     landing: '/subscriptions/usage',
     module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',

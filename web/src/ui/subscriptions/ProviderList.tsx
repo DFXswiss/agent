@@ -68,6 +68,7 @@ import { OLD_MS, OwnerNames, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
+import '../../core/i18n/lazy/sublimits';
 
 const LEVEL_CLASS = { ok: 'bg-green-600', warn: 'bg-amber-500', low: 'bg-red-600' } as const;
 // One line: texts | bar | share left. On a phone the bar takes a second row of its own below the texts, so nothing is
@@ -492,6 +493,16 @@ function Account({
                 data-testid="subscriptions.account.manage"
               >
                 {t(row.primary ? 'subscriptions.manage.own' : 'subscriptions.manage')}
+              </Link>
+            )}
+            {row.source === 'record' && (
+              <Link
+                // when the provider or the platform refused it, and what ended that (SUB-LIMITS): its own page
+                to={`/subscriptions/limits/${encodeURIComponent(row.key)}`}
+                className="ml-10 inline-flex min-h-11 items-center self-start text-xs text-blue-800 underline"
+                data-testid="subscriptions.account.limits"
+              >
+                {t('sublimits.link')}
               </Link>
             )}
           </div>

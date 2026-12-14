@@ -1,0 +1,309 @@
+// U-WEB-ui-subscriptions (SUB-LIMITS; calm pages ADR-796): the page "Refusals and limits" of one own subscription,
+// `/subscriptions/limits/:subscription` – every limit as the hub names it, the newest first: the kind in words with
+// its tone, when, the answer that made it (none for the device's own check), the model, the record version and the
+// reason where there are some, what ended it and when (or until when it still holds), the session, the task (a link
+// where the user reads its workgroup) and the device behind their copy controls – no ID on the page; the subscription's
+// name in the title; "Load more" for the older pages with the hub's cursor; search and the filters kind and state in
+// the address; loading, failure and reload (also of a further page), the empty state, German texts, the lazy route and
+// the guard of a locked session. The data come from the fake hub routes.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { setPhase } from '../../src/core/store/slices/session';
+import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { routes } from '../../src/ui/screens/subscriptions/routes';
+import { SubscriptionLimitsScreen } from '../../src/ui/screens/subscriptions/SubscriptionLimitsScreen';
+import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { T0 } from '../core/log/world';
+import { mount } from './chat-world';
+
+const NOW = T0 + 10 * 60_000;
+const iso = (at: number) => new Date(at).toISOString();
+const SUB = '0190f000-0000-7000-8000-000000000501';
+const LIMITS = `GET /v1/subscriptions/${SUB}/limits`;
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-/;
+const ORG = '0190f000-0000-7000-8000-000000000b01';
+const TASK = '0190f000-0000-7000-8000-000000000901';
+
+const limit = (index: number, overrides: Record<string, unknown> = {}) => ({
+  id: `0190f000-0000-7000-8000-0000000007${String(index).padStart(2, '0')}`,
+  at: iso(NOW - index * 60_000),
+  kind: 'blocked',
+  status: '401',
+  model: null,
+  reason: null,
+  identity: '3',
+  until: null,
+  session_id: '0190f000-0000-7000-8000-000000000801',
+  task_id: TASK,
+  readable: true,
+  wg_id: '0190f000-0000-7000-8000-000000000a01',
+  org_id: ORG,
+  device_id: '0190f000-0000-7000-8000-000000000c01',
+  end: null,
+  ...overrides,
+});
+
+const page = (limits: readonly unknown[], next: string | null = null) => ({
+  subscription_id: SUB,
+  primary: false,
+  version: 3,
+  at: iso(NOW),
+  limits,
+  next_cursor: next,
+});
+
+/** One of every kind and end. */
+const EVERY = [
+  limit(1),
+  limit(2, { kind: 'deferred', status: '429', until: iso(NOW + 4 * 60_000) }),
+  limit(3, {
+    kind: 'exhausted',
+    status: '429',
+    reason: 'retry_after',
+    until: iso(NOW + 3600_000),
+    end: { cause: 'reading', at: iso(NOW - 60_000) },
+  }),
+  limit(4, {
+    kind: 'refused_model',
+    status: 'model_not_in_plan',
+    model: 'model-x',
+    end: { cause: 'version', at: null },
+  }),
+  limit(5, {
+    kind: 'runner_refused',
+    status: null,
+    reason: 'record_unreadable',
+    task_id: null,
+    readable: false,
+    wg_id: null,
+    org_id: null,
+    device_id: null,
+    end: { cause: 'until', at: iso(NOW - 4 * 60_000) },
+  }),
+  limit(6, { status: '403', readable: false, wg_id: null, org_id: null, device_id: null, end: { cause: 'success', at: iso(NOW - 5 * 60_000) } }), // prettier-ignore
+  limit(7, { session_id: null, end: { cause: 'version', at: iso(NOW - 6 * 60_000) } }),
+];
+
+async function world(): Promise<CredWorld> {
+  const t = await credWorld();
+  setPhase(t.store, 'unlocked');
+  t.client.on('GET /v1/me/subscriptions', () => ({
+    subscriptions: [
+      {
+        id: SUB,
+        owner_id: t.me.id,
+        primary: false,
+        version: 3,
+        epoch: 1,
+        created_at: iso(NOW),
+        updated_at: iso(NOW),
+        reading: null,
+      },
+    ],
+  }));
+  const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: SUB });
+  t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
+  return t;
+}
+
+const PAGES = [{ path: '/subscriptions/limits/:subscription', element: <SubscriptionLimitsScreen /> }];
+const open = (t: CredWorld, suffix = '', locale: 'en' | 'de' = 'en') =>
+  mount(t, PAGES, `/subscriptions/limits/${SUB}${suffix}`, locale);
+const rows = () => screen.getAllByTestId('sublimits.limit');
+const kinds = () => rows().map((row) => row.dataset.kind);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  cleanup();
+});
+
+describe('refusals and limits of a subscription', () => {
+  it('lists every limit as the hub names it, the newest first, with no ID on the page', async () => {
+    const t = await world();
+    t.client.on(LIMITS, () => page(EVERY));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(7));
+    expect(t.client.of(LIMITS)[0]!.target).toBe(`/v1/subscriptions/${SUB}/limits`);
+    expect(kinds()).toEqual([
+      'blocked',
+      'deferred',
+      'exhausted',
+      'refused_model',
+      'runner_refused',
+      'blocked',
+      'blocked',
+    ]);
+    // the subscription's name, once its record is opened
+    await waitFor(() =>
+      expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent('Refusals and limits: Team'),
+    );
+    expect(screen.getByTestId('sublimits.intro')).toHaveTextContent("The provider's own error text is not stored");
+    expect(screen.getByTestId('sublimits.page.back')).toHaveAttribute('href', '/subscriptions/all');
+    const [blocked, deferred, exhausted, model, device, forbidden, noSession] = rows();
+    const text = (row: HTMLElement, id: string) => within(row).getByTestId(id).textContent;
+    expect(within(blocked!).getByTestId('sublimits.kind')).toHaveAttribute('data-tone', 'bad');
+    expect(text(blocked!, 'sublimits.kind')).toBe('Refused');
+    expect(text(blocked!, 'sublimits.status')).toBe('Answer 401');
+    expect(text(blocked!, 'sublimits.facts')).toBe('Record version 3');
+    expect(text(blocked!, 'sublimits.end')).toBe('Still holds');
+    expect(within(blocked!).getByTestId('sublimits.task.link')).toHaveAttribute('href', `/o/${ORG}/t/${TASK}`);
+    expect(within(blocked!).getByTestId('sublimits.session')).toHaveTextContent('Session');
+    expect(within(blocked!).getByTestId('sublimits.device')).toHaveTextContent('Device');
+    // a limit that ends by its time says until when, while it holds
+    expect(within(deferred!).getByTestId('sublimits.kind')).toHaveAttribute('data-tone', 'warn');
+    expect(text(deferred!, 'sublimits.end')).toMatch(/^Still holds/);
+    expect(within(deferred!).getByTestId('sublimits.until')).toHaveTextContent('in 4 min');
+    expect(within(blocked!).queryByTestId('sublimits.until')).toBeNull();
+    expect(text(exhausted!, 'sublimits.facts')).toBe('Record version 3 · Reason: retry_after');
+    expect(text(exhausted!, 'sublimits.end')).toMatch(/^Ended by a newer reading/);
+    expect(within(exhausted!).getByTestId('sublimits.end.at')).toHaveAttribute('data-variant', 'exact');
+    expect(text(model!, 'sublimits.status')).toBe('Answer: model not in the plan');
+    expect(text(model!, 'sublimits.facts')).toBe('Model model-x · Record version 3');
+    expect(text(model!, 'sublimits.end')).toBe('Ended by a new version of the record; its time is not kept');
+    expect(within(model!).queryByTestId('sublimits.end.at')).toBeNull();
+    expect(within(device!).getByTestId('sublimits.kind')).toHaveAttribute('data-tone', 'neutral');
+    expect(text(device!, 'sublimits.status')).toBe("No answer of the provider: the device's own check");
+    expect(text(device!, 'sublimits.end')).toMatch(/^Ended when its time passed/);
+    expect(within(device!).getByTestId('sublimits.task.none')).toHaveTextContent('No task known');
+    expect(within(device!).queryByTestId('sublimits.device')).toBeNull();
+    expect(text(forbidden!, 'sublimits.status')).toBe('Answer 403');
+    expect(text(forbidden!, 'sublimits.end')).toMatch(/^Ended by an answered request/);
+    expect(within(forbidden!).getByTestId('sublimits.task.unreadable')).toHaveTextContent(
+      'A task of a workgroup you do not read',
+    );
+    expect(within(forbidden!).queryByTestId('sublimits.task.link')).toBeNull();
+    expect(text(noSession!, 'sublimits.end')).toMatch(/^Ended by a new version of the record/);
+    expect(within(noSession!).queryByTestId('sublimits.session')).toBeNull();
+    // the IDs only behind the copy controls
+    expect(screen.getByTestId('sublimits.page').textContent).not.toMatch(UUID);
+    expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('7');
+  });
+
+  it('names no record version for a limit of the own subscription, and no facts where there are none', async () => {
+    const t = await world();
+    t.client.on(LIMITS, () => ({ ...page([limit(1, { identity: null })]), primary: true }));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(within(rows()[0]!).queryByTestId('sublimits.facts')).toBeNull();
+    expect(within(rows()[0]!).getByTestId('sublimits.status')).toHaveTextContent('Answer 401');
+  });
+
+  it('loads the older pages with the hub’s cursor on request', async () => {
+    const t = await world();
+    t.client.on(LIMITS, (_body, target) =>
+      target.endsWith('cursor=older') ? page([limit(3, { kind: 'deferred', status: '429' })]) : page([limit(1), limit(2)], 'older'),
+    ); // prettier-ignore
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    // while the hub has a further page, the page states no number of the limits
+    expect(screen.queryByTestId('sublimits.page.count')).toBeNull();
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(t.client.of(LIMITS).map((request) => request.target)).toEqual([
+      `/v1/subscriptions/${SUB}/limits`,
+      `/v1/subscriptions/${SUB}/limits?cursor=older`,
+    ]);
+    expect(kinds()).toEqual(['blocked', 'blocked', 'deferred']);
+    expect(screen.queryByTestId('sublimits.page.rows.load-more')).toBeNull();
+    expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('3');
+  });
+
+  it('keeps the loaded limits when a further page fails, and reads them all again on "Reload"', async () => {
+    const t = await world();
+    let fail = true;
+    t.client.on(LIMITS, (_body, target) => {
+      if (target.endsWith('cursor=older')) {
+        if (fail) throw new HubError('unavailable', 503);
+        return page([limit(3)]);
+      }
+      return page([limit(1), limit(2)], 'older');
+    });
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() =>
+      expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'unavailable'),
+    );
+    expect(rows()).toHaveLength(2);
+    // a second "Load more" while nothing is read is the same request again
+    fail = false;
+    fireEvent.click(screen.getByTestId('sublimits.reload'));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByTestId('sublimits.load-failed')).toBeNull();
+    expect(t.client.of(LIMITS).filter((request) => !request.target.includes('cursor'))).toHaveLength(2);
+  });
+
+  it('says while it loads, when it failed, and that nothing was ever refused', async () => {
+    const t = await world();
+    let answer: () => unknown = () => {
+      throw new HubError('forbidden', 403);
+    };
+    t.client.on(LIMITS, () => answer());
+    open(t);
+    await waitFor(() => expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'forbidden'));
+    answer = () => new Promise(() => {});
+    fireEvent.click(screen.getByTestId('sublimits.reload'));
+    await waitFor(() => expect(screen.getByTestId('sublimits.loading')).toHaveTextContent('Loading the refusals'));
+    cleanup();
+    answer = () => page([]);
+    open(t);
+    await waitFor(() =>
+      expect(screen.getByTestId('sublimits.empty')).toHaveTextContent(
+        'This subscription was never refused or held back.',
+      ),
+    );
+  });
+
+  it('a malformed answer of the hub is a failure', async () => {
+    const t = await world();
+    t.client.on(LIMITS, () => ({ ...page([]), limits: 'noise' }));
+    open(t);
+    await waitFor(() =>
+      expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'unavailable'),
+    );
+  });
+
+  it('filters by kind and state and searches, in the address', async () => {
+    const t = await world();
+    t.client.on(LIMITS, () => page(EVERY));
+    const { router } = open(t, '?kind=blocked');
+    await waitFor(() => expect(kinds()).toEqual(['blocked', 'blocked', 'blocked']));
+    act(() => void router.navigate(`/subscriptions/limits/${SUB}?state=holds`));
+    await waitFor(() => expect(kinds()).toEqual(['blocked', 'deferred']));
+    act(() => void router.navigate(`/subscriptions/limits/${SUB}?state=ended&kind=runner_refused`));
+    await waitFor(() => expect(kinds()).toEqual(['runner_refused']));
+    act(() => void router.navigate(`/subscriptions/limits/${SUB}#q=model`));
+    await waitFor(() => expect(kinds()).toEqual(['refused_model']));
+  });
+
+  it('speaks German', async () => {
+    const t = await world();
+    t.client.on(LIMITS, () => page([limit(1), limit(4, { kind: 'refused_model', status: 'model_not_in_plan', model: 'model-x', end: { cause: 'version', at: null } })])); // prettier-ignore
+    open(t, '', 'de');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent('Ablehnungen und Sperren');
+    expect(within(rows()[0]!).getByTestId('sublimits.kind')).toHaveTextContent('Abgelehnt');
+    expect(within(rows()[0]!).getByTestId('sublimits.status')).toHaveTextContent('Antwort 401');
+    expect(within(rows()[0]!).getByTestId('sublimits.end')).toHaveTextContent('Gilt noch');
+    expect(within(rows()[1]!).getByTestId('sublimits.end')).toHaveTextContent(
+      'Beendet durch eine neue Version des Eintrags; ihre Zeit ist nicht gespeichert',
+    );
+  });
+
+  it('is a lazy route of the category, and a locked session signs in first', async () => {
+    const t = await world();
+    t.client.on(LIMITS, () => page([limit(1)]));
+    mount(t, routes as never, `/subscriptions/limits/${SUB}`);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    cleanup();
+    setPhase(t.store, 'locked');
+    const { router } = open(t);
+    await waitFor(() => expect(router.state.location.pathname).not.toBe(`/subscriptions/limits/${SUB}`));
+    expect(t.client.of(LIMITS)).toHaveLength(1);
+  });
+});

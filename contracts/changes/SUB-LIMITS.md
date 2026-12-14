@@ -21,6 +21,10 @@ The hub keeps every limit it made of a subscription and every observation of a s
 - `subscription-limits.request`: valid `first-page`, `next-page`; invalid `extra-field`, `cursor-not-base64url`.
 - `subscription-limits.response`: valid `basic`, `empty`; invalid `missing-limits`, `unknown-end-cause`, `with-error-text`.
 
+## Web
+- `enums/ui-views.json`: the pattern `/subscriptions/limits/:subscription` of the view type `settings`, the type of `/subscriptions`, so the UI health report names the page "Refusals and limits" instead of counting it as `other`.
+  The list of view types does not change.
+
 ## Audit
 Action `read.subscription.limits` (group `read`), detail empty.
 

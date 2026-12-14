@@ -14,7 +14,8 @@
 - `POST /volume/subscriptions {"user_id"}`: what the Claude subscriptions of the joined user need at volume, after the
   user's own client wrote the records (`web/e2e/volume/fixtures.ts`; a record is sealed under its owner's credential
   key, which this process never holds): their readings, the usage per person and session, and the subscriptions of
-  another owner (the founder) shared with the volume org (`subscriptions`).
+  another owner (the founder) shared with the volume org (`subscriptions`), and the limits of the user's first own
+  subscription with the observations that made them (`limits`, SUB-LIMITS).
 - `POST /volume/live {"seconds", "rate"}`: live load for `seconds` - session events of the live sessions (in other
   tasks of the big workgroup), about `rate` per second in total, stored and announced like the outbox does.
 
@@ -117,6 +118,7 @@ COUNTS: dict[str, int] = {
     "subscription_sessions": 300,
     "subscription_people": 5,
     "founder_subscriptions": 12,
+    "subscription_limits": 300,
     "fleet_devices": 4,
     "fleet_vms": 235,
     "fleet_orgs": 6,
@@ -128,6 +130,8 @@ COUNTS: dict[str, int] = {
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
 with about 3 300 membership-log entries does not finish within 5 minutes (decisions/KOR-35.md section 7). The
 subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20). `vault_items`:
+`subscription_limits`: the limits of the joined user's first own subscription (SUB-LIMITS), several pages of its page
+"Refusals and limits". `vault_items`:
 the items of the joined user's personal vault collection (ADR-904 S1e), more than the landing page and the first window
 of its full list show; they are sealed under the user's credential key, which this process never holds, so the user's
 own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count.
@@ -1618,7 +1622,56 @@ class Seeder:
                 sessions,
             )
             cursor.executemany(USAGE_UPSERT, usage)
-        return {"own": len(own), "shared": len(shared), "sessions": len(sessions), "people": len(people)}
+            limited = self.limits(cursor, own[:1], [row[0] for row in sessions], counts["subscription_limits"], at)
+        return {
+            "own": len(own),
+            "shared": len(shared),
+            "sessions": len(sessions),
+            "people": len(people),
+            "limits": limited,
+        }
+
+    LIMIT_KINDS = (
+        ("blocked", "401"),
+        ("deferred", "429"),
+        ("exhausted", "429"),
+        ("refused_model", "model_not_in_plan"),
+    )
+    """The limits of the data set with the status of the observation that made each (`agent_hub.models.limits`)."""
+
+    def limits(self, cursor: Any, records: Sequence[UUID], sessions: Sequence[str], count: int, at: datetime) -> int:
+        """`count` limits of the first of `records` made by the sessions in turn, one a minute back from `at`, each with
+        the observation that made it - as `agent_hub.models.limits.observe` keeps them (rows without content) - and
+        every fifth a refusal of the runner's own check without one; the older half ended. The number made."""
+        assert self.org is not None
+        assert self.device is not None
+        if not records or not sessions:
+            return 0
+        record, org, device = str(records[0]), self.org.id, self.device.id
+        limited, observed = [], []
+        for index in range(count):
+            made, session = at - timedelta(minutes=index + 1), sessions[index % len(sessions)]
+            kind, status = ("runner_refused", None) if index % 5 == 4 else self.LIMIT_KINDS[index % 4]
+            until = None if kind == "blocked" else made + timedelta(minutes=5)
+            ended = made + timedelta(minutes=2) if index >= count // 2 and kind == "blocked" else None
+            model = "model-x" if kind == "refused_model" else None
+            limited.append(
+                (str(uuid7()), record, kind, model, "1", made, until, ended, org, session, device, made,
+                 "record_unreadable" if status is None else None)
+            )  # fmt: skip
+            if status is not None:
+                observed.append((str(uuid7()), session, 1, org, device, record, status, model, kind, made, made))
+        cursor.executemany(
+            "INSERT INTO hub.access_limit (id, access_key, kind, model, identity, at, until, ended_at, org_id,"
+            " session_id, device_id, created_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            limited,
+        )
+        cursor.executemany(
+            "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, model,"
+            " effect, at, received_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            observed,
+        )
+        return count
 
     def founder_subscriptions(self, connection: Connection, count: int, at: datetime) -> list[UUID]:
         """`count` subscriptions of the founder shared with the volume org, with their readings (once: the founder's
