@@ -1,7 +1,8 @@
 """U-HUB-urgency (ADR-1148 sections 2 and 3): the rule holds a main session on the organization's subscriptions while
 the figure of its variant is strictly below the threshold of its task's urgency (`low` 10, `normal` 6, `high` 3
 percent, `urgent` never), releases it once the figure is back at the threshold and the hold lasted 15 minutes, and at
-once for a raised urgency, no figure, the switch off, another access or a wait of its own. Nothing else is held."""
+once in the decision made for a raise of the urgency whose threshold the figure reaches, for `urgent`, no figure, the
+switch off, another access or a wait of its own. Nothing else is held."""
 
 from __future__ import annotations
 
@@ -176,19 +177,68 @@ def test_the_minimum_hold_is_kept_then_the_figure_releases(keys: Keys) -> None:
     assert released.until is None
 
 
-def test_a_raised_urgency_releases_at_once_when_the_figure_reaches_its_threshold(keys: Keys) -> None:
+def test_the_decision_for_a_raise_releases_at_once_when_the_figure_reaches_its_threshold(keys: Keys) -> None:
+    """The decision made for the change of the urgency (`raised_from`) ends the hold at once (section 3 point 3)."""
     found = _held(keys)
-    raised = _later(keys, found, 60, urgency="high")
+    raised = _later(keys, found, 60, urgency="high", raised_from="normal")
     verdict = judged(keys, raised, 4.0)
     assert (verdict.hold, verdict.cause, verdict.urgency, verdict.threshold) == (False, "urgency", "high", 3.0)
+    assert (verdict.free_percent, verdict.differs, verdict.until) == (4.0, True, None)
+    # exactly at the new threshold counts as reaching it
+    assert judged(keys, raised, 3.0).cause == "urgency"
     # raised, but the figure is still below the new threshold: the hold stands
+    below = judged(keys, raised, 2.99)
+    assert (below.hold, below.cause, below.differs) == (True, None, False)
+
+
+def test_a_raise_below_its_threshold_then_a_rising_figure_keeps_the_minimum_hold(keys: Keys) -> None:
+    """Held at `low`, raised to `high` at 2 %: the hold stands. A minute later the figure is 3.1 %: no one changed the
+    urgency then, so the hold stands until the minimum hold has passed, and the figure ends it (section 3 point 4)."""
+    found = _held(keys, 2.0, urgency="low")
+    raised = _later(keys, found, 60, urgency="high", raised_from="low")
     assert judged(keys, raised, 2.0).hold
-    # raised to `urgent`: released at once, no figure is read
-    figures = Figures(0.0, raised.now)
-    to_urgent = replace(raised, urgency="urgent")
+    later = _later(keys, raised, 60, raised_from=None)
+    kept = judged(keys, later, 3.1)
+    assert (kept.hold, kept.cause, kept.threshold) == (True, None, 3.0)
+    early = _later(keys, later, rule.HOLD_MIN.total_seconds() - 121)
+    assert judged(keys, early, 3.1).hold
+    due = _later(keys, early, 1)
+    assert due.now - found.now == rule.HOLD_MIN
+    released = judged(keys, due, 3.1)
+    assert (released.hold, released.cause, released.free_percent) == (False, "figure", 3.1)
+
+
+def test_a_higher_urgency_at_a_later_look_is_no_raise(keys: Keys) -> None:
+    """The urgency the session was held at plays no part: a look that is not the decision for the change (placement,
+    another trigger, the periodic review) ends the hold by the figure only after the minimum hold."""
+    found = _held(keys)
+    higher = _later(keys, found, 60, urgency="high")
+    assert (higher.raised_from, judged(keys, higher, 50.0).hold) == (None, True)
+
+
+def test_lowered_then_raised_back_releases_at_once(keys: Keys) -> None:
+    """Held at `normal`, lowered to `low` at 7 % (still held, 7 < 10), raised back to `normal`: 7 % reaches 6 %, so the
+    decision for that raise ends the hold at once, before the minimum hold."""
+    found = _held(keys)
+    lowered = _later(keys, found, 60, urgency="low")
+    assert judged(keys, lowered, 7.0).hold
+    back = _later(keys, lowered, 60, urgency="normal", raised_from="low")
+    verdict = judged(keys, back, 7.0)
+    assert (verdict.hold, verdict.cause, verdict.threshold) == (False, "urgency", 6.0)
+    assert back.now - found.now < rule.HOLD_MIN
+
+
+@pytest.mark.parametrize("raised_from", ["normal", None])
+def test_urgent_ends_a_hold_at_once_without_a_figure(keys: Keys, raised_from: str | None) -> None:
+    """Raised to `urgent` (the decision for the change), or `urgent` at any other look: the hold ends at once with the
+    cause `urgency` and no figure is read - a task that is `urgent` is never held."""
+    found = _held(keys)
+    to_urgent = _later(keys, found, 60, urgency="urgent", raised_from=raised_from)
+    figures = Figures(0.0, to_urgent.now)
     with keys.hub.pool.connection() as connection:
         urgent = rule.judge(connection, to_urgent, on=True, platform=no_platform, figure=figures)
     assert (urgent.hold, urgent.cause, urgent.free_percent, figures.asked) == (False, "urgency", None, [])
+    assert (urgent.threshold, urgent.differs) == (None, True)
 
 
 def test_a_lowered_urgency_is_no_raise(keys: Keys) -> None:
@@ -198,6 +248,15 @@ def test_a_lowered_urgency_is_no_raise(keys: Keys) -> None:
     # at the lowered threshold before the minimum hold: kept; after it, released by the figure
     assert judged(keys, lowered, 10.0).hold
     assert judged(keys, _later(keys, lowered, rule.HOLD_MIN.total_seconds()), 10.0).cause == "figure"
+
+
+@pytest.mark.parametrize(("before", "after"), [("high", "normal"), ("normal", "normal"), ("high", "low")])
+def test_a_decision_for_a_change_that_is_no_raise_never_releases_at_once(keys: Keys, before: str, after: str) -> None:
+    """Whatever the decision is told, only a raise ends a hold before the minimum hold."""
+    found = _held(keys)
+    changed = _later(keys, found, 60, urgency=after, raised_from=before)
+    verdict = judged(keys, changed, 50.0)
+    assert (verdict.hold, verdict.cause) == (True, None)
 
 
 @pytest.mark.parametrize(

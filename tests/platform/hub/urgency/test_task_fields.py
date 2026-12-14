@@ -31,19 +31,27 @@ from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.urgency.support import started
 from tests.platform.hub.usage.support import window
 
-Calls = list[tuple[list[UUID], str, Any]]
+Calls = list[tuple[list[UUID], str, Any, str | None]]
 
 
 @pytest.fixture
 def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
-    """The decisions made again, recorded in place of `access.decide_again`."""
+    """The decisions made again, recorded in place of `access.decide_again`: `(sessions, trigger, effects,
+    raised_from)`."""
     found: Calls = []
 
     def decide_again(
-        _connection: Any, sessions: list[UUID], _now: Any, *, trigger: str, effects: Any, notices: list[Any]
+        _connection: Any,
+        sessions: list[UUID],
+        _now: Any,
+        *,
+        trigger: str,
+        effects: Any,
+        notices: list[Any],
+        raised_from: str | None,
     ) -> list[UUID]:
         assert notices == []  # the caller collects the notification rows of the decisions
-        found.append((sessions, trigger, effects))
+        found.append((sessions, trigger, effects, raised_from))
         return sessions
 
     monkeypatch.setattr(access, "decide_again", decide_again)
@@ -67,10 +75,12 @@ def test_a_changed_urgency_decides_the_live_main_sessions_again(keys: Keys, call
     _session(keys, main, state="stopped")
     _session(keys, main, device_id=None)
     _put(keys, task, urgency="high")
-    [(sessions, trigger, effects)] = calls
+    [(sessions, trigger, effects, raised_from)] = calls
     assert sessions == sorted([UUID(main), UUID(other)])
     assert trigger == "urgency"
     assert isinstance(effects, Effects)
+    # a raise from `normal`: the decisions carry the urgency before it
+    assert raised_from == "normal"
     # the same urgency again changes nothing; a change of another field decides nothing
     _put(keys, task, urgency="high")
     [(status,)] = keys.rows("SELECT status FROM hub.task WHERE id = %s", task)
@@ -78,6 +88,37 @@ def test_a_changed_urgency_decides_the_live_main_sessions_again(keys: Keys, call
     _put(keys, task, status=other_status)
     assert keys.rows("SELECT status FROM hub.task WHERE id = %s", task) == [(other_status,)]
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "raised_from"),
+    [
+        ("normal", "low", None),  # lowered: no raise
+        ("high", "normal", None),  # lowered
+        ("low", "normal", "low"),  # raised back
+        ("low", "urgent", "low"),  # raised to `urgent`
+    ],
+)
+def test_only_a_raise_carries_the_urgency_before_it(
+    keys: Keys, calls: Calls, first: str, then: str, raised_from: str | None
+) -> None:
+    task, _main = started(keys)
+    keys.execute("UPDATE hub.task SET urgency = %s WHERE id = %s", first, task)
+    _put(keys, task, urgency=then)
+    assert [call[3] for call in calls] == [raised_from]
+
+
+def test_the_step_hears_the_values_before_the_request(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The extension point names the stored value of each changed field before the request (`previous`)."""
+    heard: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    def step(*_args: Any, **named: Any) -> None:
+        heard.append((dict(_args[2]), dict(named["previous"])))
+
+    task, _main = started(keys)
+    monkeypatch.setattr(fields, "hooks", lambda name: [step] if name == "after" else [])
+    _put(keys, task, urgency="low")
+    assert heard == [({"urgency": "low"}, {"urgency": "normal"})]
 
 
 def test_a_task_without_a_live_main_session_decides_nothing(keys: Keys, calls: Calls) -> None:

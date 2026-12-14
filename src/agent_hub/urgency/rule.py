@@ -12,12 +12,15 @@ with the wait `{until, dfx_choice: false}` and the reason `REASON`.
   key, on DFX access, in the relay form, a subagent, and a task of urgency `urgent` are never held.
 - **When** (section 3): held while the figure of the session's variant (`org_figure`: `summary.org_figure` over
   `summary.org_rows`; `fable` for a session on a model of that family) is strictly below the threshold of its task's
-  urgency (`THRESHOLDS`). An open hold is released once the figure is at its threshold or above and the hold lasted at
-  least `HOLD_MIN` (cause `figure`); at once, whatever the minimum hold, with the cause `urgency` when the urgency was
-  raised so that the figure reaches its threshold (or to `urgent`), `no_figure` when the organization has no figure
-  (fail open: without a figure nothing is held), `switch_off` when the feature is off, `access` when the walk no
-  longer gives the session an access of the organization's subscriptions (or it is no session of section 2 any more),
-  and `quota_wait` when the walk gives it a wait of its own.
+  urgency (`THRESHOLDS`). An open hold is released once the figure is at the threshold of the task's current urgency or
+  above and the hold lasted at least `HOLD_MIN` (cause `figure`); at once, whatever the minimum hold, with the cause
+  `urgency` in the decision made for a raise of the task's urgency (`Subject.raised_from`, trigger `TRIGGER`) when the
+  figure reaches the new urgency's threshold, and whenever the task is `urgent`; `no_figure` when the organization has
+  no figure (fail open: without a figure nothing is held), `switch_off` when the feature is off, `access` when the walk
+  no longer gives the session an access of the organization's subscriptions (or it is no session of section 2 any
+  more), and `quota_wait` when the walk gives it a wait of its own. Every other look - the placement, a decision made
+  again for another trigger, the periodic review - ends a hold by the figure only with the minimum hold, also after a
+  raise: the immediate release belongs to the change of the urgency itself.
 - **Until** (section 4 point 2): `until` of a held order is the time of the hub's next look, `access.recheck(now,
   HOLD_NEXT, waiting)`, which keeps its time while it lies ahead; it is no release time.
 """
@@ -102,7 +105,8 @@ class Subject:
     depth, whether it is the hosted orchestrator and whether its runner obeys the access orders; its task's urgency,
     whether it runs a model of the Fable family, the source of the order the walk gave it (`own`, `shared`, `file`;
     None for DFX access and without an access), whether that order waits of its own (`waits`), the hub time and until
-    when its current order waits (`waiting`, for `recheck`)."""
+    when its current order waits (`waiting`, for `recheck`), and the urgency the task had before the change of its
+    urgency this decision is made for (`raised_from`, only when the change raised it)."""
 
     session: UUID
     task: UUID
@@ -116,6 +120,10 @@ class Subject:
     waits: bool
     now: datetime
     waiting: datetime | None = None
+    raised_from: str | None = None
+    """The urgency before the change of the task's urgency this decision is made for, when that change raised it to
+    `urgency` (`agent_hub.urgency.task_fields`, trigger `TRIGGER`); None for every other look - only then may the
+    figure end an open hold before `HOLD_MIN` (module docstring)."""
 
     @property
     def variant(self) -> str:
@@ -179,10 +187,12 @@ def _verdict(subject: Subject, opened: OpenHold | None, **found: Any) -> Verdict
 
 
 def _release(opened: OpenHold, subject: Subject, free: float, threshold: float) -> str | None:
-    """The cause the figure `free` ends the open hold with, None while the hold stands (module docstring)."""
+    """The cause the figure `free` ends the open hold with at the threshold of the task's current urgency, None while
+    the hold stands (module docstring): at once in the decision made for a raise of the urgency, else after the
+    minimum hold."""
     if free < threshold:
         return None
-    if raised(opened.urgency, subject.urgency):
+    if subject.raised_from is not None and raised(subject.raised_from, subject.urgency):
         return URGENCY
     if subject.now - opened.held_at >= HOLD_MIN:
         return FIGURE

@@ -81,9 +81,11 @@ fields of one request that only together have a meaning - a type with its parent
 section 2, `agent_hub.workitems.task_fields`) - and the request as it is then applied; `on` says whether the feature
 `work_management` is on."""
 TASK_AFTER = ExtensionPoint("task_fields", "after_update")
-"""An area's step after a request changed a task (`after_update(connection, task, changed, now, actor, effects)`): the
-audit rows and frames of the other tasks the triggers of the row changed with it (ADR-906 section 2: the sub-tasks
-that follow their parent)."""
+"""An area's step after a request changed a task (`after_update(connection, task, changed, now, actor, effects, *,
+previous)`): the audit rows and frames of the other tasks the triggers of the row changed with it (ADR-906 section 2:
+the sub-tasks that follow their parent), and the decision of the access made again for a changed urgency (ADR-1148
+section 4 point 3). `changed` holds the new value of every field the request changed, `previous` the stored value of
+each of them before the request."""
 TASK_DETAIL = ExtensionPoint("task_fields", "audit_detail")
 """An area's part of the task's own audit row `task.fields` (`audit_detail(connection, task, changed)`, a mapping of
 flat values): what the triggers of the row changed on the task itself with the request, which is no field of it (ADR-906
@@ -348,8 +350,9 @@ def update(
         detail.update(step(connection, task, changed))
     audit(connection, actor, "task.fields", task, now, detail=detail)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
+    previous = {name: current[name] for name in changed}
     for step in hooks("after"):
-        step(connection, task, changed, now, actor, effects)
+        step(connection, task, changed, now, actor, effects, previous=previous)
     return task
 
 

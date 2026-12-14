@@ -60,14 +60,18 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    The threshold is the owner's literal one; the minimum hold stops a figure that moves around the threshold from pausing and continuing a session more often than every 15 minutes.
    The owner decided the 15 minutes of the minimum hold and of the next look (§4 point 2).
 3. It is released at once, whatever the minimum hold, in these cases:
-   - its task's urgency was raised above the urgency it was held at and the figure reaches the threshold of the new urgency (cause `urgency`);
-   - its task's urgency is `urgent` (cause `urgency`): the hold ends without a figure being read;
+   - in the decision made for a change of its task's urgency (the trigger `urgency` of §4 point 3), when that change raised the urgency above the one before it and the figure is at the threshold of the new urgency or above (cause `urgency`);
+   - its task's urgency is `urgent`, at any decision (cause `urgency`): the hold ends without a figure being read, because a task that is `urgent` is never held;
    - the organization has no figure (cause `no_figure`);
    - the switch is off (cause `switch_off`);
    - the session is no longer one of §2 point 1 for any reason - the walk gives it another access than the organization's subscriptions or none, or it is a hosted orchestrator, a subagent or on a runner that does not carry out orders (cause `access`);
    - the walk gives it a wait of its own, a used-up access of ADR-081 §4 point 3 (cause `quota_wait`).
-4. A raise to an urgency whose threshold the figure is still below leaves the hold as it is: the row keeps the urgency and the threshold it was held at, and the hold ends by the figure, at the threshold of the task's current urgency, or by a later raise.
-   A lowered urgency ends no hold by itself; the figure must then reach the higher threshold of the lower urgency.
+4. The immediate release of a raise belongs to the change of the urgency itself: only the decision made for that change knows the urgency before it (`previous` of the extension point `agent_hub.tasks.fields.TASK_AFTER`, carried as `raised_from` through `access.decide_again` to `agent_hub.urgency.rule.judge`).
+   Every other decision - the placement, a decision made again for another trigger, the periodic review - ends a hold by the figure only after the minimum hold, at the threshold of the task's current urgency (cause `figure`), whatever urgency the session was held at.
+   A raise to an urgency whose threshold the figure is still below leaves the hold as it is: the row keeps the urgency and the threshold it was held at, and the hold ends by the figure after the minimum hold, or by a later raise whose threshold the figure reaches.
+   A figure that reaches the new threshold only after the raise does not end the hold before the minimum hold: nobody changed the urgency then, and the minimum hold stops the flapping of point 2.
+   A lowered urgency ends no hold; the figure must then reach the higher threshold of the lower urgency, after the minimum hold.
+   An urgency lowered and raised back is a raise in its second change: the hold ends at once when the figure reaches the threshold of the urgency it was raised to.
    Whatever the row keeps, the task page and the agent tool name the task's current urgency and its threshold (§7 point 2), the one that decides the release; the urgency and the threshold the session was held at stay in the row and in the audit `session.urgency_held`.
 5. **Without a figure the rule holds nothing (fail open).**
    No figure means no subscription of the organization has a reading with a figure (`org_figure` is None), and a measurement gap must never stop the platform.
@@ -82,10 +86,14 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    No client shows it as a time the task continues.
 3. The rule is evaluated whenever the hub decides the access: at the placement of a main session, at every decision made again (ADR-818 §6), and within 60 s by `models.access_review` for every live session on a subscription of the organization.
    It is evaluated at once when a task's urgency changes while the switch is on: the trigger `urgency`, from `PUT /v1/tasks/{task}/fields` through the step after a change of the task's fields (`agent_hub.urgency.task_fields`, extension point `agent_hub.tasks.fields.TASK_AFTER`), for the task's live main sessions placed on a device.
+   The extension point names the changed fields' values before the request (`previous`); for a raise these decisions carry the urgency before it (`raised_from`), the only way to the immediate release of §3 point 3.
    Its frames and hints go out with the request's effects after the commit.
    When that decision moves a session to another access, the notification `model.switched` of the task's owner is published after the commit as well, as every other caller of `access.decide_again` publishes its rows after its commit.
    The step records one signal `urgency.notified` per notification row on the request's effects, and `agent_hub.urgency.signals` publishes each row on the notification worker (`notifications.rules.publish_rows`).
    The periodic review judges the same without a lock first (`access.changes`) and decides only for a session whose order or hold would change.
+   It never carries `raised_from`, and it cannot take the release of a raise with the wrong cause.
+   The request holds the task's row lock from before its change of the urgency until its commit; the decision made again of the review takes that lock first and then reads the urgency and the open hold again.
+   So the review sees the new urgency only after the request's own decision has released the hold, or has left it standing because the figure is below the new threshold.
 4. The decision is recorded like every decision (`hub.session_access`, `hub.access_decision` with the reason `urgency_hold`, the log line `access.chosen`).
 
 ### 5. How the hold reaches the device, and what waits

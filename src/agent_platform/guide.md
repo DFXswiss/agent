@@ -2537,8 +2537,9 @@ owner's own subscription is used up until `wait_until`; `task model-consent` let
 
 `blocked/urgency_hold` (agent state `paused`, next action `urgency`) is a task paused by its urgency.
 While the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency, the hub holds its main session: `low` below 10 %, `normal` below 6 %, `high` below 3 %, `urgent` never.
-No agent works on it meanwhile, and its prompts wait; it continues by itself once the figure is back at its threshold.
-Raising the urgency lifts the pause at once when the figure reaches the new threshold, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
+No agent works on it meanwhile, and its prompts wait; it continues by itself once the figure is back at its threshold and the pause lasted at least 15 minutes.
+Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
+A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
 `task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general` or `fable`, `held_since`, the `figure` now with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
 `subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now, the most held first, how many tasks the rule holds (`held`), the figure of each variant and its `line`.

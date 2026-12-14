@@ -13,7 +13,7 @@ Producer: the hub; consumers: the web client and the agent tool.
 - `api/config.response.json`: `features.urgency_quota_pause` (boolean, optional: absent from a hub before it, which a client reads as off).
 - `api/objects.json#/$defs/urgency_hold` (new): `{session_id, urgency, threshold, variant, held_since, figure}`.
   `urgency` is the task's current urgency, `low`, `normal` or `high` (an `urgent` task is never held), and `threshold` its threshold, the one that decides the release, also after the urgency changed during the hold; `variant` is `general` or `fable`; `figure` is `{free_percent, measured_at}` of that variant now, or null when the organization has no figure.
-  No field names a time the task continues: it continues by itself once the figure is at the threshold, at once when the urgency is raised to one whose threshold the figure reaches, and always with `urgent`.
+  No field names a time the task continues: it continues by itself once the figure is at the threshold and the hold lasted its minimum time, at once when the urgency is raised to one whose threshold the figure reaches at that moment, and always with `urgent`.
 - `api/objects.json#/$defs/urgency_percent` (new): a percentage from 0 to 100.
 - `api/task-get.response.json`: optional `urgency_hold`, the open hold of the task's main session or null.
 - `api/subscriptions-summary.response.json`: optional `urgency_holds` = `{thresholds: {low, normal, high}, orgs: [{org_id, held, general, fable}]}`.
@@ -32,6 +32,7 @@ Producer: the hub; consumers: the web client and the agent tool.
 ## Audit
 
 - `session.urgency_held` `{urgency, threshold, variant, free_percent}` and `session.urgency_released` `{cause, free_percent, held_seconds}` (ADR-1148 section 8), with their contracts under `audit/` and in `enums/audit-actions.json`.
+  The `cause` `urgency` is a raise whose threshold the figure reaches, in the decision made for that change, or a task that is `urgent`; a figure that reaches the threshold at any later look ends the hold after the minimum hold with `figure` (ADR-1148 section 3).
 
 ## Fixtures
 

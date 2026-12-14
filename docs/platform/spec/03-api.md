@@ -3436,6 +3436,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     `wait`: nothing the session may use is free, a main session with a kind starts on that access and waits until `wait.until`;
     or, with `cause.reason` `urgency_hold` (ADR-1148 §4), the urgency rule holds the main session on the organization's subscription the order names: `wait.until` is then the time of the hub's next look, not a release, `dfx_choice` is false, and the runner carries it out like every wait;
     `cause.trigger` `urgency` names a decision the hub made again because the task's urgency changed (`PUT /v1/tasks/{task}/fields`, while the switch `urgency_quota_pause` is on); when it moves a session to another access, the notification `model.switched` of the task's owner is published after the request's commit (signal `urgency.notified`, `agent_hub.urgency.signals`).
+    Only that decision, for a raise, ends a hold at once when the figure reaches the new urgency's threshold; every other decision ends it by the figure after the minimum hold of 15 minutes (ADR-1148 §3).
     A runner that announced the feature `model.access_order` provisions exactly the ordered access after its own check, never another one, and reports a refused order as `access_refused`; without the field - a session the hub has not decided for, a hub with `subscriptions.api` below 6 - such a runner starts and resumes the session on no model access, and it fails with `access_order_missing`.
     An order made for such a runner is a placement that counts for the next choice; an order for an older runner, which reads past the field and still chooses itself, is recorded as not applied.
     A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
@@ -3973,6 +3974,7 @@ quota wait, `cause:"github_quota"`, and the continuation after a model error, `c
 runner's).
 The hub also writes the audit rows of the urgency rule itself (ADR-1148 §8; actor `hub`, with the task and the session, no outbox item).
 `session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`).
+`figure` is the figure at the threshold of the task's current urgency after the minimum hold; `urgency` is a raise whose threshold the figure reaches, in the decision made for that change, or a task that is `urgent` (ADR-1148 §3).
 The audit chain holds no fractions: `threshold` is an integer, `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999, so a figure below its threshold never reads as the threshold), null in a release where the hub read no figure, and `held_seconds` an integer.
 The continued turn after a release keeps the runner's audit `session.continued` with the cause `model`.
 

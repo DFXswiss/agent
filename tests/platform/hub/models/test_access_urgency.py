@@ -375,6 +375,83 @@ def test_a_raised_urgency_releases_at_once_through_the_task_route(keys: Keys) ->
     assert [row[0] for row in _holds(keys, session)] == ["normal", "low"]
 
 
+def _urgency(keys: Keys, session: str, urgency: str) -> None:
+    """`PUT /v1/tasks/{task}/fields` with the urgency, for the task of the session."""
+    task = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
+    response = keys.bill.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": urgency})
+    assert response.status_code == 200, response.text
+
+
+def test_a_raise_below_its_threshold_then_a_rising_figure_keeps_the_minimum_hold(keys: Keys) -> None:
+    """Held at `normal` at 2 %, raised to `high` (3 %): the hold stands. The figure reaches 3.1 % a minute later: the
+    periodic review keeps the hold until it lasted 15 minutes - nobody changed the urgency then -, then the figure ends
+    it (cause `figure`, section 3 point 4)."""
+    record = _low(keys, 98.0)
+    session = _obeying(keys)
+    held_at = _now(keys)
+    _placed(keys, session)
+    _later(keys, 1)
+    _urgency(keys, session, "high")
+    assert _holds(keys, session) == [("normal", None, None)]
+    _used(keys, record, 96.9)
+    _later(keys, 1)
+    assert occasions.review(keys.hub) >= 1
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert _current(keys, session)[5]["reason"] == rule.REASON
+    released_at = _later(keys, 13)
+    assert released_at - held_at == rule.HOLD_MIN
+    assert occasions.review(keys.hub) >= 1
+    assert _holds(keys, session) == [("normal", released_at, "figure")]
+    assert _audits(keys, session)[-1][1]["cause"] == "figure"
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+
+
+def test_lowered_then_raised_back_releases_at_once_through_the_task_route(keys: Keys) -> None:
+    """Held at `normal` at 5 %, the figure reaches 7 %, lowered to `low` (10 %): the hold stands. Raised back to
+    `normal`, whose threshold (6 %) 7 % reaches: released at once, before the minimum hold, cause `urgency`."""
+    record = _low(keys)
+    session = _obeying(keys)
+    _placed(keys, session)
+    _used(keys, record, 93.0)
+    _later(keys, 1)
+    _urgency(keys, session, "low")
+    assert _holds(keys, session) == [("normal", None, None)]
+    released_at = _later(keys, 1)
+    _urgency(keys, session, "normal")
+    assert _holds(keys, session) == [("normal", released_at, "urgency")]
+    assert _decisions(keys, session)[-1][:2] == (rule.TRIGGER, None)
+    assert _audits(keys, session)[-1][1]["cause"] == "urgency"
+    assert _waits(keys, session) == (None, False)
+
+
+def test_a_raise_to_urgent_releases_at_once_through_the_task_route(keys: Keys) -> None:
+    record = _low(keys, 99.0)
+    session = _obeying(keys)
+    _placed(keys, session)
+    released_at = _later(keys, 1)
+    _urgency(keys, session, "urgent")
+    assert _holds(keys, session) == [("normal", released_at, "urgency")]
+    assert _current(keys, session)[1:5] == ("subscription", SHARED, record, None)
+
+
+def test_a_lowering_never_releases_through_the_task_route(keys: Keys) -> None:
+    """Held at `normal`; the figure is back at 50 %, above every threshold. A lowering to `low` within the minimum hold
+    releases nothing; the periodic review ends the hold once it lasted 15 minutes (cause `figure`)."""
+    record = _low(keys)
+    session = _obeying(keys)
+    held_at = _now(keys)
+    _placed(keys, session)
+    _used(keys, record, 50.0)
+    _later(keys, 2)
+    _urgency(keys, session, "low")
+    assert _holds(keys, session) == [("normal", None, None)]
+    assert _current(keys, session)[5]["reason"] == rule.REASON
+    released_at = _later(keys, 13)
+    assert released_at - held_at == rule.HOLD_MIN
+    assert occasions.review(keys.hub) >= 1
+    assert _holds(keys, session) == [("normal", released_at, "figure")]
+
+
 def test_switched_off_nothing_is_held_and_an_open_hold_ends(keys: Keys) -> None:
     record = _low(keys)
     held = _obeying(keys)
