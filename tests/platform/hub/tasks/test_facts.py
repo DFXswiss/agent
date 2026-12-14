@@ -183,9 +183,9 @@ def test_the_effective_profile_is_served_for_every_session(desk: Desk, monkeypat
     calls: list[int] = []
     many = store.effective_many
 
-    def counted(connection: Any, ids: Any) -> Any:
+    def counted(connection: Any, ids: Any, **options: Any) -> Any:
         calls.append(len(ids))
-        return many(connection, ids)
+        return many(connection, ids, **options)
 
     monkeypatch.setattr(store, "effective_many", counted)
     desk.online(desk.scene.device)

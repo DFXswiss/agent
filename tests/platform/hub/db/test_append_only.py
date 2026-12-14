@@ -251,6 +251,13 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # cleared, the resolution cleared outside completed, status_at set) before every insert and update (ADR-906
     # section 1, migration 20261211180655_workflows)
     expected.append(("task", "task_workflow_status", "O", 1 | 2 | 4 | 16, "task_workflow_status"))
+    # and the hierarchy and keys of a task (ADR-906 section 2, migration 20261212172315_issue_types): the guard of its
+    # tree before an insert and an update (a sub-task takes its parent's topic, a colour stays only on an epic), the
+    # topic of its sub-tasks after an update, and the end of its key and the next one of its topic after an insert and
+    # an update
+    expected.append(("task", "task_key_assign", "O", 1 | 4 | 16, "task_key_assign"))
+    expected.append(("task", "task_subtask_topic", "O", 1 | 16, "task_subtask_topic"))
+    expected.append(("task", "task_tree", "O", 1 | 2 | 4 | 16, "task_tree"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...

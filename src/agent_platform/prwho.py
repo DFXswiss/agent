@@ -46,6 +46,7 @@ import httpx
 from agent_platform import githubapp, involvement, pulls
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
+from agent_platform.taskkeys import Keys
 
 NONE_HERE = "No platform session in the workgroups you read made this pull request"
 """What the tool can say without a creator: it never sees the workgroups the user does not read."""
@@ -92,11 +93,12 @@ def _handle(number: object) -> str | None:
     return f"#{number}" if isinstance(number, int) else None
 
 
-def _task(task: dict[str, Any]) -> dict[str, Any]:
+def _task(task: dict[str, Any], keys: Keys) -> dict[str, Any]:
     return {
         "task_id": task["task_id"],
         "number": task["number"],
         "handle": _handle(task["number"]),
+        **keys.of(task.get("org_id"), task),
         "title": task["title"],
         "state": task["state"],
         "org_id": task["org_id"],
@@ -148,18 +150,19 @@ def pr_who(account: Account, ref: str, environ: Mapping[str, str]) -> dict[str, 
     places = pulls.readable_places(account)
     found = involvement.read(account, places, (repo, number), ref, pulls.open_row, commits=False)
     tasks = {task["task_id"]: task for task in found["tasks"]}
+    keys = Keys(account)
     made = _creation(found["entries"])
     creator = None
     if made is not None:
         creator = {
-            **_task(tasks[made["task_id"]]),
+            **_task(tasks[made["task_id"]], keys),
             "role": made["role"],
             "session_id": made["session_id"],
             "at": made["at"],
         }
     others = [
         {
-            **_task(task),
+            **_task(task, keys),
             "roles": task["roles"],
             "sessions": [session["session_id"] for session in task["sessions"] if session["roles"]],
         }
@@ -205,7 +208,7 @@ def _responsible_task(found: dict[str, Any]) -> str | None:
 def _linked_task(account: Account, task: dict[str, Any]) -> dict[str, Any]:
     # the web client is served by the hub itself (`agent_hub.static_routes`): the task's page at the hub's origin
     url = f"{account.origin.rstrip('/')}/o/{task['org_id']}/t/{task['task_id']}"
-    return {**_task(task), "url": url}
+    return {**_task(task, Keys(account)), "url": url}
 
 
 def _person_text(person: dict[str, Any] | None, error: str | None) -> str:

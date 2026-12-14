@@ -1,6 +1,7 @@
 # DIRECT-MESSAGES – direct messages between members of an organization
 
-Additive changes (ADR-027 section 3). ADR-1050, 03-api.md section 4.12a, 04-crypto.md section 4.19, 02-data-model.md
+Additive changes (ADR-027 section 3).
+ADR-1050, 03-api.md section 4.12a, 04-crypto.md section 4.19, 02-data-model.md
 section 2.6.
 
 - `api/direct-messages-{post,conversations,list,get,read-put}.{request,response}.json` and their rows in
@@ -28,5 +29,6 @@ section 2.6.
   `fixtures/audit/read.direct_messages.*`, `fixtures/ws/sse/direct_message`, `fixtures/ws/sse/frame/valid/direct-message.json`.
 
 Rollout: the hub migration `20261212154500_direct_messages`, then the hub (feature on in `dev`, `local`), then the agent
-tool (`agent-platform message …`) and the web. An older hub answers every route `404`; an older client lists a
+tool (`agent-platform message …`) and the web.
+An older hub answers every route `404`; an older client lists a
 `message.direct` notification with the target kind it does not know.

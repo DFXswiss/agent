@@ -49,6 +49,14 @@
         "local": true
       }
     },
+    "task_handling": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "direct_messages": {
       "environments": {
         "dev": true,

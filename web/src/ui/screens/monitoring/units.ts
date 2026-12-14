@@ -1,6 +1,7 @@
 // Value formatters of the monitoring screen with the active locale (core/monitoring/units.ts) and the unit words of
 // the message catalog. The formatters are made once per locale and catalog (every row of the tree uses them) and the
 // time zone is read once per page load.
+import '../../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
 import { formatEventTime, formatMoney, formatNumber, type I18n, localTimeZone } from '../../../core/i18n';
 import type { Locale } from '../../../core/i18n/locale';

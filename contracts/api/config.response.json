@@ -179,6 +179,10 @@
           "type": "boolean",
           "description": "ADR-1027: the agent programs, provider families and access kinds of a task; absent from a hub before that feature, which has only the first agent program"
         },
+        "task_handling": {
+          "type": "boolean",
+          "description": "ADR-1012 section 6: the choice of a task's handling and the organization's role models; absent from a hub before it (off)"
+        },
         "direct_messages": {
           "type": "boolean",
           "description": "ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): the routes /v1/direct-messages... exist; absent from a hub older than the feature, which a client reads as off"

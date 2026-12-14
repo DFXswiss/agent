@@ -7,16 +7,19 @@ Status: Accepted (2026-11-22)
 
 ## Context
 - `04-crypto.md` section 7 lists exhaustively what the hub sees in plaintext; everything confidential (`00-overview.md`
-  section 3) reaches it only as ciphertext (ADR-003). E2E-09 has to show "no deviation from section 7" for the real
+  section 3) reaches it only as ciphertext (ADR-003).
+  E2E-09 has to show "no deviation from section 7" for the real
   database (SCN-09).
-- The schema of `02-data-model.md` section 2 has 410 columns in 48 tables. Most fall literally under a row of
+- The schema of `02-data-model.md` section 2 has 410 columns in 48 tables.
+  Most fall literally under a row of
   section 7; some hold metadata that section 7 names only by its purpose (scheduling, authentication, routing) or not at
   all (the hub's own migration bookkeeping).
 
 ## Decision
 - `e2e/platform/checks/hub_columns.py` maps every column onto one row of section 7 (`ids`, `logs`, `auth`, `events`,
   `tasks`, `operations`, `metrics`, `notifications`, `audit`, `credentials`, `settings`), onto `ciphertext` (sealed
-  under keys the hub never holds) or onto `internal`. E2E-09 compares the live schema with the map in both directions,
+  under keys the hub never holds) or onto `internal`.
+  E2E-09 compares the live schema with the map in both directions,
   the SQL type with the content type, and every text-like metadata value (strings and JSON object keys) with a token
   pattern without white space or non-ASCII letters; a unit test keeps the map equal to the migrations, so a new column
   needs a classification before it can merge.
@@ -48,7 +51,8 @@ Status: Accepted (2026-11-22)
 - Values that fail the token check are counted, never copied into the report (the report is an artefact).
 
 ## Consequences
-- Section 7 stays the binding list; this ADR records how its rows cover the concrete schema. A later edit of section 7
+- Section 7 stays the binding list; this ADR records how its rows cover the concrete schema.
+  A later edit of section 7
   may name these columns literally; until then a column that fits no row (or only `internal`) is a deviation that
   E2E-09 and the unit test report.
 - The token check excludes free text with spaces or non-ASCII letters from metadata columns; a single ASCII word would

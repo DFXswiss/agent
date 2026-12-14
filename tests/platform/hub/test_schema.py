@@ -353,6 +353,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("status_id", U),
         ("resolution_id", U),
         ("status_at", TS),
+        ("handling", T),  # ADR-1012, migration 20261212092241_task_handling: todo, session or orchestrator
+        ("model_by_role", BOOL),  # the same migration: the hub stored the role model as the task's model
+        # the type, the parent and the colour of an epic (ADR-906 section 2, migration 20261212172315_issue_types)
+        ("issue_type", T),
+        ("type_id", U),
+        ("parent_id", U),
+        ("color", T),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -422,6 +429,43 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("mapping", J),
         ("updated_by", U),
         ("updated_at", TS),
+    ],
+    # own issue types, the types a topic offers and the keys of a topic (ADR-906 section 2, migration
+    # 20261212172315_issue_types): IDs, codes, numbers and times; the name of a type and a key prefix are sealed
+    "issue_type": [
+        ("id", U),
+        ("org_id", U),
+        ("level", T),
+        ("icon", T),
+        ("color", T),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+    ],
+    "topic_type": [
+        ("id", U),
+        ("topic_id", U),
+        ("org_id", U),
+        ("issue_type", T),
+        ("type_id", U),
+        ("position", INT),
+        ("hidden_at", TS),
+    ],
+    "topic_key_counter": [
+        ("topic_id", U),
+        ("org_id", U),
+        ("last", BI),
+        ("adopted", INT),
+        ("started_by", U),
+        ("started_at", TS),
+    ],
+    "task_key": [
+        ("topic_id", U),
+        ("number", BI),
+        ("task_id", U),
+        ("org_id", U),
+        ("assigned_at", TS),
+        ("ended_at", TS),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
     # times; an unpin ends the row, the hub does not delete it (E-66)
@@ -544,6 +588,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
         ("retry_wait_until", TS),
         ("retry_wait_at", TS),
+        # ADR-1012 section 4, migration 20261212092241_task_handling: the requested model is the executor model the hub
+        # chose for a subagent of an orchestrator task at any depth, a preference
+        ("requested_by_role", BOOL),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -1076,6 +1123,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reads", T),
         ("updated_by", U),
         ("updated_at", TS),
+    ],
+    # the organization's role models and preselected handling (ADR-1012 section 4, migration
+    # 20261212092241_task_handling): model IDs and a code, no row = DFX's defaults
+    "org_task_handling": [
+        ("org_id", U),
+        ("orchestrator_model", T),
+        ("executor_model", T),
+        ("session_model", T),
+        ("default_handling", T),
+        ("set_by", U),
+        ("set_at", TS),
     ],
     # the working modes of tasks (KOR-75, migration 0057, ADR-098)
     "task_mode": [
@@ -1890,6 +1948,8 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)
+    "task_key": ("topic_id", "number"),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
     # stages S2b and S2a, migration 20261212090949_hold_subjects)
     "vault_send": ("operation_id", "subject_id"),
@@ -2052,7 +2112,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives), the
     # subject of the one hold of a send, also for an insert of the previous hub code (ADR-904 stages S2a and S2b,
     # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
-    # 20261212091414_device_retirement)
+    # 20261212091414_device_retirement), and the hierarchy and keys of tasks (ADR-906 section 2, migration
+    # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key)
     assert functions == sorted(
         [
             ("device_presence_kept",),
@@ -2068,8 +2129,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_agent_path",),
             ("session_binding_fixed",),
             ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
+            ("task_key_assign",),
+            ("task_level",),
             ("task_number",),
             ("task_status",),
+            ("task_subtask_topic",),
+            ("task_tree",),
             ("task_workflow_status",),
             ("vault_send_subject",),
             *((f"{table}_removed",) for table in ARCHIVED),
@@ -2351,6 +2416,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "workspace_partial",
                 "workspace_omitted",
                 "golden_switch",  # KOR-70 (ADR-093 section 4)
+                "workspace_from_git",  # ADR-072 addendum 2026-12-12
+                "workspace_unsaved",
             ],
         ),
         ("context_object", "state", ["uploading", "complete"]),
@@ -2492,7 +2559,8 @@ def test_context_reasons_equal_the_contract(owner: psycopg.Connection[Any], repo
     definitions = json.loads((repo_root / "contracts/common.json").read_text())["$defs"]
     reasons = definitions["context_reason"]["enum"]
     fallback = definitions["context_fallback_reason"]["enum"]
-    assert reasons == [*fallback, "workspace_partial", "workspace_omitted", "golden_switch"]
+    restored = ["workspace_partial", "workspace_omitted", "golden_switch", "workspace_from_git", "workspace_unsaved"]
+    assert reasons == [*fallback, *restored]
     listed = re.findall(r"'([^']*)'::text", _check_values(owner, "session", "context_reason"))
     assert set(listed) == {*reasons, "fallback", "restored"}
 
@@ -2570,6 +2638,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "host_bridge",
             "host_release",
             "host_request",
+            "org_task_handling",
             "github_budget_word",
             "github_budget_count",
             "github_budget_window",
@@ -2577,6 +2646,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "github_owner_word",
             "direct_message",
         ):
+            # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
@@ -2627,10 +2697,16 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "workflow_transition",
             "resolution",
             "topic_workflow",
+            "issue_type",
+            "topic_type",
+            "topic_key_counter",
+            "task_key",
         ):
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
+            # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
+            # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
             # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a

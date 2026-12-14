@@ -4,9 +4,11 @@
 - `tests/platform/runner/operations/`: `test_rules.py`, `test_checks.py`, `test_dedupe.py`, `test_register.py`,
   `test_pipeline.py`, `test_duplicates.py`, `test_inbound.py`, `test_wiring.py` (kit `kit.py`).
 - Real PostgreSQL store, the real sync runtime (outbox, sealer, signed hub client) and the verified logs and keys of
-  the RUN-03 rig. The hub double answers `POST /v1/device/operations` from a script and validates every request and
+  the RUN-03 rig.
+  The hub double answers `POST /v1/device/operations` from a script and validates every request and
   answer against `api/device-operations.{request,response}.json`; params events are checked with the device key and
-  opened with the workgroup key; pushed outbox items pass the contract checks of the sync hub double. Executors and
+  opened with the workgroup key; pushed outbox items pass the contract checks of the sync hub double.
+  Executors and
   pre-checks are fakes; the clock is the rig's fake clock.
 - Covered:
   - every rule of every type of 03 §9, positive and negative, with exact codes (`unknown_type`, `params_invalid` with
