@@ -95,6 +95,19 @@ export const costMonitoringOff = (state: StoreState): boolean => !costMonitoring
 /** The `handle` of every route of the cost monitoring. */
 export const COST_ROUTE: FeatureHandle = { feature: COST_MONITORING };
 
+/** The AI value overview of an organization (ADR-1164 section 6): its routes `/o/:org/costs/value…` and the navigation
+ *  entry "AI value". A switch of its own: it does not depend on `cost_monitoring`. */
+export const AI_VALUE = 'ai_value';
+
+/** Whether this hub has the AI value overview switched on. */
+export const aiValueOn = (state: StoreState): boolean => featureOn(state.config.config, AI_VALUE);
+
+/** `hidden` of the navigation entry "AI value": hidden while the hub has the AI value overview switched off. */
+export const aiValueOff = (state: StoreState): boolean => !aiValueOn(state);
+
+/** The `handle` of every route of the AI value overview. */
+export const AI_VALUE_ROUTE: FeatureHandle = { feature: AI_VALUE };
+
 /** Direct messages between members of an organization (ADR-1050 section 6): the same three entry points - a navigation
  *  entry with `hidden: directMessagesOff`, routes with `handle: DIRECT_ROUTE` and controls that ask
  *  `directMessagesOn`. */

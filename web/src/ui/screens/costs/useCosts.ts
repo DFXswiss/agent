@@ -213,7 +213,7 @@ type Context = Parameters<typeof readPerson>[0];
  *  visit, a change of the request, "Reload" - a new `round`), then again on each call of the returned `again` while the
  *  page shows that request. The generation starts before the page is painted: no figure of the former request is
  *  shown with the new one. `keep`: the value of the same request stays shown until the new one is read. */
-function useReads<T>(
+export function useReads<T>(
   context: Context,
   target: string | null,
   round: number,

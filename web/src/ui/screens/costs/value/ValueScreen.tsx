@@ -1,0 +1,166 @@
+// The AI value overview of an organization (ADR-1164 section 7, 06-web.md section 9.3a, route `/o/:org/costs/value`,
+// right org:member, feature `ai_value`), a calm landing page (ADR-796): the period switch and the view switch
+// "Subscription value" / "API value" in the address; the line that both are comparison values and nothing is charged;
+// the headline figures of the chosen view with the comparison of both prices per million tokens and the factor; the
+// people and the tasks with the highest value in the chosen view, the first `OVERVIEW_ROWS` of the hub's lists each,
+// with "Show all {n}" to their full lists; then, closed until asked for (C6), the models (the first five, the rest on
+// `/o/:org/costs/value/models`), the course per bucket and the subscription assumptions with the way to every
+// assumption and to the prices per tier. Every figure and order is the hub's answer for the period and view of the
+// address (`useValue.ts`); the view only chooses which of the hub's figures and orders the page shows.
+import '../../../../core/i18n/lazy/value';
+import { Link, useParams } from 'react-router-dom';
+import { Disclosure } from '../../../calm/Disclosure';
+import { Overview, OverviewList } from '../../../calm/Overview';
+import { useI18n } from '../../../i18n';
+import { LINK, MAIN, MODELS_SHOWN, PeriodBar, usePersonName } from '../parts';
+import { useCostPeriod } from '../useCosts';
+import {
+  Headline,
+  ModelRow,
+  modelAttributes,
+  modelKey,
+  NotCharged,
+  PeriodAssumptions,
+  PersonRow,
+  personAttributes,
+  personKey,
+  QUIET,
+  TaskRow,
+  taskAttributes,
+  taskKey,
+  Tiers,
+  ValueCourse,
+  ValueReadState,
+  ViewSwitch,
+} from './parts';
+import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
+
+/** The rows of each list on the overview (as the costs overview: five keep the page within its height, C2). */
+export const OVERVIEW_ROWS = 5;
+
+export function ValueScreen() {
+  const { org } = useParams() as { org: string };
+  const { t } = useI18n();
+  const period = useCostPeriod();
+  const { view, setView } = useValueView();
+  const read = useValueRead(org, period.query, view);
+  const answer = read.answer;
+  const name = usePersonName(org);
+  const search = viewSearch(period.search, view);
+  const base = valuePath(org);
+  return (
+    <main className={`${MAIN} lg:max-w-7xl`} data-testid="value.page">
+      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <header className="flex min-w-0 flex-col gap-1">
+          <h1 className="text-2xl font-semibold" data-testid="value.title">
+            {t('value.title')}
+          </h1>
+          <p className="text-sm text-gray-700">{t('value.intro')}</p>
+          <NotCharged />
+        </header>
+        <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
+      </div>
+      <ViewSwitch view={view} setView={setView} />
+      <ValueReadState read={read} asked={period.query !== null} />
+      {answer !== null && (
+        <>
+          {answer.assumptions.includes('no_tokens') && (
+            <p className="text-gray-700" data-testid="value.empty">
+              {t('value.empty')}
+            </p>
+          )}
+          <Headline answer={answer} view={view} />
+          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+            <section className="flex min-w-0 flex-col gap-2" data-testid="value.people">
+              <h2 className="font-semibold">{t(`value.people.title.${view}`)}</h2>
+              {answer.people.length === 0 ? (
+                <p className={QUIET} data-testid="value.people.none">
+                  {t('value.people.none')}
+                </p>
+              ) : (
+                <Overview
+                  total={answer.totals.people}
+                  limit={OVERVIEW_ROWS}
+                  allTo={`${base}/people${search}`}
+                  testId="value.people.overview"
+                >
+                  <OverviewList
+                    items={answer.people.map((row) => ({ row, view, name: name(row.userId) }))}
+                    getKey={personKey}
+                    Row={PersonRow}
+                    label={t(`value.people.title.${view}`)}
+                    limit={OVERVIEW_ROWS}
+                    rowAttributes={personAttributes}
+                    testId="value.people.list"
+                  />
+                </Overview>
+              )}
+            </section>
+            <section className="flex min-w-0 flex-col gap-2" data-testid="value.tasks">
+              <h2 className="font-semibold">{t(`value.tasks.title.${view}`)}</h2>
+              {answer.tasks.length === 0 ? (
+                <p className={QUIET} data-testid="value.tasks.none">
+                  {t('value.tasks.none')}
+                </p>
+              ) : (
+                <Overview
+                  total={answer.totals.tasks}
+                  limit={OVERVIEW_ROWS}
+                  allTo={`${base}/tasks${search}`}
+                  testId="value.tasks.overview"
+                >
+                  <OverviewList
+                    items={answer.tasks.map((row) => ({ row, view, org, responsible: name(row.responsibleId) }))}
+                    getKey={taskKey}
+                    Row={TaskRow}
+                    label={t(`value.tasks.title.${view}`)}
+                    limit={OVERVIEW_ROWS}
+                    rowAttributes={taskAttributes}
+                    testId="value.tasks.list"
+                  />
+                </Overview>
+              )}
+            </section>
+          </div>
+          {/* the details, closed until asked for (C6); the address keeps them open for a link */}
+          <Disclosure summary={t('value.models.title')} urlKey="models" testId="value.models">
+            {answer.models.length === 0 ? (
+              <p className={QUIET} data-testid="value.models.none">
+                {t('value.models.none')}
+              </p>
+            ) : (
+              <Overview
+                total={answer.modelsCount}
+                limit={MODELS_SHOWN}
+                allTo={`${base}/models${search}`}
+                testId="value.models.overview"
+              >
+                <OverviewList
+                  items={answer.models.map((row) => ({ row, view }))}
+                  getKey={modelKey}
+                  Row={ModelRow}
+                  label={t('value.models.title')}
+                  limit={MODELS_SHOWN}
+                  rowAttributes={modelAttributes}
+                  testId="value.models.list"
+                />
+              </Overview>
+            )}
+          </Disclosure>
+          <Disclosure summary={t('value.course.title')} urlKey="course" testId="value.course-detail">
+            <ValueCourse answer={answer} view={view} />
+          </Disclosure>
+          <Disclosure summary={t('value.tiers.title')} urlKey="tiers" testId="value.tiers-detail">
+            <div className="flex min-w-0 flex-col gap-3">
+              <Tiers answer={answer} />
+              <PeriodAssumptions answer={answer} />
+              <Link className={LINK} to={`${base}/assumptions${search}`} data-testid="value.assumptions.link">
+                {t('value.assumptions.link')}
+              </Link>
+            </div>
+          </Disclosure>
+        </>
+      )}
+    </main>
+  );
+}
