@@ -209,7 +209,8 @@ async def _stage(
     if walk.chain and own is not None and own.status not in CONTAINED:
         return Outcome(branch, "unknown", reason="history_rewritten", branch_sha=head), None
     if carried is None:
-        # outstanding only where knowable: not after a stage without a known carrier (module docstring, point 6)
+        # outstanding only where knowable: not after a stage without a known carrier (module docstring, point 6); as of
+        # the releases the hub has stored, so the caller checks again when it stores a later one (`check.due`)
         missing = Outcome(branch, "unknown", reason="carrier_unknown") if walk.lost else Outcome(branch, "outstanding")
         return replace(missing, branch_sha=head), None
     outcome = await _squashed(source, branch, carried, answer.merges.get(carried.number), head)
