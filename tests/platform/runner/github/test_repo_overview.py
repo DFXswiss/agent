@@ -251,6 +251,18 @@ def test_the_counted_pull_requests_and_the_states() -> None:
     assert overview.classify({"number": 2}, DEVELOP)["ci"] == "none"
 
 
+def test_the_end_time_of_an_ended_pull_request() -> None:
+    """GitHub's `mergedAt` of a merged and `closedAt` of a closed pull request, in the protocol's time form; nothing for
+    an open one, a missing time or one out of form."""
+    merged = node(1, state="MERGED", mergedAt="2026-12-12T12:00:00Z", closedAt="2026-12-12T12:00:00Z")
+    assert overview.ended_of(merged) == {"ended_at": "2026-12-12T12:00:00.000Z"}
+    closed = node(1, state="CLOSED", mergedAt=None, closedAt="2026-12-12T14:00:00.500+02:00")
+    assert overview.ended_of(closed) == {"ended_at": "2026-12-12T12:00:00.500Z"}
+    assert overview.ended_of(node(1, closedAt="2026-12-12T12:00:00Z")) == {}
+    assert overview.ended_of(node(1, state="MERGED")) == {}
+    assert overview.ended_of(node(1, state="CLOSED", closedAt="yesterday")) == {}
+
+
 def test_the_facts_of_a_repository() -> None:
     facts = overview.facts_of(FACTS)
     assert facts == overview.Facts(False, "main", 4, {"develop": "success", "staging": None, "main": "none"})
@@ -376,6 +388,15 @@ def test_the_assignment_opens_the_entries_and_takes_the_timing(world: World) -> 
     assert state.unknown_retry_s == (3.0, 9.0)
     assert sum("decision_missing" in line for line in world.context.log.lines) == len(bads)
     assert sum("decision_missing field=unknown_retry_s" in line for line in world.context.log.lines) == 6
+    # every entry of a refused answer is reported with the error, so the page and the CLI show why it is not read
+    refused = [body["error"] for method, target, body in world.hub.sent[4:] if method == "POST"]
+    assert refused == ["decision_missing"] * len(bads)
+    assert {target for method, target, _ in world.hub.sent[4:] if method == "POST"} == {f"{overview.TARGET}/{WATCH}"}
+    # an answer without the timing whose entries name no watch reports nothing
+    world.hub.sent.clear()
+    world.hub.answers[("GET", overview.TARGET)] = {"entries": ["x", {"watch_id": 5}]}
+    assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
+    assert reports(world) == []
     world.hub.answers[("GET", overview.TARGET)] = {"entries": None}
     assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(404, "not_found") if True else None
@@ -465,12 +486,15 @@ def test_single_pull_requests_and_the_facts_are_read_when_due(world: World) -> N
     run(overview.round_once(world.context, b"s", 100.0))
     world.hub.sent.clear()
     state = overview.state_for(world.context)
-    world.github.pulls = {5: node(5), 6: node(6, state="CLOSED")}
+    world.github.pulls = {5: node(5), 6: node(6, state="CLOSED", closedAt="2026-12-12T12:00:01Z")}
     state.pulls_due[WATCH] = {5: 0.0, 6: 0.0, 99: 0.0}
     state.facts_due.add(WATCH)
     run(overview.round_once(world.context, b"s", 101.0))
     (body,) = reports(world)
     assert {item["state"] for item in body["pulls"]} == {"open", "closed"}
+    # an ended pull request carries GitHub's end time for the hub's rule on its first sighting, an open one none
+    ends = {item["state"]: item.get("ended_at") for item in body["pulls"]}
+    assert ends == {"open": None, "closed": "2026-12-12T12:00:01.000Z"}
     assert state.heads[WATCH][f"{5:040x}"] == 5
     assert f"{6:040x}" not in state.heads[WATCH]
     # a pull request read a moment ago waits for the hub's interval; the facts come next

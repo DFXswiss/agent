@@ -63,13 +63,14 @@ Each
 entry carries its workgroup and epoch, the sealed name, who added it, and the open pull requests the hub holds for it
 (tag, epoch, sealed body), so the executor knows which ones it must find merged or closed.
 The answer also carries the
-timing the executor follows (`refresh_s`, `live_refresh_s`, `min_interval_s`): the device keeps no schedule of its own.
+timing the executor follows (`refresh_s`, `live_refresh_s`, `min_interval_s`, `unknown_retry_s`): the device keeps no schedule of its own.
 An answer without that timing is refused by the device (`decision_missing`, it reads nothing); before its first valid
 answer it waits for the hint `repo_overview`, which the hub sends after a change of the list and on every connection of
 a platform device that announced the feature; a read of the assignment that fails for a transient cause (the hub
 unreachable, `429`, `5xx`) is asked again on the sync protocol's backoff (03-api.md section 6.2, 1 s doubling to 30 s)
 or after the hub's `Retry-After`, a refusal waits for the next hint.
 An entry the executor cannot open is reported with the error `keys_missing`.
+Every entry of an answer the executor refuses for its timing is reported with the error `decision_missing`, so the page and the CLI show why it is not read.
 The
 hub refuses an entry or a report under an epoch the workgroup does not have (`400 params_invalid`, as the link route of
 ADR-608), and a version of a pull request is new also when only its link tags changed (a key rotation).
@@ -127,6 +128,8 @@ Per pull request:
 
 - In the clear: `tag` (HMAC of repository and number, section 5), `state` (`open`, `merged`, `closed`), `class` (section 6), `draft`, `release`, `counted`, `ci` (`success`, `failure`, `pending`, `none`), `mergeable` (`clean`, `conflict`, `unknown`), `review` (`approved`, `changes_requested`, `review_required`, `none`),
   the link tags of the pull request under the workgroup's epochs (ADR-608's `pr_link` tags) and `fp`, an HMAC of the sealed content
+- In the clear for a merged or closed pull request: `ended_at`, GitHub's end time (`mergedAt`, `closedAt`).
+  It names no repository and no number, like `read_at`, and the hub does not keep it.
   - Sealed (section 5): number, title, author, head and base branch, GitHub's `updated_at`
 
 The hub keeps (migration `repo_overview`):
@@ -136,6 +139,8 @@ The hub keeps (migration `repo_overview`):
   The current rows are those without
   `superseded_at`; a pull request that ended keeps its last row with `state` `merged` or `closed`.
   A pull request opened and merged or closed between two reads is first seen ended: the hub writes its version and the change `merged` or `closed` all the same.
+  The hub writes such a first sighting only when its `ended_at` is after the entry's previous read (its `added_at` before the first read).
+  A pull request that ended before, for example one an event on a long-ended pull request names, is nothing to tell: its change would stand in `--since` as of today and could never be removed (E-66).
 - `hub.repo_snapshot`: the repository's state, one row per change, the previous one marked `superseded_at`.
 - `hub.repo_change`: append-only, one row per change the hub sees when it writes a version: `opened`, `merged`,
   `closed`, `class` (from, to), `branch` (branch, from, to).
@@ -163,6 +168,7 @@ new one; the link tags are computed under every epoch of the workgroup it holds.
 Readers open with the epoch the row
 names.
 The hub sees in the clear only what section 4's left column names (04-crypto.md section 7, new row).
+That includes `ended_at` of an ended pull request, a time without repository or number, which the hub only compares and does not keep.
 
 ### 6. Classes and counts: decided by the executor from GitHub's facts, counted by the hub
 

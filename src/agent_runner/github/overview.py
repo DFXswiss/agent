@@ -8,12 +8,13 @@ This module carries it out and reports what it read with `POST /v1/device/repo-o
 its own.
 
 **Entries** (`assignment`): read on the hint `repo_overview` (the list changed, and on every connection of this
-device) and at least every `refresh_s`. An answer without the hub's timing is refused (`decision_missing`, logged):
-the device then reads nothing and never takes a time of its own (rule E-76); before the first valid assignment it
-waits only for the hub's hint. A read of the assignment that fails is asked again on the sync protocol's backoff
-(03-api.md section 6.2) or after the hub's `Retry-After`. Each entry's name is opened with the workgroup key of its
-epoch (`crypto.repos.open_watch`); an entry this device cannot open is reported with the error `keys_missing`, so the
-page and the CLI show why it is not read.
+device) and at least every `refresh_s`. An answer without the hub's timing is refused (`decision_missing`, logged and
+reported as the error of every entry of the answer, so the page and the CLI show it): the device then reads nothing
+and never takes a time of its own (rule E-76); before the first valid assignment it waits only for the hub's hint. A
+read of the assignment that fails is asked again on the sync protocol's backoff (03-api.md section 6.2) or after the
+hub's `Retry-After`. Each entry's name is opened with the workgroup key of its epoch (`crypto.repos.open_watch`); an
+entry this device cannot open is reported with the error `keys_missing`, so the page and the CLI show why it is not
+read.
 
 **Reads** (`read_full`, `read_pulls`, `read_facts`), each one GraphQL query of the identity the entry's workgroup uses
 for the admin who added it (`identity.resolve` with the stand-ins of `github.pull_status`, a token scoped to the
@@ -88,7 +89,8 @@ REVIEW = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested", "REV
 STATE = {"OPEN": "open", "MERGED": "merged", "CLOSED": "closed"}
 PULL_FIELDS = (
     "number title isDraft state author { login } headRefName baseRefName headRefOid mergeable reviewDecision updatedAt"
-    " labels(first: 20) { nodes { name } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
+    " mergedAt closedAt labels(first: 20) { nodes { name } }"
+    " commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
 )
 _BRANCH = "{ target { ... on Commit { statusCheckRollup { state } } } }"
 FACTS = "isPrivate defaultBranchRef { name } issues(states: OPEN) { totalCount }" + "".join(
@@ -194,6 +196,20 @@ def classify(node: Mapping[str, Any], facts: Facts) -> dict[str, Any]:
         "mergeable": mergeable,
         "review": review,
     }
+
+
+def ended_of(node: Mapping[str, Any]) -> dict[str, str]:
+    """GitHub's end time of an ended pull request (`mergedAt` of a merged one, `closedAt` of a closed one) as
+    `{"ended_at": <time>}` in the protocol's form, for the hub's rule on the first sighting of an ended pull request
+    (ADR-1035 section 4); nothing for an open one or a time GitHub does not give in form."""
+    found = {"MERGED": node.get("mergedAt"), "CLOSED": node.get("closedAt")}.get(str(node.get("state")))
+    if not isinstance(found, str):
+        return {}
+    try:
+        at = datetime.fromisoformat(found.replace("Z", "+00:00")).astimezone(UTC)
+    except ValueError:
+        return {}
+    return {"ended_at": at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond // 1000:03d}Z"}
 
 
 def body_of(node: Mapping[str, Any], repo: str) -> dict[str, Any]:
@@ -382,6 +398,11 @@ async def assignment(context: Any, storage_key: bytes, state: State, now: float)
         return False
     timing = _hub_timing(context, answer)
     if timing is None:
+        # the page and the CLI show why no entry is read (ADR-820 sections 4 and 5), as for `keys_missing`
+        for item in items:
+            watch = item.get("watch_id") if isinstance(item, dict) else None
+            if isinstance(watch, str):
+                await report(context, watch, {"error": "decision_missing"})
         return False
     for name in TIMING:
         setattr(state, name, timing[0][name])
@@ -531,6 +552,7 @@ def pull_item(
     return {
         "tag": tag,
         **classify(node, facts),
+        **ended_of(node),
         "epoch": epoch,
         "sealed": sealed,
         "fp": fp,

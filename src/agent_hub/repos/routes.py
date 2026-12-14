@@ -106,6 +106,7 @@ class PullBody(Closed):
     sealed: Annotated[StrictStr, Field(pattern=B64U, min_length=16, max_length=PULL_SEALED_MAX)]
     fp: Annotated[StrictStr, Field(pattern=TAG_PATTERN)]
     links: Annotated[list[LinkTag], Field(max_length=64)] = Field(default_factory=list)
+    ended_at: StrictStr | None = None
 
 
 class ReportRequest(Closed):
@@ -316,8 +317,9 @@ def _report(body: ReportRequest) -> store.Report:
             item.sealed,
             item.fp,
             tuple((link.epoch, link.tag) for link in item.links),
+            None if item.ended_at is None else _time(f"pulls/{index}/ended_at", item.ended_at),
         )
-        for item in body.pulls
+        for index, item in enumerate(body.pulls)
     )
     if len({pull.tag for pull in pulls}) != len(pulls):
         raise _invalid("pulls")

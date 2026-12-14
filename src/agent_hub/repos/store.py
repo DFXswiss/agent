@@ -82,6 +82,8 @@ class Pull:
     sealed: str
     fp: str
     links: tuple[tuple[int, str], ...] = ()
+    ended_at: datetime | None = None
+    """GitHub's end time of an ended pull request: only for the rule on its first sighting (`_pull`), not kept."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -362,7 +364,8 @@ def _link_set(links: Iterable[Sequence[Any]] | None) -> frozenset[tuple[int, str
     return frozenset((int(epoch), str(tag)) for epoch, tag in links or ())
 
 
-def _pull(connection: Connection, entry: Entry, found: Pull, now: datetime) -> bool:
+def _pull(connection: Connection, entry: Entry, found: Pull, now: datetime, since: datetime) -> bool:
+    """One pull request of a report; `since` is the entry's previous read (its `added_at` before the first)."""
     watch_id = entry.watch_id
     current = connection.execute(
         "SELECT id, state, class, draft, release, counted, ci, mergeable, review, fp, links FROM hub.repo_item"
@@ -378,7 +381,11 @@ def _pull(connection: Connection, entry: Entry, found: Pull, now: datetime) -> b
     ):
         return False
     # a pull request opened and merged (or closed) between two reads is first seen ended: its version and the change
-    # `merged` or `closed` are written all the same, so it is never lost
+    # `merged` or `closed` are written all the same, so it is never lost - but only when it ended after the entry's
+    # previous read; one that ended before (an event on a pull request that ended long ago) is nothing to tell, since
+    # its change would stand in `--since` as of today and could never be removed (E-66)
+    if current is None and found.state != "open" and (found.ended_at is None or found.ended_at <= since):
+        return False
     if current is not None:
         connection.execute("UPDATE hub.repo_item SET superseded_at = %s WHERE id = %s", (now, current[0]))
     pull_id = _new_id(now)
@@ -421,7 +428,8 @@ def report(
     """`POST /v1/device/repo-overview/{watch}` (module docstring); `not_found` for an entry that is not active or
     whose reader the device is not."""
     row = connection.execute(
-        "SELECT org_id, wg_id, read_error FROM hub.repo_watch WHERE id = %s AND removed_at IS NULL FOR UPDATE",
+        "SELECT org_id, wg_id, read_error, COALESCE(read_at, added_at) FROM hub.repo_watch"
+        " WHERE id = %s AND removed_at IS NULL FOR UPDATE",
         (watch_id,),
     ).fetchone()
     if row is None or reader_of(connection, row[0], root_key, now, online_seconds) != device:
@@ -446,7 +454,7 @@ def report(
     if found.snapshot is not None:
         changed = _snapshot(connection, entry, found.snapshot, now) or changed
     for pull in sorted(found.pulls, key=lambda item: item.tag):
-        changed = _pull(connection, entry, pull, now) or changed
+        changed = _pull(connection, entry, pull, now, cast(datetime, row[3])) or changed
     return Reported(org_id, wg_id, changed)
 
 

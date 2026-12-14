@@ -193,6 +193,17 @@
               ],
               "additionalProperties": false
             }
+          },
+          "ended_at": {
+            "description": "GitHub's end time of a merged or closed pull request (mergedAt, closedAt): the hub writes the first sighting of an ended pull request only when it ended after the entry's previous read (ADR-1035 section 4); not kept",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [

@@ -3571,7 +3571,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     the watched entries of every organization whose reader the device is (the online valid central executor with the smallest ID that announced `central.repo_overview` and is an active member, §4.16a), with the pull requests the hub holds open and the timing the device follows; every other device `entries: []` (read resource `device.repo_overview`)
 - Endpoint: `POST /v1/device/repo-overview/{watch}` **(ADR-1035)**
   - Right: device, `device` (the entry's reader, else `404 not_found`)
-  - Request → Response: `{read_at, snapshot?:{private, open_issues, branches}, pulls?:[{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, fp, links}], error?}` → `{changed}` (at most 500 pull requests per report: a larger read is sent as several reports, the snapshot with the first;
+  - Request → Response: `{read_at, snapshot?:{private, open_issues, branches}, pulls?:[{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, fp, links, ended_at?}], error?}` → `{changed}` (at most 500 pull requests per report: a larger read is sent as several reports, the snapshot with the first;
     a body or link tag under an epoch the workgroup does not have `400 params_invalid`): a version only on a change (also of the link tags alone), the older one kept (`superseded_at`), every change appended (`hub.repo_change`); the entry's `read_*` updated; a changed answer sends the frame `repo_overview` (§5)
 - Endpoint: `GET /v1/device/github-events?after=` **(ADR-798 addendum 1)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)

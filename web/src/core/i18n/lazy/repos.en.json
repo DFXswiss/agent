@@ -31,6 +31,7 @@
   "read.error.repo_unreadable": "read failed: the platform's GitHub access does not reach this repository",
   "read.error.github_not_connected": "read failed: the workgroup has no GitHub connection",
   "read.error.keys_missing": "read failed: the reading device holds no key of this workgroup yet",
+  "read.error.decision_missing": "read failed: the hub's assignment lacked its timing, so the reading device read nothing",
   "read.error.other": "read failed",
   "repo.back": "Repositories",
   "repo.search": "Search a pull request",

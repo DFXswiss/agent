@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.repos import store
 from agent_hub.stream import publish
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
@@ -266,10 +267,16 @@ def test_a_report_keeps_versions_only_on_a_change(desk: Desk, published: publish
 
 def test_a_pull_request_ended_between_two_reads_is_kept(desk: Desk) -> None:
     """A pull request opened and merged (or closed) between two reads is first seen ended: the hub keeps its version
-    and the change `merged` or `closed`, once, and it is never counted or held open."""
+    and the change `merged` or `closed`, once, and it is never counted or held open. Only one that ended after the
+    entry's previous read (its `added_at` before the first): the end of a pull request that ended long ago (an event on
+    an old pull request) would stand in `--since` as of today, so the hub drops it as before."""
     watch, device = added(desk), reader(desk)
-    merged, closed = pull(3, state="merged"), pull(4, state="closed", **{"class": "draft", "draft": True})
-    assert report(desk, device, watch, snapshot=SNAPSHOT, pulls=[merged, closed]).json() == {"changed": True}
+    added_at = desk.hub.clock()
+    before, after = format_time(added_at - timedelta(days=400)), format_time(added_at + timedelta(seconds=1))
+    old = pull(5, state="merged", ended_at=before)
+    merged = pull(3, state="merged", ended_at=after)
+    closed = pull(4, state="closed", ended_at=after, **{"class": "draft", "draft": True})
+    assert report(desk, device, watch, snapshot=SNAPSHOT, pulls=[old, merged, closed]).json() == {"changed": True}
     changes = desk.fleet.rows("SELECT kind, tag, from_value, to_value FROM hub.repo_change WHERE tag IS NOT NULL")
     assert sorted(changes, key=str) == sorted(
         [("merged", tag(3), None, "ready"), ("closed", tag(4), None, "draft")], key=str
@@ -280,6 +287,14 @@ def test_a_pull_request_ended_between_two_reads_is_kept(desk: Desk) -> None:
     assert report(desk, device, watch, pulls=[merged, closed]).json() == {"changed": False}
     assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change WHERE tag IS NOT NULL") == [(2,)]
     assert desk.client(device).get("/v1/device/repo-overview").json()["entries"][0]["open"] == []
+    # after a read (`read_at` 12:00): an end before or at it, or none at all, is nothing to tell; one after it is kept
+    for ended in ("2026-12-12T11:59:59.999Z", "2026-12-12T12:00:00.000Z", None):
+        assert report(desk, device, watch, pulls=[pull(6, state="closed", ended_at=ended)]).json() == {"changed": False}
+    assert report(desk, device, watch, pulls=[pull(6, state="closed")]).json() == {"changed": False}
+    kept = pull(7, state="merged", ended_at="2026-12-12T12:00:00.001Z")
+    assert report(desk, device, watch, pulls=[kept]).json() == {"changed": True}
+    assert desk.fleet.rows("SELECT kind FROM hub.repo_change WHERE tag = %s", tag(7)) == [("merged",)]
+    assert desk.fleet.rows("SELECT count(*) FROM hub.repo_change WHERE tag IS NOT NULL") == [(3,)]
 
 
 def test_a_failed_read_is_kept_on_the_entry(desk: Desk) -> None:
@@ -312,6 +327,14 @@ def test_a_report_of_another_device_or_form_is_refused(desk: Desk) -> None:
         f"/v1/device/repo-overview/{watch}", json={"read_at": "yesterday"}, extensions=NOT_CONTRACT
     )
     assert bad.status_code == 400
+    # an end time out of the protocol's form is refused with its pointer
+    ended = desk.client(device).post(
+        f"/v1/device/repo-overview/{watch}",
+        json={"read_at": "2026-12-12T12:00:00.000Z", "pulls": [pull(1), pull(2, state="merged", ended_at="today")]},
+        extensions=NOT_CONTRACT,
+    )
+    assert ended.status_code == 400
+    assert ended.json()["detail"]["pointers"] == ["/pulls/1/ended_at"]
 
 
 # -- the read ----------------------------------------------------------------------------------------------------------

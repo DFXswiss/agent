@@ -172,6 +172,16 @@ describe('the repository overview', () => {
     expect(screen.getByTestId('repos.read-at')).toHaveTextContent('2 min');
   });
 
+  it('names a read the device refused because the hub sent no timing', async () => {
+    const t = await taskWorld();
+    const listed = [{ ...(await watchRow(t)), read_error: 'decision_missing' }];
+    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
+    mount(t, `/o/${t.org}/repos/manage`);
+    const failed = await screen.findByTestId('repos.read-error');
+    expect(failed).toHaveAttribute('data-code', 'decision_missing');
+    expect(failed).toHaveTextContent("the hub's assignment lacked its timing");
+  });
+
   it('lists every repository on its sub-page', async () => {
     const t = await taskWorld();
     await serve(t);
