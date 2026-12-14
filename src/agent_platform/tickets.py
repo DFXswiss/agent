@@ -23,6 +23,8 @@ edit`, `task start`, `topic list`, `topic create` and the ticket fields and filt
   `task capture` and `task edit` write a new `task.fields` with the full set (`agent_platform.customfields`, checked
   and unique text checked before anything is written); `task show` and the answers of capture and edit print the
   fields of the task's topic and its labels; `--label` of the lists filters here on the opened `task.fields`.
+- **The link**: the answers of capture, edit, start and replies carry `url`, the task's page in the web client
+  (`agent_platform.weblinks`).
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.modelaccess import model_choice, set_task_model
 from agent_platform.orgs import find_org
 from agent_platform.reader import scope_events
+from agent_platform.weblinks import task_url
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import AGENT, ORG, USER, WG
 
@@ -598,6 +601,7 @@ def task_capture(
             "org_id": org,
             "wg_id": wg,
             "task_id": task,
+            "url": task_url(account, org, task),
             "number": row.get("number"),
             **{name: meta.get(name) for name in META_FIELDS},
             **row_fields(row, topics(account, org) if topic is not None else {}),
@@ -677,6 +681,7 @@ def ticket_show(account: Account, task: str, row: Mapping[str, Any] | None = Non
     topic = found.get("topic_id")
     return {
         "task_id": task,
+        "url": task_url(account, org, task),
         "org_id": org,
         "wg_id": wg,
         "number": found.get("number"),
@@ -750,6 +755,7 @@ def _replies_once(account: Account, task: str, after: str | None) -> dict[str, A
     status = status_of(row)
     return {
         "task_id": task,
+        "url": task_url(account, org, task),
         "org_id": org,
         "wg_id": wg,
         "status": status,

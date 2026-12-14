@@ -430,12 +430,14 @@ def end_orphans(connection: Connection, now: datetime) -> int:
 
 @dataclass
 class Swept:
-    """What one sweep of a monitor changed: the notices to publish, the devices to tell (`reconcile`) and the `task`
-    frame of a changed state (`changed_frame`)."""
+    """What one sweep of a monitor changed: the notices to publish, the devices to tell (`reconcile`) and, when it
+    swept, the task with its monitor's state before the sweep (`before`), from which the job builds the `task` frame of
+    a changed state (`changed_frame`) after the placement of the same transaction, so that frame carries the current
+    row."""
 
     notices: list[Notification]
     devices: list[UUID]
-    frame: dict[str, Any] | None = None
+    before: tuple[TaskRow, str] | None = None
 
 
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
@@ -458,7 +460,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     ordered = _order_due(connection, task, now)
     if ordered is not None:
         swept.devices.append(ordered)
-    swept.frame = changed_frame(connection, task, monitor.state)
+    swept.before = (task, monitor.state)
     return swept
 
 

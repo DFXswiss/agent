@@ -24,7 +24,7 @@ import shutil
 import socket
 import subprocess
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +32,8 @@ import pytest
 
 from agent_runner.vm.lima import Lima
 from agent_runner.workvm import image, service, shell
-from agent_runner.workvm.manager import POOL_SIZE, SIZES, Deps, Settings, WorkVms
+from agent_runner.workvm.manager import POOL_CPUS, SIZES, Deps, Settings, WorkVms
+from agent_runner.workvm.records import Pooled
 from agent_runner.workvm.shell import SlotCommand, VmShell
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -47,7 +48,7 @@ chmod 0755 /usr/local/bin/node /usr/local/sbin/workvm-job /usr/local/bin/workvm-
 echo built > {MARKER}
 """
 SMALL = {r"^cpus: \d+$": "cpus: 2", r"^memory: \S+$": "memory: 2GiB", r"^disk: \S+$": "disk: 10GiB"}
-GROWN_GIB = SIZES[POOL_SIZE][2]
+GROWN_GIB = SIZES[POOL_CPUS][2]
 
 pytestmark = pytest.mark.timeout(1200)
 
@@ -104,11 +105,11 @@ def free_port() -> int:
 
 
 def clone_sets(slot: int) -> list[str]:
-    """The `limactl clone --set` expressions of production (`WorkVms._sets`, pool size `standard`: 4 CPUs, 8 GiB,
-    50 GiB disk, pinned SSH port, resolvers), then CPUs and memory made small again (a later `--set` wins)."""
+    """The `limactl clone --set` expressions of production (`WorkVms._sets` of a pool entry, `POOL_CPUS`: 4 CPUs,
+    8 GiB, 50 GiB disk, pinned SSH port, resolvers), then CPUs and memory made small again (a later `--set` wins)."""
     settings = Settings(
         slots=1,
-        max_size=POOL_SIZE,
+        max_cpus=POOL_CPUS,
         idle_seconds=60,
         queue_seconds=60,
         ssh_port_base=free_port() - slot,
@@ -116,7 +117,9 @@ def clone_sets(slot: int) -> list[str]:
     )
     unused: Any = None
     deps = Deps(unused, settings, unused, unused, unused, unused, unused, unused, unused)
-    return [*WorkVms(deps)._sets(POOL_SIZE, slot), ".cpus=2", '.memory="2GiB"']
+    vms = WorkVms(deps)
+    probe = vms._probe(Pooled("wvm-probe", slot, "image", SIZES[POOL_CPUS][1], "starting", datetime.now(UTC)))
+    return [*vms._sets(probe), ".cpus=2", '.memory="2GiB"']
 
 
 def test_work_image_export_to_a_running_slot_vm(lima: Lima, tmp_path: Path) -> None:

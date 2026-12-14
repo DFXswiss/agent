@@ -13,7 +13,7 @@
 // "Reload" starts a new generation (the number of its first read). An answer or a failure is applied only when it is
 // the newest of its kind in the current generation; a further page only while it is the one on its way. Every
 // applied success clears the failure shown before it (a first page, a further page and a new generation alike).
-import { useLayoutEffect, useReducer, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, withAddress } from '../../../core/calm/query';
 import {
@@ -209,11 +209,19 @@ function reduce<T>(state: Reads<T>, action: Action<T>): Reads<T> {
 
 type Context = Parameters<typeof readPerson>[0];
 
+/** The request context of the session, the same object across renders: the session's `tasks` is a getter that builds
+ *  a new object on every access (`core/account/session.ts`), and `useReads` starts a new generation whenever its
+ *  context changes - with a new context on every render each start would render again, without end. */
+export function useTasksContext(): Context {
+  const { app } = useAppEnv();
+  return useMemo(() => app.tasks, [app]);
+}
+
 /** The reads of one page (module comment): their state, and the first page read on every start of a generation (a
  *  visit, a change of the request, "Reload" - a new `round`), then again on each call of the returned `again` while the
  *  page shows that request. The generation starts before the page is painted: no figure of the former request is
  *  shown with the new one. `keep`: the value of the same request stays shown until the new one is read. */
-function useReads<T>(
+export function useReads<T>(
   context: Context,
   target: string | null,
   round: number,
@@ -258,7 +266,7 @@ export function useCostOverview(
   const target = query === null ? null : overviewTarget(org, query, scope, sort);
   const [round, setRound] = useState(0);
   // "Reload" keeps the figures of the same request shown until the new ones are read
-  const { state, again } = useReads(app.tasks, target, round, true, readOverview);
+  const { state, again } = useReads(useTasksContext(), target, round, true, readOverview);
   useFreshReload(app.store, again, CREDIT_REFRESH_MS);
   return { answer: state.value, ...failed(state.error), reload: () => setRound((old) => old + 1) };
 }
@@ -294,7 +302,7 @@ export function useCostPerson(
   const target = query === null ? null : personTarget(org, user, query, null, sort, modelsSort);
   const [round, setRound] = useState(0);
   // "Reload" starts again at the first page
-  const { state, dispatch, number, again } = useReads(app.tasks, target, round, false, readFirstPage);
+  const { state, dispatch, number, again } = useReads(useTasksContext(), target, round, false, readFirstPage);
   useFreshReload(
     app.store,
     () => {

@@ -6,6 +6,10 @@
 - `github_app`: the hub's own read-only GitHub App client (section 2).
 - `tasks`: the responsible task of a core pull request - the device list, the links of `hub.core_pull_task` and the
   read of the responsible task (section 6).
+- `derive`: the CI rollup and the fields computed at write time - class, `counted`, `merge_ready`, `release`
+  (section 5).
+- `handoff`: the webhook routing - a verified delivery of a listed repository written at once and its reads queued
+  (section 3).
 
 The tables are those of migration `20261214110324_core_pulls` (section 4).
 """

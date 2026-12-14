@@ -32,12 +32,12 @@ def name_default_wg(hub: HubFake, user: User, org: str, name: str) -> None:
 def test_a_new_org_names_its_default_workgroup_like_itself(tool: Tool, hub: HubFake, account: User) -> None:
     for locale in ("en", "de"):
         account.settings["locale"] = locale
-        created = tool.run("org", "create", "--name", f" Example {locale} ")[1]
+        created = tool.run("org", "create", "--session-vm-cpus", "4", "--name", f" Example {locale} ")[1]
         assert wg_names(tool, created["org_id"]) == {created["default_wg"]: f"Example {locale}"}
 
 
 def test_rename_takes_the_default_workgroup_along(tool: Tool, hub: HubFake, account: User) -> None:
-    created = tool.run("org", "create", "--name", "Example")[1]
+    created = tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Example")[1]
     org, wg = created["org_id"], created["default_wg"]
     code, renamed = tool.run("org", "rename", "--org", org, "--name", "  Example Labs ")
     assert code == 0, renamed
@@ -65,7 +65,7 @@ def test_rename_takes_a_legacy_default_name_along(tool: Tool, hub: HubFake, acco
 
 
 def test_rename_keeps_a_name_chosen_on_purpose(tool: Tool, hub: HubFake, account: User) -> None:
-    created = tool.run("org", "create", "--name", "Example")[1]
+    created = tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Example")[1]
     org, wg = created["org_id"], created["default_wg"]
     assert tool.run("wg", "rename", "--wg", wg, "--name", "Operations")[1]["name"] == "Operations"
     renamed = tool.run("org", "rename", "--org", org, "--name", "Example Labs")[1]

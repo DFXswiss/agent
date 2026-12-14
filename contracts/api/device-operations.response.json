@@ -121,6 +121,51 @@
               "additionalProperties": false
             }
           ]
+        },
+        "mac_booking": {
+          "description": "mac.request and mac.release while the hub decides bookings (switch mac_booking, a device that announced mac.booking; ADR-1106): the booking order the runner carries out - for mac.request the workgroup's booking the session now holds (booking_id), its end (ends_at, never before the end of its minimum period) and its minimum period in hours and the number of this assignment (holder_seq); for mac.release of the session that holds the booked Mac only booking_id. Absent: no booking decision, the Mac is ordered per task or session (ADR-325)",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "booking_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "ends_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "minimum_hours": {
+                  "type": "integer",
+                  "minimum": 24,
+                  "maximum": 10080
+                },
+                "holder_seq": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "booking_id",
+                "ends_at",
+                "minimum_hours",
+                "holder_seq"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "booking_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "booking_id"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "required": [

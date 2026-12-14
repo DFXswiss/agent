@@ -1,7 +1,7 @@
 """Rows of the context area (`store/migrations/0017_context.sql`; ADR-072 sections 4 and 7).
 
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
-  `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`, `working_since`: the
+  `current`, `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`, `working_since`: the
   periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest checkpoint is complete,
   `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with (`set_restored`,
   `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`, `restore_failures`,
@@ -55,6 +55,9 @@ class DueSession:
     archive_state: str | None = None
     """The workspace state of the checkpoint `archive_sha256` names (None: not known, a checkpoint of a runner
     before)."""
+    due_seq: int = 0
+    """The number of the newest request when this one was read (`context_session.due_seq`): its take or drop clears
+    the request only while no later one was marked (`taken`, `drop_due`)."""
 
 
 @dataclass(frozen=True)
@@ -98,6 +101,11 @@ _SETTLED = (
 )
 """The `context_session` row `{row}` is not a session that can never be checkpointed on its VM and has not worked
 since."""
+_NEXT_REQUEST = "due_seq = {row}.due_seq + 1"
+"""Every mark of the `context_session` row `{row}` is a new request with the next number: a take or drop that read an
+earlier one clears only that one (`taken`, `drop_due`), also when the mark kept the earlier due time."""
+_THIS_REQUEST = "due_at = CASE WHEN due_seq = %s THEN NULL ELSE due_at END"
+"""Clears the request whose number the take or drop read; a request marked since stays due."""
 
 
 async def mark_due(
@@ -110,15 +118,16 @@ async def mark_due(
     at: datetime,
     forget: bool = False,
 ) -> None:
-    """A checkpoint of the session is due (an earlier due time is kept, so a coalesced request is not delayed); with
-    `forget` the hash of the last archive is dropped, so an unchanged archive is taken as a new object again. A session
-    that can never be checkpointed stays as it is until it worked again (`_SETTLED`)."""
+    """A checkpoint of the session is due (an earlier due time is kept, so a coalesced request is not delayed, and the
+    request gets the next number, `due_seq`, so a take that read an earlier one leaves it due); with `forget` the hash
+    of the last archive is dropped, so an unchanged archive is taken as a new object again. A session that can never be
+    checkpointed stays as it is until it worked again (`_SETTLED`)."""
     await conn.execute(
         "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, due_at)"
         " SELECT %s::uuid, %s::uuid, %s::uuid, %s::uuid, %s::timestamptz"
         f" WHERE {_NOT_ORCHESTRATOR.format(column='%s::uuid')}"
         " ON CONFLICT (session_id) DO UPDATE SET due_at = LEAST(runner.context_session.due_at, EXCLUDED.due_at),"
-        " attempts = 0, next_at = NULL,"
+        f" {_NEXT_REQUEST.format(row='runner.context_session')}, attempts = 0, next_at = NULL,"
         " archive_sha256 = CASE WHEN %s THEN NULL ELSE runner.context_session.archive_sha256 END"
         f" WHERE {_SETTLED.format(row='runner.context_session')}",
         (session_id, task_id, org_id, wg_id, at, session_id, forget),
@@ -138,7 +147,8 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
         (at,),
     )
     cur = await conn.execute(
-        "UPDATE runner.context_session c SET due_at = %s FROM runner.session s WHERE s.id = c.session_id"
+        f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')} FROM runner.session s"
+        " WHERE s.id = c.session_id"
         " AND s.depth = 0 AND s.state = 'working' AND c.due_at IS NULL"
         f" AND (c.last_at IS NULL OR c.last_at <= %s) AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
         f" AND {_SETTLED.format(row='c')}",
@@ -149,7 +159,7 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
 
 async def turn_ended(conn: AsyncConnection[Any], session_id: str) -> None:
     """The session's turn ended (`idle`, `suspended`, `stopped`, `failed`; `contexts.session_state`): its next accepted
-    prompt opens a turn (`working_since`). A row of its own (`context_session.turn_ended`), so the mark depends on no
+    prompt opens a turn (`working_since`). A column of its own (`context_session.turn_ended`), so the mark depends on no
     other observer or state of the session."""
     await conn.execute("UPDATE runner.context_session SET turn_ended = true WHERE session_id = %s", (session_id,))
 
@@ -180,7 +190,7 @@ async def working_since(conn: AsyncConnection[Any], session_id: str, at: datetim
 
 DUE_COLUMNS = (
     "c.session_id::text AS session_id, c.task_id::text AS task_id, c.org_id::text AS org_id, c.wg_id::text AS wg_id,"
-    " c.due_at, c.archive_sha256, c.attempts, c.archive_state"
+    " c.due_at, c.archive_sha256, c.attempts, c.archive_state, c.due_seq"
 )
 _WAITING_VM = (
     "EXISTS (SELECT 1 FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id WHERE s.id = c.session_id"
@@ -201,15 +211,31 @@ async def due(conn: AsyncConnection[Any], at: datetime, limit: int = 16) -> list
     return [DueSession(**row) for row in await cursor.fetchall()]
 
 
+async def current(conn: AsyncConnection[Any], session_id: str) -> DueSession | None:
+    """The session's request as it is now, None when none is due (taken or dropped since it was listed, or the session
+    became the orchestrator). `Checkpointer.take` reads it under the session's lock right before the export: a request
+    marked while the take waited for the lock or the export gate is coalesced into this take (the export holds it), and
+    only one marked after this read stays due (`taken`, `drop_due`)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        f"SELECT {DUE_COLUMNS} FROM runner.context_session c WHERE c.session_id = %s AND c.due_at IS NOT NULL"
+        f" AND {_NOT_ORCHESTRATOR.format(column='c.session_id')}",
+        (session_id,),
+    )
+    row = await cursor.fetchone()
+    return None if row is None else DueSession(**row)
+
+
 async def mark_vm_due(conn: AsyncConnection[Any], vm_id: str, at: datetime) -> int:
-    """Every main session on the VM that has not ended becomes due (before the VM stops or goes away), except one that
-    can never be checkpointed and has not worked since (`_SETTLED`)."""
+    """Every main session on the VM that has not ended becomes due (before the VM stops or goes away, a new request:
+    `_NEXT_REQUEST`), except one that can never be checkpointed and has not worked since (`_SETTLED`)."""
     cur = await conn.execute(
         "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, due_at)"
         " SELECT id, task_id, org_id, wg_id, %s FROM runner.session WHERE vm_id = %s AND depth = 0"
         " AND state NOT IN ('stopped', 'failed')"
         f" AND {_NOT_ORCHESTRATOR.format(column='runner.session.id')} ON CONFLICT (session_id) DO UPDATE"
-        " SET due_at = LEAST(COALESCE(runner.context_session.due_at, EXCLUDED.due_at), EXCLUDED.due_at)"
+        " SET due_at = LEAST(COALESCE(runner.context_session.due_at, EXCLUDED.due_at), EXCLUDED.due_at),"
+        f" {_NEXT_REQUEST.format(row='runner.context_session')}"
         f" WHERE {_SETTLED.format(row='runner.context_session')}",
         (at, vm_id),
     )
@@ -242,22 +268,36 @@ async def taken(
     conn: AsyncConnection[Any],
     session_id: str,
     *,
-    due_at: datetime,
+    due_seq: int,
     sha256: str,
     workspace: str,
     at: datetime,
     references: list[dict[str, Any]] | None = None,
 ) -> None:
-    """The checkpoint that was due at `due_at` is taken (or identical) with the workspace state `workspace` - kept as
-    `archive_state` next to `archive_sha256`, so an identical export takes it again (`DueSession.archive_state`) and
-    a `dropped` of a request in between never stays - and the `references` of its `git.json` (None: they stay); a
-    request that arrived meanwhile stays due."""
+    """The checkpoint of the request numbered `due_seq` (`DueSession.due_seq`, read before its export) is taken (or
+    identical) with the workspace state `workspace` - kept as `archive_state` next to `archive_sha256`, so an identical
+    export takes it again (`DueSession.archive_state`) and a `dropped` of a request in between never stays - and the
+    `references` of its `git.json` (None: they stay). A request marked after it was read (the end of a turn during a
+    periodic export) has a later number and stays due, also when its mark kept the earlier due time
+    (`_THIS_REQUEST`); when that request forgot the archive hash (`mark_due` with `forget`: the hub expired the upload
+    of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical."""
     await conn.execute(
-        "UPDATE runner.context_session SET archive_sha256 = %s, checkpoint_state = %s, archive_state = %s,"
+        "UPDATE runner.context_session SET"
+        " archive_sha256 = CASE WHEN due_seq <> %s AND archive_sha256 IS NULL THEN NULL ELSE %s END,"
+        " checkpoint_state = %s, archive_state = %s,"
         " checkpoint_refs = COALESCE(%s, checkpoint_refs), last_at = %s, attempts = 0,"
         " next_at = NULL, impossible_reason = NULL, impossible_turns = NULL, impossible_vm_id = NULL,"
-        " due_at = CASE WHEN due_at <= %s THEN NULL ELSE due_at END WHERE session_id = %s",
-        (sha256, workspace, workspace, None if references is None else Jsonb(references), at, due_at, session_id),
+        f" {_THIS_REQUEST} WHERE session_id = %s",
+        (
+            due_seq,
+            sha256,
+            workspace,
+            workspace,
+            None if references is None else Jsonb(references),
+            at,
+            due_seq,
+            session_id,
+        ),
     )
 
 
@@ -276,13 +316,14 @@ async def drop_due(
     conn: AsyncConnection[Any],
     session_id: str,
     *,
-    due_at: datetime,
+    due_seq: int,
     at: datetime,
     outcome: str = "dropped",
     reason: str | None = None,
 ) -> None:
-    """No checkpoint was taken for this request: `dropped` (the session or its VM is gone), `nothing` (no complete
-    turn to save) or `impossible` (never savable on this VM: `reason`, and the accepted prompts so far, HOT-24)."""
+    """No checkpoint was taken for the request numbered `due_seq`: `dropped` (the session or its VM is gone), `nothing`
+    (no complete turn to save) or `impossible` (never savable on this VM: `reason`, and the accepted prompts so far,
+    HOT-24); a request marked since stays due (`_THIS_REQUEST`)."""
     assert outcome in DROP_OUTCOMES
     impossible = outcome == "impossible"
     await conn.execute(
@@ -290,7 +331,7 @@ async def drop_due(
         " impossible_reason = %s,"
         f" impossible_turns = CASE WHEN %s THEN {_TURNS.format(column='%s::uuid')} END,"
         f" impossible_vm_id = CASE WHEN %s THEN {_ON_VM.format(column='%s::uuid')} END,"
-        " due_at = CASE WHEN due_at <= %s THEN NULL ELSE due_at END WHERE session_id = %s",
+        f" {_THIS_REQUEST} WHERE session_id = %s",
         (
             at,
             outcome,
@@ -299,7 +340,7 @@ async def drop_due(
             session_id,
             impossible,
             session_id,
-            due_at,
+            due_seq,
             session_id,
         ),
     )

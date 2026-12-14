@@ -29,6 +29,17 @@
           "type": "string",
           "const": "active"
         },
+        "vm_class": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/vm_class"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the class of this device (ADR-1085 D15): the size table of every new VM it creates (the catalogue vm/packages.json); the class a platform operator chose, else the class whose chips name the chip of the hardware name its runner reports; null for a device of a chip no class names, which gets no new VM; absent from an older hub"
+        },
         "last_origin_seq": {
           "$ref": "../common.json#/$defs/seq"
         },
@@ -301,6 +312,21 @@
                 "type": "boolean",
                 "description": "a person allowed DFX access for the session's task (ADR-081 section 5; KOR-50, absent: false)"
               },
+              "vm_cpus": {
+                "$ref": "../common.json#/$defs/vm_cpus",
+                "description": "the size of the session VM of the session's workgroup in packages of 1 CPU core and 2 GiB RAM (workgroup field session_vm_cpus, 13-work-vm.md section 2): the runner creates a new workgroup VM with exactly this many cores and 2048 MiB per core; a running workgroup VM of another size keeps its size and its sessions until it is replaced"
+              },
+              "vm_class": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/vm_class"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the class of the device the session runs on, next to vm_cpus: a new workgroup VM gets vm_cpus cores with the RAM and disk of that size in the table of this class; null for a device of a chip no class names"
+              },
               "release": {
                 "$ref": "../common.json#/$defs/release_request",
                 "description": "ADR-631 section 3: the hub asks the device to release this main session so that its task moves to a device with room; the device answers with the outbox item session_release. Absent: no request"
@@ -402,7 +428,9 @@
               "depth",
               "owner_id",
               "model_access_pref",
-              "model_id_pref"
+              "model_id_pref",
+              "vm_cpus",
+              "vm_class"
             ],
             "additionalProperties": false
           },
@@ -614,7 +642,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib"
+              "description": "billing interface version; a runner of this release needs at least 1. From 2 (ADR-477 section 7) the hub records the reserved capacity of every device's runtime items: the runner meters on every device kind, also while no price list is in force, and names cpus, memory_mib and disk_gib. From 3 (the VM packages, 13-work-vm.md section 2) the hub takes a runtime item without size: a runner of the packages leaves the size name out towards such a hub and sends it to an older one"
             },
             "active": {
               "type": "boolean",
@@ -1522,6 +1550,50 @@
           "minItems": 0,
           "maxItems": 10000
         },
+        "ci_retry": {
+          "type": "object",
+          "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "const": 1
+            },
+            "attempts": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10,
+              "description": "runs of one check at most, the first included"
+            },
+            "backoff_s": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 3600
+              },
+              "minItems": 1,
+              "maxItems": 9
+            },
+            "reasons": {
+              "type": "array",
+              "description": "the closed codes of an infrastructure fault after which a check runs again; never the end of a check's own command (failed, timed_out)",
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,39}$"
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "api",
+            "attempts",
+            "backoff_s",
+            "reasons"
+          ],
+          "additionalProperties": false
+        },
         "central": {
           "type": "object",
           "description": "rule E-62, ADR-538 steps P1 and P2 (agent_hub.central.device_state): functions - the flag of the desired state, the functions that run centrally now (each while a valid central executor announced its feature: requests central.requests, operations central.operations, pull_outcomes central.pull_outcomes, measurement central.measurement - the election of the device that measures and renews an owner's subscriptions runs among such executors, and a runner device hands its pending renewals to them), empty for a device of an organization (D-538-1) and while no central executor announced one; executor - the device is named in a valid central certificate; certificates - the valid central certificates (empty for a device of an organization); operations - for a central executor, the accepted operations routed to it that are open; routed - this device's operations routed to a central executor, open or ended within the last hour; renewals (api 2, step P2) - for a central executor, the pending renewals runner devices handed to it that nobody confirmed, oldest first (agent_hub.central.renewals; 04-crypto.md section 4.15c); platform_head (api 2, step P2) - for a central executor, the seq of the hub's stored platform-log head, up to which it verifies its copy before it refuses a handed renewal. Always sent by a hub of this release, absent from older hubs",
@@ -1809,6 +1881,66 @@
             "routed"
           ],
           "additionalProperties": false
+        },
+        "mac_bookings": {
+          "type": "array",
+          "description": "ADR-1106, only while the switch mac_booking is on: the live bookings of a dedicated Mac whose box is in this device's stock, oldest first; the runner ends a booked Mac at its booking's ends_at, never before minimum_until, and ends one the list no longer names once its minimum period passed. The presence of the field tells the runner that the hub decides bookings (it names the duration of a mac.request in its registration); the runner books a box for a member's booking that has none, and gives the Mac to the holder a member assigned (holder_seq above the one it carried out)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "booking_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minimum_hours": {
+                "type": "integer",
+                "minimum": 24,
+                "maximum": 10080
+              },
+              "minimum_until": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "ends_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "holder_session_id": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "holder_seq": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2147483647
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "booking_id",
+              "wg_id",
+              "minimum_hours",
+              "minimum_until",
+              "ends_at",
+              "holder_session_id",
+              "holder_seq"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1000
         }
       },
       "required": [

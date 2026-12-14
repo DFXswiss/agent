@@ -111,6 +111,7 @@ ERROR_STATUSES: Mapping[str, tuple[int, ...]] = {
     "conflict": (409,),
     "combination_fixed": (409,),
     "combination_unavailable": (409,),
+    "vm_size_invalid": (400,),
 }
 
 # The detail keys of `contracts/common.json#/$defs/error` (closed).

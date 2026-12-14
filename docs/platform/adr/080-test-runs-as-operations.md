@@ -4,10 +4,12 @@ Status: Accepted (2026-11-24)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §1 (the duplicate join) - with the last steps of P7 the session's guest hands the runner a digest over the fields of the join, and the runner joins by that digest;
 §3 - with the last steps of P7 the central executor seals the logs of test runs, and the runner carries what the VM gives it sealed to the central executor's key; the parameters and results of `test.run` are sealed between the guests (§4a, D-538-3).
 Until then this decision holds as written.
+§3 is withdrawn for new output by the addendum of 2026-12-12 (owner decisions of 2026-12-12 and 2026-12-14): the hub stores no full log, a result names the output's size and where it stays.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): `test.run` takes `cpus` (a size of the class table) instead of `size`, required unless the command's declaration names it, capped by `WORKVM_MAX_CPUS`; there is no default size.
 
 - [KONZEPT](../KONZEPT.md): [Idee 27](../KONZEPT.md#k-idee-27), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)
 - Deviates from DESIGN.md: no
-- Summary: Test runs as platform operations: `test.run` in a fresh VM per run with result, exit code and summary; the complete output kept as an encrypted log object (own labels, reuse of the context object store) for the browser and `agent-platform`; work and run VMs billed; paused sessions stop their VM; closing a task deletes its VMs
+- Summary: Test runs as platform operations: `test.run` in a fresh VM per run with result, exit code and summary; the complete output kept as an encrypted log object (own labels, reuse of the context object store) for the browser and `agent-platform` until 2026-12-12, since then its size and place (addendum); work and run VMs billed; paused sessions stop their VM; closing a task deletes its VMs
 
 ## Context
 - Concept idea 27 ([KONZEPT](../KONZEPT.md#k-idee-27)): lint, formatting, unit and integration tests are requested
@@ -103,6 +105,7 @@ Until then this decision holds as written.
 - Teardown reasons (migration): `run_ended`, `credit_exhausted`, `session_paused`.
 
 ### 3. Logs are kept encrypted (reuse of the context objects, ADR-072)
+*Withdrawn for new output by the addendum of 2026-12-12 at the end of this ADR: the hub stores no full log; this section describes the logs stored before.*
 - The complete output of a run is read from the VM before the teardown (raw bytes, pieces of 1 MiB) and stored as an
   object of kind `log` in the context object store: chunks of at most 256 KiB **uncompressed** output under labels of
   their own (`k_log` with info `run-log\0`, AAD `run-log-chunk\0`, signature label `run-log\0`), and a manifest that
@@ -186,6 +189,11 @@ Until then this decision holds as written.
 Owner decision of 2026-12-12, binding, verbatim: "agent hub soll keine code kopieren speichern, das macht git".
 The complete output of a command often holds file contents (`cat`, `git diff`, compiler and test output), so a full log is a copy of code in the sense of that decision, also encrypted.
 Section 3 is withdrawn for new output; what the hub stored before stays (rule E-66: the hub deletes nothing).
+
+Owner decision of 2026-12-14 on the full logs, verbatim: „nein, der hub speichert alles was der hub bekommt, nicht was local passiert".
+What happens locally on a device or in a work VM - the full output of a test run, a CI check or a job - is not copied into the hub.
+What the hub does receive it stores.
+So this addendum rests on both decisions; the question whether full logs are still stored in the hub is settled and no open point any more.
 
 - **No log object any more.**
   The runner seals and uploads no output: test runs, work VM jobs, jobs on a dedicated Mac and CI checks write no object of kind `log` (`agent_runner/contexts/logs.py` is gone).

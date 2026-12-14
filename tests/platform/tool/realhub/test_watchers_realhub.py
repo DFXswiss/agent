@@ -26,8 +26,10 @@ def _setup(real: RealHub) -> tuple[Person, Person, str, str]:
     """Ada's organization with a workgroup that Bob writes too, and a task Ada captured."""
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     bob = person(real, "Bob")
     pair(real, bob)
     invited = run_ok(ada.tool, "org", "invite", "--org", org, "--wg", f"{wg}:write")

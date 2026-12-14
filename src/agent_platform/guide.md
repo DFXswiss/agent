@@ -45,6 +45,7 @@ A result with
 
 A typical task: `task create --wg <wg_id> --text -` (prompt on stdin), then
 `task follow --task <task_id> --after <next_after>` until the answer is there.
+Whenever you name a task to your user, give its `url` (the link of its page), never the bare task ID.
 
 **Keep answers short**
 
@@ -114,6 +115,7 @@ code (`search no_device`) also gives that error's next step.
 
 The hub allows an agent 600 requests a minute, all commands of this computer together (a `task wait` alone reads
 about 60 a minute).
+While it waits for the last message of a turn, a `task wait` reads about 150 a minute, for at most 300 s.
 The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
 the request again; only after that does a command fail with `hub_error` `rate_limited`.
 `task create`, `task capture`,
@@ -353,6 +355,16 @@ hub ("net x% free", "usable now: x of y", the next release, when each category i
 subscriptions that do not recover without an action - "not recovering without an action (left out of the preview):
 3 refused by the provider (a new login), 1 not usable without a known end", as data `not_recovering` - and every
 subscription with its own figure).
+Where the hub names the subscriptions behind a reason, the line names them in brackets, for example "2 refused by the
+provider (a new login: Team, seat-b), 1 not usable without a known end (Review)".
+In `not_recovering` such a reason has `subscriptions` beside `reason` and `count`, each with `id` and `name`.
+One of them also has `next`, the command that logs it in again, exactly when its entry of `subscriptions list` has
+that command as `next`.
+`subscriptions history --preview` names them the same way in `held`.
+The last line of `lines`, "Action needed: 2 (seat-a, Team)", is the figure "Action needed" of the page: the subscriptions that wait for your login or check, as data `owner_requests` with `count` and `subscriptions`, each with `id`, `name` and `next` as above.
+An older hub sends no such line and no `owner_requests`.
+These names and that command are the tool's own: the page's sentence below the chart gives the count per reason, and
+every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
@@ -363,21 +375,31 @@ subscriptions count, the token files of the platform, the rule of the windows), 
 agent-platform status                                   # what exists already
 agent-platform settings set --model-access subscription
 agent-platform org list
-agent-platform org create --name "Acme"                 # only when your user wants a team organization
+agent-platform org create --name "Acme" --session-vm-cpus 4   # only when your user wants a team organization
 agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"   # "=": an ID may start with "-"
 agent-platform org show --org <org_id>                  # members with name and name_source; writes your own name; as admin names a "Default" workgroup like the org; as founder names a "Private" org "Privat <your name>"
-agent-platform wg create --org <org_id> --name "Research"
+agent-platform wg create --org <org_id> --name "Research" --session-vm-cpus 4
 agent-platform device assign --wg <wg_id>               # a DFX execution device for the workgroup
 agent-platform device assign --org <org_id> [--device <device_id>]   # a device for every workgroup (admins)
 agent-platform device unassign --org <org_id> --device <device_id>  # end that (rotates the keys it held)
 agent-platform device list [--org <org_id>]             # devices, their VMs, sessions, load and limits
 agent-platform wg placement --wg <wg_id> [--auto] [--vm-per-task on|off]  # clear an old default device; test workgroup
+agent-platform wg placement --wg <wg_id> --session-vm-cpus 8   # the size of the workgroup's session VM (admins)
 agent-platform wg vm-switch --wg <wg_id> --vm <vm_id> [--preview]  # move a VM to the newest version now
 agent-platform github connect                           # opens GitHub for your user (see below)
 ```
+
+**The session VM of a workgroup.**
+Every workgroup states the cores of its session VM, `session_vm_cpus`: one of the sizes on offer, 1, 2, 4, 8 or 12
+packages of 1 CPU core with its RAM and disk (2 GiB RAM per core, so 12 cores have 24 GiB).
+`org create` (for the default workgroup) and `wg create` need `--session-vm-cpus`; ask your user, and offer 4 when
+they have no wish.
+Without it, or with another number, the tool refuses with `vm_size_invalid` and sends nothing.
+An admin changes it with `wg placement --session-vm-cpus N`; a running session VM keeps its size until it is
+replaced.
 
 **Names.**
 Give every person a name when you admit or invite them: every member sees it at once (marked as
@@ -414,7 +436,7 @@ reason, `diagnose --task` the next step) and starts by itself.
 When your user says "put this into agent.dfx.swiss as a task":
 
 ```sh
-agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id and title
+agent-platform task create --wg <wg_id> --text -  < prompt.txt   # or --text "…"; returns task_id, url and title
 # an admin's task in a workgroup without a computer assigns one first (assigned_device); a task that failed for want
 # of model access goes on by itself once `claude connect` stored the subscription
 # a failed create names its task_id: repeat the same command with `--id <task_id>`, never without it - the task may
@@ -429,9 +451,17 @@ agent-platform task follow --task <task_id> [--after <next_after>] [--wait 60]  
 agent-platform task wait --task <task_id> [--timeout 600]        # blocks until idle/closed/failed (at most 3600 s);
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, prompt_pending, next_after;
 # an idle task with a prompt still in its queue is waited for; prompt_pending true: the answer is an older one
+# the answer is a main session's output, never a subagent's
+# an idle task is waited for up to 300 s more until the main session's final message of its last turn reached the hub
+# timed_out true: the answer may be an older one
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
+Every result that names one task carries `url` beside its `task_id`: the link of the task's page, for example
+`https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
+When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
+link, never the bare ID.
+The link opens the task for everyone who may read it; a person who is signed out signs in first and lands on the task.
 Prompts and answers are encrypted on this computer; the hub never sees them.
 A task is created even
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
@@ -839,6 +869,7 @@ agent-platform session interrupt --session <session_id>        # stop the curren
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
+agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
@@ -936,7 +967,9 @@ The session then reports, ending with `result: ❗ …` when your user has to ac
 
 ```sh
 agent-platform task create --wg <wg_id> --text - --monitor 5m  < prompt.txt   # = --mode monitor, check every 5 min
-agent-platform monitor list                     # every monitor you read: one line each (state, interval, open hits);
+agent-platform monitor list                     # every monitor you read: a first line with the hub's figures
+                                                # (total <n>: running, degraded, stale, paused, off), then one line
+                                                # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
@@ -1054,6 +1087,18 @@ session's dedicated Macs (`mac_id` `mac-…`, `state` `waiting` with `position` 
 task's Macs.
 Commands on the Mac appear in `session workvm` and `test log` like work VM commands (`workvm_id` is the
 `mac_id`).
+Where the platform books Macs per workgroup (ADR-1106; the hub switch `mac_booking`), the Mac belongs to the
+workgroup's booking: at least 24 hours (Apple's macOS licence, section 3A(ii)), charged for at least 24 hours to the
+organization, held by one agent of the workgroup at a time.
+An agent's `mac.request` takes the booked Mac from another agent of the workgroup at once, without a new minimum and
+without an erase (the other agent's running jobs end); its `mac.release` gives it back to the workgroup.
+`wg mac-booking --wg` shows the booking (state, minimum period, end, every holder), the agents that can take it and
+the prices; a member with write access books it with `--book <session_id> --hours <24-168>` for an agent of the
+workgroup (`conflict` with `exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict`
+with `other_device` for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed
+(`conflict` with `minimum_not_passed` before); only then is the Mac erased.
+While the booking lives, the workgroup's new sessions start on the device of the booked Mac.
+Its `mac.state` events carry `scope` `workgroup` and, for a move, `reason` `moved`.
 
 **Process analysis** (the button "Prozesse optimieren" of the web client, ADR-097): a task that only reads the
 usage, audit, operations and metrics of its own workgroup and the organization level (ADR-636) and answers with
@@ -2154,8 +2199,18 @@ You cannot change them.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
-`relogin` (the device could not renew the login: log it in again, `next`), `not_readable` (the provider refuses to show
-its quota - an older login with a setup token: log it in again, `next`) or `unverifiable`.
+`relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
+`check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
+`login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
+An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
+measuring device stored a need of its own.
+An own subscription whose quota the provider refuses to show is `login_needed` as well (cause `unreadable`, `since`
+that reading), unless the measuring device stored a need of its own or the provider refuses the subscription
+(`provider_refused`).
+An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
+No status is `not_readable`.
+For the primary one no status gives a login command as `next`: log it in with `claude login`.
+A primary one marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
@@ -2220,7 +2275,11 @@ lists every test run and work VM job (`test_runs`, `jobs`: requested at, `waitin
 measured row - the use inside them is not measured).
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
-once, in the equivalent; a test run's `cpus`/`memory_mib` come from the hub's `sizes`.
+once, in the equivalent.
+A VM is N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores has 24 GiB
+RAM): a run or VM of the packages names its own `cpus`/`memory_mib`/`disk_gib` and no `size`;
+one written before keeps its old size name (`standard`, `large`, `xlarge`) as history, its `cpus`/`memory_mib` from
+the hub's `sizes`.
 `total.cache_tokens` (cache
 read + write) and `total.context_share` (the current main session's share of its context window, null when not known)
 are, with the input and output tokens and `value_micro_usd`/`value_bases`, the web's usage strip: the hub computes
@@ -2243,8 +2302,13 @@ tokens|value|core_time|memory_peak|runtime|equivalent` lists the largest first w
 (`core_time` and `memory_peak` null when never measured, listed last).
 
 Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_usd` and the customer prices
-(`token_prices`, `hourly`) are the hub's. Credit is added by DFX; there is no payment and no
-top-up.
+(`token_prices`, `package_usd_per_hour`, `mac_usd_per_hour`, `mac_packages`, `hourly`) are the hub's; the tool
+computes none of them.
+VM runtime has one price: `package_usd_per_hour`, per package of 1 CPU core, 2 GiB RAM and 15 GiB disk and hour,
+RAM and disk included (a VM of N cores costs N packages).
+A dedicated Mac costs `mac_usd_per_hour`, the price of `mac_packages` packages.
+`hourly` holds the per-size prices of an older price list as history.
+Credit is added by DFX; there is no payment and no top-up.
 With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
@@ -2490,6 +2554,12 @@ outward-facing action, instructions that contradict each other): one question at
 Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
 own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
 destructive action with your user first.
+
+**Telling your user about a task.**
+Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.
+This holds for a task you created, captured, started, instructed, waited for or closed, for every task of a list you pass on, and for answers that reach your user over Telegram.
+A handle (`#42`), a key or a title may stand next to the link, never instead of it.
+Your user opens the link in a browser; signed out, the page leads through the sign-in and then back to the task.
 
 **Main agents, their helpers and their people.**
 The agent of a task is its main agent: it has a handle, `#42` (the

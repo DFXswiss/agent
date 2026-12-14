@@ -10,7 +10,8 @@ Two processes on a pool device (decision D-3 (b)):
   spool and writes the commit statuses;
 - the **CI area** of `agent-runner` (`area.py`), reached by the controller over a local socket (`link.py`): it looks
   pull requests up in the runner's own records, runs each check in a fresh CI VM through the work VM machinery and the
-  device's one admission (kind `ci`), keeps the output as an encrypted log and writes the audit rows; the VM's runtime
+  device's one admission (kind `ci`), names the size of the output (the complete output goes with the CI VM, the hub
+  stores no full log, ADR-080 addendum of 2026-12-12) and writes the audit rows; the VM's runtime
   is billed by the existing meter to the session and task of the pull request (`workvm/billing_vms.py`).
 
 A head is checked only when its pull request was created by a session of agent.dfx.swiss (decision D-12; a request

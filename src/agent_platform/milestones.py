@@ -45,7 +45,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import pulls, querydays
+from agent_platform import pulls, querydays, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -267,6 +267,7 @@ def open_pr(account: Account, org: str, row: dict[str, Any]) -> dict[str, Any]:
     """A pull request of the milestone with its repository and number opened from its link row (`pulls.open_row`):
     `details` `available`, `locked`, `unavailable` (`pr list`), `missing` (the link row is gone) or `unverified`."""
     shown = {key: row.get(key) for key in ("id", "wg_id", "epoch", "tag", "task_id", "state", "added_at", "added_by")}
+    shown = weblinks.beside(shown, weblinks.linked(account, org, row))  # the task's page (`agent_platform.weblinks`)
     shown |= {"session_id": row.get("session_id"), "repo": None, "number": None}
     link = row.get("link")
     if link is None:
@@ -308,7 +309,7 @@ def milestone_show(account: Account, org: str | None, milestone: str) -> dict[st
         "org_id": place,
         "milestone": shown,
         "prs": [open_pr(account, place, row) for row in found["prs"]],
-        "tasks": found["tasks"],
+        "tasks": [_linked(account, place, row) for row in found["tasks"]],
         "items": open_items(account, place, scope, found["items"], found["item_texts"]),
         "hidden": found["hidden"],
         "missing": found["missing"],
@@ -556,7 +557,7 @@ def link_task(account: Account, org: str | None, milestone: str, task: str) -> d
     return {
         "org_id": place,
         "created": answer.get("created") is True,
-        "task": linked,
+        "task": _linked(account, place, linked),
         "milestone": _answered(account, place, answer, None),
     }
 
@@ -570,7 +571,15 @@ def unlink_task(account: Account, org: str | None, milestone: str, task: str) ->
     if not rows:
         raise PlatformError("not_found", reason="not_in_milestone")
     answer = call(account, "POST", f"{base(place, milestone)}/tasks/{segment(str(rows[0].get('id')))}/end", {})
-    return {"org_id": place, "unlinked": answer.get("task"), "milestone": _answered(account, place, answer, None)}
+    unlinked = answer.get("task")
+    shown = _linked(account, place, unlinked) if isinstance(unlinked, dict) else unlinked
+    return {"org_id": place, "unlinked": shown, "milestone": _answered(account, place, answer, None)}
+
+
+def _linked(account: Account, org: str, row: dict[str, Any]) -> dict[str, Any]:
+    """A task row of the milestone with the link of the task's page `url` after its `task_id`
+    (`agent_platform.weblinks`)."""
+    return weblinks.beside(row, weblinks.linked(account, org, row))
 
 
 def item_add(account: Account, org: str | None, milestone: str, text: str) -> dict[str, Any]:

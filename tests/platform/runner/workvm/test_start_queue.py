@@ -7,7 +7,9 @@ back until it had fallen. These tests keep each part shut and keep the alarm of 
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import dataclasses
+import threading
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -82,6 +84,37 @@ def phases(world: World) -> list[str]:
     return [line for line in world.logs if line.startswith("runner.workvm start_phases")]
 
 
+# -- a start never waits for a thread of the event loop's default pool ----------------------------------------------
+
+
+def test_a_start_is_not_held_by_blocking_calls_in_the_default_pool(world: World) -> None:
+    """Long `limactl` starts, stops and clones could hold every thread of the default pool, and the clone and start of
+    the next VM would wait behind them. Here the only thread of the default pool is held for the whole start; the
+    `limactl` calls run in their own pool (`lima.blocking`). Red before: the clone waited for the held thread and the
+    start ran into its bound."""
+    world.settings = dataclasses.replace(world.settings, pool_size=0)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))
+        started, release = threading.Event(), threading.Event()
+
+        def hold() -> None:
+            started.set()
+            release.wait(30)
+
+        held = asyncio.ensure_future(asyncio.to_thread(hold))
+        while not started.is_set():  # the only thread of the default pool is taken before the request
+            await asyncio.sleep(0.01)
+        try:
+            created = await asyncio.wait_for(vms.request(of(TASK), {}), 10)
+        finally:
+            release.set()
+            await held
+        return [created["created"], sorted({operation for operation, _slot in world.calls} & {"clone", "start"})]
+
+    assert world.run(body) == [True, ["clone", "start"]]
+
+
 # -- the slot accounts never hold a request back while an idle VM could give way ------------------------------------
 
 
@@ -92,15 +125,15 @@ def test_after_a_restart_a_vm_idle_before_it_gives_its_slot_to_a_new_request_at_
     working(world, TASK, TASK_B, TASK_C)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         world.now += timedelta(seconds=30)
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK_B), {"cpus": 4})
         world.now += timedelta(seconds=world.settings.idle_seconds + 30)  # the runner restarts much later
         restarted = WorkVms(vms.deps)
         await restarted.reconcile()
         adopted = [(await vm_of(restarted, task)).last_used_at for task in (TASK, TASK_B)]
         world.sleeps.clear()
-        created = await restarted.request(of(TASK_C), {})
+        created = await restarted.request(of(TASK_C), {"cpus": 4})
         return [adopted, created["created"], (await vm_of(restarted, TASK)).state, list(world.sleeps)]
 
     adopted, created, first, sleeps = world.run(body)
@@ -119,15 +152,15 @@ def test_a_vm_used_just_before_a_restart_is_not_idle_after_it(world: World) -> N
     working(world, TASK, TASK_B)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         world.now += timedelta(seconds=world.settings.idle_seconds + 300)  # started long ago
-        await vms.call(None, of(TASK), "workvm_exec", {"command": "true", "sync": "none"})
+        await vms.call(None, of(TASK), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         world.helper.jobs.clear()
         used = (await vm_of(vms, TASK)).last_used_at
         restarted = WorkVms(vms.deps)
         await restarted.reconcile()
         with pytest.raises(OperationFailed) as late:
-            await restarted.request(of(TASK_B), {})
+            await restarted.request(of(TASK_B), {"cpus": 4})
         return [used >= START + timedelta(seconds=world.settings.idle_seconds + 300), late.value.code,
                 await restarted.idle_pass(), (await vm_of(restarted, TASK)).state]  # fmt: skip
 
@@ -148,8 +181,8 @@ def test_a_vm_in_use_keeps_its_slot_and_a_wait_above_a_minute_raises_the_alarm(
             raised.append((target, held_back))
 
         vms.deps.slow_start = slow_start
-        await vms.request(of(TASK), {})
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.request(of(TASK_B), {"cpus": 4})
         monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", 0.0)  # only the start that waits counts here
         polled = asyncio.Event()
 
@@ -158,7 +191,7 @@ def test_a_vm_in_use_keeps_its_slot_and_a_wait_above_a_minute_raises_the_alarm(
             await asyncio.Event().wait()
 
         vms.deps.sleep = hold
-        waiting = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        waiting = asyncio.ensure_future(vms.request(of(TASK_C), {"cpus": 4}))
         await asyncio.wait_for(polled.wait(), 5)
         held, mirrored = vms.queue[0].reason, waits(world)
         await vms.close_task(TASK)
@@ -190,7 +223,7 @@ def test_the_mirror_of_a_request_ends_when_it_gets_its_vm_not_after_the_boot(wor
             return image
 
         vms.deps.base_for = base_for
-        started = asyncio.ensure_future(vms.request(of(TASK), {}))
+        started = asyncio.ensure_future(vms.request(of(TASK), {"cpus": 4}))
         for _ in range(300):
             if seen:
                 break
@@ -217,7 +250,7 @@ def test_a_long_wait_that_ends_without_a_vm_raises_the_alarm(
             raised.append((target, held_back))
 
         vms.deps.slow_start = slow_start
-        await vms.request(of(TASK), {})  # in use: it keeps the only slot
+        await vms.request(of(TASK), {"cpus": 4})  # in use: it keeps the only slot
         monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", -1.0)
         if cancel:
             polled = asyncio.Event()
@@ -227,7 +260,7 @@ def test_a_long_wait_that_ends_without_a_vm_raises_the_alarm(
                 await asyncio.Event().wait()
 
             vms.deps.sleep = hold
-            waiting = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+            waiting = asyncio.ensure_future(vms.request(of(TASK_B), {"cpus": 4}))
             await asyncio.wait_for(polled.wait(), 5)
             waiting.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -235,7 +268,7 @@ def test_a_long_wait_that_ends_without_a_vm_raises_the_alarm(
             outcome = "cancelled"
         else:
             with pytest.raises(OperationFailed):
-                await vms.request(of(TASK_B), {})
+                await vms.request(of(TASK_B), {"cpus": 4})
             outcome = "timeout"
         await asyncio.gather(*vms.alarms)
         return outcome
@@ -256,7 +289,7 @@ def test_a_long_wait_whose_start_then_fails_raises_the_alarm(world: World, monke
 
     async def body(vms: WorkVms) -> str:
         with pytest.raises(OperationFailed) as failed:
-            await vms.request(of(TASK), {})
+            await vms.request(of(TASK), {"cpus": 4})
         await asyncio.gather(*vms.alarms)
         return failed.value.code
 
@@ -310,7 +343,7 @@ def test_a_failing_alarm_is_logged_and_never_holds_the_start(world: World, monke
             raise RuntimeError("outbox")
 
         vms.deps.slow_start = broken
-        created = await vms.request(of(TASK), {})
+        created = await vms.request(of(TASK), {"cpus": 4})
         await asyncio.gather(*vms.alarms, return_exceptions=True)
         await asyncio.sleep(0)
         return str(created["state"])
@@ -323,7 +356,7 @@ def test_the_default_alarm_does_nothing(world: World, monkeypatch: pytest.Monkey
     monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", -1.0)
 
     async def body(vms: WorkVms) -> int:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         await asyncio.gather(*vms.alarms)
         return vms.start_times.slow
 
@@ -336,14 +369,14 @@ def test_a_ready_pool_entry_gives_its_slot_to_a_larger_request(world: World) -> 
     working(world, TASK, TASK_B)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         assert await vms.pool_pass() == 1
         world.sleeps.clear()
-        created = await vms.request(of(TASK_B), {"size": "large"})
-        return [created["size"], await records.pool(vms.deps.db), list(world.sleeps)]
+        created = await vms.request(of(TASK_B), {"cpus": 8})
+        return [created["cpus"], await records.pool(vms.deps.db), list(world.sleeps)]
 
-    size, pool, sleeps = world.run(body)
-    assert (size, pool, sleeps) == ("large", [], [])
+    cpus, pool, sleeps = world.run(body)
+    assert (cpus, pool, sleeps) == (8, [], [])
 
 
 def test_a_stopped_vm_whose_own_slot_an_idle_vm_holds_starts_at_once(
@@ -356,12 +389,12 @@ def test_a_stopped_vm_whose_own_slot_an_idle_vm_holds_starts_at_once(
     monkeypatch.setattr(manager, "SLOW_QUEUE_SECONDS", -1.0)
 
     async def body(vms: WorkVms) -> list[Any]:
-        first = await vms.request(of(TASK), {})
+        first = await vms.request(of(TASK), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK_B), {"cpus": 4})
         world.now += timedelta(seconds=world.settings.idle_seconds)
         world.sleeps.clear()
-        again = await vms.request(of(TASK), {})
+        again = await vms.request(of(TASK), {"cpus": 4})
         await asyncio.gather(*vms.alarms)
         return [again["workvm_id"] == first["workvm_id"], (await vm_of(vms, TASK_B)).state, list(world.sleeps)]
 
@@ -376,12 +409,12 @@ def test_a_stopped_vm_whose_own_slot_a_busy_vm_holds_waits_for_it(world: World) 
     working(world, TASK, TASK_C)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
-        await vms.request(of(TASK_B), {})  # slot 1 (no stopped VM there); no working session: idle
-        await vms.request(of(TASK_C), {})  # slot 0, beside the stopped VM's disk; in use
+        await vms.request(of(TASK_B), {"cpus": 4})  # slot 1 (no stopped VM there); no working session: idle
+        await vms.request(of(TASK_C), {"cpus": 4})  # slot 0, beside the stopped VM's disk; in use
         with pytest.raises(OperationFailed) as late:
-            await vms.request(of(TASK), {})
+            await vms.request(of(TASK), {"cpus": 4})
         return [late.value.code, (await vm_of(vms, TASK_B)).slot, (await vm_of(vms, TASK_B)).state]
 
     assert world.run(body) == ["timeout", 1, "running"]
@@ -415,12 +448,12 @@ def test_a_busy_cpu_lets_one_start_boot_at_a_time(world: World) -> None:
 
         vms.deps.base_for = base_for
         vms.deps.sleep = poll
-        first = asyncio.ensure_future(vms.request(of(TASK), {}))
+        first = asyncio.ensure_future(vms.request(of(TASK), {"cpus": 4}))
         for _ in range(300):
             if cloning:
                 break
             await asyncio.sleep(0.01)
-        second = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        second = asyncio.ensure_future(vms.request(of(TASK_B), {"cpus": 4}))
         for _ in range(300):
             if len(vms.queue) == 2 and vms.queue[1].reason is not None:
                 break

@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/public-vm-offers.response.json",
+  "title": "GET /v1/public/vm-offers response",
+  "description": "Body of GET /v1/public/vm-offers (anon; 03-api.md section 4.1, rule E-84 point 8, ADR-1085 D14, rule E-58: the hub computes every figure): the five offers of the class sold, M6 (the offered sizes 1, 2, 4, 8 and 12 cores), with cores, RAM, disk and price per hour, the dedicated Mac with its minimum, and with both query parameters the estimate of the calculator; class M5 never appears. The prices are those of the price list in force when it names per_package_hour (charged true), else those of the price list of 2026-12-14 (charged false, price_list_valid_from null).",
+  "type": "object",
+  "properties": {
+    "vm_class": {
+      "type": "string",
+      "const": "M6"
+    },
+    "currency": {
+      "type": "string",
+      "const": "USD"
+    },
+    "per_package_hour_usd": {
+      "type": "number",
+      "minimum": 0,
+      "description": "USD per package (1 core, 2 GiB RAM, 15 GiB disk; RAM and disk included) and hour"
+    },
+    "vm_billing_granularity": {
+      "type": "string",
+      "const": "millisecond",
+      "description": "the unit a VM is charged in: its held milliseconds (runtime_ms x hourly price / 3.6 micro-USD per item, items every 5 seconds)"
+    },
+    "charged": {
+      "type": "boolean",
+      "description": "whether a price list that names per_package_hour is in force now; false while billing is off"
+    },
+    "price_list_valid_from": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "valid_from of the price list in force; null while charged is false"
+    },
+    "mac_per_hour_usd": {
+      "type": "number",
+      "minimum": 0,
+      "description": "USD per hour of a dedicated Mac: mac_packages x per_package_hour (derived)"
+    },
+    "mac_minimum_hours": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 744
+    },
+    "mac_minimum_charge_usd": {
+      "type": "number",
+      "minimum": 0,
+      "description": "mac_minimum_hours x mac_per_hour_usd (derived)"
+    },
+    "offers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "cores": {
+            "$ref": "../common.json#/$defs/vm_cpus_sold"
+          },
+          "memory_gib": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 24,
+            "description": "2 GiB per core, 12 cores included (24 GiB): all the VM memory of the device for 12 cores is not built yet (ADR-1085 \"What stays open\") and is not advertised before a VM gets it"
+          },
+          "disk_gib": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 180
+          },
+          "price_per_hour_usd": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "cores",
+          "memory_gib",
+          "disk_gib",
+          "price_per_hour_usd"
+        ],
+        "additionalProperties": false
+      },
+      "description": "the offered sizes, sizes of the catalogue vm/packages.json (1, 2, 4, 8 and 12 cores), in that order",
+      "minItems": 5,
+      "maxItems": 5
+    },
+    "estimate": {
+      "type": "object",
+      "description": "the calculator (not a request): every agent in a VM of its own of packages_per_agent packages, the smallest offered size whose RAM holds agent_ram_gib (requested_packages rounded up to the next offered size, rounded_up when that changed it); cores, memory_gib and disk_gib are that VM's",
+      "properties": {
+        "requested_packages": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "description": "the packages the agent's RAM needs (2 GiB each), before the rounding to an offered size"
+        },
+        "rounded_up": {
+          "type": "boolean",
+          "description": "true when packages_per_agent, the next offered size, is larger than requested_packages"
+        },
+        "packages_per_agent": {
+          "$ref": "../common.json#/$defs/vm_cpus_sold"
+        },
+        "cores": {
+          "$ref": "../common.json#/$defs/vm_cpus_sold"
+        },
+        "memory_gib": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 24,
+          "description": "the RAM of that VM, as in offers"
+        },
+        "disk_gib": {
+          "type": "integer",
+          "minimum": 15,
+          "maximum": 180
+        },
+        "packages_total": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12000
+        },
+        "cost_per_hour_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cost_per_day_usd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "24 hours"
+        },
+        "cost_per_month_usd": {
+          "type": "number",
+          "minimum": 0,
+          "description": "hours_per_month hours"
+        },
+        "hours_per_month": {
+          "type": "integer",
+          "const": 730
+        }
+      },
+      "required": [
+        "requested_packages",
+        "rounded_up",
+        "packages_per_agent",
+        "cores",
+        "memory_gib",
+        "disk_gib",
+        "packages_total",
+        "cost_per_hour_usd",
+        "cost_per_day_usd",
+        "cost_per_month_usd",
+        "hours_per_month"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "vm_class",
+    "currency",
+    "per_package_hour_usd",
+    "vm_billing_granularity",
+    "charged",
+    "price_list_valid_from",
+    "mac_per_hour_usd",
+    "mac_minimum_hours",
+    "mac_minimum_charge_usd",
+    "offers"
+  ],
+  "additionalProperties": false
+}
