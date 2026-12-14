@@ -76,13 +76,14 @@ def request(hub: HubFake, task: str, session: str, state: str, seconds: float) -
 
 @pytest.mark.usefixtures("fixed_now")
 def test_the_panel_of_a_session(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, device = assign_device(tool, hub, account)
+    org, wg, device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     session = add_session(hub, task, device=device)
     place = {"wg": wg, "task": task, "session": session}
     code, shown = tool.run("session", "workvm", "--session", session)
     assert code == 0, shown
     assert (shown["phase"], shown["vm"], shown["runs"], shown["task_id"]) == ("none", None, [], task)
+    assert shown["url"] == f"{hub.origin}/o/{org}/t/{task}"  # the task's page (`agent_platform.weblinks`)
     assert shown["runtime"] == {"session_ms": 0, "task_ms": 0, "vms": 0, "running": False}
     # the session asked for a VM: starting with the countdown, then overdue; a finished request counts no more
     request(hub, task, session, "succeeded", 30)

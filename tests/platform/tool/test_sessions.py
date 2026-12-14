@@ -27,6 +27,9 @@ def test_task_close(tool: Tool, hub: HubFake, account: User) -> None:
     code, closed = tool.run("task", "close", "--task", task)
     assert code == 0, closed
     assert closed["task"]["state"] == "closed"
+    # the task's page in the web client (`agent_platform.weblinks`)
+    org = tool.run("task", "show", "--task", task)[1]["task"]["org_id"]
+    assert closed["task"]["url"] == f"{hub.origin}/o/{org}/t/{task}"
     rows = state_of(hub).rows
     assert (rows[plain]["state"], rows[remote]["state"]) == ("stopped", "stopping")
     assert tool.run("task", "close", "--task", task)[1]["task"]["state"] == "closed"
@@ -34,6 +37,38 @@ def test_task_close(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("task", "close", "--task", uuid7())[1]["hub_error"] == "not_found"
     hub.hooks[("POST", f"/v1/tasks/{task}/close")] = lambda body, request: (200, {"task": {"task_id": uuid7()}})
     assert tool.run("task", "close", "--task", task)[1]["reason"] == "response_invalid"
+    # the right task, but no workgroup or another one: not the task's row
+    answers: list[dict[str, Any]] = [
+        {"task_id": task},
+        {"task_id": task, "wg_id": uuid7()},
+        {"task_id": task, "wg_id": 7},
+    ]
+    for answer in answers:
+
+        def closed_as(body: object, request: Any, answer: dict[str, Any] = answer) -> tuple[int, Any]:
+            return 200, {"task": answer}
+
+        hub.hooks[("POST", f"/v1/tasks/{task}/close")] = closed_as
+        assert tool.run("task", "close", "--task", task)[1]["reason"] == "response_invalid", answer
+    del hub.hooks[("POST", f"/v1/tasks/{task}/close")]
+
+
+def test_task_close_sends_nothing_before_its_link_is_known(tool: Tool, hub: HubFake, account: User) -> None:
+    """The task's row and organization are read before the close: a refused read or lookup closes nothing."""
+    task = new_task(tool, default_wg(hub, account))
+
+    def closes() -> int:
+        return sum(1 for request in hub.requests if request.path == f"/v1/tasks/{task}/close")
+
+    hub.hooks[("GET", f"/v1/tasks/{task}")] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("task", "close", "--task", task)[1]["hub_error"] == "forbidden"
+    row = {"task_id": task, "wg_id": uuid7(), "state": "idle"}  # a workgroup of no organization of the user
+    hub.hooks[("GET", f"/v1/tasks/{task}")] = lambda body, request: (200, {"task": row})
+    assert tool.run("task", "close", "--task", task)[1]["error"] == "no_org"
+    assert closes() == 0
+    del hub.hooks[("GET", f"/v1/tasks/{task}")]
+    assert tool.run("task", "close", "--task", task)[1]["task"]["state"] == "closed"
+    assert closes() == 1
 
 
 def test_session_show_and_control(tool: Tool, hub: HubFake, account: User) -> None:

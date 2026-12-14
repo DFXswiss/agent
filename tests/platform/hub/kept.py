@@ -35,11 +35,3 @@ def archived(pool: Pool, table: str) -> list[dict[str, Any]]:
             {name: value for name, value in zip(names, row, strict=True) if name not in ("removed_seq", "removed_at")}
             for row in cursor.fetchall()
         ]
-
-
-def has_archive(pool: Pool, table: str) -> bool:
-    """Whether `hub.<table>_removed` exists (the owner's decision of 2026-12-14 dropped six of them,
-    `agent_hub.storage.history.DELETED`)."""
-    with pool.connection() as connection:
-        found = connection.execute("SELECT to_regclass(%s)", (f"hub.{table}_removed",)).fetchone()
-    return found is not None and found[0] is not None

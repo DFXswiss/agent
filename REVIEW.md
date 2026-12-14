@@ -157,14 +157,6 @@ All data
 the hub receives that is informative or useful in any way is under a complete deletion ban.
 A change that makes the hub
 delete such data is a defect.
-The one exception is the owner's decision of 2026-12-14 ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66), amendment
-of 2026-12-14; [ADR-111 addendum 2026-12-14](docs/platform/adr/111-bounded-hub-storage.md#addendum-2026-12-14-what-nothing-reads-is-deleted)):
-deleting the rows of the six dropped archives (`context_chunk_removed`, `attachment_chunk_removed`,
-`outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed`, `request_nonce_removed`) and their copy
-triggers, so that the retention of their live tables deletes without a copy (`agent_hub.storage.history`, class
-`deleted`), is no defect.
-Every other deletion of data the hub receives stays a defect; the audit, the platform log, the events and the row
-history stay under E-66.
 
 ## The hub stores no copies of code (E-67)
 

@@ -157,6 +157,10 @@ def _tasks_and_checklist(scene: Scene) -> None:
     ada, org, research, one, milestone = scene.ada, scene.org, scene.research, scene.one, scene.milestone
     task_link = run_ok(ada.tool, "milestone", "link-task", *one, "--task", research)
     assert (task_link["created"], task_link["task"]["task_id"]) == (True, research)
+    # the task's page (`agent_platform.weblinks`), as `task show` names it
+    research_url = run_ok(ada.tool, "task", "show", "--task", research)["task"]["url"]
+    assert research_url.endswith(f"/o/{org}/t/{research}")
+    assert task_link["task"]["url"] == research_url
     assert run_ok(ada.tool, "milestone", "link-task", *one, "--task", research)["created"] is False
     by_task = run_ok(ada.tool, "milestone", "list", "--org", org, "--task", research)["milestones"]
     assert [item["id"] for item in by_task] == [milestone]
@@ -172,7 +176,8 @@ def _tasks_and_checklist(scene: Scene) -> None:
     assert [(row["repo"], row["number"], row["details"]) for row in shown["prs"]] == [
         ("Octo-Org/Login.Service", 42, "available")
     ]
-    assert [row["task_id"] for row in shown["tasks"]] == [research]
+    assert [(row["task_id"], row["url"]) for row in shown["tasks"]] == [(research, research_url)]
+    assert [row["url"] for row in shown["prs"]] == [research_url]
     assert [(row["text"], row["text_state"]) for row in shown["items"]] == [("Rotate the staff keys", "available")]
     assert shown["hidden"] == {"prs": 0, "tasks": 0}
     assert shown["missing"] == {"prs": [scene.pr], "items": [item["id"]]}
@@ -210,7 +215,9 @@ def _unlink_and_close(real: RealHub, scene: Scene) -> None:
     unlinked = run_ok(ada.tool, "milestone", "unlink-pr", ADDRESS, *one)
     assert [row["id"] for row in unlinked["unlinked"]] == [scene.pr]
     assert _refused(ada, "not_found", "unlink-pr", ADDRESS, *one)["reason"] == "not_in_milestone"
-    assert run_ok(ada.tool, "milestone", "unlink-task", *one, "--task", research)["unlinked"]["task_id"] == research
+    unlinked = run_ok(ada.tool, "milestone", "unlink-task", *one, "--task", research)["unlinked"]
+    assert unlinked["task_id"] == research
+    assert unlinked["url"].endswith(f"/o/{scene.org}/t/{research}")  # the task's page (`agent_platform.weblinks`)
     assert _refused(ada, "not_found", "unlink-task", *one, "--task", research)["reason"] == "not_in_milestone"
     assert len(_rows(real, "SELECT id FROM hub.milestone_pr WHERE milestone_id = %s", milestone)) == 1
     # cancelled: in the ended list, no change of its scope, its title may still be corrected

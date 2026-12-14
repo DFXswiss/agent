@@ -113,13 +113,14 @@ def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("fixed_now")
 def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, device = assign_device(tool, hub, account)
+    org, wg, device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     code, shown = tool.run("task", "usage", "--task", task)
     assert code == 0, shown
     assert shown == {
         "ok": True,
         **empty(task) | {"at": shown["at"]},
+        "url": f"{hub.origin}/o/{org}/t/{task}",  # the task's page (`agent_platform.weblinks`)
         "runtime": {"sessions_ms": 0, "workvms_ms": 0, "workvms": 0, "macs_ms": 0, "macs": 0, "running": False},
         "machines": machines.machines([], [], [], NOW_MS, sizes=SIZES),
         "locked": 0,

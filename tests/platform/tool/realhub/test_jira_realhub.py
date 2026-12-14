@@ -664,6 +664,8 @@ def test_import(real: RealHub, tmp_path: Path) -> None:
         ("error", [{"column": "labels", "reason": "label_unknown"}]),
         ("create", []),
     ]
+    # a row that names no task yet (a dry run draws no ID) has no link (`agent_platform.weblinks`)
+    assert [(row["task_id"], row["url"]) for row in dry["rows"]] == [(None, None)] * 3
     # a row with an error: the apply fails and nothing is written
     refused = _refused(ada, *base, "--apply")
     assert (refused["reason"], refused["counts"]["error"], refused["rows"]) == (
@@ -676,6 +678,10 @@ def test_import(real: RealHub, tmp_path: Path) -> None:
     assert (applied["applied"], applied["counts"]) == (True, {"create": 3, "update": 0, "unchanged": 0, "error": 0})
     created = {row["key"]: row["task_id"] for row in applied["rows"]}
     first = run_ok(ada.tool, "task", "show", "--task", created["SEC-001"])["task"]
+    # every row of a written task with the link of its page
+    origin = first["url"].split("/o/")[0]
+    assert all(row["url"] == f"{origin}/o/{first['org_id']}/t/{row['task_id']}" for row in applied["rows"])
+    assert [row["url"] for row in applied["rows"] if row["task_id"] == created["SEC-001"]] == [first["url"]]
     assert (first["status"], first["assignee_id"], first["github_repo"], first["topic_id"]) == (
         "todo",
         ada.id,

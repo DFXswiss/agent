@@ -5,6 +5,7 @@ double with the mode routes of the hub."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from agent_runner.sync import codes as sync_codes
 
 from .conftest import Tool
 from .hubfake import HubFake, User
-from .seeding import default_wg
+from .seeding import default_wg, linked_task
 
 MODE_ROUTE = r"/v1/tasks/(?P<task>[0-9a-f-]+)/modes/(?P<mode>[a-z0-9_]+)"
 TEST_MODE = {
@@ -55,9 +56,38 @@ def task_mode(name: str, chosen_by: str, way: str = "tool") -> dict[str, Any]:
     }
 
 
-def mode_routes(hub: HubFake, user: str = "0193002d-0000-7000-8000-000000000001") -> list[tuple[str, str, Any]]:
-    """PUT and DELETE of the hub's mode routes; each call is recorded as `(method, path, body)`."""
+ROW_ORG = "0193002d-0000-7000-8000-0000000000a1"
+ROW_WG = "0193002d-0000-7000-8000-0000000000a2"
+TASK_PATH = re.compile(r"/v1/tasks/(?P<task>[0-9a-f-]{36})")
+
+
+class _AnyTaskRow(dict[tuple[str, str], Any]):
+    """The hub double's hooks, which also answer the row of any task a test names by its ID alone
+    (`GET /v1/tasks/{task}`, in organization `ROW_ORG`): the row the tool reads for the task's link
+    (`agent_platform.weblinks.of_task`)."""
+
+    def get(self, key: tuple[str, str], default: Any = None) -> Any:
+        found = super().get(key)
+        match = TASK_PATH.fullmatch(key[1])
+        if found is not None or key[0] != "GET" or match is None:
+            return found if found is not None else default
+        row = {"task_id": match["task"], "wg_id": ROW_WG, "org_id": ROW_ORG}
+        return lambda body, request: (200, {"task": row})
+
+
+def row_url(hub: HubFake, task: str) -> str:
+    """The link of a task whose row `_AnyTaskRow` answers (`agent_platform.weblinks`)."""
+    return f"{hub.origin}/o/{ROW_ORG}/t/{task}"
+
+
+def mode_routes(
+    hub: HubFake, user: str = "0193002d-0000-7000-8000-000000000001", *, rows: bool = False
+) -> list[tuple[str, str, Any]]:
+    """PUT and DELETE of the hub's mode routes; each call is recorded as `(method, path, body)`. With `rows` the hub
+    also answers the row of any task named by its ID (`_AnyTaskRow`)."""
     seen: list[tuple[str, str, Any]] = []
+    if rows:
+        hub.hooks = _AnyTaskRow(hub.hooks)
 
     def put(request: Any, body: Any, task: str, mode: str) -> tuple[int, Any]:
         seen.append((request.method, request.path, body))
@@ -130,13 +160,14 @@ def test_names() -> None:
 
 def test_task_mode_on_and_off(tool: Tool, hub: HubFake, account: User) -> None:
     seen = mode_routes(hub, account.id)
-    task = uuid7()
+    task, url = linked_task(tool, hub, account)
     chosen = ("--mode", "test", "--mode", "needy", "--mode", "test")
     code, switched = tool.run("task", "mode", "on", "--task", task, *chosen)
     assert code == 0, switched
     assert switched == {
         "ok": True,
         "task_id": task,
+        "url": url,  # the task's page, read before the first change (`weblinks.of_task`)
         "modes": [task_mode("test", account.id), task_mode("needy", account.id)],
     }
     assert seen == [
@@ -145,7 +176,13 @@ def test_task_mode_on_and_off(tool: Tool, hub: HubFake, account: User) -> None:
     ]
     code, off = tool.run("task", "mode", "off", "--task", task, "--mode", "needy")
     assert code == 0, off
-    assert off == {"ok": True, "task_id": task, "off": ["needy"]}
+    assert off == {"ok": True, "task_id": task, "url": url, "off": ["needy"]}
+    # a task the hub does not name changes nothing: the link is read first
+    unknown = uuid7()
+    document = tool.run("task", "mode", "on", "--task", unknown, "--mode", "test")[1]
+    assert (document["error"], document["reason"]) == ("not_found", "mode_or_task")
+    assert tool.run("task", "mode", "off", "--task", unknown, "--mode", "test")[1]["reason"] == "mode_or_task"
+    assert len(seen) == 3
     assert seen[-1] == ("DELETE", f"/v1/tasks/{task}/modes/needy", None)
 
 
@@ -165,7 +202,7 @@ def test_task_mode_bad_input(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_task_mode_refuses_a_malformed_answer(tool: Tool, hub: HubFake, account: User) -> None:
-    task = uuid7()
+    task, _url = linked_task(tool, hub, account)
     for answer in ({"mode": None}, {"mode": task_mode("other", account.id)}):
 
         def answered(body: Any, request: Any, found: dict[str, Any] = answer) -> tuple[int, dict[str, Any]]:
@@ -178,7 +215,7 @@ def test_task_mode_refuses_a_malformed_answer(tool: Tool, hub: HubFake, account:
 @pytest.mark.usefixtures("mode_codes")
 def test_task_mode_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     mode_routes(hub, account.id)
-    task = uuid7()
+    task, _url = linked_task(tool, hub, account)
     path = f"/v1/tasks/{task}/modes/needy"
     # an agent inside a platform session
     hub.hooks[("PUT", path)] = lambda body, request: (403, {"error": "mode_needs_instruction"})
@@ -285,14 +322,19 @@ def test_create_with_modes_and_show_them(
 
 
 def test_set_task_mode_through_the_mcp_server(tool: Tool, hub: HubFake, account: User) -> None:
-    seen = mode_routes(hub, account.id)
+    seen = mode_routes(hub, account.id, rows=True)
     task = uuid7()
     # the whole list of the server's tools is pinned by `test_mcp.py`; here only that this tool is one of them
     assert "set_task_mode" in [item["name"] for item in connector.TOOLS]
     switched = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": True}, tool.env)
-    assert switched == {"ok": True, "task_id": task, "modes": [task_mode("test", account.id)]}
+    assert switched == {
+        "ok": True,
+        "task_id": task,
+        "url": row_url(hub, task),
+        "modes": [task_mode("test", account.id)],
+    }
     off = connector.tool_set_task_mode({"task_id": task, "mode": "test", "on": False}, tool.env)
-    assert off == {"ok": True, "task_id": task, "off": ["test"]}
+    assert off == {"ok": True, "task_id": task, "url": row_url(hub, task), "off": ["test"]}
     assert [(method, path) for method, path, _body in seen] == [
         ("PUT", f"/v1/tasks/{task}/modes/test"),
         ("DELETE", f"/v1/tasks/{task}/modes/test"),

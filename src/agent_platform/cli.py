@@ -48,6 +48,7 @@ from agent_platform import (
     trust,
     upkeep,
     vmsize,
+    weblinks,
     work,
 )
 from agent_platform.account import Account
@@ -841,7 +842,7 @@ def _task_commands(tree: Tree) -> None:
         "a new task with its first prompt",
         example="agent-platform task create --wg <wg_id> --text -  < prompt.txt",
         words="beauftragen aufgabe auftrag starten anlegen neu start job new order",
-        then="agent-platform task follow --task <task_id>",
+        then=f"agent-platform task follow --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument("--text", required=True, help="the prompt, or - to read it from stdin")
@@ -1021,7 +1022,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
             "erfassen ticket jira notieren vormerken thema zuordnen person dringlichkeit ohne agent später capture"
             " backlog todo note assign urgency later"
         ),
-        then="agent-platform task start --task <task_id>",
+        then=f"agent-platform task start --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument(
@@ -1056,7 +1057,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         "start the agent of a captured task (its first prompt; default title and description)",
         example="agent-platform task start --task <task_id>",
         words="starten agent beginnen loslegen übergeben ausführen start agent run begin hand over",
-        then="agent-platform task follow --task <task_id>",
+        then=f"agent-platform task follow --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")

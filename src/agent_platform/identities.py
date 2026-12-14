@@ -72,6 +72,7 @@ from datetime import UTC, datetime
 from functools import cache
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -742,7 +743,8 @@ def _rewrap(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _task_identity(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return set_task_identity(account, args.task, _choice(args))
+    choice = _choice(args)
+    return weblinks.first(account, args.task, lambda: set_task_identity(account, args.task, choice))
 
 
 def _choice_options(sub: Any) -> None:

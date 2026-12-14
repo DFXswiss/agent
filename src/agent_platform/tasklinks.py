@@ -13,12 +13,16 @@ An older hub has none of the three routes: its `404` on a task this user reads i
 `hub_outdated` (the tool reads the task first, so a `404` of the routes cannot mean that the task is unknown; the
 unknown link of `task unlink` is told apart by reading the task's links). Two tasks of different organizations are
 refused here (`link_other_org`) before the hub's `404` for them could be taken for an older hub.
+
+Every answer carries the task's link `url` and every link the link of its other task `other_url`
+(`agent_platform.weblinks`), resolved before anything is written.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import invalid, outdated
@@ -80,11 +84,22 @@ def _listed(account: Account, task: str) -> list[dict[str, Any]]:
     return [found for row in rows_of(answer, "links") if (found := link_row(row, task)) is not None]
 
 
+def _org(account: Account, row: dict[str, Any]) -> str:
+    """The organization of a task row (`task_row` checked its workgroup; `weblinks.org_of`)."""
+    return weblinks.org_of(account, row)
+
+
+def _with_other(account: Account, org: str, link: dict[str, Any]) -> dict[str, Any]:
+    """A link with the link of its other task (`other_url`): a link joins two tasks of one organization."""
+    return {**link, "other_url": weblinks.task_url(account, org, link["other_task_id"])}
+
+
 def task_links(account: Account, task: str) -> dict[str, Any]:
     """`task links`: the task's links in both directions, as the hub lists them: newest first, only those whose other
-    task the user reads."""
-    task_row(account, uuid_argument(task))
-    return {"task_id": task, "links": _listed(account, task)}
+    task the user reads; the task and each link's other task with their links (`url`, `other_url`)."""
+    org = _org(account, task_row(account, uuid_argument(task)))
+    links = [_with_other(account, org, link) for link in _listed(account, task)]
+    return {"task_id": task, "url": weblinks.task_url(account, org, task), "links": links}
 
 
 def _existing(account: Account, task: str, other: str, kind: str) -> dict[str, str]:
@@ -109,8 +124,10 @@ def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, A
     direction = "in" if kind in INVERSE else "out"
     # both tasks in one organization (ADR-455 section 4): the hub answers another organization's task with `404`, which
     # must not read as an older hub
-    if task_row(account, task).get("org_id") != task_row(account, other).get("org_id"):
+    row = task_row(account, task)
+    if row.get("org_id") != task_row(account, other).get("org_id"):
         raise invalid("link_other_org")
+    org = _org(account, row)  # resolved before the write, so a failed lookup writes nothing
     body = {"link_id": uuid7(), "to_task_id": other, "kind": INVERSE.get(kind, kind)}
     if direction == "in":
         body["direction"] = direction
@@ -128,12 +145,12 @@ def task_link(account: Account, task: str, other: str, kind: str) -> dict[str, A
     found = link_row({"direction": direction, **link}, task) if isinstance(link, dict) else None
     if found is None or found["link_id"] != body["link_id"] or found["other_task_id"] != other:
         raise unverified("response_invalid")
-    return {"task_id": task, "link": found}
+    return {"task_id": task, "url": weblinks.task_url(account, org, task), "link": _with_other(account, org, found)}
 
 
 def task_unlink(account: Account, task: str, link: str) -> dict[str, Any]:
-    """`task unlink`: removes the link (from either of its tasks)."""
-    task_row(account, uuid_argument(task))
+    """`task unlink`: removes the link (from either of its tasks); the task's organization is resolved first."""
+    org = _org(account, task_row(account, uuid_argument(task)))
     try:
         answer = account.call("DELETE", f"/v1/tasks/{segment(task)}/links/{segment(uuid_argument(link))}")
     except PlatformError as error:
@@ -143,7 +160,7 @@ def task_unlink(account: Account, task: str, link: str) -> dict[str, Any]:
         raise
     if answer.get("link_id") != link:
         raise unverified("response_invalid")
-    return {"task_id": task, "link_id": link, "removed": True}
+    return {"task_id": task, "url": weblinks.task_url(account, org, task), "link_id": link, "removed": True}
 
 
 # --- commands ---

@@ -29,6 +29,7 @@ import math
 from collections.abc import Callable
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.eventio import uuid_argument
@@ -172,7 +173,7 @@ def _billing(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _charges(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return task_charges(account, args.task)
+    return weblinks.first(account, args.task, lambda: task_charges(account, args.task))
 
 
 def register(tree: Tree) -> None:
