@@ -254,6 +254,10 @@ IMAGE_TOO_LARGE, IMAGE_MISSING = "image_too_large", "image_missing"
 IMAGE_FILE = re.compile(r"[0-9a-f]{24}\.tar")
 """The name of an image archive in `images` (`Area.build`)."""
 REASON = re.compile(r"[a-z_]{1,40}")
+SCHEDULE_REASON = re.compile(r"[a-z][a-z0-9_]{0,39}")
+"""A reason of the hub's retry schedule, exactly the contract's pattern (`ci_retry.reasons` of
+`contracts/api/device-state.response.json`): `schedule_of` refuses a schedule only for a reason the hub could not
+have sent, never for one it may send (a digit)."""
 TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The contracts' time (`crypto.encoding.format_time`)."""
 
@@ -382,7 +386,7 @@ def schedule_of(value: object) -> dict[str, Any] | None:
         or not all(_count(wait, 0, BACKOFF_MAX_S) for wait in waits)
         or not isinstance(reasons, list)
         or not 1 <= len(reasons) <= 32
-        or not all(isinstance(reason, str) and REASON.fullmatch(reason) for reason in reasons)
+        or not all(isinstance(reason, str) and SCHEDULE_REASON.fullmatch(reason) for reason in reasons)
     ):
         return None
     return {"attempts": runs, "backoff_s": list(waits), "reasons": list(reasons)}

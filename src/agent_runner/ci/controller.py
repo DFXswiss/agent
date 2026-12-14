@@ -270,7 +270,7 @@ from agent_runner.ci.area import (
     IMAGE_FILE,
     IMAGE_MISSING,
     NOT_READY,
-    REASON,
+    SCHEDULE_REASON,
     SHA,
     TIME,
     Owner,
@@ -465,8 +465,10 @@ class Run:
     """When the end was kept (the controller's clock): after `UNJUDGED_KEEP_S` it is judged as without a schedule."""
     final: bool = False
     """An `error` end judged for good (`_again`: the bound reached, a reason the schedule does not list, no schedule, a
-    heavy check): the schedule never runs the check again; the ledger keeps it (`ended`), so neither does a restarted
-    controller. A person's new command clears it (`_order_again`, `_new_run`)."""
+    heavy check): the schedule never runs the check again; the ledger keeps it with the reason (`ended`), and a
+    restarted controller restores such a run as ended (`_new_run`: state `error`, the same status, no start), so no
+    runner that forgot its key runs it afresh. A person's new command clears it (`_order_again`, `_new_run`) and runs
+    the check anew under the next key."""
     again: tuple[str, int] | None = None
     """The reason of the end after which the hub's schedule queued the check again, and the schedule's `attempts`: its
     status "retry N/M after REASON" (`again_status`); the ledger keeps it, so a restart shows the same status."""
@@ -751,7 +753,7 @@ def _again_of(value: object) -> tuple[tuple[str, str, int], ...] | None:
         if NAME.fullmatch(name) is None or not isinstance(pair, list) or len(pair) != 2:
             return None
         reason, of = pair
-        if not isinstance(reason, str) or REASON.fullmatch(reason) is None:
+        if not isinstance(reason, str) or SCHEDULE_REASON.fullmatch(reason) is None:
             return None
         if not isinstance(of, int) or isinstance(of, bool) or not 1 <= of <= ATTEMPTS_MAX:
             return None
@@ -804,9 +806,9 @@ def orphan_of(value: object) -> Orphan | None:
 EndedKey = tuple[str, int, str, str, str]
 """An ended run of the ledger (`Controller.ended_runs`): repository key, pull request number, head SHA, digest of the
 definition and check name."""
-Ended = tuple[int, str, int, bool]
-"""What the ledger keeps of an ended run: its attempt (`Run.attempt`), end state, the schedule's count (`Run.tries`)
-and whether its `error` was judged for good (`Run.final`)."""
+Ended = tuple[int, str, int, bool, str | None]
+"""What the ledger keeps of an ended run: its attempt (`Run.attempt`), end state, the schedule's count (`Run.tries`),
+whether its `error` was judged for good (`Run.final`) and the reason of the end (`Run.reason`)."""
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
@@ -1381,7 +1383,7 @@ class Controller:
             for run in head.runs:
                 if run.state in FINAL and (run.attempt or run.state == "error"):
                     key = (head.repository.key, head.number, head.sha, head.version, run.check.name)
-                    found[key] = (run.attempt, run.state, run.tries, run.final)
+                    found[key] = (run.attempt, run.state, run.tries, run.final, run.reason)
         return [
             {
                 "repo": repo,
@@ -1394,8 +1396,9 @@ class Controller:
                 # the schedule's count and its judgement go with the key: a restart never gives a fresh budget
                 **({"tries": tries} if tries else {}),
                 **({"final": True} if final else {}),
+                **({"reason": reason} if reason is not None else {}),
             }
-            for (repo, number, sha, version, name), (attempt, state, tries, final) in sorted(found.items())
+            for (repo, number, sha, version, name), (attempt, state, tries, final, reason) in sorted(found.items())
         ]
 
     def _load_ended(self, entries: object) -> None:
@@ -1409,10 +1412,12 @@ class Controller:
             )
             # `tries` and `final` are absent when 0 and False (and in a ledger of an earlier version); `tries` takes the
             # bounds of `_attempts_of`: a positive count
-            tries, final = entry.get("tries"), entry.get("final", False)
+            tries, final, reason = entry.get("tries"), entry.get("final", False), entry.get("reason")
             counted = tries is None or (isinstance(tries, int) and not isinstance(tries, bool) and tries >= 1)
+            named = reason is None or (isinstance(reason, str) and SCHEDULE_REASON.fullmatch(reason) is not None)
             if (
                 counted
+                and named
                 and isinstance(final, bool)
                 and isinstance(repo, str)
                 and self.config.repository(repo) is not None
@@ -1431,7 +1436,8 @@ class Controller:
                 and state in FINAL
             ):
                 count = 0 if tries is None else int(tries)
-                self.ended_runs[(repo.lower(), number, sha, version, name)] = (attempt, str(state), count, final)
+                ended: Ended = (attempt, str(state), count, final, None if reason is None else str(reason))
+                self.ended_runs[(repo.lower(), number, sha, version, name)] = ended
 
     def _prune_ended(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Forget the ended runs of an earlier start whose pull request is closed or has another head now."""
@@ -1451,13 +1457,19 @@ class Controller:
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found = self.ended_runs.pop(key, None)
         if found is not None:
-            attempt, state, tries, final = found
+            attempt, state, tries, final, reason = found
             again = ordered and state == "error"
             run.attempt = attempt + 1 if again else attempt
             if again:
                 self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
             else:
                 run.tries, run.final = tries, final
+            if not again and state == "error" and final:
+                # judged for good before the restart (Review 1 round 5): it stays ended - no start, so no runner that
+                # forgot its key (more than an hour later, or after a reboot) runs it afresh; its status stays
+                run.state, run.reason, run.audited = "error", reason, True
+                run.want = ("error", describe("error", reason, 0, None))
+                self._name_attempts(run)
         return run
 
     def _save_ledger(self) -> None:

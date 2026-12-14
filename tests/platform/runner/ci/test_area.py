@@ -253,6 +253,8 @@ def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> No
         {"backoff_s": "60"},
         {"reasons": []},
         {"reasons": ["Vm Lost"]},
+        {"reasons": ["_vm_lost"]},  # the contract's pattern: a reason starts with a letter
+        {"reasons": ["vm_lost", "9_lost"]},
         {"reasons": [5]},
         {"reasons": "vm_lost"},
     ],
@@ -1024,6 +1026,14 @@ PRODUCERS: dict[str, Callable[[World, Area], Awaitable[None]]] = {
 }
 """How the area really ends a check with each reason of the hub's retry schedule; `runner_restarted` is the
 controller's (`test_again.py`, the runner answers `not_found`)."""
+
+
+def test_a_reason_the_contract_allows_is_handed_on() -> None:
+    """Review 1 round 5 of #1061: the area checks a reason with exactly the contract's pattern - a digit is allowed, so
+    a schedule with a reason like `http_502` is handed on, not dropped whole."""
+    found = schedule_of({**HUB_SCHEDULE, "reasons": ["vm_lost", "http_502"]})
+    assert found is not None
+    assert found["reasons"] == ["vm_lost", "http_502"]
 
 
 def test_every_reason_of_the_hubs_schedule_has_a_producer() -> None:

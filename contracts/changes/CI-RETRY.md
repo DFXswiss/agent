@@ -36,8 +36,10 @@ device's desired state").
   first, or ended `error`, the ledger keeps the key and the end (`ended`, absent in a ledger of an older start), with
   the schedule's count (`tries`) and whether the `error` was judged for good (`final`: the bound reached, a reason
   not listed, no schedule, a heavy check): a restarted controller asks for that key, so the runner joins its result (a
-  success after a retry stays a success), never gives the check a fresh budget of runs and never runs a final `error`
-  again by itself; a new command for a check whose run ended `error` takes the next key and runs anew.
+  success after a retry stays a success) and never gives the check a fresh budget of runs. A final `error` is restored
+  as ended with its reason (`reason`; its status "error (REASON)" or "error (REASON) after N attempts" stays) and
+  starts nothing, also when the runner no longer keeps its key; a new command for a check whose run ended `error`
+  takes the next key and runs anew.
 
 ## A person's new command after an `error`
 

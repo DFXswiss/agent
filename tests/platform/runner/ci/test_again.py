@@ -445,7 +445,7 @@ def test_after_a_restart_a_check_that_used_its_runs_gets_no_fresh_budget(tmp_pat
         clock2[0] += 400.0
         _tick(restarted)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
-    assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]  # the join of the last run, and nothing after it
+    assert unit == []  # a final error stays ended (round 5): not even its old key is asked for
     assert _statuses(github2, "agent/unit")[-1] == final
     assert not any(description.startswith("retry") for _state, description in _statuses(github2, "agent/unit"))
 
@@ -469,8 +469,39 @@ def test_after_a_restart_an_error_judged_without_a_schedule_does_not_run_again(t
         clock2[0] += 400.0
         _tick(restarted)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
-    assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit"]  # joined the old error; no run #1
+    assert unit == []  # a final error stays ended (round 5): no run at all, no run #1
     assert _statuses(github2, "agent/unit")[-1] == ("error", "error (vm_lost)")
+
+
+@pytest.mark.parametrize("bound", [True, False])
+def test_after_a_restart_a_final_error_stays_ended_when_the_runner_forgot_its_key(tmp_path: Path, bound: bool) -> None:
+    """Review 1 round 5 of #1061: more than an hour after the end, or after a reboot, the runner no longer keeps the
+    check's key; a final `error` (the bound used up, or judged without a schedule) must not start afresh under its old
+    key. The restarted controller restores it as ended - no check is sent, its status stays."""
+    schedule = {**SCHEDULE, "attempts": 2, "backoff_s": [0]} if bound else None
+    control, link, github, clock, _logs = _scene(tmp_path, schedule)
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="upstream_error", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    if bound:
+        clock[0] += 10.0
+        _tick(control, poll=False)  # run 2 of 2
+        link.finish("ck-000000000003", "error", reason="upstream_error", duration_ms=0, summary=None)
+        clock[0] += 10.0
+        _tick(control, poll=False)
+    final = ("error", "error (upstream_error) after 2 attempts" if bound else "error (upstream_error)")
+    assert _statuses(github, "agent/unit")[-1] == final
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)  # a runner that knows no key
+    link2.next_check = 10
+    clock2[0] = clock[0] + 7200.0
+    _tick(restarted)
+    for _ in range(3):
+        clock2[0] += 400.0
+        _tick(restarted)
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []
+    assert _statuses(github2, "agent/unit")[-1] == final
 
 
 def test_after_a_restart_a_new_command_runs_a_heavy_error_check_anew(tmp_path: Path) -> None:
