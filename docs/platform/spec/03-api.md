@@ -178,7 +178,7 @@ The hub is operated as exactly one process
     The commit is that of a public repository and also in the public `build-manifest.json` of the web build, so the anonymous answer reveals nothing secret (contracts/changes/HEALTH-COMMIT.md)
 - Endpoint: `GET /v1/config`
   - Right: anon
-  - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"multi_agent":bool}}` (model allow-lists per access kind,
+  - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"cost_monitoring":bool,"multi_agent":bool}}` (model allow-lists per access kind,
     from the hub config file `AGENT_HUB_MODEL_CATALOG`; runners use the same catalog file).
     `features` are the feature switches of the hub's environment (ADR-906 §11, contracts/changes/WM-01.md): the versioned file `src/agent_hub/features.json` names per feature one switch per environment, and the environment is that of the hub's public host by the rule of ADR-758 §1 (`dev-…` → `dev`, `stg-…` → `stg`, another DNS name → `prd`, a host that is no such name – `localhost`,
     the test suites – → `local`; `agent_hub.features.environment_of`, the twin of the runner's rule, both tested against `contracts/vectors/environment/hosts.json`).
@@ -187,6 +187,7 @@ The hub is operated as exactly one process
     While a feature is off the hub's app is built without the routes of it (a route declares its feature, `HubRouter` `feature=`; `agent_hub.http.routing.served_routes`), so such a route does not exist: its path is `404 not_found` like any unknown one – for every method and whatever its query parameters (§1) –, or is answered by a later route that also matches it.
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
     `work_management` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of the file in a pull request.
+    `cost_monitoring` (the two routes of §4.11b) is on in `dev` and `local` and off in `stg` and `prd` as well (ADR-1010 §6).
     Because `local` is on, production is off only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `POST /v1/invites/lookup`
@@ -284,18 +285,18 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/me/host` / `PUT /v1/me/host` **(ADR-904 stage S4a)**
   - Right: user
   - Request → Response: → / `{enabled}` → `{enabled, seen_at, online, releases:[{wg_id, org_id, enabled, set_at}]}`: the caller's laptop bridge as the hub holds it - the switch, the bridge's last poll, `online` (the hub's rule: switched on and polled within `hostbridge.service.ONLINE`) and its releases to workgroups, newest first.
-    Only an agent of the user switches (`403 forbidden`, `detail.reason` `agent_only` for a browser; `agent-platform host on|off`); off ends every open request of the user at once (reason `off`); audit `host.switch {enabled}`, read audit `read.me.host`
+    Only the user's personal agent switches (`403 forbidden`, `detail.reason` `agent_only` for a browser, `personal_agent_only` for the agent of a platform session, stage S4b; `agent-platform host on|off`); off ends every open request of the user at once (reason `off`); audit `host.switch {enabled}`, read audit `read.me.host`
 - Endpoint: `POST /v1/me/host/poll` **(ADR-904 stage S4a)**
-  - Right: user (an agent of the user, else `403 agent_only`)
+  - Right: user (the user's personal agent, else `403 agent_only`, or `403 personal_agent_only` for the agent of a platform session, stage S4b)
   - Request → Response: `{relay: true}` → `{enabled, request}`: the bridge's long poll, held up to 20 s (`hostbridge.routes.HOLD`): it marks the bridge seen and hands over the oldest waiting request of the user `{operation_id, attempt, type, org_id, wg_id, task_id, session_id, device_id, created_at, params}` - `params` the whole parameters the session's device sealed for it (kind `host.params`),
     handed over from the hub's memory and never stored (owner decision of 2026-12-12, `hostbridge.relay`); the bridge opens them as the session device's and runs them only when their stored form (§10 "Stored forms") is the `params` of the session's sealed `operation.params` event - or `null`;
     a poll without `relay` (a bridge older than that rule, which would read the stored form) gets no request, and a waiting one ends `outdated`; a request whose parameters the hub no longer holds (a restart) ends `params_lost` (nothing ran); first the user's requests whose time ran out end (`host_offline` not taken by its time, `timeout` taken and not answered within 900 s;
     also requests the device abandoned, so none blocks the bridge or the limit); a request whose operation is no longer open, whose session ended or whose task closed ends `closed`, one whose workgroup no longer passes the release or the owner-only rule `released` - each audited, never handed over; audit `host.use` (outcome `taken`); `enabled` false: the bridge is switched off
 - Endpoint: `POST /v1/me/host/answer` **(ADR-904 stage S4a)**
-  - Right: user (an agent of the user, else `403 agent_only`)
+  - Right: user (the user's personal agent, else `403 agent_only`, or `403 personal_agent_only` for the agent of a platform session, stage S4b)
   - Request → Response: `{operation_id, attempt, answer | reason}` → `{recorded}`: exactly one of the sealed answer (the event format of `04-crypto.md` §4.3, kind `host.answer`, the request's organization, workgroup, task, session and operation as `ref`, under the workgroup key and signed by the agent; else `400 request_invalid`;
     held only in the hub's memory until the device's next ask takes it, never stored - `hub.host_request.sealed` is no longer written, owner decision of 2026-12-12) and a reason of the closed list (`denied`, `refused_tool`, `unverified`, `invalid`, `not_found`, `no_permission`, `too_large`, `failed`, `hub_error` - the parameters could not be read from the hub, `upstream_error`;
-    no laptop text passes the hub); `recorded: false` for a request that ended meanwhile or that another agent took; `404` for an unknown one; audit `host.use` with the outcome and the duration
+    `no_browser` - the owner's Chrome has no developer connection open for the bridge, `upstream_error`, stage S4b; no laptop text passes the hub); `recorded: false` for a request that ended meanwhile or that another agent took; `404` for an unknown one; audit `host.use` with the outcome and the duration
 
 ### 4.1a Sign-in methods **(new, ADR-563, rule E-55; names and shapes, the schemas follow with AUTH-03 … AUTH-06)**
 
@@ -497,7 +498,7 @@ New audit actions: `auth.method_add`,
     only an admin of its organization switches it, not on an archived workgroup, `403`; audit `logs.release` `{enabled}`; the same state again changes nothing) and the record of its log queries newest first (ADR-086 paging, key `(started_at, operation_id/attempt)`; without `before`/`limit` the newest 200 and `truncated` when cut) - the LogQL text and metadata, never a log line;
     `configured`: the hub holds a login at the log store
 - Endpoint: `PUT /v1/workgroups/{wg}/host` **(ADR-904 stage S4a, decision 13)**
-  - Right: wg:write
+  - Right: wg:write (the person or the user's personal agent; the agent of a platform session `403 personal_agent_only`, stage S4b)
   - Request → Response: `{enabled}` → `{wg_id, enabled, set_at}`: the caller releases the own laptop bridge to the workgroup or takes it back (`hub.host_release`, the row stays, E-66; audit `host.release {enabled}`).
     A release needs a workgroup of the caller's private organization in which the caller is the only member with write access and no write release to support is active (`agent_hub.vault.store.owner_only`; `403 forbidden`, `detail.reason` `not_owner_only`); the hub checks the same rule again at every use.
     Taking it back is always possible
@@ -2096,7 +2097,8 @@ notification row keeps its content-free `ref` for older clients and carries `det
 kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{category,reason,occasion}`,
 `model.switched` `{from,to,until}`, `agent.account_change` `{action,agent,target}`, `operator.request` `{reason,org}`,
 `support.release` `{change}`, `support.people` `{change,user}`, `subscription.attention` `{blocker,subscription,cause}`,
-`task.reply` `{completed,entry?}`, `skills.failed` `{setting,error}` (ADR-433), `monitor.alert` `{event}` (ADR-940), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
+`task.reply` `{completed,entry?}`, `skills.failed` `{setting,error}` (ADR-433), `monitor.alert` `{event}` (ADR-940), `host.waiting` `{operation}` (ADR-904
+stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
 `{}` without a reference; the kinds of work management below: `task.assigned` `{by}`, `task.status` and `task.changed`
 `{by,fields}`, `task.mentioned` `{by,event}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
 task?,level?,subscription?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
@@ -2415,6 +2417,151 @@ read_on, valid_from, created_at}], in_force: {vcpu, memory, disk, egress, mac: p
 first.
 The operator adds entries (`agent-hub consumption price add`); `404 not_found` for anyone who is no admin of the
 organization.
+
+#### 4.11b Cost monitoring
+
+**(new, [ADR-1010](../adr/1010-cost-monitoring.md); feature `cost_monitoring`, contract change COST-MON.)**
+Both
+routes exist only while the hub has the feature on (ADR-906 §11); off, their paths answer like unknown paths.
+Right
+`org:member` (an active member of the organization sees the whole organization's figures, ADR-1010 §5); anyone else,
+an unknown or a malformed organization `404 not_found` alike.
+Read logs `read.org.costs` and `read.org.costs.person`.
+Every figure is summed by the hub in SQL from one snapshot (`REPEATABLE READ`); money in micro-USD (integers), shares
+as numbers 0..1 computed by the hub (0 when the whole is 0), times in the header format (§1).
+
+**Period parameters** (both routes):
+
+- Parameter: `period`
+  - Values: `today` (default), `7d`, `30d`, `range`
+  - Meaning: `today`: from the start of the caller's day in `tz` to now; `7d` / `30d`: now minus 7 / 30 days to now; `range`: `from` to `to`
+- Parameter: `from`, `to`
+  - Values: header times
+  - Meaning: only with `range` (`400 request_invalid` with the pointer otherwise); `to` default now; at most 92 days (`/to`)
+- Parameter: `bucket`
+  - Values: `hour`, `day`
+  - Meaning: default `hour` for `today`, else `day`; `hour` only for a span of at most 7 days (`/bucket`)
+- Parameter: `tz`
+  - Values: `UTC` or a zone name
+  - Meaning: the caller's time zone for `today` and the `day` buckets (`agent_hub.tasks.days.zone_of`); default `UTC`
+
+The orders (the hub orders every list, the clients none; CONTRIBUTING, E-58):
+
+| Parameter | Route | Values (`<key>_desc` or `<key>_asc`) |
+|---|---|---|
+| `people_sort` | overview (`by_person`) | key `computed` (default `computed_desc`), `real` or `tasks` (the number of tasks) |
+| `tasks_sort` | overview (`top_tasks`) | key `computed` (default `computed_desc`), `real` or `number` (the task's number) |
+| `models_sort` | overview (`models`) | key `computed` (default `computed_desc`), `real` or `tokens`; `model_id` null always last, ties by the model ID |
+| `sort` | person (`tasks`) | as `tasks_sort` |
+| `models_sort` | person (`models`) | as `models_sort` of the overview |
+
+Every order goes on by `computed_micro_usd` (descending), `real_micro_usd` (descending) and the ID, so it is total;
+another value is `400` with the parameter's pointer.
+There is no search parameter: the hub reads no name and no title
+(names come from the member list, titles are sealed), so the clients search the rows they hold, as every full list
+does (`#q=`, D-796-4).
+
+The hub widens `from` down to the start of its first hour (the hour table's unit) and names the span it summed in
+`from` and `to` of the answer.
+The span is half open, `[from, to)`: it sums the `cost_hour` rows whose hour starts in
+it and the charges whose `at` lies in it.
+Both limits (92 days, hour buckets up to 7 days) measure the span as asked,
+before the widening; `to` before `from` is `400` (`/to`).
+A `day` bucket holds the hours whose start lies in that
+calendar day of `tz` (a zone with a half-hour offset shifts its days by that half hour).
+`series.buckets` names every
+bucket's start, the first at or before `from`; an empty span (`from` = `to`) has the one bucket that holds `from`.
+`today` is exactly the caller's day: where its midnight lies inside a UTC hour (a half-hour zone), that hour belongs to
+the day before, so `from` is the next whole hour (`to` = `from` until then), and a `day` bucket of today is one bucket.
+
+`GET /v1/orgs/{org}/costs` → the overview:
+
+```text
+{ org_id, currency: "USD", at, period, from, to, bucket, time_zone,
+  recorded_since|null,            # the first exact hour (the time migration 20261212093011_cost_hour was applied);
+                                  # earlier hours are an even spread (ADR-1010 §4); null without that migration row
+  egress_through|null,            # the fold cursor: egress after it is not in the figures yet; null before the first fold
+  totals: {
+    real_micro_usd, computed_micro_usd,
+    real:     { tokens_micro_usd, runtime_micro_usd },
+    computed: { tokens_micro_usd, vcpu_micro_usd, memory_micro_usd, disk_micro_usd, mac_micro_usd, egress_micro_usd,
+                spread_micro_usd },   # the part of computed_micro_usd from back-filled hours
+    held_ms, tokens,                  # quantities beside the amounts
+    unpriced: [vcpu|memory|disk|mac|egress],
+    tasks, people,                    # how many tasks and people have a cost in the span: a real or computed
+                                      # amount above 0 (held time or unpriced quantities alone are none; such a
+                                      # task is neither counted nor listed, its quantities stay in the totals)
+    without_task: { real_micro_usd, charges } },   # charges without a task (ADR-1010 §3)
+  by_type: {
+    computed: [ { type: tokens|vcpu|memory|disk|mac|egress, amount_micro_usd, share, quantity, unit,
+                  unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
+    real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
+                                                     # both list only the types with a quantity or an amount
+  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
+                                                    # at most 1000 (MODELS_MAX)
+  models_truncated?,                                # true when the span has more models; absent otherwise
+  models_count,                                     # the models with tokens or a charge in the span, before the cut
+                                                    # (for "Show all"; also a model whose amounts are 0)
+  limits: { people, tasks, models },                # the caps this answer cut at: people 10 (people=all: 10 000),
+                                                    # tasks 10 (tasks=all: 1000), models 1000 - no client copies one
+  by_person: [ { user_id, real_micro_usd, computed_micro_usd, real_share, computed_share, tasks,
+                 computed: { tokens, vcpu, memory, disk, mac, egress },   # micro-USD each
+                 real: { tokens, runtime } } ],                           # at most 10 (PEOPLE_OVERVIEW)
+  people_more,                                      # how many people the overview left out (the full list: below)
+  series: { buckets: [start time, …],               # every bucket of the span, oldest first, gaps as 0
+            computed: { tokens: [n…], vcpu: [n…], memory: [n…], disk: [n…], mac: [n…], egress: [n…] },
+            real:     { tokens: [n…], runtime: [n…] } },
+  top_tasks: [ { task_id, number, wg_id, readable, responsible_id, real_micro_usd, computed_micro_usd } ],   # 10
+  tasks_more,
+  rates: { market_prices?: [ …the entries of §4.11a in force in the span… ],   # only for an org:admin (below)
+           token_bases: [provider|list_price|subscription_equivalent],   # the cost bases of the span's token values
+           price_list_versions: [n…] } }                                   # the charges' price list versions
+```
+
+`by_person` and `top_tasks` are ordered by `people_sort` and `tasks_sort` (default `computed_micro_usd` descending,
+then `real_micro_usd` descending, then the ID); `models` by `models_sort` (default `computed_micro_usd` descending, the
+unknown model last).
+With `?people=all` the answer carries every person (at most 10 000,
+`people_truncated` beyond) for the sub-page "every person"; with `?tasks=all` up to 1000 tasks (`tasks_truncated`).
+The shares of a person are over the organization's real and computed totals of the span; `real_share` counts the
+charges without a task in the whole.
+`rates.market_prices` (the market price list with its sources) keeps the right of
+§4.11a: the hub sends it only to an `org:admin` and leaves the field out for every other member (absent, not empty:
+an empty list says that no market price was in force); every amount is the same for both.
+
+`GET /v1/orgs/{org}/costs/people/{user}` → one person's tasks, for the drill-down; `user` any user ID (a person without
+costs in the span answers zeros, not `404`):
+
+```text
+{ org_id, user_id, currency: "USD", at, period, from, to, bucket, time_zone, recorded_since, egress_through,
+  totals: { …as above, without people and without_task; tasks: the person's tasks with any cost… },
+  by_type: { …as above… }, models: [ …as above, by models_sort… ], models_truncated?, models_count,
+  limits: { tasks, models },                   # tasks per page (50) and models (1000)
+  series: { …as above… },
+  tasks: [ { task_id, number, wg_id, readable, state, status, real_micro_usd, computed_micro_usd,
+             computed: { tokens, vcpu, memory, disk, mac, egress }, real: { tokens, runtime },
+             held_ms, tokens } ],              # ordered by `sort` (as top_tasks), at most 50 per page
+  next }                                       # cursor for `?before=` (null at the end)
+```
+
+`next` is an opaque cursor, `<sort value>_<computed_micro_usd>_<real_micro_usd>_<task_id>` of the page's last task
+(the sort value: its computed or real amount or its number); the next page, asked with the same `sort`, lists the tasks
+after it in that order.
+A task of a workgroup the caller does not read has `readable: false` and
+no further fields than its ID, number, workgroup and figures (no `state`, no `status`).
+Errors: `400 request_invalid`
+(pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/people_sort`,
+`/tasks_sort`, `/models_sort`, `/sort`, `/before`) for a malformed or contradictory period, a `people`/`tasks` other than `all`, an
+unknown order or a malformed cursor - checked first, for anyone, since the form of a request tells nothing of the
+organization (only a malformed path ID, of the organization or the user, comes before them: it is `404 not_found`
+like an unknown one, whatever the parameters); then `404 not_found` for a caller who is no active member or an
+unknown organization, and for both paths while the feature is off.
+CLI: `agent-platform costs overview
+--org <org> [--period] [--from] [--to] [--bucket] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort] [--models-sort]`,
+`agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--models-sort] [--before]`; `--from`/`--to`
+take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with milliseconds); both end as
+`hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
+
 ### 4.12 Community
 
 The endpoints of the community (`/v1/community…`), its error codes and the audience `all` with the frame `community` are
@@ -3218,11 +3365,12 @@ receive → browser frame: p95 < 300 ms on LAN.
     `params` with the first ask of an attempt: the whole parameters `{operation_id, type, params}` sealed by the device under the workgroup key, kind `host.params`, held only in the hub's memory until the bridge takes the request - owner decision of 2026-12-12;
     an admission without them, or with an envelope that does not name this request, is `upstream_error` and nothing ran) → `{outcome:"ok", answer}` (the bridge's sealed answer from the hub's memory, which the device verifies as the task owner's answer to this operation and opens;
     after a restart of the hub `upstream_error` with the reason `answer_lost`: it ran, check its effect - a request answered before the owner decision of 2026-12-12 gets the answer its row still holds, E-66), `{outcome:"failed", code, message}` (never retryable: a host operation runs at most once) or `{outcome:"pending"}` (the hub held the request up to 20 s;
-    the device asks again with the same body): one attempt of a session's `host.exec` or `host.file`; the sealed `operation.params` event holds only the parameters' stored form (§10 "Stored forms").
+    the device asks again with the same body): one attempt of a session's `host.exec` or `host.file` (since stage S4b also `host.applescript` and `host.browser.*`); the sealed `operation.params` event holds only the parameters' stored form (§10 "Stored forms").
     An operation that is unknown, no host operation of that session or not of the asking device is `404 not_found`.
     The hub decides every use (`agent_hub.hostbridge.service.admit`, audit `host.use` `denied` with the code): another attempt of an operation that has a request (`rights_denied`), an operation not `accepted`/`executing`, an ended session or a closed task (`rights_denied`), a workgroup the task owner did not release the bridge to,
     or one outside the owner's private organization or with another writer (`rights_denied`, decision 13), a session on a device that is no own device of the task's organization (`rights_denied`, decision 5), a bridge that is not connected while `wait_seconds` is 0 (`host_offline`, naming when it was last seen), more than 4 open requests of the owner (`limit_exceeded`).
-    An admitted request (audit `host.use` `started`) that the bridge does not take within 30 s, or within `wait_seconds` when the session asked to wait, ends `host_offline`; one it took and does not answer within 900 s ends `timeout`; it is never queued for later
+    An admitted request (audit `host.use` `started`) that the bridge does not take within 30 s, or within `wait_seconds` when the session asked to wait, ends `host_offline`; while it waits for a bridge that is not connected, the task owner gets the notification `host.waiting` (stage S4b, section 4.9: in the app and as a push notification, naming only the operation);
+    one it took and does not answer within 900 s ends `timeout`; it is never queued for later
 - Endpoint: `POST /v1/device/pr-involvement` **(ADR-650)**
   - Right: device:session
   - Request → Response: `{session_id,operation_id,epoch,tag,role,sealed}` → `{replayed}`: a succeeded operation of the session - a main session or a subagent - touched the pull request of the opaque tag (`agent_hub.contexts.involvement`): rights as for `POST /v1/device/pr-links`, the epoch one of the workgroup (`400` at `/epoch`);
@@ -3311,7 +3459,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: as `POST /v1/device/wraps`
 - `item_kind`: `runtime`
   - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?}`
-  - Effect: runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7)
+  - Effect: runtime charge of a platform device (`12-billing.md` §4); `triggered_by` (KOR-46): the person of the consumption, null when unknown; from `billing.api` 2 every device sends it and `reservation_counter` records the reserved capacity (`cpus`, `memory_mib`, `disk_gib` of the VM) for the USD equivalent at the market price of its time (ADR-477 §7);
+    at most one hour per item: `to - from` ≤ 1 h (the runner sends a longer gap in pieces), a longer interval is refused `request_invalid` (ADR-1010 §4: it bounds the hour rows of `hub.cost_hour` one item writes)
 - `item_kind`: `operator_quota`
   - Body: `{at,subscriptions:[{name,state,readable,windows,limited_at,until,fetched_at}]}` (≤ 64; platform devices only; a runner that obeys access orders sends `state` `usable` or `ignored` and `limited_at`, `until` null - the other states are accepted from a runner before ADR-818, below)
   - Effect: `hub.operator_quota` (the newest snapshot of the device; ADR-081 §6)
@@ -4274,6 +4423,52 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{action, path, bytes, content?, encoding?}` – read (at most 128 KiB, `too_large` ⇒ `size_exceeded`) or write (create or replace one file of at most 128 KiB, not its directory) in the owner's account by the laptop bridge, after the owner's confirmation or within a standing permission for `files`; the credential stores of the home directory are refused (`rights_denied`, best effort);
     a missing file or directory ⇒ `not_found`, no permission ⇒ `rights_denied`; otherwise as `host.exec`
+- Type: `host.applescript` (ADR-904 §4, stage S4b)
+  - Params: `{script, timeout_seconds?, wait_seconds?}`
+  - Formal checks (runner): `script` 1–8192 characters without NUL; `timeout_seconds` and `wait_seconds` as for `host.exec`; class `run`; the same access as `host.exec`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: the result of `host.exec` – the laptop bridge runs the script with `osascript` from its standard input in the owner's home, after the owner's confirmation (the question shows the whole script, line by line, every invisible character written out) or within a standing permission for `applescript`;
+    a script that names the keychain, the Security framework, a hardware security key or a credential tool of `host.exec` is refused (`rights_denied`, best effort, decisions 6 and 4); a computer without `osascript` ⇒ `upstream_error`; otherwise as `host.exec`
+- Type: `host.browser.navigate` (ADR-904 §4, stage S4b)
+  - Params: `{url, wait_until?, snapshot?, wait_seconds?}`
+  - Formal checks (runner): `url` http(s) without spaces or control characters, at most 4096; `wait_until` `load` (default) or `domcontentloaded`; `snapshot` (default true); `wait_seconds` as for `host.exec`; class `run`; the same access as `host.exec`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: the page after it (`result_host_browser`, below at `host.browser.screenshot`); a page that did not open ⇒ `ok: false`
+- Type: `host.browser.snapshot` (ADR-904 §4, stage S4b)
+  - Params: `{wait_seconds?}`
+  - Formal checks (runner): as `host.browser.navigate`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: the page of the bridge's tab with its snapshot
+- Type: `host.browser.click` (ADR-904 §4, stage S4b)
+  - Params: `{target, snapshot?, wait_seconds?}`
+  - Formal checks (runner): `target` a ref of the last snapshot (`e12`) or a CSS selector, 1–256 characters without control characters; otherwise as `host.browser.navigate`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: the page after a left click in the middle of the target; no such element ⇒ `ok: false`
+- Type: `host.browser.type` (ADR-904 §4, stage S4b)
+  - Params: `{target, text, clear?, submit?, snapshot?, wait_seconds?}`
+  - Formal checks (runner): `target` as for `host.browser.click`; `text` 1–2000 characters without NUL; `clear` (default true) replaces the element's content, `submit` (default false) presses Enter; otherwise as `host.browser.navigate`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: the page after the text was inserted into the focused target
+- Type: `host.browser.evaluate` (ADR-904 §4, stage S4b)
+  - Params: `{expression, snapshot?, wait_seconds?}`
+  - Formal checks (runner): `expression` 1–8192 characters without NUL; otherwise as `host.browser.navigate`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: the page with `value`, the JSON text of the expression's value (at most 24000 characters, `truncated`); a throw ⇒ `ok: false` with its message
+- Type: `host.browser.screenshot` (ADR-904 §4, stage S4b)
+  - Params: `{full_page?, snapshot?, wait_seconds?}`
+  - Formal checks (runner): `full_page` (default false), `snapshot` (default false); otherwise as `host.browser.navigate`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: `{ok, error?, url, title, snapshot, truncated, value?, image?}` (`result_host_browser`, the result of every `host.browser.*`) – the same tool shape as the platform browser:
+    the laptop bridge drives a tab of its own in the owner's signed-in Chrome through the developer protocol the owner opened on the laptop's loopback (never another address), after the owner's confirmation (every parameter and the whole expression shown) or within a standing permission for `browser`;
+    the page after the action, a failed action as `ok: false` with `error` (no element of that target, a page that did not open, an expression that threw, a picture too large); `snapshot` at most 60000 characters (a password field never shows its value), `value` the JSON text of an evaluated value (at most 24000), `image` `{format: png|jpeg, data}` (base64, at most 160000 characters);
+    the bridge reads no cookie or password store, `evaluate` reads what the page's own script reads; no developer connection open ⇒ `upstream_error` (`no_browser`); otherwise as `host.exec`
 - Type: `telegram.find` (ADR-904 S2b, row 2e)
   - Params: `{item, chat?, query?, before_id?, limit?}`
   - Formal checks (runner): `item` the ID of a vault item of kind `telegram_account` whose policy allows the tool `telegram` for the task; `chat` `me`, `@username` or a chat's ID (`^(me|@[A-Za-z][A-Za-z0-9_]{3,31}|-?[1-9][0-9]{0,19})$`); `query` 1-200 characters without a control character and `before_id` 1-2147483647 only with `chat`; `limit` 1-50 (20)
@@ -4386,10 +4581,12 @@ Texts a person or a session writes for a reader are no file contents and stay: t
 `agent_runner.operations.contentfree` makes the stored forms (`contracts/ops/objects.json` `stored_*`):
 
 - `operation.params`: `host.exec` keeps `command` reduced to the program name (the command's first word, at most 64 characters, only when it is a plain word) - already a first line can be code (`python3 -c`, `echo '...' >> f.py`, `sed -i`, `printf`), so nothing after the program name is kept, and a first word that is no plain word (`[A-Za-z0-9._/+-]`) leaves `command` out - with `command_bytes`,
-  `command_sha256` and `command_lines` of the whole command, and `stdin_bytes`/`stdin_sha256` instead of `stdin`; `host.file` `content_bytes`/`content_sha256` instead of `content`; `test.run` and `workvm.request` (the script whose resource declaration sizes the VM) their `command` like `host.exec`; `web.request` `body_bytes`/`body_sha256` instead of `body`.
+  `command_sha256` and `command_lines` of the whole command, and `stdin_bytes`/`stdin_sha256` instead of `stdin`; `host.file` `content_bytes`/`content_sha256` instead of `content`; `test.run` and `workvm.request` (the script whose resource declaration sizes the VM) their `command` like `host.exec`; `web.request` `body_bytes`/`body_sha256` instead of `body`;
+  `host.applescript` `script_bytes`/`script_sha256` instead of `script`, `host.browser.evaluate` `expression_bytes`/`expression_sha256` instead of `expression` and `host.browser.type` `text_bytes`/`text_sha256` instead of `text` (ADR-904 stage S4b).
   The size limit of the event is checked on the whole parameters.
 - `operation.result`: `github.get_pull_request` keeps every file's `path`, `status`, `additions`, `deletions`, never its `patch` (git holds the code: `github.checkout` or `github.bundle` of the head show it again); `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log` and `cut` with `excerpt_count` instead of `excerpts`;
-  `host.exec` the sizes, flags and `stdout_sha256`/`stderr_sha256` instead of the output; `host.file` a read's `content_sha256` instead of `content`; `web.request` status, headers, `body_bytes` and `body_sha256` instead of `body`; `test.run` its result without `tail`.
+  `host.exec` and `host.applescript` the sizes, flags and `stdout_sha256`/`stderr_sha256` instead of the output; `host.browser.*` the page's `ok`, `error`, `url`, `title` and `truncated` with `snapshot_sha256`, `value_sha256` and `image_format`/`image_sha256` instead of the snapshot, the evaluated value and the picture (a result answered from it has an empty snapshot and value,
+  no picture and `truncated`); `host.file` a read's `content_sha256` instead of `content`; `web.request` status, headers, `body_bytes` and `body_sha256` instead of `body`; `test.run` its result without `tail`.
 - `test.run` and `workvm.run`: no `tail` and no `output` (only `output_bytes`; a longer output is the run's `log` object), `command` reduced as above (`""` when the first word is no plain word) with `command_bytes`, `command_sha256` and `command_lines` of the whole command.
 
 A result another device stored reaches a session in its stored form: the original of a duplicate on another device and a `test.run` handed to another device (ADR-631 §8) answer without the content, every missing content marked (an output or a body empty and `truncated`, a pull
@@ -4498,7 +4695,7 @@ Operation codes (in operation results): `unknown_type`, `params_invalid`, `repo_
 `repo_not_accessible`, `branch_protected`, `branch_exists`, `non_fast_forward`, `path_invalid`, `secret_detected`,
 `size_exceeded`, `github_not_connected`, `not_found`, `limit_exceeded`, `budget_exceeded`, `rights_denied`,
 `hub_unreachable`, `upstream_error`, `timeout`, `model_not_allowed`, `combination_unavailable` (a `subagent.request` of a task pinned to a further agent program, detail `subagents`, ADR-1027 §13), `credit_exhausted` (`12-billing.md` §7), `repo_read_only` (the identity may only read the repository and no fork can be used, HOT-33), `host_offline` (the owner's laptop bridge is not connected;
-`host.exec` and `host.file`, ADR-904 stage S4a), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983).
+the host operations of ADR-904 stages S4a and S4b), `label_forbidden` (the operation would add the label `ci` to a pull request without a defect-free Review 1 comment of its current head, or to an issue; ADR-983).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

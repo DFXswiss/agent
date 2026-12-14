@@ -31,6 +31,12 @@
     "wg-settings",
     "monitoring",
     "monitoring.unassigned",
+    "costs",
+    "costs.people",
+    "costs.person",
+    "costs.tasks",
+    "costs.models",
+    "costs.person-models",
     "audit",
     "settings",
     "platform-invites",
@@ -74,6 +80,12 @@
     "wg-settings": ["/o/:org/w/:wg/settings"],
     "monitoring": ["/o/:org/monitoring"],
     "monitoring.unassigned": ["/o/:org/monitoring/unassigned"],
+    "costs": ["/o/:org/costs"],
+    "costs.people": ["/o/:org/costs/people"],
+    "costs.person": ["/o/:org/costs/people/:user"],
+    "costs.tasks": ["/o/:org/costs/tasks"],
+    "costs.models": ["/o/:org/costs/models"],
+    "costs.person-models": ["/o/:org/costs/people/:user/models"],
     "audit": ["/o/:org/audit"],
     "settings": [
       "/settings",
@@ -93,13 +105,25 @@
       "/o/:org/skills"
     ],
     "platform-invites": ["/platform/invites"],
-    "platform-fleet": ["/platform/fleet", "/platform/fleet/all", "/platform/fleet/:device"],
+    "platform-fleet": [
+      "/platform/fleet",
+      "/platform/fleet/all",
+      "/platform/fleet/:device"
+    ],
     "security": ["/security"],
     "invite": ["/invite"],
     "login": ["/login"],
     "recover": ["/recover"],
     "connect": ["/connect"],
-    "other": ["/", "*", "/support", "/support/:org/:wg", "/support/:org/:wg/:task", "/orchestrator", "/app"]
+    "other": [
+      "/",
+      "*",
+      "/support",
+      "/support/:org/:wg",
+      "/support/:org/:wg/:task",
+      "/orchestrator",
+      "/app"
+    ]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],
   "limits": {

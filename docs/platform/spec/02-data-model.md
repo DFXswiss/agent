@@ -632,7 +632,7 @@ time of the transaction.
   - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes only `whiteboard.entry` rows (runner pings live in the runner's `ping` table, KOR-07)
 - Table: `notification`
   - Columns: `id` PK, `recipient_id`, `kind` CHECK in (`whiteboard.entry`,`task.idle`,`task.failed`,`task.attention`,`invite.accepted`,`rotation.required`,`agent.account_change`,`org.admitted`,`operator.request`,`device.needed`,`prompt.waiting_for_device`,`support.release`,`support.access`,`support.people`,`subscription.attention`,`task.reply` (ADR-351),`skills.failed` (ADR-433,
-    hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`), and the kinds of work management (ADR-906 §9, hub migration `20261211180947_work_watchers`):
+    hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`),`host.waiting` (ADR-904 stage S4b, hub migration `20261212145433_host_bridge_apps`), and the kinds of work management (ADR-906 §9, hub migration `20261211180947_work_watchers`):
     `task.assigned`,`task.status`,`task.changed`,`task.mentioned`, written since work package WM-16a, and `task.due`,`sprint.state`,`task.agent_offer`,`automation.notice`, admitted for the packages of their data, which write no row of them before they register the kind (`agent_hub/<area>/notification_kinds.py`)), `org_id` (NULL only for `agent.account_change`,
     `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL
   - Notes: content-free
@@ -670,7 +670,8 @@ time of the transaction.
   - Columns: (`user_id`, `wg_id`) PK, `org_id`, `enabled`, `set_at`; index (`wg_id`)
   - Notes: the workgroups a user released the own laptop bridge to (ADR-904 decision 13: only workgroups of the user's private organization where the user alone writes, checked at the release and at every use); taking it back keeps the row
 - Table: `host_request`
-  - Columns: (`operation_id`, `attempt` 1–4) PK, `type` (`host.exec`, `host.file`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `owner_id`, `agent_id` NULL, `state` (`waiting`, `taken`, `answered`, `failed`), `outcome` NULL, `sealed` jsonb NULL, `created_at`, `take_by`, `taken_at` NULL, `finished_at` NULL; indexes (`owner_id`, `created_at`) WHERE open, (`task_id`, `created_at` DESC)
+  - Columns: (`operation_id`, `attempt` 1–4) PK, `type` (`host.exec`, `host.file`; since hub migration `20261212145433_host_bridge_apps` also `host.applescript` and the six `host.browser.*`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `owner_id`, `agent_id` NULL, `state` (`waiting`, `taken`, `answered`, `failed`), `outcome` NULL, `sealed` jsonb NULL, `created_at`, `take_by`,
+    `taken_at` NULL, `finished_at` NULL; indexes (`owner_id`, `created_at`) WHERE open, (`task_id`, `created_at` DESC)
   - Notes: one row per attempt of a host operation the hub admitted: who and where, the state, the outcome (`ok` or a reason, never a text of the laptop); `sealed` is no longer written since the owner decision of 2026-12-12 (the hub stores no file contents: the device's sealed parameters and the bridge's sealed answer pass through the hub's memory only, `agent_hub.hostbridge.relay`;
     rows written before keep theirs, E-66), so the hub holds no command, path, input or output; a request not taken by `take_by` ends `host_offline`, one not answered within 900 s `timeout`.
     Never deleted
@@ -813,6 +814,15 @@ time of the transaction.
   - Columns: (`session_id`,`vm_id`,`resource`,`price_id`) PK; `vm_id` text (1–63), `vm_kind` CHECK in (`session`,`work`,`ci`,`mac`), `resource` CHECK in (`held`,`vcpu`,`memory`,`disk`,`mac`,`egress`), `price_id` bigint (≥ 0; 0: no price in force), `quantity` bigint (≥ 0, default 0)
   - Notes: the capacity a VM reserved for a session over the time it was held (ADR-477 §7), from the `runtime` items of every device: `held` ms, vCPU-ms, MiB-ms, GiB-ms of disk, ms of a Mac, per market price in force at its time;
     and the network egress of a session or work VM in bytes (`egress`, `vm_id` the entity), which the rollup pass adds as it folds the final buckets, at the price in force at each bucket's start (migration `0070_task_consumption`)
+- Table: `cost_hour`
+  - Columns: (`hour`,`session_id`,`source`,`model_id`,`price_id`,`spread`) PK; `hour` timestamptz (a whole UTC hour), `session_id`, `task_id`, `org_id`, `wg_id` uuid; `source` CHECK in (`tokens`,`held`,`vcpu`,`memory`,`disk`,`mac`,`egress`), `model_id` text (`''`: none or not `tokens`), `price_id` bigint (≥ 0;
+    0: none in force, or `tokens`/`held`), `quantity` bigint (≥ 0), `value_micro_usd` bigint (≥ 0; `tokens` only), `spread` bool; indexes (`org_id`,`hour`), (`session_id`); writer: select, insert, update (no delete, E-66)
+  - Notes: the computed costs per UTC hour (ADR-1010 §4, hub migration `20261212093011_cost_hour`; its `schema_version.applied_at` is `recorded_since` of the answers;
+    `agent_hub.costs.record`): the `usage` item adds its token and `cost_micro_usd` delta to the hour of its request (its `at`, clamped to the receive time and the session's start, as its real charge), the `runtime` item its `reservation_counter` rows split over the hours of `[from, to)`,
+    the egress fold each final bucket's bytes to the hour of its start - each in the transaction of the counter it mirrors; resource rows are priced at read (`prices.AMOUNT_SQL`).
+    The migration back-filled the existing session totals evenly over each session's lifetime (`spread` true).
+    The same `usage` item also writes `token_usage` (ADR-896 §8), a different job: per five-minute slot and person by access kind, its slot clamped to the receive time only, its history before its migration only the subscription-served requests without value - so `cost_hour` keeps its own token rows (ADR-1010, Alternatives considered).
+    Read by the cost monitoring (03-api.md §4.11b)
 - Table: `quota_snapshot`
   - Columns: (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id`
   - Notes: windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05)
@@ -1114,7 +1124,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's lowest remaining, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration)
 - Class: `additive`
   - Meaning: an update only adds
-  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
+  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`), `github_budget_count` (counts and holds add up,
     the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row

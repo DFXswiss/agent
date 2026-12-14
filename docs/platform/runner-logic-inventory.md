@@ -3849,8 +3849,9 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: policy-check
-  - Where: `src/agent_guest/policy.py` `Policy._paths` (373), `Policy._check_write` (405); `src/agent_guest/files.py` `path_ok` (165); `src/agent_guest/sandbox/settings.py` `EDIT_DENIED_PATHS` (105)
-  - Decides: whether a file tool call stays inside the workspace, and which names (the agent program's instruction and configuration files, `.git`, `.gitconfig`) are never written, imported or exported.
+  - Where: `src/agent_guest/policy.py` `Policy._paths` (373), `Policy._check_write` (405); `src/agent_guest/files.py` `path_ok` (165); `src/agent_guest/sandbox/settings.py` `EDIT_DENIED_PATHS` (105); `src/agent_guest/codex_stdio.py` `CodexStdioSession._file_change_decision` (643)
+  - Decides: whether a file tool call stays inside the workspace, and which names (the agent program's instruction and configuration files, `.git`, `.gitconfig`) are never written, imported or exported;
+    the second agent program's file changes are accepted only by this check of every announced location and the rights profile's write right (`antigravity_runtime.path_check`, ADR-1027 amendment of 2026-12-13).
   - Package: -
 - ID: GU-05
   - Risk: low
@@ -4404,7 +4405,7 @@ covers that.
 - Module: `src/agent_guest/codex_runtime.py`
   - Items: none - fixed configuration of the second agent program and its stdio transport (ADR-1027)
 - Module: `src/agent_guest/codex_stdio.py`
-  - Items: none - bounded stdio protocol of the second agent program; its answer timeout is transport
+  - Items: GU-04
 - Module: `src/agent_guest/config.py`
   - Items: GU-16, GU-26, GU-29
 - Module: `src/agent_guest/contentfree.py`
@@ -5150,7 +5151,7 @@ covers that.
 - Module: `src/agent_runner/hostbridge/answer.py`
   - Items: none - verifies and opens the laptop bridge's sealed answer (crypto, format: the header names this operation, the author is the task owner or the owner's agent in the verified log, the signature and the workgroup key) and checks the result against the type's contract (format); the hub decided the use (ADR-904 stage S4a, rule E-76)
 - Module: `src/agent_runner/hostbridge/executors.py`
-  - Items: none - carries out `host.exec` and `host.file`: relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound)
+  - Items: none - carries out `host.exec`, `host.file`, `host.applescript` and `host.browser.*` (`TYPES`): relays the attempt to the hub and carries out its answer; the hub decides the use and how long a request lives (`pending`: ask again with the same body), nothing is retried (a host operation runs at most once; `MAX_MESSAGE` a format bound)
 - Module: `src/agent_runner/httpshare.py`
   - Items: none - shared transport (`GUEST_TRANSPORTS` is a memory bound)
 - Module: `src/agent_runner/identity.py`

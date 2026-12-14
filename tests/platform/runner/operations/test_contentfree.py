@@ -332,3 +332,95 @@ def test_answers_from_stored_fixtures_fit_the_result_contract() -> None:
         validator = contract("result_" + op_type.replace(".", "_"))
         for path in sorted(folder.glob("*.json")):
             validator.check(contentfree.answer(op_type, contentfree.result(op_type, load_json(path))))
+
+
+# -- the laptop bridge's stage S4b (ADR-904) --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("op_type", "whole", "content"),
+    [
+        ("host.applescript", {"script": SECRET, "timeout_seconds": 5, "wait_seconds": 30}, "script"),
+        ("host.browser.evaluate", {"expression": SECRET, "snapshot": False}, "expression"),
+        ("host.browser.type", {"target": "e1", "text": SECRET, "submit": True}, "text"),
+    ],
+)
+def test_the_scripts_and_texts_of_the_laptop_bridge_are_stored_as_size_and_sha256(
+    op_type: str, whole: dict[str, Any], content: str
+) -> None:
+    """An AppleScript, a JavaScript expression and a typed text are code or content: the `operation.params` event keeps
+    their size and SHA-256 only (owner decision of 2026-12-12; ADR-904 stage S4b), and the stored form is in the
+    contract next to the whole parameters."""
+    found = contentfree.params(op_type, whole)
+    assert SECRET not in json.dumps(found)
+    assert found == {
+        **{key: value for key, value in whole.items() if key != content},
+        f"{content}_bytes": len(SECRET.encode()),
+        f"{content}_sha256": sha(SECRET),
+    }
+    contract("stored_params_" + op_type.replace(".", "_")).check(found)
+    contract("params_" + op_type.replace(".", "_")).check(whole)
+
+
+def test_the_other_browser_operations_keep_their_parameters() -> None:
+    for op_type, whole in (
+        ("host.browser.navigate", {"url": "https://example.com/", "wait_until": "load"}),
+        ("host.browser.click", {"target": "e3"}),
+        ("host.browser.snapshot", {}),
+        ("host.browser.screenshot", {"full_page": True}),
+    ):
+        assert contentfree.params(op_type, whole) == whole
+
+
+def test_a_page_is_stored_without_its_content_and_answered_marked() -> None:
+    """`host.browser.*`: the snapshot, the evaluated value and the picture are the page's content - the result event
+    keeps their SHA-256 (`stored_result_host_browser`); a result answered from it is in `result_host_browser` with an
+    empty snapshot and value, no picture and `truncated`. An AppleScript's output is stored like `host.exec`'s."""
+    whole: dict[str, Any] = {
+        "ok": True,
+        "url": "https://mail.example/",
+        "title": "Inbox",
+        "snapshot": '- link "' + SECRET + '" [ref=e1]',
+        "truncated": False,
+        "value": json.dumps(SECRET),
+        "image": {"format": "png", "data": "iVBORw0KGgo="},
+    }
+    found = contentfree.result("host.browser.evaluate", whole)
+    assert SECRET not in json.dumps(found)
+    assert found == {
+        "ok": True,
+        "url": "https://mail.example/",
+        "title": "Inbox",
+        "truncated": False,
+        "snapshot_sha256": sha(whole["snapshot"]),
+        "value_sha256": sha(whole["value"]),
+        "image_format": "png",
+        "image_sha256": sha("iVBORw0KGgo="),
+    }
+    contract("stored_result_host_browser").check(found)
+    contract("stored_result").check(found)
+    answered = contentfree.answer("host.browser.evaluate", found)
+    assert answered == {
+        "ok": True,
+        "url": "https://mail.example/",
+        "title": "Inbox",
+        "truncated": True,
+        "snapshot": "",
+        "value": "",
+    }
+    contract("result_host_browser").check(answered)
+    # a page without a snapshot, a value or a picture keeps what it has; odd parts are left out
+    plain = {"ok": False, "error": "no element", "url": "", "title": "", "snapshot": None, "truncated": False}
+    assert contentfree.result("host.browser.click", plain) == {
+        key: value for key, value in plain.items() if key != "snapshot"
+    }
+    assert contentfree.answer("host.browser.click", contentfree.result("host.browser.click", plain)) == plain
+    odd = {**plain, "value": 5, "image": {"format": "png"}}
+    assert "image_sha256" not in contentfree.result("host.browser.screenshot", odd)
+    assert contentfree.result("host.browser.screenshot", {**plain, "image": "x"}) == contentfree.result(
+        "host.browser.screenshot", plain
+    )
+    output = {"exit_code": 0, "stdout": SECRET, "stderr": "", "truncated": False, "timed_out": False}
+    stored = contentfree.result("host.applescript", {**output, "duration_ms": 3, "stdout_bytes": 40, "stderr_bytes": 0})
+    assert SECRET not in json.dumps(stored)
+    assert contentfree.answer("host.applescript", stored)["stdout"] == ""

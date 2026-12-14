@@ -1099,10 +1099,10 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the agent commits and pushes first, or replaces the directory with `discard: true` after the person agreed (`human.question`)
   - Started by: agent
 - Code: `host_offline`
-  - Where: operation (`host.exec`, `host.file`; hub)
+  - Where: operation (`host.exec`, `host.file`, `host.applescript`, `host.browser.*`; hub)
   - Class: `technical`
   - Why it is needed: the owner's laptop bridge is not connected - the laptop is off, asleep or logged out, or the owner switched the bridge off (ADR-904 section 4, stage S4a); a command is never queued, because one run hours later may do harm in a changed state
-  - Handling: the step the platform starts (E-05): the operation answers at once with the time the bridge was last seen and the session carries on with other work; with `wait_seconds` (at most 300) the hub waits that long for the laptop; the owner switches the bridge on (`agent-platform host on`)
+  - Handling: the step the platform starts (E-05): the operation answers at once with the time the bridge was last seen and the session carries on with other work; with `wait_seconds` (at most 300) the hub waits that long for the laptop and tells the owner (notification `host.waiting`, also pushed, stage S4b); the owner switches the bridge on (`agent-platform host on`)
   - Started by: agent, person
 - Code: `label_forbidden`
   - Where: operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a)

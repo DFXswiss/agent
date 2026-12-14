@@ -175,7 +175,10 @@ def test_codex_keeps_the_same_sandbox_with_a_closed_environment_and_binary() -> 
     ]
     codex_properties = props(argv)
     assert (
-        f"BindReadOnlyPaths={base}/config.toml:{base}/codex/config.toml /run/agent-guest/harness/{SID}.md"
+        f"BindReadOnlyPaths={base}/config.toml:{base}/codex/config.toml "
+        f"{base}/codex-models.json:{base}/codex/models.json "
+        + " ".join(f"-{base}/work/{name}" for name in unit.CODEX_PROTECTED_NAMES)
+        + f" /run/agent-guest/harness/{SID}.md"
     ) in codex_properties
     assert [value for value in codex_properties if value.startswith("ExecPaths=")] == [
         f"ExecPaths={unit.CODEX_BINARY} {PY} {DYNLOAD} {LIBS[1]} {LIBS[0]}"
@@ -268,6 +271,10 @@ def test_user_name_and_paths() -> None:
     assert unit.codex_home(SID) == f"/srv/sessions/{SID}/codex"
     assert unit.codex_config_source(SID) == f"/srv/sessions/{SID}/config.toml"
     assert unit.codex_config_target(SID) == f"/srv/sessions/{SID}/codex/config.toml"
+    assert unit.codex_catalog_source(SID) == f"/srv/sessions/{SID}/codex-models.json"
+    assert unit.codex_catalog_target(SID) == f"/srv/sessions/{SID}/codex/models.json"
+    # the protected names of the third program's and the guest policy's lists, each bound when present
+    assert {".git", ".agents", ".codex", ".claude", "AGENTS.md", ".mcp.json"} <= set(unit.CODEX_PROTECTED_NAMES)
 
 
 def test_user_names_of_sessions_started_in_the_same_millisecond_differ() -> None:

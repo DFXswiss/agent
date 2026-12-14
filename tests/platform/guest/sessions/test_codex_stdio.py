@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 import agent_guest.codex_stdio as codex
+from agent_guest import antigravity_runtime
 from agent_guest.codex_stdio import (
     APPROVAL_POLICY,
     CLIENT_NAME,
@@ -25,6 +26,7 @@ from agent_guest.codex_stdio import (
     ProtocolFailure,
     ThreadConfig,
 )
+from agent_guest.policy import Policy
 
 THREAD = "thread-1"
 TURN_1 = "turn-1"
@@ -803,3 +805,165 @@ def test_a_response_failed_without_parameters_fails_the_running_turn() -> None:
     failed = encoded({"method": "response.failed", "params": "not an object"})
     session = opened(FakeTransport([*opening(), turn, failed]))
     assert code(session.turn("p1", "hello").failure) == FailureCode.RESPONSE_FAILED
+
+
+# --- file changes (ADR-1027 amendment of 2026-12-13) ------------------------------------------------------------------
+
+WORK = CONFIG.workspace
+
+
+def announced(item_id: str, changes: object, *, method: str = "item/started", item_type: str = "fileChange") -> bytes:
+    item = {"type": item_type, "id": item_id, "changes": changes, "status": "inProgress"}
+    return encoded({"method": method, "params": {"item": item, "threadId": THREAD, "turnId": TURN_1}})
+
+
+def asked(request_id: int, item_id: object, thread_id: str = THREAD) -> bytes:
+    params = {"threadId": thread_id, "turnId": TURN_1, "itemId": item_id, "startedAtMs": 1}
+    return encoded({"id": request_id, "method": codex.FILE_CHANGE_APPROVAL, "params": params})
+
+
+def change(path: object, moved: object = None, kind: str = "update") -> dict[str, Any]:
+    return {"path": path, "kind": {"type": kind, "move_path": moved}, "diff": "x"}
+
+
+def decisions(messages: Iterable[bytes], check: codex.PathCheck | None) -> tuple[dict[object, str], list[str]]:
+    """The guest's answer to each approval request of one turn, and the locations the check was asked for."""
+    seen: list[str] = []
+
+    def recording(kind: str, path: str) -> bool:
+        assert kind == "edit"
+        seen.append(path)
+        return check is not None and check(kind, path)
+
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), *messages, completed(THREAD, TURN_1)])
+    session = opened(transport, paths=None if check is None else recording)
+    assert session.turn("prompt", "text").failure is None
+    answers = {m["id"]: m["result"]["decision"] for m in transport.messages() if "result" in m}
+    return answers, seen
+
+
+def inside(_kind: str, path: str) -> bool:
+    """A stand-in of the session policy: inside the workspace and no `.git` segment."""
+    return path.startswith(WORK + "/") and ".git" not in path.split("/")
+
+
+def test_the_session_runs_without_the_programs_sandbox_and_asks_for_every_change() -> None:
+    assert (APPROVAL_POLICY, SANDBOX_MODE) == ("untrusted", "danger-full-access")
+
+
+def test_a_file_change_inside_the_workspace_is_accepted_after_the_policy_checked_each_location() -> None:
+    answers, seen = decisions(
+        [
+            announced("f1", [change(f"{WORK}/a.md", kind="add"), change(f"{WORK}/b.md", f"{WORK}/c.md")]),
+            asked(10, "f1"),
+        ],
+        inside,
+    )
+    assert answers == {10: "accept"}
+    assert seen == [f"{WORK}/a.md", f"{WORK}/b.md", f"{WORK}/c.md"]  # the rename target is checked too
+
+
+@pytest.mark.parametrize(
+    ("changes", "reason"),
+    [
+        ([change(f"{WORK}/.git/config")], "a location the policy refuses"),
+        ([change(f"{WORK}/ok.md"), change("/etc/passwd")], "one location of several outside"),
+        ([change(f"{WORK}/ok.md", f"{WORK}/.git/hooks/pre-commit")], "a rename target the policy refuses"),
+        ([change(f"{WORK}/ok.md", "/tmp/out.md")], "a rename target outside"),
+        ([change(f"{WORK}/../escape.md")], "a .. segment"),
+        ([change("relative.md")], "a relative path"),
+        ([change(f"{WORK}/a\x00b")], "a NUL byte"),
+        ([change(7)], "a path that is no string"),
+        ([change(f"{WORK}/ok.md", 7)], "a rename target that is no string"),
+        ([{"path": f"{WORK}/ok.md", "kind": "update"}], "a kind that is no object"),
+        ([], "no change at all"),
+        ("x", "changes that are no list"),
+    ],
+)
+def test_a_file_change_the_policy_or_the_shape_refuses_is_declined(changes: object, reason: str) -> None:
+    answers, _ = decisions([announced("f1", changes), asked(10, "f1")], inside)
+    assert answers == {10: "decline"}, reason
+
+
+def test_an_approval_that_cannot_be_matched_is_declined() -> None:
+    answers, seen = decisions(
+        [
+            announced("f1", [change(f"{WORK}/ok.md")]),
+            announced("f2", [change(f"{WORK}/ok.md")], method="item/completed"),  # not an announcement
+            announced("f3", [change(f"{WORK}/ok.md")], item_type="commandExecution"),
+            announced(7, [change(f"{WORK}/ok.md")]),  # type: ignore[arg-type]
+            asked(10, "never-announced"),
+            asked(11, "f2"),
+            asked(12, "f3"),
+            asked(13, 7),
+            asked(14, "f1", thread_id="other-thread"),
+            asked(15, "f1"),  # consumed by the request of the other thread: asked once only
+        ],
+        inside,
+    )
+    assert answers == dict.fromkeys(range(10, 16), "decline")
+    assert seen == []
+    # the announcement of `item/updated` counts like `item/started`
+    answers, _ = decisions([announced("f4", [change(f"{WORK}/ok.md")], method="item/updated"), asked(10, "f4")], inside)
+    assert answers == {10: "accept"}
+
+
+def test_without_a_policy_and_with_a_failing_one_every_change_is_declined() -> None:
+    messages = [announced("f1", [change(f"{WORK}/ok.md")]), asked(10, "f1")]
+    assert decisions(messages, None)[0] == {10: "decline"}
+
+    def broken(_kind: str, _path: str) -> bool:
+        raise OSError("cannot stat")
+
+    assert decisions(messages, broken)[0] == {10: "decline"}
+    assert decisions(messages, lambda _kind, _path: 1)[0] == {10: "decline"}  # type: ignore[arg-type,return-value]
+
+
+def test_approvals_with_malformed_parameters_and_other_requests_keep_their_answers() -> None:
+    malformed = encoded({"id": 10, "method": codex.FILE_CHANGE_APPROVAL, "params": "x"})
+    other = encoded({"id": 11, "method": "item/commandExecution/requestApproval", "params": {"itemId": "f1"}})
+    transport = FakeTransport(
+        [*opening(), response(3, {"turn": {"id": TURN_1}}), malformed, other, completed(THREAD, TURN_1)]
+    )
+    assert opened(transport, paths=inside).turn("prompt", "text").failure is None
+    by_id = {m.get("id"): m for m in transport.messages()}
+    assert by_id[10] == {"id": 10, "result": {"decision": "decline"}}
+    assert by_id[11] == {"id": 11, "error": {"code": -32601, "message": "Unsupported"}}
+
+
+def test_remembered_announcements_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex, "REMEMBERED_PROMPTS", 2)
+    answers, _ = decisions(
+        [*(announced(f"f{n}", [change(f"{WORK}/ok.md")]) for n in range(3)), asked(10, "f0"), asked(11, "f2")],
+        inside,
+    )
+    assert answers == {10: "decline", 11: "accept"}  # the oldest announcement was forgotten
+
+
+def test_the_real_session_policy_refuses_protected_names_and_links(tmp_path: Any) -> None:
+    """With the session policy itself (``antigravity_runtime.path_check``): a workspace file is accepted; ``.git``,
+    ``.codex``, ``.agents``, ``AGENTS.md``, a link out of the workspace and the harness file are declined."""
+    work = tmp_path / "srv" / "s" / "work"
+    (work / "docs").mkdir(parents=True)
+    (work / "etc-link").symlink_to("/etc")
+    harness = tmp_path / "harness.md"
+    harness.write_text("RULES\n")
+    check = antigravity_runtime.path_check(Policy(str(work), str(harness)))
+    config = ThreadConfig(model_id="gpt-safe", workspace=str(work))
+    cases = {
+        "ok": [change(f"{work}/docs/new.md", kind="add")],
+        "git": [change(f"{work}/.git/config")],
+        "codex": [change(f"{work}/.codex/config.toml", kind="add")],
+        "agents": [change(f"{work}/.agents/mcp_config.json", kind="add")],
+        "agents-md": [change(f"{work}/AGENTS.md", kind="add")],
+        "link": [change(f"{work}/etc-link/passwd")],
+        "harness": [change(str(harness))],
+        "rename": [change(f"{work}/docs/new.md", f"{work}/.codex/x")],
+    }
+    messages = [announced(name, value) for name, value in cases.items()]
+    messages += [asked(100 + index, name) for index, name in enumerate(cases)]
+    transport = FakeTransport([*opening(), response(3, {"turn": {"id": TURN_1}}), *messages, completed(THREAD, TURN_1)])
+    session = opened(transport, config=config, paths=check)
+    assert session.turn("prompt", "text").failure is None
+    answers = {m["id"]: m["result"]["decision"] for m in transport.messages() if "result" in m}
+    assert answers == {100: "accept", **dict.fromkeys(range(101, 100 + len(cases)), "decline")}

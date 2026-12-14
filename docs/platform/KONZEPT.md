@@ -1033,6 +1033,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Stand 2026-12-12 (Stufe S4a): Die Brücke ist ein Teil des Agentenwerkzeugs (`agent-platform host
   on|off`), nur auf Wunsch des Nutzers eingeschaltet; sie beantwortet `host.exec` und `host.file` seiner eigenen
   Aufgaben und ist kein Ausführungsgerät.
+  Stand 2026-12-12 (Stufe S4b): dazu `host.applescript` und
+  `host.browser.*` (ein eigener Tab im Chrome des Nutzers über dessen lokales Entwicklerprotokoll).
 
 <a id="e-33"></a>
 

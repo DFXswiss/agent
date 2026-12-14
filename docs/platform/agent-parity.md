@@ -132,6 +132,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: settings/billing (the market prices of the USD equivalent with their sources, for admins; ADR-477 §7)
   - Command: `market-prices --org`
   - State: done
+- Action: costs-overview
+  - Screen: screens/costs (cost monitoring `/o/:org/costs`, every person `/o/:org/costs/people`, every task `/o/:org/costs/tasks`, every model `/o/:org/costs/models`: real and computed costs by type, model and person, the course and the top tasks, each full list in the hub's order; ADR-1010)
+  - Command: `costs overview --org --period --from --to --bucket --tz --all-people --all-tasks --people-sort --tasks-sort --models-sort`
+  - State: done
+- Action: costs-person
+  - Screen: screens/costs (one person's tasks `/o/:org/costs/people/:user` with their real and computed costs, 50 per page in the hub's order, every model of that person `/o/:org/costs/people/:user/models` in the hub's order; ADR-1010)
+  - Command: `costs person --org --user --period --from --to --bucket --tz --sort --models-sort --before`
+  - State: done
 - Action: credential-list
   - Screen: settings/credentials
   - Command: `credentials list`
@@ -1293,6 +1301,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: settings-billing, credit-balance, consumption-per-person
 - Route: `GET /v1/orgs/{org}/market-prices`
   - Actions: market-prices
+- Route: `GET /v1/orgs/{org}/costs`
+  - Actions: costs-overview
+- Route: `GET /v1/orgs/{org}/costs/people/{user}`
+  - Actions: costs-person
 - Route: `GET /v1/orgs/{org}/quotas`
   - Actions: model-quotas, subscriptions-list
 - Route: `GET /v1/orgs/{org}/models`

@@ -1,0 +1,7 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d7",
+  "type": "host.browser.evaluate",
+  "params": {
+    "expression": "document.title"
+  }
+}
