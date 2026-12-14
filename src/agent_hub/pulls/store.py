@@ -1,0 +1,439 @@
+"""The reader's writes into the tables of ADR-1137 section 4 (`hub.core_*`).
+
+Every function takes the caller's connection and runs inside its transaction. A re-read that writes the same values
+keeps no version (`hub.keep_row()` with the bump columns of the migration `20261214110324_core_pulls`); every change
+of a pull request that a reader of the hub follows is one row of `hub.core_pull_change` with its old and new value,
+its time and its cause (`delivery`, `read` or `reconcile`). A function answers whether it changed anything a read of
+section 7 answers, so the reader knows when to send the frame `pulls`.
+
+- `listed`: the listed repositories with their listed branches; the reader reads those with a name.
+- `set_reader`: the reader's state of a repository (`ok` with `reconcile_seconds`, `throttled` with
+  `reader_reset_at`, `not_configured`), written only when it changed.
+- `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
+- `write_branch`: a listed branch's head, CI and checks.
+- `stored_pulls`: the state fields of the stored pull requests of a repository, for the reconciliation's comparison.
+- `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
+  reviews, class, `counted`, `merge_ready`, `release`) and its change rows.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from psycopg.types.json import Jsonb
+
+from agent_hub.pulls import a38_reviews, rules
+from agent_hub.pulls.graphql import Branch, Check, Pull
+from agent_hub.pulls.sync import new_id
+
+READ_ERRORS = frozenset({"not_installed", "forbidden"})
+MAX_VALUE_BYTES = 1024
+
+
+@dataclass(frozen=True)
+class Repo:
+    """A listed repository as the reader reads it."""
+
+    id: UUID
+    org_id: UUID
+    full_name: str | None
+    alias: str | None
+    default_branch: str | None
+    read_error: str | None
+    reader: str
+    reconcile_seconds: int | None
+    reader_reset_at: datetime | None
+    branches: tuple[str, ...]
+
+    @property
+    def key(self) -> str:
+        """The key of its entry of `core_repos.json` (`core_repos.CoreRepo.key`)."""
+        return f"alias:{self.alias}" if self.alias is not None else str(self.full_name)
+
+
+def listed(connection: Any) -> list[Repo]:
+    """The listed repositories in a stable order (organization, listing, ID) with their listed branches."""
+    rows = connection.execute(
+        "SELECT r.id, r.org_id, r.full_name, r.alias, r.default_branch, r.read_error, r.reader, r.reconcile_seconds,"
+        " r.reader_reset_at, COALESCE(array_agg(b.name ORDER BY b.name) FILTER (WHERE b.id IS NOT NULL), '{}')"
+        " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
+        " WHERE r.unlisted_at IS NULL GROUP BY r.id ORDER BY r.org_id, r.listed_at, r.id"
+    ).fetchall()
+    return [
+        Repo(
+            id=row[0],
+            org_id=row[1],
+            full_name=row[2],
+            alias=row[3],
+            default_branch=row[4],
+            read_error=row[5],
+            reader=row[6],
+            reconcile_seconds=row[7],
+            reader_reset_at=row[8],
+            branches=tuple(row[9]),
+        )
+        for row in rows
+    ]
+
+
+def set_reader(
+    connection: Any, repo: Repo, reader: str, reconcile_seconds: int | None, reset_at: datetime | None
+) -> bool:
+    """The reader's state of `repo`; True when it changed."""
+    if (repo.reader, repo.reconcile_seconds, repo.reader_reset_at) == (reader, reconcile_seconds, reset_at):
+        return False
+    connection.execute(
+        "UPDATE hub.core_repo SET reader = %s, reconcile_seconds = %s, reader_reset_at = %s WHERE id = %s",
+        (reader, reconcile_seconds, reset_at, repo.id),
+    )
+    return True
+
+
+def set_read_error(connection: Any, repo: Repo, error: str, now: datetime) -> bool:
+    """The read error of a repository GitHub does not let the App read; its last read state stays."""
+    connection.execute("UPDATE hub.core_repo SET read_error = %s, read_at = %s WHERE id = %s", (error, now, repo.id))
+    return repo.read_error != error
+
+
+def write_repo(
+    connection: Any,
+    repo: Repo,
+    *,
+    github_id: int,
+    private: bool,
+    default_branch: str | None,
+    open_issues: int,
+    now: datetime,
+) -> bool:
+    """GitHub's facts of a repository after a successful read (its read error cleared); True when an answered value
+    changed."""
+    before = connection.execute(
+        "SELECT github_id, private, default_branch, open_issues, read_error FROM hub.core_repo"
+        " WHERE id = %s FOR UPDATE",
+        (repo.id,),
+    ).fetchone()
+    connection.execute(
+        "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
+        " read_error = NULL, read_at = %s WHERE id = %s",
+        (github_id, private, default_branch, open_issues, now, repo.id),
+    )
+    return tuple(before) != (github_id, private, default_branch, open_issues, None)
+
+
+def _write_checks(
+    connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, heavy: frozenset[str], now: datetime
+) -> bool:
+    """The checks of a head (one row per kind, workflow and name); True when one is new or changed."""
+    rows = connection.execute(
+        "SELECT kind, workflow, name, status, conclusion FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
+        (repo.id, head_sha),
+    ).fetchall()
+    stored = {(kind, workflow, name): (status, conclusion) for kind, workflow, name, status, conclusion in rows}
+    changed = False
+    for check in checks:
+        connection.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+            " github_id, started_at, completed_at, heavy, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " %s, %s, %s) ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
+            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
+            " completed_at = EXCLUDED.completed_at, heavy = EXCLUDED.heavy, read_at = EXCLUDED.read_at",
+            (
+                new_id(now),
+                repo.org_id,
+                repo.id,
+                head_sha,
+                check.kind,
+                check.workflow,
+                check.name,
+                check.status,
+                check.conclusion,
+                check.github_id,
+                check.started_at,
+                check.completed_at,
+                check.name in heavy or check.workflow in heavy,
+                now,
+            ),
+        )
+        changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
+    return changed
+
+
+def _counts(checks: Sequence[Check]) -> dict[str, int]:
+    return rules.ci_counts(outcome for check in checks if (outcome := check.outcome) is not None)
+
+
+def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
+    """A listed branch's head and CI with its checks; True when its head, CI or a check changed. A branch GitHub
+    does not have keeps its last head."""
+    if branch.head_sha is None:
+        return False
+    ci = rules.ci_of(branch.rollup)
+    before = connection.execute(
+        "SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
+        (repo.id, branch.name),
+    ).fetchone()
+    counts = _counts(branch.checks)
+    connection.execute(
+        "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
+        " WHERE repo_id = %s AND name = %s",
+        (branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
+    )
+    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, heavy=frozenset(), now=now)
+    return before is None or tuple(before) != (branch.head_sha, ci, counts) or checks
+
+
+@dataclass(frozen=True)
+class Stored:
+    """The state fields of a stored pull request, compared by the reconciliation."""
+
+    state: str
+    updated_at: datetime
+    head_sha: str
+    mergeable: str | None
+    mergeable_current: bool
+    pending: bool
+    ci: str
+    comments: int
+
+
+def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
+    rows = connection.execute(
+        "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
+        " ci, comments FROM hub.core_pull WHERE repo_id = %s",
+        (repo.id,),
+    ).fetchall()
+    return {row[0]: Stored(*row[1:]) for row in rows}
+
+
+@dataclass(frozen=True)
+class Context:
+    """What a pull request's computed state reads of its repository."""
+
+    heavy: frozenset[str]
+    one_review_authors: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Written:
+    """What `write_pull` did: whether a value of the row changed and whether the merge state waits for GitHub."""
+
+    changed: bool
+    pending: bool
+
+
+_PULL_COLUMNS = (
+    "title, author, draft, labels, state, base, head, head_sha, merged_by, created_at, updated_at, merged_at,"
+    " closed_at, review_decision, mergeable, mergeable_head_sha, mergeable_base_sha, mergeable_current,"
+    " mergeable_pending_since, ci, ci_counts, review1_count, review1_result, review1_head_sha, review1_on_head,"
+    " review2_count, review2_result, review2_head_sha, review2_on_head, comments, comment_id, comment_author,"
+    " comment_at, class, counted, merge_ready, release, read_at, written_by, delivery_seq"
+)
+_COLUMNS = [name.strip() for name in _PULL_COLUMNS.split(",")]
+_TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", "comments")
+
+
+def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime) -> tuple[Any, ...]:
+    """(mergeable, head SHA, base SHA, current, pending since) after GitHub's answer (ADR-1137 section 3)."""
+    if pull.mergeable in ("MERGEABLE", "CONFLICTING"):
+        answer = "clean" if pull.mergeable == "MERGEABLE" else "conflict"
+        return answer, pull.head_sha, pull.base_sha, True, None
+    if before is None:
+        last: tuple[Any, ...] = (None, None, None, None)
+    else:
+        last = (
+            before["mergeable"],
+            before["mergeable_head_sha"],
+            before["mergeable_base_sha"],
+            before["mergeable_pending_since"],
+        )
+    current = last[1] == pull.head_sha and last[2] == pull.base_sha and last[0] is not None
+    pending = (last[3] or now) if pull.state == "open" else None
+    return last[0], last[1], last[2], current, pending
+
+
+def _write_reviews(connection: Any, repo: Repo, pull: Pull, comments: Sequence[Any], now: datetime) -> bool:
+    """The A38 review comments of `pull` (`hub.core_review`); True when one is new or changed."""
+    rows = connection.execute(
+        "SELECT comment_id, run, head_sha, result, defects FROM hub.core_review WHERE repo_id = %s AND number = %s",
+        (repo.id, pull.number),
+    ).fetchall()
+    stored = {row[0]: tuple(row[1:]) for row in rows}
+    changed = False
+    for comment, review in comments:
+        connection.execute(
+            "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
+            " author, at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (repo_id, comment_id) DO UPDATE SET run = EXCLUDED.run, head_sha = EXCLUDED.head_sha,"
+            " result = EXCLUDED.result, defects = EXCLUDED.defects, read_at = EXCLUDED.read_at",
+            (
+                new_id(now),
+                repo.org_id,
+                repo.id,
+                pull.number,
+                comment.comment_id,
+                review.run,
+                review.head,
+                review.result,
+                review.defects,
+                comment.author,
+                comment.at,
+                now,
+            ),
+        )
+        changed = changed or stored.get(comment.comment_id) != (review.run, review.head, review.result, review.defects)
+    return changed
+
+
+def _review_text(first: rules.RunState, second: rules.RunState) -> str:
+    def one(state: rules.RunState) -> str:
+        return f"{state.result or 'none'}{'@head' if state.on_head else ''}"
+
+    return f"1:{one(first)} 2:{one(second)}"
+
+
+def _value(value: Any) -> str | None:
+    return None if value is None else str(value).encode()[:MAX_VALUE_BYTES].decode(errors="ignore")
+
+
+def _changes(before: dict[str, Any] | None, after: dict[str, Any]) -> list[tuple[str, Any, Any]]:
+    """The change rows of a write: (kind, old value, new value)."""
+    if before is None:
+        return [("opened" if after["state"] == "open" else after["state"], None, after["state"])]
+    found: list[tuple[str, Any, Any]] = []
+    for field in _TRACKED:
+        old, new = before[field], after[field]
+        if old == new:
+            continue
+        if field == "state":
+            kind = "reopened" if new == "open" else new
+        elif field == "head_sha":
+            kind = "head"
+        elif field == "comments":
+            kind = "comment"
+        else:
+            kind = field
+        found.append((kind, old, new))
+    return found
+
+
+def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
+    row = connection.execute(
+        f"SELECT {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR UPDATE",
+        (repo.id, number),
+    ).fetchone()
+    if row is None:
+        return None
+    found = dict(zip(_COLUMNS, row, strict=True))
+    first = rules.RunState(0, found["review1_result"], found["review1_head_sha"], found["review1_on_head"])
+    second = rules.RunState(0, found["review2_result"], found["review2_head_sha"], found["review2_on_head"])
+    found["review"] = _review_text(first, second)
+    return found
+
+
+def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
+    """One pull request in full (module docstring); `cause` is `read` or `reconcile`."""
+    before = _before(connection, repo, pull.number)
+    mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
+    found = [(comment, a38_reviews.read_comment(comment.body)) for comment in pull.comments]
+    reviewed = [(comment, review) for comment, review in found if review is not None]
+    review_comments = [
+        rules.ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)
+        for comment, review in reviewed
+    ]
+    first, second = rules.reviews(review_comments, pull.head_sha)
+    ci = rules.ci_of(pull.rollup)
+    facts = rules.Facts(
+        state=pull.state,
+        draft=pull.draft,
+        head=pull.head,
+        title=pull.title,
+        labels=pull.labels,
+        mergeable=mergeable,
+        mergeable_current=current,
+        ci=ci,
+        review1=first,
+        review2=second,
+        waived=rules.one_review(pull.author, context.one_review_authors),
+    )
+    newest = max(pull.comments, key=lambda comment: (comment.at, comment.comment_id), default=None)
+    release = rules.release(pull.head)
+    values: dict[str, Any] = {
+        "title": pull.title,
+        "author": pull.author,
+        "draft": pull.draft,
+        "labels": list(pull.labels),
+        "state": pull.state,
+        "base": pull.base,
+        "head": pull.head,
+        "head_sha": pull.head_sha,
+        "merged_by": pull.merged_by,
+        "created_at": pull.created_at,
+        "updated_at": pull.updated_at,
+        "merged_at": pull.merged_at,
+        "closed_at": pull.closed_at,
+        "review_decision": pull.review_decision,
+        "mergeable": mergeable,
+        "mergeable_head_sha": merge_head,
+        "mergeable_base_sha": merge_base,
+        "mergeable_current": current,
+        "mergeable_pending_since": pending,
+        "ci": ci,
+        "ci_counts": _counts(pull.checks),
+        "review1_count": first.count,
+        "review1_result": first.result,
+        "review1_head_sha": first.head,
+        "review1_on_head": first.on_head,
+        "review2_count": second.count,
+        "review2_result": second.result,
+        "review2_head_sha": second.head,
+        "review2_on_head": second.on_head,
+        "comments": pull.comment_count,
+        "comment_id": None if newest is None else newest.comment_id,
+        "comment_author": None if newest is None else newest.author,
+        "comment_at": None if newest is None else newest.at,
+        "class": rules.class_of(facts),
+        "counted": rules.counted(pull.head, pull.base, default_branch=repo.default_branch, listed=repo.branches),
+        "merge_ready": rules.merge_ready(facts),
+        "release": release,
+        "read_at": now,
+        "written_by": cause,
+        "delivery_seq": None,
+    }
+    connection.execute(
+        f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, {_PULL_COLUMNS}) VALUES (%s, %s, %s, %s, "
+        + ", ".join(["%s"] * len(_COLUMNS))
+        + ") ON CONFLICT (repo_id, number) DO UPDATE SET "
+        + ", ".join(f"{name} = EXCLUDED.{name}" for name in _COLUMNS),
+        (
+            new_id(now),
+            repo.org_id,
+            repo.id,
+            pull.number,
+            *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
+        ),
+    )
+    values["review"] = _review_text(first, second)
+    changes = _changes(before, values)
+    for kind, old, new in changes:
+        connection.execute(
+            "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+            (new_id(now), repo.org_id, repo.id, pull.number, now, kind, _value(old), _value(new), cause),
+        )
+    heavy = context.heavy if release else frozenset()
+    checks = _write_checks(connection, repo, pull.head_sha, pull.checks, heavy=heavy, now=now)
+    reviews = _write_reviews(connection, repo, pull, reviewed, now)
+    answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
+    return Written(answered or checks or reviews, mergeable_unanswered(pull))
+
+
+_BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
+
+
+def mergeable_unanswered(pull: Pull) -> bool:
+    """GitHub still computes the merge state of an open pull request."""
+    return pull.state == "open" and pull.mergeable not in ("MERGEABLE", "CONFLICTING")

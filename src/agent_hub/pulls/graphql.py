@@ -1,0 +1,540 @@
+"""The reader's GraphQL queries and the parsing of GitHub's answers (ADR-1137 section 3).
+
+Two queries, each asking `rateLimit { remaining resetAt }` (the guard of `github_app`):
+
+- `reconcile_query(branches)`: one page of 100 open pull requests of a repository with their state fields (title,
+  draft, times, branches, head SHA, merge state, labels, the count of comments, the head's CI rollup, the review
+  decision), and on the first page the repository's facts (GitHub's ID, `private`, default branch, open issues), the
+  head and CI of each listed branch (variables `branch0`, `branch1`, ...) and, when asked, `.github/pr-guard.json` of
+  the default branch;
+- `PULL_QUERY`: one pull request by number with every field the reader keeps, a page of 100 of its comments (with
+  their bodies, which the reader parses for A38 reviews and does not keep) and a page of 100 check runs and commit
+  statuses of its head; the reader asks the next page of either while GitHub has one.
+
+The parsers take GitHub's `data` and answer frozen dataclasses; a field missing or of another type than GitHub
+documents raises `AnswerInvalid` (the reader counts it like `invalid_answer` of the client). Texts the hub does not
+keep (comment bodies) live only as long as the parse of one answer.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from agent_hub.pulls.github_app import GraphQLAnswer
+
+PAGE = 100
+GUARD_FILE = ".github/pr-guard.json"
+MAX_NAME_BYTES = 1024
+MAX_TITLE_CHARS = 300
+MAX_LOGIN_BYTES = 100
+GHOST = "ghost"
+"""GitHub's name for a deleted account (an author or merger GitHub answers as null)."""
+
+_CHECK_FIELDS = """
+        __typename
+        ... on CheckRun {
+          databaseId name status conclusion startedAt completedAt
+          checkSuite { databaseId status conclusion app { name } workflowRun { workflow { name } } }
+        }
+        ... on StatusContext { id context state createdAt }"""
+
+_LIST_FIELDS = """
+      number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision
+      author { login }
+      labels(first: 100) { nodes { name } }
+      comments { totalCount }
+      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
+
+PULL_QUERY = (
+    """query Pull($owner: String!, $name: String!, $number: Int!, $comments: String, $contexts: String,
+  $withComments: Boolean!, $withContexts: Boolean!) {
+  rateLimit { remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {"""
+    + _LIST_FIELDS
+    + """
+      baseRefOid merged mergedAt closedAt
+      mergedBy { login }
+      allComments: comments(first: 100, after: $comments) @include(if: $withComments) {
+        pageInfo { hasNextPage endCursor }
+        nodes { databaseId createdAt body author { login } }
+      }
+      head: commits(last: 1) @include(if: $withContexts) { nodes { commit { oid statusCheckRollup {
+        contexts(first: 100, after: $contexts) { pageInfo { hasNextPage endCursor } nodes {"""
+    + _CHECK_FIELDS
+    + """
+        } }
+      } } } }
+    }
+  }
+}"""
+)
+
+
+def reconcile_query(branches: int) -> str:
+    """The query of one page of a repository's open pull requests, with `branches` listed branches on page one."""
+    names = "".join(f", $branch{index}: String!" for index in range(branches))
+    refs = "".join(
+        f"""
+    branch{index}: ref(qualifiedName: $branch{index}) @include(if: $first) {{ target {{ ... on Commit {{
+      oid statusCheckRollup {{ state contexts(first: 100) {{ pageInfo {{ hasNextPage }} nodes {{{_CHECK_FIELDS}
+      }} }} }}
+    }} }} }}"""
+        for index in range(branches)
+    )
+    return (
+        f"""query Reconcile($owner: String!, $name: String!, $cursor: String, $first: Boolean!, $guard: Boolean!,
+  $guardPath: String!{names}) {{
+  rateLimit {{ remaining resetAt }}
+  repository(owner: $owner, name: $name) {{
+    databaseId isPrivate
+    defaultBranchRef @include(if: $first) {{ name }}
+    issues(states: OPEN) @include(if: $first) {{ totalCount }}
+    guardFile: object(expression: $guardPath) @include(if: $guard) {{ ... on Blob {{ text }} }}{refs}
+    pullRequests(states: OPEN, first: 100, after: $cursor, orderBy: {{ field: CREATED_AT, direction: ASC }}) {{
+      pageInfo {{ hasNextPage endCursor }}
+      nodes {{"""
+        + _LIST_FIELDS
+        + """
+      }
+    }
+  }
+}"""
+    )
+
+
+class AnswerInvalid(ValueError):
+    """GitHub's answer lacks a field or has one of another type than GitHub documents."""
+
+
+def _get(value: Any, *path: str | int) -> Any:
+    """`value[path...]`; AnswerInvalid when a step is missing or of another kind."""
+    for step in path:
+        if isinstance(step, int):
+            if not isinstance(value, list) or not -len(value) <= step < len(value):
+                raise AnswerInvalid(str(step))
+            value = value[step]
+        else:
+            if not isinstance(value, dict) or step not in value:
+                raise AnswerInvalid(step)
+            value = value[step]
+    return value
+
+
+def _text(value: Any, *path: str | int) -> str:
+    found = _get(value, *path)
+    if not isinstance(found, str):
+        raise AnswerInvalid("text")
+    return found
+
+
+def _optional_text(value: Any, *path: str | int) -> str | None:
+    found = _get(value, *path)
+    if found is not None and not isinstance(found, str):
+        raise AnswerInvalid("text")
+    return found
+
+
+def _int(value: Any, *path: str | int) -> int:
+    found = _get(value, *path)
+    if type(found) is not int:
+        raise AnswerInvalid("integer")
+    return found
+
+
+def _bool(value: Any, *path: str | int) -> bool:
+    found = _get(value, *path)
+    if type(found) is not bool:
+        raise AnswerInvalid("boolean")
+    return found
+
+
+def _list(value: Any, *path: str | int) -> list[Any]:
+    found = _get(value, *path)
+    if not isinstance(found, list):
+        raise AnswerInvalid("list")
+    return found
+
+
+def _time(value: Any, *path: str | int) -> datetime:
+    found = _optional_time(value, *path)
+    if found is None:
+        raise AnswerInvalid("time")
+    return found
+
+
+def _optional_time(value: Any, *path: str | int) -> datetime | None:
+    text = _optional_text(value, *path)
+    if text is None:
+        return None
+    try:
+        found = datetime.fromisoformat(text)
+    except ValueError:
+        raise AnswerInvalid("time") from None
+    if found.tzinfo is None:
+        raise AnswerInvalid("time")
+    return found
+
+
+def _login(value: Any, *path: str | int) -> str | None:
+    """The login of an actor object (`author`, `mergedBy`), GHOST for a deleted account, None for no actor."""
+    actor = _get(value, *path)
+    if actor is None:
+        return None
+    return _text(actor, "login")[:MAX_LOGIN_BYTES] or GHOST
+
+
+def _cut(text: str, limit: int = MAX_NAME_BYTES) -> str:
+    """At most `limit` bytes of UTF-8, cut at a character boundary."""
+    return text.encode()[:limit].decode(errors="ignore")
+
+
+@dataclass(frozen=True)
+class Check:
+    """A check suite, check run or commit status of a head (`hub.core_check`)."""
+
+    kind: str
+    name: str
+    workflow: str
+    status: str
+    conclusion: str | None
+    github_id: int
+    started_at: datetime | None
+    completed_at: datetime | None
+
+    @property
+    def outcome(self) -> str | None:
+        """What a run or status counts as in `ci_counts`; None for a suite (it is no job)."""
+        if self.kind == "check_suite":
+            return None
+        return self.conclusion if self.conclusion is not None else "pending"
+
+
+def _status_id(node_id: str) -> int:
+    """A commit status has no database ID in GraphQL: a positive 63-bit number derived from its node ID."""
+    return int.from_bytes(hashlib.sha256(node_id.encode()).digest()[:8], "big") >> 1 or 1
+
+
+def _lower(text: str | None) -> str | None:
+    return None if text is None else text.lower()
+
+
+def _suite(run: Any) -> Check | None:
+    suite = _get(run, "checkSuite")
+    if suite is None:
+        return None
+    workflow_run = _get(suite, "workflowRun")
+    workflow = "" if workflow_run is None else _text(workflow_run, "workflow", "name")
+    app = _get(suite, "app")
+    name = workflow or ("check suite" if app is None else _text(app, "name"))
+    return Check(
+        "check_suite",
+        _cut(name),
+        _cut(workflow),
+        _text(suite, "status").lower(),
+        _lower(_optional_text(suite, "conclusion")),
+        _int(suite, "databaseId"),
+        None,
+        None,
+    )
+
+
+def parse_checks(nodes: Sequence[Any]) -> list[Check]:
+    """The check runs, their suites and the commit statuses of one page of a head's rollup contexts."""
+    found: dict[tuple[str, str, str], Check] = {}
+    for node in nodes:
+        kind = _text(node, "__typename")
+        checks: list[Check | None]
+        if kind == "CheckRun":
+            suite = _suite(node)
+            workflow = "" if suite is None else suite.workflow
+            run = Check(
+                "check_run",
+                _cut(_text(node, "name")),
+                workflow,
+                _text(node, "status").lower(),
+                _lower(_optional_text(node, "conclusion")),
+                _int(node, "databaseId"),
+                _optional_time(node, "startedAt"),
+                _optional_time(node, "completedAt"),
+            )
+            checks = [run, suite]
+        elif kind == "StatusContext":
+            state = _text(node, "state").lower()
+            pending = state in ("pending", "expected")
+            checks = [
+                Check(
+                    "status",
+                    _cut(_text(node, "context")),
+                    "",
+                    "pending" if pending else "completed",
+                    None if pending else state,
+                    _status_id(_text(node, "id")),
+                    _optional_time(node, "createdAt"),
+                    None,
+                )
+            ]
+        else:
+            raise AnswerInvalid("context")
+        for check in checks:
+            if check is not None:
+                found[(check.kind, check.workflow, check.name)] = check
+    return list(found.values())
+
+
+@dataclass(frozen=True)
+class Listed:
+    """The state fields of an open pull request in the reconciliation's list."""
+
+    number: int
+    updated_at: datetime
+    head_sha: str
+    mergeable: str
+    rollup: str | None
+    comments: int
+
+
+def _rollup(node: Any) -> str | None:
+    commits = _list(node, "commits", "nodes")
+    if not commits:
+        return None
+    rollup = _get(commits[0], "commit", "statusCheckRollup")
+    return None if rollup is None else _text(rollup, "state")
+
+
+def _listed(node: Any) -> Listed:
+    return Listed(
+        _int(node, "number"),
+        _time(node, "updatedAt"),
+        _text(node, "headRefOid"),
+        _text(node, "mergeable"),
+        _rollup(node),
+        _int(node, "comments", "totalCount"),
+    )
+
+
+@dataclass(frozen=True)
+class Branch:
+    """A listed branch's head and its CI; None for a branch GitHub does not have."""
+
+    name: str
+    head_sha: str | None
+    rollup: str | None
+    checks: tuple[Check, ...]
+
+
+@dataclass(frozen=True)
+class Page:
+    """One page of the reconciliation."""
+
+    github_id: int
+    private: bool
+    pulls: tuple[Listed, ...]
+    cursor: str | None
+    """The cursor of the next page; None on the last one."""
+    default_branch: str | None = None
+    open_issues: int | None = None
+    branches: tuple[Branch, ...] = ()
+    guard: tuple[str, ...] | None = None
+    """`one_review_authors` of `.github/pr-guard.json` on the default branch; None when not read."""
+
+
+def _branch(repository: Any, index: int, name: str) -> Branch:
+    ref = _get(repository, f"branch{index}")
+    if ref is None:
+        return Branch(name, None, None, ())
+    commit = _get(ref, "target")
+    rollup = _get(commit, "statusCheckRollup")
+    if rollup is None:
+        return Branch(name, _text(commit, "oid"), None, ())
+    return Branch(
+        name,
+        _text(commit, "oid"),
+        _text(rollup, "state"),
+        tuple(parse_checks(_list(rollup, "contexts", "nodes"))),
+    )
+
+
+def one_review_authors(text: str | None) -> tuple[str, ...]:
+    """`one_review_authors` of a `.github/pr-guard.json` text; empty for a missing or malformed file or key (two
+    reviews stay required, as the guard reads it)."""
+    if text is None:
+        return ()
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return ()
+    authors = document.get("one_review_authors") if isinstance(document, dict) else None
+    if not isinstance(authors, list):
+        return ()
+    return tuple(name for name in authors if isinstance(name, str) and name)
+
+
+def _guard(repository: Any) -> tuple[str, ...]:
+    blob = _get(repository, "guardFile")
+    return one_review_authors(None if blob is None else _optional_text(blob, "text"))
+
+
+def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Sequence[str]) -> Page:
+    """One page of the reconciliation (module docstring); `repository` must be present (the caller maps a missing one
+    to its read error first)."""
+    repository = _get(answer.data, "repository")
+    pulls = _get(repository, "pullRequests")
+    info = _get(pulls, "pageInfo")
+    cursor = _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
+    page = Page(
+        _int(repository, "databaseId"),
+        _bool(repository, "isPrivate"),
+        tuple(_listed(node) for node in _list(pulls, "nodes")),
+        cursor,
+    )
+    if not first:
+        return page
+    default = _get(repository, "defaultBranchRef")
+    return Page(
+        page.github_id,
+        page.private,
+        page.pulls,
+        page.cursor,
+        None if default is None else _text(default, "name"),
+        _int(repository, "issues", "totalCount"),
+        tuple(_branch(repository, index, name) for index, name in enumerate(branches)),
+        _guard(repository) if guard else None,
+    )
+
+
+@dataclass(frozen=True)
+class Comment:
+    """An issue comment of a pull request: its ID, author and time, and its body for the review parser only."""
+
+    comment_id: int
+    author: str
+    at: datetime
+    body: str
+
+
+@dataclass(frozen=True)
+class Pull:
+    """Everything the reader keeps of one pull request (one page of comments and checks)."""
+
+    number: int
+    title: str
+    author: str
+    draft: bool
+    labels: tuple[str, ...]
+    state: str
+    base: str
+    head: str
+    head_sha: str
+    base_sha: str
+    merged_by: str | None
+    created_at: datetime
+    updated_at: datetime
+    merged_at: datetime | None
+    closed_at: datetime | None
+    review_decision: str | None
+    mergeable: str
+    rollup: str | None
+    comment_count: int
+    comments: tuple[Comment, ...]
+    comments_cursor: str | None
+    checks: tuple[Check, ...]
+    checks_cursor: str | None
+
+
+def _state(node: Any) -> str:
+    state = _text(node, "state")
+    if state == "OPEN":
+        return "open"
+    return "merged" if _bool(node, "merged") else "closed"
+
+
+def _comments(node: Any) -> tuple[tuple[Comment, ...], str | None]:
+    found = _get(node, "allComments")
+    if found is None:
+        return (), None
+    info = _get(found, "pageInfo")
+    comments = tuple(
+        Comment(
+            _int(item, "databaseId"),
+            _login(item, "author") or GHOST,
+            _time(item, "createdAt"),
+            _optional_text(item, "body") or "",
+        )
+        for item in _list(found, "nodes")
+    )
+    return comments, _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
+
+
+def _contexts(node: Any) -> tuple[tuple[Check, ...], str | None]:
+    found = _get(node, "head")
+    if found is None:
+        return (), None
+    commits = _list(found, "nodes")
+    rollup = None if not commits else _get(commits[0], "commit", "statusCheckRollup")
+    if rollup is None:
+        return (), None
+    contexts = _get(rollup, "contexts")
+    info = _get(contexts, "pageInfo")
+    checks = tuple(parse_checks(_list(contexts, "nodes")))
+    return checks, _optional_text(info, "endCursor") if _bool(info, "hasNextPage") else None
+
+
+def parse_pull(node: Any) -> Pull:
+    """One pull request of `PULL_QUERY` (module docstring)."""
+    comments, comments_cursor = _comments(node)
+    checks, checks_cursor = _contexts(node)
+    labels = tuple(_cut(_text(label, "name"), 255) for label in _list(node, "labels", "nodes"))
+    return Pull(
+        number=_int(node, "number"),
+        title=_text(node, "title")[:MAX_TITLE_CHARS],
+        author=_login(node, "author") or GHOST,
+        draft=_bool(node, "isDraft"),
+        labels=labels,
+        state=_state(node),
+        base=_text(node, "baseRefName"),
+        head=_text(node, "headRefName"),
+        head_sha=_text(node, "headRefOid"),
+        base_sha=_text(node, "baseRefOid"),
+        merged_by=_login(node, "mergedBy"),
+        created_at=_time(node, "createdAt"),
+        updated_at=_time(node, "updatedAt"),
+        merged_at=_optional_time(node, "mergedAt"),
+        closed_at=_optional_time(node, "closedAt"),
+        review_decision=_optional_text(node, "reviewDecision"),
+        mergeable=_text(node, "mergeable"),
+        rollup=_rollup(node),
+        comment_count=_int(node, "comments", "totalCount"),
+        comments=comments,
+        comments_cursor=comments_cursor,
+        checks=checks,
+        checks_cursor=checks_cursor,
+    )
+
+
+def pull_of(answer: GraphQLAnswer) -> Any:
+    """The `pullRequest` node of a `PULL_QUERY` answer, None when GitHub has no such pull request or repository."""
+    repository = _get(answer.data, "repository")
+    return None if repository is None else _get(repository, "pullRequest")
+
+
+def repository_error(answer: GraphQLAnswer) -> str | None:
+    """The read error of a repository GitHub did not answer (ADR-1137 section 2): `not_installed` for `NOT_FOUND` on
+    its path, `forbidden` for `FORBIDDEN`; None while it answered."""
+    if _get(answer.data, "repository") is not None:
+        return None
+    types = {issue.type for issue in answer.issues if issue.path[:1] == ("repository",)}
+    if "FORBIDDEN" in types:
+        return "forbidden"
+    if "NOT_FOUND" in types:
+        return "not_installed"
+    raise AnswerInvalid("repository")
+
+
+def variables(owner: str, name: str, **values: Any) -> Mapping[str, Any]:
+    return {"owner": owner, "name": name, **values}

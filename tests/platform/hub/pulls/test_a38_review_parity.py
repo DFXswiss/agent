@@ -1,0 +1,75 @@
+"""The hub's A38 review parser follows the A38 guard's (ADR-1137 section 5, `agent_hub.pulls.a38_reviews`).
+
+Every comment of the shared fixture set `tests/platform/fixtures/a38_review_comments/` (written by its
+`generate.py`) runs through the hub's copy and through `agent_cli.a38_review`, with the values the copy fixes (the
+declared head as the head, `rules_bound` true, `markdown_only` false); the reasons and the answer must be equal. A
+change of the guard's parser that changes one of these answers fails here until the copy follows.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from agent_cli import a38_review as guard
+from agent_hub.pulls import a38_reviews as hub
+from agent_hub.pulls.a38_reviews import Review
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "a38_review_comments"
+BODIES = sorted(FIXTURES.glob("*.md"))
+
+
+def guard_reasons(body: str) -> list[str]:
+    try:
+        payload = guard.parse_review_block(body)
+    except guard.ReviewError:
+        head = ""
+    else:
+        declared = payload.get("head")
+        head = declared if isinstance(declared, str) and guard._SHA.fullmatch(declared) else ""
+    return guard._declaration_reasons(body, head=head, markdown_only=False, rules_bound=True)
+
+
+def guard_answer(body: str) -> Review | None:
+    """What the guard's functions answer for a comment, in the hub's terms."""
+    if not guard.looks_like_review(body):
+        return None
+    run = 2 if guard._lane_ids_of(body) == set(guard.RUNS[1]) else 1
+    try:
+        payload = guard.parse_review_block(body)
+    except guard.ReviewError:
+        return Review(run, None, "invalid", None)
+    head = guard._declared_sha(body)
+    if guard.mixes_report_and_review(body) or guard_reasons(body):
+        return Review(run, head, "invalid", None)
+    defects = payload["defects"]
+    return Review(run, head, "defects" if defects > 0 else "no_defect", defects)
+
+
+def test_the_fixture_set_holds_every_kind_of_comment() -> None:
+    answers = [hub.read_comment(path.read_text(encoding="utf-8")) for path in BODIES]
+    assert len(BODIES) >= 150
+    results = {(answer.run, answer.result) for answer in answers if answer is not None}
+    assert results >= {(1, "no_defect"), (1, "invalid"), (2, "no_defect"), (2, "defects"), (2, "invalid")}
+    assert None in answers
+
+
+@pytest.mark.parametrize("path", BODIES, ids=[path.stem for path in BODIES])
+def test_the_hub_answers_as_the_guard(path: Path) -> None:
+    body = path.read_text(encoding="utf-8")
+    assert hub.read_comment(body) == guard_answer(body)
+    if hub.looks_like_review(body):
+        assert hub.declaration_reasons(body) == guard_reasons(body)
+
+
+def test_no_body_is_no_review() -> None:
+    assert hub.read_comment(None) is None
+    assert not hub.mixes_report_and_review(None)
+    assert guard.looks_like_review(None) is hub.looks_like_review(None)
+
+
+def test_the_compliance_sentence_is_the_guards() -> None:
+    assert hub.COMPLIANCE_PROMPT == guard.COMPLIANCE_PROMPT
+    assert hub.RUNS == guard.RUNS
+    assert (hub.REVIEW_BEGIN, hub.REVIEW_END) == (guard.REVIEW_BEGIN, guard.REVIEW_END)
