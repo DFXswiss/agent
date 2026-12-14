@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -219,8 +220,23 @@ def volume(migrated_db: HubDatabase) -> HubDatabase:
                 (seq, action, owner_task, session, None if target is None else "pr_link", target, detail, *[seq] * 4),
             )
         for table in ("hub.audit", "hub.session", "hub.session_transition"):
-            admin.execute(f"VACUUM ANALYZE {table}")
+            _vacuum(admin, table)
     return migrated_db
+
+
+def _vacuum(admin: psycopg.Connection[Any], table: str) -> None:
+    """`VACUUM ANALYZE` of a table until every page is all-visible, so an index-only scan fetches no row from it: a
+    transaction of another test on the same server that began before the rows were written keeps a vacuum from marking
+    their pages (seen with parallel test workers)."""
+    for _attempt in range(100):
+        admin.execute(f"VACUUM ANALYZE {table}")
+        pages = admin.execute(
+            "SELECT relpages, relallvisible FROM pg_class WHERE oid = %s::regclass", (table,)
+        ).fetchone()
+        if pages is not None and pages[0] == pages[1]:
+            return
+        time.sleep(0.1)
+    pytest.fail(f"{table} did not become all-visible")
 
 
 MODES = ["force_custom_plan", "force_generic_plan"]
