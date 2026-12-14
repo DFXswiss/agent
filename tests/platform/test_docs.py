@@ -202,6 +202,18 @@ def unknown_handling(register: str) -> list[str]:
     return problems
 
 
+def list_entries(lines: list[str]) -> list[str]:
+    """The entries of a list: a line indented by whitespace continues the entry above it (one sentence per line,
+    ADR-1040) and is joined to it with one space."""
+    entries: list[str] = []
+    for line in lines:
+        if entries and line[:1].isspace():
+            entries[-1] += " " + line.strip()
+        else:
+            entries.append(line)
+    return entries
+
+
 def adr_headers_missing(directory: Path, names: list[str]) -> list[str]:
     """`<name>: <what>` for every ADR of `names` whose head is not the title, a blank line, the status paragraph
     (`Status: ` up to the next blank line), a blank line and the index lines `ADR_HEADER`, each with a value, followed
@@ -215,7 +227,7 @@ def adr_headers_missing(directory: Path, names: list[str]) -> list[str]:
             continue
         end = lines.index("", 2) if "" in lines[2:] else len(lines)
         block = lines[end + 1 :]
-        block = block[: block.index("")] if "" in block else block
+        block = list_entries(block[: block.index("")] if "" in block else block)
         for position, start in enumerate(ADR_HEADER):
             line = block[position] if position < len(block) else ""
             if not line.startswith(start) or not line[len(start) :].strip():
@@ -357,6 +369,8 @@ def test_adr_headers_missing_names_each_missing_line(tmp_path: Path) -> None:
         "011-k.md": f"ADR-011: K\n\nStatus: Accepted\n\n{index}",
         "012-l.md": f"# ADR-012: L\nStatus: Accepted\n\n{index}",
         "013-m.md": f"# ADR-013: M\n\nStatus: \n\n{index}",
+        "014-n.md": f"# ADR-014: N\n\nStatus: Accepted.\nMore.\n\n{index}- Summary: n.\n  More of n.\n\nText\n",
+        "015-o.md": f"# ADR-015: O\n\nStatus: Accepted\n\n{index}- Summary: o.\n  More of o.\n- Summary: again\n",
     }
     for name, text in samples.items():
         (tmp_path / name).write_text(text, "utf-8")
@@ -375,6 +389,7 @@ def test_adr_headers_missing_names_each_missing_line(tmp_path: Path) -> None:
         "011-k.md: title, blank line, Status:",
         "012-l.md: title, blank line, Status:",
         "013-m.md: title, blank line, Status:",
+        "015-o.md: only one - Summary: line may follow",
     ]
 
 

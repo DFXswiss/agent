@@ -1,0 +1,4 @@
+{
+  "summary": "The guest withholds Write, Edit and NotebookEdit from a session with the built-in profile task_orchestrator and gives its main session the brief of the section Orchestrator session of the rules (ADR-1012); no contract part changes.",
+  "parts": []
+}

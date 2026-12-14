@@ -1,7 +1,8 @@
 # HUB-13 – Credentials and device requests (browser and device side)
 
 Decisions taken where `03-api.md` sections 4.1, 4.8, 4.10, 6.1, 6.2, 11 and 12, `02-data-model.md` section 2.7,
-`04-crypto.md` sections 4.4, 4.5 and 6.3, ADR-003, ADR-011 and ADR-015 were silent or ambiguous. Architecture-relevant
+`04-crypto.md` sections 4.4, 4.5 and 6.3, ADR-003, ADR-011 and ADR-015 were silent or ambiguous.
+Architecture-relevant
 parts (notices, eligibility, request chains) are ADR-035.
 
 ## Credential records (`credentials/records.py`)
@@ -22,7 +23,9 @@ parts (notices, eligibility, request chains) are ADR-035.
    `cred`, the caller and the new epoch (`request_invalid` `/wraps/<i>`), the caller's self-wrap is required
    (`request_invalid` `/wraps`), all wraps pass W3 (`wrap_unauthorized`); the records must be exactly the stored kinds,
    each with `version` + 1, the new epoch and the owner as author (`409 version_conflict` for a missing, extra or stale
-   record). Wraps for the eligible devices are not required (catch-up wrapping can add them). Writes of one owner are
+   record).
+   Wraps for the eligible devices are not required (catch-up wrapping can add them).
+   Writes of one owner are
    serialised by a row lock on the principal.
 7. **Audit**: `credential.put` (target `credential`/record ID, detail kind+version), `credential.delete` (same),
    `credential.rotate` (target `credential_key`/owner, detail epoch+record count); refusals are not audited (as the
@@ -34,14 +37,16 @@ parts (notices, eligibility, request chains) are ADR-035.
    clears the device's notice of the owner (ADR-035).
 9. `PUT /v1/device/credentials/{owner}/{kind}`: `403 forbidden` unless the device is eligible and `request_id` names an
    active request of the owner addressed to the device whose kind produces the credential (`github.connect` → `github`,
-   `claude.login` → `claude_subscription`; a follow-up of the chain counts). The notice and hint go to the other
+   `claude.login` → `claude_subscription`; a follow-up of the chain counts).
+   The notice and hint go to the other
    eligible devices only.
 
 ## Device requests (`requests/store.py`)
 
 10. **Creation**: the envelope signature is checked with the caller's identity key; `header.user` must be the caller
     (`403 forbidden`); the device must be eligible (`403 device_not_assigned`); an existing ID with the identical
-    envelope is a replay (`replayed:true`, no new hint), otherwise `409 id_conflict`. No check of `header.ts` (the ID
+    envelope is a replay (`replayed:true`, no new hint), otherwise `409 id_conflict`.
+    No check of `header.ts` (the ID
     makes requests idempotent; the expiry runs from the hub's receipt time).
 11. **Replacement** of an active root of the same user/device/kind (ADR-035) instead of refusing, with a
     `reconcile {}` hint to the device; follow-ups have no own limit and expire at the latest with their root.
@@ -51,17 +56,20 @@ parts (notices, eligibility, request chains) are ADR-035.
 13. **Responses**: `in_reply_to`, `user`, `device`, `kind` must match the request (`header_invalid`); a stored identical
     response is accepted again without a new frame (also after the request closed); otherwise a closed or expired
     request refuses new responses with `403 forbidden`; `seq` must be the next one (`409 seq_conflict`,
-    `detail.expected_seq`). The response envelope is stored as canonical JSON.
+    `detail.expected_seq`).
+    The response envelope is stored as canonical JSON.
 14. **Expiry**: enforced lazily in every write (a request past `expires_at` is treated as `expired`, `GET` shows
     `expired`) and persisted by the job `requests.expire` every 10 s (actor `hub`); a new request first closes the
-    user's due requests. The same job fails active requests of devices that lost eligibility.
+    user's due requests.
+    The same job fails active requests of devices that lost eligibility.
 15. A device that is no longer eligible for the request's user gets `404 not_found` on fetch and response.
 16. **Audit** of every transition `device_request.<state>` with target `device_request`/ID, `device_id` = the
     addressed device, detail `{kind, error_code}` (`error_code` only `device_not_assigned` for the eligibility failure).
 
 ## Limits (from the contracts)
 
-17a. Credential `ct` at most 87382 characters (64 KiB), request and response `ct` at most 349526 characters
+17a.
+Credential `ct` at most 87382 characters (64 KiB), request and response `ct` at most 349526 characters
      (256 KiB), at most 100 responses per request: `400 size_exceeded` (the crypto modules allow 1 MiB; the hub
      enforces the contract so that no read returns a body outside its schema).
 

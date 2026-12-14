@@ -114,6 +114,81 @@ def test_a_child_accepted_without_a_named_profile_keeps_nothing(rig: Rig) -> Non
     run(rig, body)
 
 
+TASK_ORCHESTRATOR = {
+    "name": "task_orchestrator",
+    "operations": ["github.get_issue", "review.verdict", "subagent.request"],
+    "reads": "all",
+}
+"""A part of the built-in snapshot of ADR-1012 section 2: it may start subagents but writes no code."""
+DEVELOPMENT = {"name": "development", "operations": ["github.commit", "github.push", "workvm.request"], "reads": "all"}
+
+
+def test_the_task_orchestrator_leaves_the_child_profile_to_the_hub(rig: Rig) -> None:
+    """ADR-1012 section 2: a child profile that allows more than the orchestrator session is not refused locally (the
+    hub checks it against the task's ceiling without the computed profile); it is registered as `child_profile`, and
+    the child keeps the profile the hub answers, never its parent's. An unknown name is still refused, and every other
+    profile keeps the `within` check."""
+
+    async def body(env: Env) -> None:
+        kit_ = await setup(env, executors={"subagent.request": ok, "task.set_title": ok})
+        sid = await kit_.session()
+        other = await kit_.session(2)
+        names = {"development": DEVELOPMENT, "task_orchestrator": TASK_ORCHESTRATOR}
+        await _section(env, {sid: TASK_ORCHESTRATOR, other: {**TASK_ORCHESTRATOR, "name": "read_only"}}, names)
+        kit_.hub.decisions.append({"state": "accepted", "child_session_id": CHILD, "child_profile": DEVELOPMENT})
+        op = await kit_.run(sid, "subagent.request", {**SUBAGENT, "profile": "development"})
+        assert op.state == "succeeded", op.answer
+        assert kit_.hub.requests[-1]["child_profile"] == "development"
+        assert kit_.hub.requests[-1]["local_check"] == "passed"
+        async with env.pool.connection() as conn:
+            assert await state.effective(conn, CHILD, sid) == model.parse(DEVELOPMENT)
+        # an unknown name stays refused locally
+        kit_.hub.decisions.append(REJECTED)
+        unknown = await kit_.run(sid, "subagent.request", {**SUBAGENT, "prompt": "u", "profile": "unknown"})
+        assert unknown.state == "rejected"
+        assert kit_.hub.requests[-1]["error_code"] == "rights_denied"
+        # the same types under another name: the local `within` check refuses as before
+        kit_.hub.decisions.append(REJECTED)
+        refused = await kit_.run(other, "subagent.request", {**SUBAGENT, "prompt": "o", "profile": "development"})
+        assert refused.state == "rejected"
+        assert (kit_.hub.requests[-1]["local_check"], kit_.hub.requests[-1]["error_code"]) == (
+            "rejected",
+            "rights_denied",
+        )
+        # a type outside the computed profile is still refused locally
+        kit_.hub.decisions.append(REJECTED)
+        outside = await kit_.run(sid, "task.set_title", TITLE)
+        assert outside.state == "rejected"
+        assert kit_.hub.requests[-1]["error_code"] == "rights_denied"
+
+    run(rig, body)
+
+
+def test_a_child_of_the_task_orchestrator_without_a_profile_gets_every_right(rig: Rig) -> None:
+    """The hub answers `child_profile` null (every right) for a child the orchestrator session names no profile for:
+    the runner keeps it, so the child does not fall back to its parent's computed profile."""
+
+    async def body(env: Env) -> None:
+        kit_ = await setup(env, executors={"subagent.request": ok})
+        sid = await kit_.session()
+        await _section(env, {sid: TASK_ORCHESTRATOR})
+        kit_.hub.decisions.append({"state": "accepted", "child_session_id": CHILD, "child_profile": None})
+        assert (await kit_.run(sid, "subagent.request", SUBAGENT)).state == "succeeded"
+        assert "child_profile" not in kit_.hub.requests[-1]
+        async with env.pool.connection() as conn:
+            assert await state.effective(conn, CHILD, sid) is None
+            assert await state.effective(conn, sid, None) == model.parse(TASK_ORCHESTRATOR)
+
+    run(rig, body)
+
+
+def test_only_the_task_orchestrator_leaves_the_ceiling_to_the_hub() -> None:
+    assert model.ceiling_at_hub(model.parse(TASK_ORCHESTRATOR))
+    assert not model.ceiling_at_hub(model.parse(READ_ONLY))
+    assert not model.ceiling_at_hub(None)
+    assert model.TASK_ORCHESTRATOR == "task_orchestrator"
+
+
 def test_the_decision_with_a_child_profile() -> None:
     found = register.parse_decision({"state": "accepted", "child_session_id": CHILD, "child_profile": None})
     assert (found.child_profile, found.child_profile_named) == (None, True)

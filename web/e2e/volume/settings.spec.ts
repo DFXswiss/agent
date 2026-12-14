@@ -1,7 +1,8 @@
 // Volume gate (ADR-086 §4): the pages of the settings registry (ADR-642: the category "Account", the pages "Manage
 // subscriptions" and "Model access" of the category "AI subscriptions", "Organization skills" (ADR-433) and
-// "Credit and usage" of the organization) and every settings section on its page, for a member of a large org (the security activity of the agents section reads
-// the user's audit).
+// "Credit and usage" of the organization, and the organization's "Task handling" of ADR-1012) and every settings
+// section on its page, for a member of a large org (the security activity of the agents section reads the user's
+// audit).
 import type { Locator, Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import type { VolumeData } from './data.ts';
@@ -82,6 +83,14 @@ const PAGES: readonly {
     primary: (page) => page.getByTestId('settings.billing'),
     sections: ['billing'],
   },
+  {
+    // the organization's role models (ADR-1012 section 4): a calm page of four fields, shown once the setting is read
+    route: '/o/:org/settings/task-handling',
+    path: (data) => orgPath(data, '/settings/task-handling'),
+    primary: (page) => page.getByTestId('task-handling.form'),
+    ready: (page) => page.getByTestId('task-handling.stored'),
+    sections: [],
+  },
 ];
 
 // literal ids: the completeness check reads them from this file (`coversOf`)
@@ -93,6 +102,7 @@ export const COVERS = [
   'route:/subscriptions/access',
   'route:/o/:org/skills',
   'route:/o/:org/billing',
+  'route:/o/:org/settings/task-handling',
   'settings:account',
   'settings:agents',
   'settings:billing',

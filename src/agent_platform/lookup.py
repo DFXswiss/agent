@@ -192,9 +192,11 @@ def search(root: argparse.ArgumentParser, query: str) -> dict[str, Any]:
     words = tokens(query)
     phrase = " ".join(re.findall(r"[a-z0-9-]+", fold(query)))
     listed = entries(root)
+    # among equal scores the commands of the group the query names come first (`task` finds `task …` before
+    # `org task-handling`), then the order of the tree
     ranked = sorted(
         ((score(entry, words, phrase), index, entry) for index, entry in enumerate(listed)),
-        key=lambda found: (-found[0], found[1]),
+        key=lambda found: (-found[0], found[2].command.split(" ", 1)[0] not in words, found[1]),
     )
     best = ranked[0][0]
     results = [entry.hit() for value, _index, entry in ranked if value > 0 and value >= best * RELEVANT][:MAX_RESULTS]
