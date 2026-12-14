@@ -40,6 +40,8 @@ Each picture is the viewport with the named part in it.
 - `02b-task-page-key-link-in-description`
   - Screen: the tab "Details"
   - Shows: a key in the sealed description is a link that opens its task; the text stays as written
+  - Shows: a key of the topic that names no task is a link as well (it says so when pressed); the key inside the
+    address `https://logs.example/?id=PAY-2` is no link
 - `03-status-groups`
   - Screen: the task list grouped by status
   - Shows: the handle of each row and "Move to …"
