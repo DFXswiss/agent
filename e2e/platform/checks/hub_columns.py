@@ -83,7 +83,8 @@ CATEGORIES: dict[str, str] = {
 CONTENT: dict[str, frozenset[str]] = {
     "uuid": frozenset({"uuid"}),
     "time": frozenset({"timestamp with time zone", "date"}),
-    "number": frozenset({"integer", "bigint", "smallint", "real"}),
+    # `numeric`: the exact sums of `metric_rollup_2h`
+    "number": frozenset({"integer", "bigint", "smallint", "real", "numeric"}),
     "flag": frozenset({"boolean"}),
     "bytes": frozenset({"bytea"}),  # public keys, signatures, hashes, challenges, ciphertext
     "code": frozenset({"text"}),  # one token: an ID, a kind, a state, a code, a hash, a version
@@ -188,7 +189,10 @@ metric_rollup: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   swap_total_bytes_max:number mem_psi_some_avg10_avg:number mem_psi_some_avg10_max:number
   mem_psi_full_avg10_avg:number mem_psi_full_avg10_max:number mem_psi_some_avg60_avg:number
   mem_psi_some_avg60_max:number mem_psi_full_avg60_avg:number mem_psi_full_avg60_max:number oom_kills:number
-metric_rollup_cursor: metrics | id:number received_through:time folded_through:time
+metric_rollup_2h: metrics | entity_kind:code entity_id:code ts:time device_id:uuid samples:number cpu_samples:number
+  cpu_sum:number mem_used_samples:number mem_used_sum:number mem_limit_samples:number mem_limit_sum:number
+  cpu_seconds:number cpu_core_seconds:number
+metric_rollup_cursor: metrics | id:number received_through:time folded_through:time coarse_before:time
 metric_total: metrics | entity_kind:code entity_id:code session_id:uuid task_id:uuid samples:number
   measured_seconds:number cpu_seconds:number cpu_core_seconds:number cpu_peak:number mem_seconds:number
   mem_byte_seconds:number mem_peak_bytes:number first_at:time last_at:time net_tx_last:number

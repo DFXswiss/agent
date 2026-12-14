@@ -341,8 +341,12 @@ COARSE_FILL = (
     " FROM touched t JOIN hub.metric_rollup r ON r.entity_kind = t.entity_kind AND r.entity_id = t.entity_id"
     f" AND r.ts >= t.bucket AND r.ts < t.bucket + make_interval(secs => {COARSE_SECONDS})"
     f" GROUP BY r.entity_kind, r.entity_id, t.bucket{_COARSE_UPSERT}"
+    " WHERE hub.metric_rollup_2h.ts >= %(kept)s"
 )
-"""Recompute the two-hour buckets touched by the samples received since the cursor (the rule of `ROLLUP`)."""
+"""Recompute the two-hour buckets touched by the samples received since the cursor (the rule of `ROLLUP`). A row is
+replaced only while every 5-minute rollup of its bucket is still in the live table (bucket start within
+`ROLLUP_RETENTION`): a late sample of an older bucket would otherwise replace the complete sums by those of the rollups
+that are left."""
 COARSE_RANGE = (
     f"{_COARSE_INSERT} SELECT r.entity_kind, r.entity_id, {_COARSE_BUCKET.format(ts='r.ts')}, {_COARSE_VALUES}"
     " FROM hub.metric_rollup r WHERE r.entity_kind = ANY(%(kinds)s) AND r.ts >= %(since)s AND r.ts < %(before)s"
@@ -439,7 +443,10 @@ def roll_up(connection: Connection, now: datetime) -> RollupPass:
         assert started is not None  # the row exists: inserted above or by migration 0005
         complete = now - RAW_RETENTION
         rolled = connection.execute(ROLLUP, {"late": LATE_COMMIT_SECONDS, "complete": complete}).rowcount
-        coarse = connection.execute(COARSE_FILL, {"late": LATE_COMMIT_SECONDS, "kinds": list(COARSE_KINDS)}).rowcount
+        coarse = connection.execute(
+            COARSE_FILL,
+            {"late": LATE_COMMIT_SECONDS, "kinds": list(COARSE_KINDS), "kept": now - ROLLUP_RETENTION},
+        ).rowcount
         backfilled = backfill_coarse(connection, now)
         connection.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", started)
         # the totals take the final buckets; the prune keeps the raw samples of every bucket not yet folded, which

@@ -535,6 +535,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
+        "metric_rollup_2h": (
+            "3c",
+            "the sums of the 5-minute rollups of a two-hour bucket, replaced only by their recomputation; the rollups"
+            " are in metric_rollup and metric_rollup_removed (monitoring.rollup.COARSE_FILL)",
+        ),
         "org": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_member": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),
         "org_device": ("projection", "rebuilt from membership_entry (orgs/projection.py)"),

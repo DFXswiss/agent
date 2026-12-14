@@ -937,9 +937,15 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `metric_rollup`
   - Columns: same key with `ts` = 5-minute bucket; avg and max columns for gauges, last value for counters
   - Notes: 90 days in the live table, then moved to `metric_rollup_removed` (§2.10); built every 5 min
+- Table: `metric_rollup_2h`
+  - Columns: same key with `ts` = two-hour bucket (a multiple of 7200 s); `entity_kind` CHECK in (`device`,`session`,`workvm`); `device_id` uuid (of the newest 5-minute rollup); `samples` bigint (≥ 1);
+    per gauge `cpu`, `mem_used`, `mem_limit` the samples that measured it, `<gauge>_samples` bigint, and the sum of each 5-minute average times its samples, `<gauge>_sum` numeric NULL; `cpu_seconds` bigint and `cpu_core_seconds` numeric NULL (ADR-477 §2)
+  - Notes: sums, never averages, in `numeric`, so a window summed from these rows equals the same window summed from the 5-minute rollups exactly (`08-monitoring.md` §6.3).
+    Filled by the rollup pass for every two-hour bucket a received sample touches, and back-filled by it in bounded steps backwards (`coarse_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214200254_metric_rollup_2h`)
 - Table: `metric_rollup_cursor`
-  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL
+  - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL
   - Notes: how far the rollup pass looked and how far it folded the totals (`folded_through` NULL before the first fold; migration `0070_task_consumption`)
+  - Notes: `coarse_before`: from where `metric_rollup_2h` is complete, NULL before the first back-fill step, the epoch once nothing older is left (migration `20261214200254_metric_rollup_2h`)
 - Table: `prompt_steps_by_time`
   - Columns: `only_row` boolean PK (always true), `since` timestamptz
   - Notes: one row, seeded by migration `0083_prompt_steps_by_time` with the time it ran: steps of a main session received from then on deliver only a prompt the hub received before them, earlier steps are counted by number (`agent_hub.sessions.prompts`, 03-api.md section 4.6.4 "Delivered")
@@ -1295,7 +1301,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
-  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`
+  - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`, `metric_rollup_2h` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps)
 - Class: `projection`
   - Meaning: rebuilt from an append-only log
   - Tables: `org` (also `platform_access_grant`), `org_member`, `org_device`, `wg`, `wg_access`, `wg_device`, `support_release` (from `membership_entry`); `support_person`, `platform_role`, `platform_policy` (from `platform_entry`); `whiteboard_entry` (from the events)

@@ -17,6 +17,7 @@ from agent_hub.monitoring.rollup import (
     COARSE_BACKFILL,
     COARSE_SECONDS,
     NEVER,
+    ROLLUP_RETENTION,
     backfill_coarse,
     coarse_start,
     roll_up,
@@ -104,6 +105,30 @@ def test_the_pass_fills_the_two_hour_buckets_its_samples_touch(hub: HubHarness) 
     with hub.pool.connection() as connection:
         roll_up(connection, hub.clock())
     assert coarse_rows(hub)[("device", DEVICE, T0)][1:4] == (4, 3, Decimal("3"))
+
+
+def test_a_late_sample_never_replaces_the_sums_of_a_bucket_beyond_the_rollup_retention(hub: HubHarness) -> None:
+    """The 5-minute rollups of a bucket that starts before the rollup retention are partly gone from the live table:
+    its two-hour row keeps its complete sums; a bucket within the retention is recomputed."""
+    now = hub.clock()
+    old = coarse_start(now - ROLLUP_RETENTION) - timedelta(seconds=COARSE_SECONDS)
+    recent = coarse_start(now - ROLLUP_RETENTION) + timedelta(seconds=COARSE_SECONDS)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.metric_rollup_cursor SET coarse_before = %s WHERE id = 1", (NEVER,))
+        for bucket in (old, recent):
+            connection.execute(
+                f"INSERT INTO hub.metric_rollup_2h (entity_kind, entity_id, ts, {COLUMNS})"
+                " VALUES ('device', %s, %s, %s, 99, 99, 99, 0, NULL, 0, NULL, 300, 300)",
+                (DEVICE, bucket, DEVICE),
+            )
+    for bucket in (old, recent):
+        insert_sample(hub, "device", DEVICE, bucket + timedelta(minutes=1), DEVICE, cpu_ratio=1.0)
+    with hub.pool.connection() as connection:
+        result = roll_up(connection, now)
+    assert result.coarse == 1
+    found = coarse_rows(hub)
+    assert found[("device", DEVICE, old)][1:4] == (99, 99, Decimal("99"))
+    assert found[("device", DEVICE, recent)][1:4] == (1, 1, Decimal("1"))
 
 
 def test_the_back_fill_walks_backwards_in_bounded_restartable_steps(hub: HubHarness) -> None:

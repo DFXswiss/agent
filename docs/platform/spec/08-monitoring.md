@@ -415,6 +415,12 @@ existing node_exporter + `macos-memory-free.sh` series under the same `server` l
   These spans bound what the charts load, not what is stored (rule [E-66](../KONZEPT.md#e-66),
   [ADR-111](../adr/111-bounded-hub-storage.md) §7): older raw samples move into `metric_sample_removed`, older rollups
   into `metric_rollup_removed` (`02-data-model.md` §2.10), which no API reads.
+- The same pass sums the 5-minute rollups of devices, sessions and work VMs into two-hour buckets, `metric_rollup_2h`
+  (`02-data-model.md` §2.8, migration `20261214200254_metric_rollup_2h`), which the long ranges of §6.3 read.
+  In the transaction of the rollups it recomputes every two-hour bucket a sample received since its cursor touches (`rollup.COARSE_FILL`).
+  It back-fills the history before the table in steps of two days of 5-minute rollups per pass, backwards from the bucket of its first run (`rollup.backfill_coarse`).
+  The bound `metric_rollup_cursor.coarse_before` moves in the transaction of the rows it covers, so a pass that fails leaves it where it was and the next pass does the same step again.
+  A reader uses the two-hour rows only from that bound on; no job deletes one.
 - The same pass folds the rollups of sessions and work VMs that became final into `metric_total` (CPU and memory per
   entity, kept after the rollups) and adds their network egress to `reservation_counter`; raw samples leave the live
   table only up to what was folded, none before the first fold (ADR-477 §2 and §7).
@@ -841,7 +847,12 @@ API: `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-usage` (`03-ap
 **Ranges.**
 Both routes take `range`, one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`, with the steps of the chart of "My subscriptions": 300 s for `1h`, `5h` and `24h`, 1800 s for `7d`, 7200 s for `30d` and 21600 s for `90d` (`agent_hub.monitoring.capacity.RANGES`).
 The hub answers the window of the range that ends with the step holding its clock, `[to - length, to)`, as `GET /v1/monitoring/series` does with its ranges (`range_window`).
-A window that starts within the raw retention (7 h: `1h`, `5h`) is read from the raw samples, every longer one from the 5-minute rollups (`rollup` of the answer, `agent_hub.monitoring.read.is_rollup`); a rollup bucket exists once the rollup job's pass after it ran (§4), so the newest five to ten minutes of a rolled-up window may still be empty.
+A window that starts within the raw retention (7 h: `1h`, `5h`) is read from the raw samples, every longer one from the rollups (`rollup` of the answer, `agent_hub.monitoring.read.rolled_up`); a rollup bucket exists once the rollup job's pass after it ran (§4), so the newest five to ten minutes of a rolled-up window may still be empty.
+Every step is a whole number of 5-minute buckets, and the steps of `30d` and `90d` are whole two-hour buckets.
+The free capacity of `24h` and `7d` is read from the 5-minute rollups, that of `30d` and `90d` from the two-hour rollups `metric_rollup_2h` (§4) from where their back-fill reached on, and from the 5-minute rollups before (`agent_hub.monitoring.capacity.device_plan`).
+The runner usage reads the raw samples after the bucket the rollup pass reached, before it the two-hour rollups for the whole two-hour buckets from that back-fill bound on and the 5-minute rollups for the rest (`usage_plan`).
+A two-hour row holds sums, never averages, in `numeric`: per gauge the samples that measured it and the sum of each 5-minute average times its samples, so a step summed from either table gives exactly the same figure.
+Two-hour buckets keep the 90-day windows within the bound of 50 ms per request (CONTRIBUTING.md, "Every page within 100 ms").
 There is no forecast part.
 
 **Free device capacity (chart 1).**

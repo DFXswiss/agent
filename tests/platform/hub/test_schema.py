@@ -28,6 +28,7 @@ BI = "bigint"
 J = "jsonb"
 R = "real"
 A = "ARRAY"
+N = "numeric"
 
 EXPECTED: dict[str, list[tuple[str, str]]] = {
     # `version` is widened to bigint by `agent-hub migrate` itself (ADR-504 section 3)
@@ -1582,7 +1583,24 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # what the rollup job has seen (HUB-16, migration 0005)
     # `folded_through`: how far the totals of the tasks are folded (ADR-477, migration 0070_task_consumption)
-    "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS)],
+    # `coarse_before`: how far the back-fill of metric_rollup_2h reached (migration 20261214200254_metric_rollup_2h)
+    "metric_rollup_cursor": [("id", SI), ("received_through", TS), ("folded_through", TS), ("coarse_before", TS)],
+    # the two-hour sums of the 5-minute rollups (migration 20261214200254_metric_rollup_2h)
+    "metric_rollup_2h": [
+        ("entity_kind", T),
+        ("entity_id", T),
+        ("ts", TS),
+        ("device_id", U),
+        ("samples", BI),
+        ("cpu_samples", BI),
+        ("cpu_sum", N),
+        ("mem_used_samples", BI),
+        ("mem_used_sum", N),
+        ("mem_limit_samples", BI),
+        ("mem_limit_sum", N),
+        ("cpu_seconds", BI),
+        ("cpu_core_seconds", N),
+    ],
     # since when a step delivers only a prompt received before it (migration 0083_prompt_steps_by_time)
     "prompt_steps_by_time": [("only_row", BOOL), ("since", TS)],
     # the folded CPU and memory of every session and work VM, and its newest egress counter (ADR-477, migration
@@ -2361,6 +2379,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
+    "metric_rollup_2h": ("entity_kind", "entity_id", "ts"),  # migration 20261214200254_metric_rollup_2h
     "job_memory": ("device_id", "job_id"),
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
@@ -3057,6 +3076,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "monitor_notice",
             "cost_hour",
             "unheld_cost_hour",
+            "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)
             "task_combination",
             "wg_agent_default",
             "host_bridge",

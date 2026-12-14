@@ -766,6 +766,14 @@ class Estate:
                 " 1.5, true, 'active')",
                 (device.id, device.id),
             ),
+            # its two-hour sums (migration 20261214200254_metric_rollup_2h): `numeric` written as exact digits
+            (
+                "INSERT INTO hub.metric_rollup_2h (entity_kind, entity_id, ts, device_id, samples, cpu_samples,"
+                " cpu_sum, mem_used_samples, mem_used_sum, mem_limit_samples, mem_limit_sum, cpu_seconds,"
+                " cpu_core_seconds)"
+                " VALUES ('device', %s, '2026-11-21T12:00:00Z', %s, 2, 2, 0.5, 0, NULL, 0, NULL, 30, 7.50)",
+                (device.id, device.id),
+            ),
             # the community (ADR-069): hub-wide, one row in every table
             (
                 "INSERT INTO hub.community_epoch (epoch, key_check, created_by, created_at) VALUES (1, %s, %s, %s)",
