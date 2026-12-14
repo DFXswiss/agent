@@ -89,6 +89,10 @@ and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, 
    "subagent_setting"`, absent for every other model), and the runner fails the `subagent.request` of such a child
    with a sentence that names the model, the personal setting it came from, the session's failure reason and the
    two ways on: request the subagent again with an explicit `model_id`, or change the setting.
+   A child the hub placed on another device than its parent fails its request with the same sentence: the hub lists
+   it to the parent's device with `setting_failure` `{model_id, reason}` (`remote_children` of the device state,
+   `agent_hub.operations.remote.listing`), and the parent's runner says it
+   (`agent_runner.model.orders.listed_setting_failure`).
    The runner only
    reports what the hub named and what happened; it chooses nothing ([E-76](../KONZEPT.md#e-76)).
 4. **The binding** (ADR-791 §2).
@@ -106,12 +110,16 @@ and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, 
    takes `child_model` and starts the child on it; an older one reads past the hub's order and would start the child
    on the task's model or its parent's. It also does not name `child_model` in its registration, so the hub cannot
    tell whether its request named a model.
-   The hub therefore refuses the registration of a `subagent.request` whose
-   child would take the subagent setting while the requesting device, or the device the child is placed on, has not
-   announced `model.access_order`: `409 peer_outdated` with those devices, nothing stored (the pattern of a
-   `subagent.request` with a GitHub identity).
-   The refusal is of that request only: no setting is refused and no
-   other device or person is held back.
+   The hub therefore treats such a child by the rule of the task's model since the amendment of ADR-641 of
+   2026-12-12 ("the hub places a chosen model, it does not refuse it"), with the feature `model.access_order` in the
+   place of `task.model`: the same check (has the device announced the feature), the same reason and the same scope.
+   While the requesting device has not announced it, the hub denies that `subagent.request` with
+   `model_not_allowed` and creates no child, whatever `AGENT_HUB_CAPACITY_MOVE` says
+   (`agent_hub.operations.children.child_device`, `placement.outdated_for_setting`).
+   A child the hub places on another device goes only to a device that announced it
+   (`placement.device_for`: a device that did not is not eligible).
+   The refusal is of that request only: no setting is refused, and no other device or person is held back.
+   (Until 2026-12-14 the hub refused the registration with `409 peer_outdated` instead.)
 7. **Only `subagent.request` children.**
    The setting is not wired into the model environment of a session:
    `CLAUDE_CODE_SUBAGENT_MODEL` and the other model slots of 05-runner.md section 10.3 stay as they are, and the
@@ -165,8 +173,10 @@ and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, 
 - Hub migration `20261212110636_subagent_model` (both columns, additive: the previous hub code names neither).
 - Contracts: `subagent_model_id` in `api/me-settings-put.request.json`, the settings of `api/me.response.json` and
   `api/me-settings-put.response.json` and the audit detail of `settings.put`; `source` in `child_model` of
-  `api/device-operations.response.json` (`contracts/changes/ADR-1032.md`).
+  `api/device-operations.response.json`; `setting_failure` in `remote_children` of
+  `api/device-state.response.json` (`contracts/changes/ADR-1032.md`).
 - A child on the subagent setting's model that no access serves fails its start, and its `subagent.request` fails
   with the sentence of point 3 instead of answering the ID of a session that failed.
 - A child placed on another device than its parent (ADR-631 §7) is started from its entry of the device state
-  (point 5); the failure of its request keeps the general sentence of that path.
+  (point 5); when no access serves the setting's model there, its request fails with the sentence of point 3 as well
+  (`remote_children[].setting_failure` of the parent's device state).

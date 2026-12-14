@@ -13,10 +13,14 @@ import pytest
 from agent_runner.crypto.ids import uuid7
 from agent_runner.model import orders
 from agent_runner.operations.extensions import message_text
+from agent_runner.subagents import remote
 
 from ..reconcile.rig import Rig
 from .kit import run, setup
 from .test_child_order import DECIDES, FLASH, PLATFORM, PRO
+from .test_remote import listed
+from .test_remote import setup as remote_setup
+from .test_remote import state as remote_state
 
 SETTING = {"model_id": PRO, "required": True, "source": "subagent_setting"}
 """`child_model` of a registration answer for a child that took the subagent setting's model (the parent of these
@@ -93,6 +97,64 @@ def test_only_a_child_on_the_subagent_setting_gets_that_sentence(rig: Rig) -> No
             assert (await found.stored(child)).state == "failed"
 
     run(rig, body)
+
+
+@pytest.mark.parametrize("reason", sorted(orders.MODEL_REASONS))
+def test_the_request_of_a_child_on_another_device_names_the_subagent_setting_too(rig: Rig, reason: str) -> None:
+    """ADR-1032 section 3 with ADR-631 section 7: the hub placed the child on another device, where no access serves
+    the model of the setting. The parent's device learns it from the hub's list of its remote children
+    (`setting_failure`) and fails the request with the same sentence - not with the general one of a failed start."""
+
+    async def body(env: Any) -> None:
+        found = await remote_setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        failed = {**listed(child, parent, "failed"), "setting_failure": {"model_id": PRO, "reason": reason}}
+        remote_state(found, remote_children=[failed])
+        decision = {**accepted(child, no_access(reason), SETTING), "child_elsewhere": True}
+        op = await found.subagent(parent, child=child, decision=decision)
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+        assert op.answer is not None
+        message = op.answer["error"]["message"]
+        assert message == orders.SETTING_FAILURE.format(reason=reason, model=PRO)
+        assert message != remote.START_FAILED
+        assert "It was not started on another model." in message
+        # the child was never started here, on no model
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+        assert f"remote setting_model_unserved child_session_id={child}" in "\n".join(found.lines)
+
+    run(rig, body)
+
+
+def test_a_failed_child_on_another_device_without_the_hubs_note_fails_as_before(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await remote_setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        remote_state(found, remote_children=[listed(child, parent, "failed")])
+        decision = {**accepted(child, None), "child_elsewhere": True}
+        op = await found.subagent(parent, child=child, decision=decision)
+        assert (op.state, op.error_code) == ("failed", "upstream_error")
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == remote.START_FAILED
+
+    run(rig, body)
+
+
+def test_the_note_of_the_hub_is_read_strictly() -> None:
+    note = {"model_id": PRO, "reason": "model_access_unavailable"}
+    said = orders.listed_setting_failure({"setting_failure": note})
+    assert said == orders.SETTING_FAILURE.format(reason="model_access_unavailable", model=PRO)
+    # no entry, no note, a note that is no object, a reason that is no lack of an access, no model
+    for entry in (
+        None,
+        {},
+        {"setting_failure": PRO},
+        {"setting_failure": {**note, "reason": "agent_start_failed"}},
+        {"setting_failure": {**note, "model_id": ""}},
+        {"setting_failure": {"reason": "model_access_unavailable"}},
+    ):
+        assert orders.listed_setting_failure(entry) is None
 
 
 def test_the_sentence_reports_only_a_start_that_failed_for_lack_of_an_access() -> None:

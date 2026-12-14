@@ -15,7 +15,8 @@ import pytest
 
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.models import access
-from agent_hub.operations import children
+from agent_hub.operations import children, placement
+from agent_hub.operations.register import CHILD_MODEL_REFUSAL
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -289,23 +290,25 @@ def test_a_task_handled_by_an_orchestrator_takes_nothing_from_the_setting(keys: 
 # --- a runner that would not start the child on the model the hub names ---
 
 
-def test_the_registration_is_refused_while_the_device_cannot_carry_the_setting_out(keys: Keys) -> None:
+def test_the_request_is_denied_while_the_device_cannot_carry_the_setting_out(keys: Keys) -> None:
+    """ADR-1032 section 6, by the rule of the task's model (ADR-641, amendment 2026-12-12): the same check (the
+    requesting device announced the feature), the same reason (`model_not_allowed`) and the same scope (that request
+    only, no child, nobody else held back)."""
     ops = keys.bill.meter.ops
     parent = _parent(keys)
     _obeys(keys, parent, False)  # a runner from before the access orders: it gets no `child_model`
-    before = keys.rows("SELECT count(*) FROM hub.session"), keys.rows("SELECT count(*) FROM hub.operation")
     # without the setting nothing is refused: the child starts as before
     assert set(ops.decide(parent, "subagent.request")[1]) == {"state", "child_session_id"}
-    created = keys.rows("SELECT count(*) FROM hub.session"), keys.rows("SELECT count(*) FROM hub.operation")
-    assert created != before
-    # with the setting the child would have to run a model its runner is never told: refused, nothing stored
+    created = keys.rows("SELECT count(*) FROM hub.session")
+    # with the setting the child would have to run a model its runner is never told: denied, no child
     _subagents(keys, SONNET)
-    refused = ops.register(ops.request(parent, "subagent.request"))
-    assert (refused.status_code, refused.json()) == (
-        409,
-        {"error": "peer_outdated", "detail": {"devices": [keys.device.id]}},
-    )
-    assert (keys.rows("SELECT count(*) FROM hub.session"), keys.rows("SELECT count(*) FROM hub.operation")) == created
+    operation, answer = ops.decide(parent, "subagent.request")
+    assert (answer["state"], answer["error_code"]) == ("denied", CHILD_MODEL_REFUSAL)
+    assert "child_session_id" not in answer
+    assert ops.operation(operation)[:2] == ("denied", CHILD_MODEL_REFUSAL)
+    assert keys.rows("SELECT count(*) FROM hub.session") == created
+    with keys.hub.pool.connection() as connection:
+        assert placement.outdated_for_setting(connection, UUID(keys.device.id)) is True
     # only that request: any other operation of the session registers as before
     assert ops.decide(parent)[1]["state"] == "accepted"
     # once the runner announces that it obeys the orders, the same request creates the child on the setting's model

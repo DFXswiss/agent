@@ -3300,8 +3300,8 @@ receive → browser frame: p95 < 300 ms on LAN.
     `requested_at`: the hub's time and identity of the request, new for every new request after `busy`, after its timeout or after the session's next start), each `requested_at` answered once with `session_release` (05-runner.md §6.7);
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
-    `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
-    each while the parent's device has not completed the operation; `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
+    `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
+    each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3); `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
     `handed_runs:[{operation_id,session_id,task_id,wg_id,object_id,decided_at?,cancel?}]` – test runs of other devices' sessions the hub handed to this device with the object of their workspace copy (`13-work-vm.md` §12.2a), each while it has not started and a started one while it must end:
     `decided_at` the hub time of the operation's acceptance (the hub expires the run 30 minutes later while it has not started), `cancel` `"task_closed"|"session_ended"|"operation_ended"` – the device ends the run of that operation alone (`operation_ended`: the hub or the session's device ended the operation while its session and task live on);
     `handed_runs_out:[{operation_id,state:"succeeded"|"failed"|"expired",error_code,result_event_id}]` – the test runs this device handed away that ended in the last hour, with the hub's final state, from which the device ends them and takes only the attested result;
@@ -4331,9 +4331,12 @@ then also carries `source: "subagent_setting"` (absent for every other model): a
 fails at its start with the order's reason (`model_access_unavailable`, `model_quota_exhausted`), and its runner fails
 the `subagent.request` with a sentence that names the model, the setting it came from, that reason and the two ways on
 (an explicit `model_id`, or another setting).
-While the requesting device, or the device the child is placed on, has
-not announced `model.access_order`, the registration of a `subagent.request` whose child would take the setting is
-`409 peer_outdated` with `detail.devices`, nothing stored: such a runner gets no `child_model` (and does not name the
+A child the hub placed on another device fails its request with the same sentence: the hub lists it to the parent's
+device with `remote_children[].setting_failure` `{model_id, reason}` (§6.1).
+While the requesting device has not announced `model.access_order`, a `subagent.request` whose child would take the
+setting is `denied` with `model_not_allowed` and no child is created, whatever `AGENT_HUB_CAPACITY_MOVE` says, and a
+child placed on another device goes only to a device that announced it - the rule of the task's model (ADR-641,
+amendment 2026-12-12): such a runner gets no `child_model` (and does not name the
 model its request asked for), so it would start the child on another model.
 With the setting null nothing of this
 applies, and every answer is the one of before.

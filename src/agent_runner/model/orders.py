@@ -233,6 +233,20 @@ def setting_failure(decided: ChildModel | None, order: Order | None, state: str 
     return SETTING_FAILURE.format(reason=order.reason, model=decided.model_id)
 
 
+def listed_setting_failure(entry: Mapping[str, Any] | None) -> str | None:
+    """The same sentence for the parent of a child the hub placed on another device: `setting_failure` of the child's
+    entry in `remote_children` of the device state - the model of the task owner's setting for subagents and the
+    reason the child failed with for lack of a model access (`MODEL_REASONS`), as the hub names them (ADR-1032 section
+    3). None for an entry without it or with anything else in it: this device adds nothing of its own."""
+    found = None if entry is None else entry.get("setting_failure")
+    if not isinstance(found, Mapping):
+        return None
+    model, reason = found.get("model_id"), found.get("reason")
+    if not (isinstance(model, str) and model) or reason not in MODEL_REASONS:
+        return None
+    return SETTING_FAILURE.format(reason=reason, model=model)
+
+
 def model_pref(decided: ChildModel | None, fallback: str | None) -> tuple[str | None, bool]:
     """`(model_id_pref, model_required)` of a child the device state does not list (yet): the model the hub decided
     its access for and whether it is required (`decided`), so the child runs the model of its task owner's setting

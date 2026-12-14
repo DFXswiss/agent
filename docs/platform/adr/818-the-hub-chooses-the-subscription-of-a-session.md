@@ -258,10 +258,10 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   For a
   model of the setting `child_model` also carries `source: "subagent_setting"`, so the runner can tell the parent
   where the model came from when no access serves it.
-  While the requesting device, or the device the child is placed
-  on, has not announced `model.access_order`, the registration of a `subagent.request` whose child would take the
-  setting is refused with `409 peer_outdated`: such a runner gets no `child_model` and would start the child on
-  another model.*
+  While the requesting device has not announced `model.access_order`, a `subagent.request` whose child would take the
+  setting is denied with `model_not_allowed`, and a child placed on another device goes only to a device that
+  announced it (the rule of the task's model, ADR-641 amendment 2026-12-12): such a runner gets no `child_model` and
+  would start the child on another model.*
 - **The runner checks, and never chooses** (ADR-090 §3).
   For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the

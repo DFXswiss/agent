@@ -94,9 +94,10 @@ registration runs in one transaction:
    `source` `subagent_setting`), else the task's, all three required, else the owner's default -, so the child's
    runner starts it on that model and as a required one where the hub says so, also when the request named none
    (ADR-641 section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first
-   (`409 peer_outdated`, nothing stored); one whose child would take the subagent setting is refused the same way
-   while the requesting device or the child's device has not announced `model.access_order`
-   (`agent_hub.operations.children.require_order`, ADR-1032 section 6).
+   (`409 peer_outdated`, nothing stored). One whose child would take the subagent setting follows the rule of the
+   task's model above: while the requesting device has not announced `model.access_order` it is `denied` with
+   `model_not_allowed`, no child is created, and a child placed elsewhere goes only to a device that announced it
+   (`agent_hub.operations.children.child_device`, ADR-1032 section 6).
 
 5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
    with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
@@ -730,12 +731,20 @@ def _child_placement(
     capacity_move: bool,
 ) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
-    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model is
-    refused (`CHILD_MODEL_REFUSAL`); every other decision unchanged, without a device."""
+    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
+    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
+    other decision unchanged, without a device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
-    device = children.child_device(connection, task, parent, now, capacity_move=capacity_move)
+    device = children.child_device(
+        connection,
+        task,
+        parent,
+        now,
+        capacity_move=capacity_move,
+        requested_model=_requested(connection, task, parent, request)["requested_model"],
+    )
     if device is None:
         return "denied", CHILD_MODEL_REFUSAL, None
     return state, error_code, device

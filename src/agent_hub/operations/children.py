@@ -26,10 +26,12 @@ else for the task's or the owner's model. The caller holds the task row (lock or
 
 A child that takes the subagent setting needs a runner that starts it on the model the hub names: only one that
 announced `model.access_order` takes `child_model` of the registration answer, and an older one does not even name the
-model its request asked for. So while the requesting device, or the device the child is placed on, has not announced
-it, the registration of such a child is refused with `409 peer_outdated` naming those devices (`require_order`), and
-nothing is stored: the child is never started on another model (ADR-1032 section 6). Without the setting nothing is
-refused.
+model its request asked for. The hub treats it as it treats the task's model since the amendment of ADR-641 of
+2026-12-12 (below): while the requesting device has not announced the feature, the registration denies that
+`subagent.request` with `model_not_allowed` and creates no child (`child_device`), and a child placed on another
+device goes only to one that announced it (`agent_hub.operations.placement.device_for`). So the child is never
+started on another model (ADR-1032 section 6), and nobody else is held back: no setting is refused, and a request
+that names its own `model_id` on an up-to-date device, or an owner without the setting, is not touched.
 
 Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
 `agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until
@@ -59,8 +61,6 @@ import psycopg
 
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import MODEL_ACCESS_ORDER, outdated_devices
-from agent_hub.errors import HubError
 from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
@@ -108,25 +108,32 @@ def setting_model(
     return None if row is None else row[0]
 
 
-def require_order(connection: Connection, *devices: UUID) -> None:
-    """The gate of a child that takes the subagent setting (module docstring): `409 peer_outdated` with the devices
-    of `devices` that have not announced `model.access_order`."""
-    outdated = outdated_devices(connection, [str(device) for device in devices], MODEL_ACCESS_ORDER)
-    if outdated:
-        raise HubError("peer_outdated", detail={"devices": outdated})
-
-
 def child_device(
-    connection: Connection, task: TaskRow, parent: Parent, now: datetime, *, capacity_move: bool = False
+    connection: Connection,
+    task: TaskRow,
+    parent: Parent,
+    now: datetime,
+    *,
+    capacity_move: bool = False,
+    requested_model: str | None = None,
 ) -> UUID | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
     before the decision is written; None while the task's model is chosen and the parent's device has not announced
-    `task.model` (`agent_hub.operations.placement.outdated_parent`): the registration denies the request, whatever the
-    switch. Else the parent's device, or with the switch on `agent_hub.operations.placement.device_for`."""
+    `task.model` (`agent_hub.operations.placement.outdated_parent`), and likewise while the child would take the
+    model of its owner's setting for subagents (`setting_model` for `requested_model`) and the parent's device has
+    not announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`): the registration
+    denies the request, whatever the switch. Else the parent's device, or with the switch on
+    `agent_hub.operations.placement.device_for`, which then places a child on the setting only on a device that
+    announced the feature."""
+    setting = setting_model(connection, task.owner_id, requested_model, task.id) is not None
     if placement.outdated_parent(connection, task, parent.device_id):
         return None
+    if setting and placement.outdated_for_setting(connection, parent.device_id):
+        return None
     if capacity_move:
-        return placement.device_for(connection, task, parent.device_id, now, binding.online_window())
+        return placement.device_for(
+            connection, task, parent.device_id, now, binding.online_window(), setting=setting
+        )
     return parent.device_id
 
 
@@ -153,8 +160,6 @@ def create_child(
     elsewhere = device != parent.device_id
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
-    if from_setting is not None:
-        require_order(connection, parent.device_id, device)
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
