@@ -4,8 +4,8 @@ path, a stream, a long poll and a WebSocket; statements attributed to their rout
 and named apart after the answer; what remains unattributed; the slow-statement line; the histogram, the textfile and
 its interval maximum; that no value, path ID or secret reaches a line or a figure; and that a failure of the
 measurement never breaks a request or a statement. An assertion that a duration is over the budget rests on a
-server-side sleep longer than it, and one that a duration is at or under it on a duration the test gives; no assertion
-requires another statement to be faster than the budget."""
+server-side sleep longer than it or on a duration the test gives, and one that a duration is at or under it on a
+duration the test gives; no assertion requires another statement to be faster than the budget."""
 
 from __future__ import annotations
 
@@ -489,6 +489,9 @@ def test_a_failing_clock_step_is_counted(figures: timing.Timings, monkeypatch: p
 
 
 def test_the_pool_times_every_statement(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+    """`executemany` outside a transaction runs in the pipeline psycopg opens where libpq supports one: it counts once,
+    and the `BEGIN` psycopg sends before it is part of its time, not a command of its own."""
+    assert psycopg.Pipeline.is_supported()  # so `executemany` below takes the pipeline
     with hub_pool.connection() as connection:
         assert isinstance(connection.cursor(), timing.TimedCursor)
         with connection.cursor() as cursor:
@@ -500,6 +503,7 @@ def test_the_pool_times_every_statement(hub_pool: ConnectionPool[Any], figures: 
     assert found["SELECT %s::int"].owner == timing.UNATTRIBUTED
     assert found["SELECT %s::int"].count == 1
     assert found["SELECT * FROM hub.no_such_table WHERE id = %s"].count == 1
+    assert "BEGIN" not in counted(figures, timing.UNATTRIBUTED)
 
 
 def test_a_new_connection_gets_the_timed_cursor(migrated_db: Any) -> None:
@@ -1018,7 +1022,7 @@ def largest(found: timing.Timings) -> tuple[dict[str, float], dict[str, float]]:
 
 
 def test_a_request_between_the_copy_and_the_write_is_in_the_next_file() -> None:
-    """The case of Review 1: request 0.5 s, the copy, request 0.3 s while the file is written, the write, request
+    """Request 0.5 s, the copy, request 0.3 s while the file is written, the write, request
     0.02 s - the next file shows 0.3 s, so no request falls between two files; statements alike."""
     found = timing.Timings()
     shape = timing.Shape("aaaaaaaaaaaa", "SELECT a")

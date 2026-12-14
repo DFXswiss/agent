@@ -2,65 +2,49 @@
 hub answers within 100 ms, server-side, per route, for every request; 08-monitoring.md section 3.1).
 
 **Requests.** The outermost hub middleware (`agent_hub.http.headers.SecurityHeaders`) opens the clock of a request
-when it arrives (`begin`) and closes it when the response is fully sent - its last body message handed to the server -
-or, for a stream, a long poll and a WebSocket, when the response starts (the kind tells them apart; `KINDS`), and
-otherwise when the request ends (`RequestClock.finish`). The
-request pipeline names the route as the router matched it (`route_found`): the route's template
-(`/v1/tasks/{task}`), never the concrete path, never a query string; a request no route serves is `UNMATCHED`, and a
-method outside `METHODS` is `OTHER`. Every request then writes one line `hub.request` on the logger `LOGGER` (INFO,
-enabled by the hub's log configuration, `agent_hub.cli.log_config`) and adds to the figures of its route in `TIMINGS`.
-An HTTP request for which no response start was sent is written with the status `CLIENT_GONE` (499) when it ends; a
-client that leaves after its request body was read is written with the status and the full duration of the answer the
-hub still produced. A WebSocket is written with 101 when it is accepted, 403 when it is closed before, and 500 when its
-app failed before either.
+when it arrives (`begin`). It closes the clock when the last body message of the response is handed to the server; for
+a stream, a long poll and a WebSocket when the response starts (`KINDS`); otherwise when the request ends
+(`RequestClock.finish`). The request pipeline names the route as the router matched it (`route_found`): its template
+(`/v1/tasks/{task}`), never the concrete path or a query string; a request no route serves is `UNMATCHED`, and a
+method outside `METHODS` is `OTHER`. Every request writes one line `hub.request` on the logger `LOGGER` (INFO) and
+adds to the figures of its route in `TIMINGS`. An HTTP request for which no response start was sent is written with
+the status `CLIENT_GONE` (499); a WebSocket with 101 when it is accepted, 403 when it is closed before, and 500 when
+its app failed before either.
 
-**Statements.** Timed on every connection of the hub's pool (`agent_hub.db.pool.open_pool`): `execute` and
-`executemany` of a client-side cursor (`TimedCursor`, installed by `agent_hub.db.pool.configure`), from the call
-until the results are transferred, and every command psycopg sends on the connection itself (`TimedConnection`, the
-pool's connection class; the complete list is `COMMANDS`): `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK` of
-a `transaction()` block, of `commit()`, `rollback()` and of the end of a `with connection` block - a `COMMIT` waits for
-the WAL flush and runs the deferred constraints -, the `FETCH`, `MOVE` and `CLOSE` of a server-side cursor, two-phase
-commit and `DEALLOCATE`. Each is added to the figures of its shape (a command by a fixed name, `command_shape`) and
-of its owner (`CURRENT`); the `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that
-statement's time. The owner is the request whose clock runs in the context (the worker threads of
-`asyncio.to_thread` and of the routes and the tasks a request starts carry it; after its line is written it is named
-`(open)` or `(late)`, `Owner.name`), or other work of the process named where it leaves the context (`attributed`,
-`owned`, `owned_context`):
-`job <name>` (`agent_hub.jobs.runner.JobRunner.run_once`), `signal <area>` (the one worker thread of each signal
-area), `thread live_bus.listen` and `thread live_bus.send` (`agent_hub.stream.bus`), `thread pool` (the settings of a
-new connection, and the `ROLLBACK` and reset of a returned one, which the pool runs in its own threads,
-`agent_hub.db.pool.HubPool`), `task lifespan` (`agent_hub.app`), `task read_log` (`agent_hub.http.readlog`) and `task
-live.leases` (`agent_hub.stream.service`). `UNATTRIBUTED` is a statement none of them claims: the running hub has
-none. Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (the cursor sends it
-itself; its `FETCH`es, which return the rows, are timed); the commands `agent-hub migrate`, `agent-hub restore` and
-`agent-hub storage-reclaim`, which connect as the owner outside the pool, with everything they send (the one `COPY`
-of the hub is that of `restore`); and the listening connection of the live bus. A command of the command line that
-opens a pool (`agent-hub export`, `rebuild-projections`, `storage-cleanup`, `audit verify`, `billing`, `consumption`
-and `ui-health`) times its statements in its own process. A statement over `BUDGET_SECONDS` writes one line
-`hub.statement` (WARNING). The shape is the SQL text with every constant replaced by `?` - quoted, escape,
-dollar-quoted, bit, hex, national and Unicode strings, and decimal, hex, octal, binary, exponent and underscore numbers
-- and the whitespace folded, so it names placeholders as the code wrote them and never a value; a comment inside a
-statement (`--`, `/* */`) is part of its shape, as static text of the code; a statement holding a constant the pattern
-does not know is named by its hash alone, and a composed query (`psycopg.sql`) keeps its SQL parts and identifiers,
-its literals become `?` (`shape_of`).
+**Statements.** Timed on every connection of a pool that `agent_hub.db.pool.open_pool` opens: `execute` and
+`executemany` of a client-side cursor (`TimedCursor`), from the call until they return, and every command psycopg
+sends on the connection itself (`TimedConnection`; the complete list is `COMMANDS`). A command psycopg sends while a
+statement of a `TimedCursor` runs - the `BEGIN` before a statement outside a transaction, also in the pipeline psycopg
+opens for `executemany` where libpq supports one - is part of that statement's time. Each statement adds to the
+figures of its shape and its owner (`CURRENT`). The owner is the request whose clock runs in the context - the worker
+threads of `asyncio.to_thread` and the tasks a request starts copy the context; once the request's line is written,
+it is named `(open)` or `(late)` (`Owner.name`) - or other work of the process, named where it leaves the context
+(`attributed`, `owned`, `owned_context`): `job <name>` (`agent_hub.jobs.runner.JobRunner.run_once`), `signal <area>`
+(the worker thread of each signal area), `thread live_bus.listen` and `thread live_bus.send` (`agent_hub.stream.bus`),
+`thread pool` (the settings of a new connection, and the `ROLLBACK` and reset of a returned one, `agent_hub.db.pool`),
+`task lifespan` (`agent_hub.app`), `task read_log` (`agent_hub.http.readlog`) and `task live.leases`
+(`agent_hub.stream.service`). A statement of no owner counts under `UNATTRIBUTED`: the running hub has none, and one
+there names a new way work left its owner; in a command of the command line that opens a pool, every statement but
+those under `thread pool` is `UNATTRIBUTED`, as expected. Not timed: the `DECLARE` of a server-side cursor (its
+`FETCH`es are timed), and every connection opened outside such a pool with all it sends - that of `agent-hub
+migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, and the listening connection of the live bus. A
+statement over `BUDGET_SECONDS` writes one line `hub.statement` (WARNING). The shape is the SQL text of the query,
+without its parameters, with every quoted and numeric constant replaced by `?` and the whitespace folded; a statement
+holding a constant the pattern does not know is named by its hash alone (`shape_of`).
 
-**Figures.** `Timings` keeps, per route (method, template, kind), the count, the count over the budget, the sum, the
-largest duration of the interval and a histogram with the fixed bounds `BUCKETS` (100 ms is one of them); per
-statement shape and owner the count, the count over the budget, the sum and the largest of the interval. The interval
-of a written maximum begins at the copy behind the file written before (`Timings.snapshot` with `interval`, then
-`Timings.written`): no duration falls between two files, also not one that ends while a file is being written, and a
-failed write keeps the maximum for the next file.
-They are figures of this process since its start: the hub runs as one process per database (hub-operation.md
-section 1), and a counter that starts again at 0 after a restart is what Prometheus' `rate` and `increase` expect.
-The job `storage.textfile` writes them into `agent_hub.prom` (`prom_lines`), read by the host's node_exporter.
-They are measurement, never an answer of the API: no route reads them, and nothing of them is written to the
-database. `Snapshot` is an immutable copy of them.
+**Figures.** `Timings` keeps per route (method, template, kind) the count, the count over the budget, the sum, the
+largest duration of the interval and a histogram with the bounds `BUCKETS`; per statement shape and owner the count,
+the count over the budget, the sum and the largest of the interval. The interval of a written maximum begins at the
+copy behind the file written before (`Timings.snapshot` with `interval`, then `Timings.written`), so no duration falls
+between two files, and a failed write keeps the maximum for the next file. They are figures of this process since its
+start. In the hub the job `storage.textfile` writes them into `agent_hub.prom` (`prom_lines`); a command of the
+command line writes no textfile, so its slow statements show only in their log lines. No route reads the figures, and
+nothing of them is written to the database.
 
 **Rules of the measurement.** No body, header, parameter value, path ID, query string, token or client address
-reaches a line or a figure. The measurement holds none of its locks during I/O: the one lock of `Timings` guards only
-the counters, and each owner's own lock only its two totals. An exception inside the measurement never reaches the
-request or the statement: it is counted (`Timings.failures`, `agent_hub_timing_failures_total`) and logged once per
-process.
+reaches a line or a figure. The locks of the measurement guard only its counters and its cache of shapes and are never
+held during I/O. An exception inside the measurement never reaches the request or the statement: it is counted
+(`Timings.failures`) and logged once per process.
 """
 
 from __future__ import annotations
@@ -117,7 +101,7 @@ _LITERALS = re.compile(
     r"|(?<![A-Za-z0-9_.$])(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\b",  # 12, 1_000, 1.5, .5, 1e5, 2.5E-3
     re.DOTALL,
 )
-"""The values a statement's text can hold (PostgreSQL's lexical constants); `$1` placeholders stay as written."""
+"""The quoted and numeric constants of a statement's text; `$1` placeholders stay as written."""
 _LEFTOVER = re.compile(r"'|\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 """A quote or dollar quote left after `_LITERALS` (an unterminated or unusual constant): the shape shows no text."""
 _SPACE = re.compile(r"\s+")
@@ -464,7 +448,7 @@ def attributed(name: str, kind: str = "job") -> Iterator[Owner]:
     try:
         token = CURRENT.set(owner)
     except Exception:
-        TIMINGS.failed()  # the work goes on unattributed
+        TIMINGS.failed()  # the work goes on under the current owner
     try:
         yield owner
     finally:
@@ -492,15 +476,15 @@ def owned[**P, R](kind: str, name: str, function: Callable[P, R]) -> Callable[P,
 def owned_context(kind: str, name: str) -> contextvars.Context:
     """A copy of the current context whose owner is `<kind> <name>`: the `context` of `asyncio.create_task` for a task
     of the process that would otherwise count under whatever context created it (the lifespan, or a request that has
-    answered long ago). The task's coroutine runs unchanged (no wrapper that a cancellation before its start could
-    leave unawaited); when the owner cannot be set, the copy carries none and the failure is counted."""
+    answered long ago). The task's coroutine runs unchanged; when the owner cannot be set, the copy keeps the current
+    owner and the failure is counted."""
     if kind not in OWNER_KINDS:
         raise ValueError(f"an owner kind is one of {OWNER_KINDS}")
     context = contextvars.copy_context()
     try:
         context.run(CURRENT.set, Owner("", name, kind))
     except Exception:
-        TIMINGS.failed()  # the task runs unattributed
+        TIMINGS.failed()  # the task keeps the current owner
     return context
 
 
@@ -569,18 +553,15 @@ COMMANDS = (
     ("CLOSE", "CLOSE"),
     ("SELECT 1 FROM PG_CATALOG.PG_CURSORS", "SELECT PG_CURSORS"),
 )
-"""Every command psycopg sends through `Connection._exec_command` (`TimedConnection`), as its source shows in both
-releases at the ends of the range `pyproject.toml` admits (psycopg 3.2.0 and 3.3.10, psycopg_pool 3.2.0 and 3.3.4,
-which sends none): text prefix -> the fixed name it is counted under, the first match wins.
+"""Every command psycopg sends through `Connection._exec_command` (`TimedConnection`), read in the sources of psycopg
+3.2.0 and 3.3.10: text prefix -> the fixed name it is counted under, the first match wins.
 
-- `BEGIN ...` (`_connection_base._start_query`, `tpc_begin`, `transaction.Transaction` entering), `COMMIT` and
-  `ROLLBACK` (`commit`, `rollback`, a transaction block's end), `SAVEPOINT <name>`, `RELEASE <name>` and
-  `ROLLBACK TO <name>` (a nested block);
-- `PREPARE TRANSACTION <xid>`, `COMMIT PREPARED <xid>`, `ROLLBACK PREPARED <xid>` (two-phase commit);
-- `DEALLOCATE <name>` and `DEALLOCATE ALL` (the prepared-statement cache);
-- `FETCH FORWARD <n> FROM <name>`, `MOVE [ABSOLUTE] <n> FROM <name>`, `CLOSE <name>` and the check `SELECT 1 FROM
-  pg_catalog.pg_cursors WHERE name = <name>` before closing a cursor psycopg did not declare (a server-side cursor,
-  `_server_cursor_base`; its `DECLARE` is sent by the cursor itself and passes no hook).
+- `BEGIN` (the start of a transaction, also of a two-phase one), `COMMIT`, `ROLLBACK` (`psycopg/_connection_base.py`),
+  `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` (a nested `transaction()` block, `psycopg/transaction.py`);
+- `PREPARE TRANSACTION`, `COMMIT PREPARED` and `ROLLBACK PREPARED` (two-phase commit);
+- `DEALLOCATE` (the prepared-statement cache);
+- `FETCH`, `MOVE`, `CLOSE` and `SELECT 1 FROM pg_catalog.pg_cursors` of a server-side cursor (`psycopg/server_cursor.py`
+  in 3.2.0, `psycopg/_server_cursor_base.py` in 3.3.10); its `DECLARE` passes no hook.
 
 A name, a number or an xid after the prefix never reaches a label; any other text counts as `OTHER_COMMAND`."""
 OTHER_COMMAND = "OTHER COMMAND"
@@ -665,21 +646,21 @@ def _inside(connection: psycopg.Connection[Any]) -> Iterator[None]:
 
 
 class TimedConnection(psycopg.Connection[Any]):
-    """The connection class of the hub's pool (`agent_hub.db.pool.open_pool`): times every command psycopg sends on
-    the connection itself, outside a client-side cursor (the complete list is `COMMANDS`) - `COMMIT` and `ROLLBACK`
-    (`commit`, `rollback`, the end of a `with connection` block, which `pool.connection()` uses), `BEGIN`, `SAVEPOINT`,
-    `RELEASE` and `ROLLBACK TO SAVEPOINT` of a `transaction()` block, the `FETCH`, `MOVE` and `CLOSE` of a server-side
-    cursor, two-phase commit and `DEALLOCATE`. A `COMMIT` waits for the WAL flush and runs the deferred constraints, so
-    it can take long.
+    """The connection class of the pools of `agent_hub.db.pool.open_pool`: times every command psycopg sends on the
+    connection itself outside a statement of a `TimedCursor` (the complete list is `COMMANDS`) - `COMMIT` and
+    `ROLLBACK` (`commit`, `rollback`, the end of a `with connection` block, which `pool.connection()` uses), `BEGIN`,
+    `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` of a `transaction()` block, the `FETCH`, `MOVE` and `CLOSE` of a
+    server-side cursor, two-phase commit and `DEALLOCATE`. A `COMMIT` runs the deferred constraint triggers, so it can
+    take long.
 
-    All of them go through the one generator `_exec_command` (psycopg 3.2 and 3.3, the versions `pyproject.toml`
-    admits: `psycopg>=3.2`), a private hook: no public method covers the commands of a transaction block.
-    `test_timing.test_every_transaction_command_passes_the_hook` fails when it stops being called. The hub uses no
-    pipeline mode; in it the generator returns at once and the command is timed when it is queued."""
+    All of them go through the one generator `_exec_command` (psycopg 3.2.0 and 3.3.10), a private hook: no public
+    method covers the commands of a transaction block. `test_timing.test_every_transaction_command_passes_the_hook`
+    fails when it stops being called. The hub opens no pipeline itself; psycopg's `executemany` runs in one where libpq
+    supports it, and the commands sent there are part of that statement's time (`inside_statement`)."""
 
     inside_statement = 0
-    """How many statements of a `TimedCursor` run on the connection now (psycopg lets one thread use it at a time): a
-    command sent inside one - the `BEGIN` before a statement outside a transaction - is timed as part of it."""
+    """How many statements of a `TimedCursor` run on the connection now: a command sent inside one - the `BEGIN` before
+    a statement outside a transaction - is timed as part of it."""
 
     def _exec_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:
         if self.inside_statement:

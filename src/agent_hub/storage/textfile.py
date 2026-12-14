@@ -36,7 +36,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_statements_total`, `agent_hub_statement_seconds_total` | counter | `owner` (`Owner.name`), `statement` |
 | `agent_hub_statements_over_budget_total` | counter | `owner`, `statement` (statements over 100 ms) |
 | `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
-| `agent_hub_statement_info` | gauge | `statement`, `sql` (start of the shape, values replaced by `?`) |
+| `agent_hub_statement_info` | gauge | `statement`, `sql` (the first 80 characters of the shape) |
 | `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
 
 The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms

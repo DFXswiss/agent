@@ -422,11 +422,11 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   A `stream`, a `long_poll` (a route declared with `long_poll`) and a `websocket` stop at the response start (a WebSocket when it is accepted or closed, or when it ends without either); `kind` tells them from a `plain` route.
   The route is the template the router matched, never the concrete path or a query string; a request no route serves is `(unmatched)`, a method no route has `OTHER`.
 - **Statement.**
-  Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool` installs the cursor class `TimedCursor`), from the call until the results are transferred.
+  Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool` installs the cursor class `TimedCursor`), from the call until it returns.
   Timed as well is every command psycopg sends on a pooled connection itself (its class `TimedConnection`), each under a fixed name (`agent_hub.http.timing.COMMANDS`, any other `OTHER COMMAND`):
   `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT`, the `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` of a server-side cursor, `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
-  The `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that statement's time.
-  Not timed are the `DECLARE` of a server-side cursor, which runs its query on the server (its `FETCH`es are timed), the commands `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner outside the pool, with everything they send (the one `COPY` of the hub is that of `restore`), and the listening connection of the live bus.
+  A command psycopg sends while a cursor's statement runs is part of that statement's time: the `BEGIN` before a statement outside a transaction, also in the pipeline psycopg opens for `executemany` where libpq supports one (the hub opens no pipeline itself).
+  Not timed are the `DECLARE` of a server-side cursor (its `FETCH`es are timed) and every connection outside such a pool with all it sends: that of `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner, and the listening connection of the live bus.
   A statement belongs to the request whose clock runs in its context; once the request's line is written, it is named `(open)` or `(late)`.
   Other statements belong to their owner where the work leaves a request's context:
   - the periodic job (`job <name>`);
@@ -435,9 +435,11 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - the pool's own settings, and the rollback and reset of a returned connection (`thread pool`);
   - a task of the process (`task lifespan`, `task read_log`, `task live.leases`).
 
-  `(unattributed)` is a statement none of these claims; the running hub has none.
-  Its shape is its SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex, national and Unicode strings, decimal, hex, octal, binary, exponent and underscore numbers - named by a 12-digit hash; a composed query keeps its SQL and identifiers, its literals become `?`.
-  A comment inside a statement (`--`, `/* */`) is part of its shape, as static text of the code.
+  `(unattributed)` is a statement none of these claims.
+  In the running hub there is none, and one that appears there names a new way work left its owner.
+  In a command of the command line that opens a pool (`agent-hub export`, `rebuild-projections`, `storage-cleanup`, `audit verify`, `billing`, `consumption`, `ui-health`) every statement is `(unattributed)` except the pool's settings, rollback and reset (`thread pool`), which is expected; such a command writes no textfile, so its statements over 100 ms show only as its WARNING lines.
+  Its shape is the SQL text of the query, without its parameters, with every quoted and numeric constant replaced by `?` and the whitespace folded, named by a hash of 12 hexadecimal digits; a composed query keeps its SQL and identifiers, its literals become `?`.
+  A comment inside a statement (`--`, `/* */`) stays in its shape.
   A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (the check of a lent connection by psycopg_pool 3.2.2 and later, `execute("")`) is `(empty statement)`.
   psycopg_pool 3.2.0 and 3.2.1 check a lent connection with `SELECT 1`, which counts as `SELECT ?`.
 - **Log.**

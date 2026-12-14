@@ -246,16 +246,18 @@ The figures are those of the one hub process (§1) since its start.
   - a thread of the live bus (`thread live_bus.listen`, `thread live_bus.send`);
   - the pool itself (`thread pool`): the settings of a new connection, and the `ROLLBACK` of a connection returned inside a transaction and the reset after every borrower, which the pool runs in its own threads once the connection is back;
   - a task of the process (`task lifespan` for the start and the shutdown, `task read_log` for the read-log writer, `task live.leases` for the watch leases of the live service);
-  - `(unattributed)`: a statement none of these claims; the running hub has none (a test pins it), so a statement there names a new way work left its owner.
+  - `(unattributed)`: a statement none of these claims; the running hub has none (a test pins it), so a statement there in the hub names a new way work left its owner.
+- In a command of the command line that opens a pool, every statement is `(unattributed)` except the pool's settings, rollback and reset (`thread pool`), which is expected.
 - Timed on every pooled connection (`agent_hub.db.pool.open_pool`): every `execute` and `executemany` of a client-side cursor, and every command psycopg sends on the connection itself.
 - Those commands are `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT` (a `transaction()` block, `commit()`, `rollback()`, the end of a `with connection` block), `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` (a server-side cursor), `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
 - Their `statement` is that fixed name (`agent_hub.http.timing.COMMANDS`), never a savepoint, cursor or transaction name; any other command psycopg might send counts as `OTHER COMMAND`.
-- A `COMMIT` waits for the WAL flush and runs the deferred constraints, so a slow commit shows as a statement `COMMIT` of its owner and in its `db_ms`.
-- Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (`agent-hub export`, the digests of `agent-hub rebuild-projections`, `agent-hub storage-cleanup`; its `FETCH`es, which return the rows, are timed), and the listening connection of the live bus.
-- Not timed either: `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner outside the pool, with everything they send; the one `COPY` of the hub is that of `restore`.
-- A command of the command line that opens a pool (`agent-hub export`, `rebuild-projections`, `storage-cleanup`, `audit verify`, `billing`, `consumption` and `ui-health`) times its statements in its own process: its figures end with it, and a statement over 100 ms writes its WARNING line there (without a log configuration of the command, Python prints it on standard error).
+- A `COMMIT` runs the deferred constraint triggers, so a slow commit shows as a statement `COMMIT` of its owner and in its `db_ms`.
+- A command psycopg sends while a statement runs is part of that statement: the `BEGIN` before a statement outside a transaction, also in the pipeline psycopg opens for `executemany` where libpq supports one.
+- Not timed: the `DECLARE` of a server-side cursor (`agent-hub export`, the digests of `agent-hub rebuild-projections`, `agent-hub storage-cleanup`; its `FETCH`es are timed), and the listening connection of the live bus.
+- Not timed either: `agent-hub migrate`, `agent-hub restore` and `agent-hub storage-reclaim`, which connect as the owner outside the pool, with everything they send.
+- A command of the command line that opens a pool (`agent-hub export`, `rebuild-projections`, `storage-cleanup`, `audit verify`, `billing`, `consumption` and `ui-health`) times its statements in its own process and writes no textfile: its figures end with it, and a statement over 100 ms writes its WARNING line there (the command sets up no logging, so Python prints the line on standard error).
 - `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
-- A comment inside a statement (`--`, `/* */`) is part of its shape, as static text of the code.
+- A comment inside a statement (`--`, `/* */`) stays in its shape.
 - A statement whose text holds a constant the hub does not recognise shows only `(statement <hash>)`, and the empty statement psycopg_pool 3.2.2 and later sends to check a lent connection (`execute("")`) is `(empty statement)`.
 - psycopg_pool 3.2.0 and 3.2.1 check a lent connection with `SELECT 1`, which counts as `SELECT ?`.
 - No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
@@ -273,10 +275,7 @@ The figures are those of the one hub process (§1) since its start.
 - From the log: `grep 'hub.statement '`; each line names its owner, its duration, its hash and the start of its text.
 - From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.
 - The statements that cost a route most: `topk(10, sum by (statement) (rate(agent_hub_statement_seconds_total{owner="GET /v1/tasks/{task}"}[1h])))`.
-- `db_ms` of a request line against its `ms` tells time in the database - its statements and its `BEGIN`, `COMMIT` and `ROLLBACK` - from time outside it (a lock in the process, waiting for a pooled connection, a held request, the event loop).
+- `db_ms` of a request line is the summed time of its statements and commands (`BEGIN`, `COMMIT`, `ROLLBACK` and the others), each from the call until it returns; compared with `ms` it shows how much of the answer they took.
 
-**Cost.**
-One request line is about 120 bytes, and a statement over 100 ms adds one line of about 200 bytes.
-Measured on 2026-12-14 in a 4-CPU Linux VM against a local PostgreSQL 16: the bookkeeping of a statement costs 0.4 to 0.6 µs and that of a request 1.3 µs (5.5 µs with its line written).
-A `SELECT 1` through the timed cursor took 10 to 18 µs longer than through a plain one, on a round trip of 180 to 260 µs.
-The counters live in the process: a restart starts them again at 0, which `rate` and `increase` take into account.
+**Restart.**
+The counters live in the process: a restart starts them again at 0.
