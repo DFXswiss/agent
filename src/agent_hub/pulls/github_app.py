@@ -70,7 +70,10 @@ ReaderState = Literal["ok", "slow", "throttled"]
 
 _ID_RE = re.compile(r"[1-9][0-9]{0,19}")
 _INT_RE = re.compile(r"[0-9]{1,15}")
-_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]{1,512}")
+MAX_TOKEN_CHARS = 4096
+"""An installation token is `ghs_<app id>_<JWT>` since GitHub's stateless tokens (2026): about 520 characters with
+no documented maximum, so the bound is generous; the characters are those of a JWT, safe in a header."""
+_TOKEN_RE = re.compile(rf"[A-Za-z0-9_.-]{{1,{MAX_TOKEN_CHARS}}}")
 _SECONDARY = b"secondary rate limit"
 
 
