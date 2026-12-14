@@ -12,8 +12,8 @@ reads as off: the switch is the hub's (ADR-906 section 11), no client holds one 
 
 ## The switch
 
-- `api/config.response.json`: optional `features.workspace_usage` (boolean), from `src/agent_hub/features.json` (on in
-  `dev` and `local`, off in `stg` and `prd`).
+- `api/config.response.json`: optional `features.workspace_usage` (boolean), from `src/agent_hub/features.json` (its
+  line per environment is the switch's only place).
 - Fixtures: `valid/features-workspace-usage.json`, `invalid/features-workspace-usage-not-boolean.json`.
 - While it is off the route answers like an unknown path (`404 not_found`) and the web client draws the chart of
   SUB-HOURS as before.

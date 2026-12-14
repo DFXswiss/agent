@@ -234,6 +234,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
     # start page by person, every task of every readable workgroup and of one workgroup
     assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
+    # the full lists of the pull requests of a workgroup (calm pages WP-6)
+    assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/messages/{member}/all" in SPA_ROUTES
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES

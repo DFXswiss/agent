@@ -1,7 +1,7 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the direct messages of the volume org (ADR-1050, behind
-// the feature `direct_messages`, on in the hub's `local` environment) - the landing page of the conversations, their
-// full list, the seeded long conversation with the founder (its address is read from its row on the landing page) and
-// the full list of its messages.
+// the feature `direct_messages`, on in the test hub, scripts/hub_test_server.py) - the landing page of the
+// conversations, their full list, the seeded long conversation with the founder (its address is read from its row on
+// the landing page) and the full list of its messages.
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 

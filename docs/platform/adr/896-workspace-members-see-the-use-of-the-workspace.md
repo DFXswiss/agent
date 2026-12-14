@@ -141,8 +141,7 @@ Asked which way to go, the owner decided on
       an API key, the platform's access, the operator's token files.
       The chart's note says so.
    e. **Feature switch.**
-   The route and the chart are behind `workspace_usage` (ADR-906 §11): on in `dev` and
-      `local`, off in `stg` and `prd`; off, the route is no route and the page draws the chart of §6.
+   The route and the chart are behind `workspace_usage` (ADR-906 §11, `src/agent_hub/features.json`); off, the route is no route and the page draws the chart of §6.
       The recording of
       a. is not behind it, so a period switched on later already has its history.
 

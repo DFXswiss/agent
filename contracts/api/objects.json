@@ -140,6 +140,17 @@
           "$ref": "#/$defs/theme",
           "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
         },
+        "subagent_model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1032: the model of the person's subagents - the child sessions of subagent.request of the person's tasks that name no model themselves; without it they run like the main agent, the default. Sent only while one is set, and in the answer of PUT /v1/me/settings also whenever the request named the field (null for a cleared one); absent otherwise and from an older hub"
+        },
         "work_notifications": {
           "type": "object",
           "description": "the person's notification preferences per kind of work management (ADR-906 section 9; contracts/changes/WM-16a.md): one key per preference of the hub's notification kinds, true unless the person switched it off. Answered only while the feature work_management is on; absent from an older hub. Closed: a later package adds the property of its kind's key",
@@ -1552,7 +1563,7 @@
             "profile",
             "restore"
           ],
-          "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off; subagents, profile or restore for a session the further programs do not run yet, ADR-1027 section 13), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
+          "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off; subagents, profile or restore for a session the third program does not run yet, ADR-1027 section 13; the first and the second program run them all), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
         }
       },
       "required": [
