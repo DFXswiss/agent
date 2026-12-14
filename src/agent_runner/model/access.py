@@ -102,11 +102,13 @@ async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
     return desired.bound_family, desired.bound_model_id
 
 
-def anthropic(kind: str) -> bool:
-    """The access kind (or label) `kind` runs Anthropic's models: the kinds of `provision.CREDENTIAL_KINDS` of the
-    family `claude` (`loki.access.ANTHROPIC_ACCESS`); the organization's subscriptions are reported as `subscription`.
-    The access kinds of the second program's family have the same names: its start is checked by the program's family
-    (`model.ordered._own`), never by this."""
+def anthropic(kind: str, family: str | None) -> bool:
+    """The access kind (or label) `kind` of the provider family `family` runs Anthropic's models: the family `claude`
+    and one of its kinds of `provision.CREDENTIAL_KINDS` (`loki.access.ANTHROPIC_ACCESS`); the organization's
+    subscriptions are reported as `subscription`. The second program's family has kinds of the same names, so the
+    family decides first; an unknown family (None) is never Anthropic (fail closed)."""
+    if family != provision.CLAUDE:
+        return False
     return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS[provision.CLAUDE]
 
 
@@ -260,11 +262,13 @@ async def owner_secret(env: Any, owner: str, credential_kind: str) -> tuple[str,
     return None if isinstance(found, str) else found
 
 
-def own_body(env: Any, desired: Desired, kind: str, opened: Opened) -> dict[str, Any]:
+def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str | None = None) -> dict[str, Any]:
     """The provisioning of the owner's own record of the access kind `kind` for the session's program family
     (`provision.owner_credential`): the first program's catalog and `MODEL_UPSTREAM_ANTHROPIC`, or for the second
-    program its family's upstream and the hub's model allow-list (`Desired.program`)."""
-    family = provision.family_of(desired.agent_program) or provision.CLAUDE
+    program its family's upstream and the hub's model allow-list (`Desired.program`). `family`: the family the caller
+    knows (the program this device provisioned the session for), else the entry's."""
+    if family is None:
+        family = provision.family_of(desired.agent_program) or provision.CLAUDE
     program = desired.program
     return provision.owner_credential(
         kind=kind,
@@ -400,20 +404,28 @@ LABEL_SQL = "SELECT model_label, model_key FROM runner.session WHERE id = %s"
 
 
 async def remember(
-    env: Any, session_id: str, label: str, key: str | None, bound: tuple[str | None, str | None] = (None, None)
+    env: Any,
+    session_id: str,
+    label: str,
+    key: str | None,
+    bound: tuple[str | None, str | None] = (None, None),
+    program: str | None = None,
 ) -> None:
     """Keep the label and the access key of the access the session was provisioned with (`runner.session.model_label`,
     `model_key`): they survive a pause, a restart of the daemon and a binding the renewal dropped. `bound`: the
     provider family and model the hub bound the session to (`Desired.bound_family`, `bound_model_id`; ADR-791,
     ADR-818 section 11) - kept with the session once (`bound_family`, `bound_model_id`), so the check of what this
     device serves (`binding`, `model.gateways.misbound`) knows it without the session's entry; this device binds
-    nothing itself."""
+    nothing itself. `program`: the agent program the session was provisioned for (`runner.session.agent_program`,
+    kept once; None writes nothing): the Anthropic-only rule of production logs reads it (`loki.reads.task_outside`),
+    since the access kinds of every provider family have the same names."""
     family, model = bound
     async with store_session(env.context.pool) as conn:
         await conn.execute(
             "UPDATE runner.session SET model_label = %s, model_key = %s, bound_family = COALESCE(bound_family, %s),"
-            " bound_model_id = CASE WHEN bound_family IS NULL THEN %s ELSE bound_model_id END WHERE id = %s",
-            (label, key, family, model, session_id),
+            " bound_model_id = CASE WHEN bound_family IS NULL THEN %s ELSE bound_model_id END,"
+            " agent_program = COALESCE(agent_program, %s) WHERE id = %s",
+            (label, key, family, model, program, session_id),
         )
 
 

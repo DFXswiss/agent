@@ -8,9 +8,9 @@ hub with the operation, the session, the attempt and the parameters. **Admission
 2. the operation is `accepted` or `executing`, its session has not ended and its task is not closed;
 3. the workgroup is released for production logs (`hub.logs_release`, `release`);
 4. **Anthropic only**: every session of the task that has not ended (`stopped`, `failed`) runs on an Anthropic model
-   access (`subscription`, `api_key`; the hub's `session.model_access`); a session without a known access, one that
-   is `resuming` and one whose claim of a start outside that access no report has answered yet (`CLAIM_OPEN`,
-   `claims`) counts as outside;
+   access (`subscription`, `api_key`; the hub's `session.model_access`) of the first agent program; a session without
+   a known access, one that is `resuming`, one whose claim of a start outside that access no report has answered yet
+   (`CLAIM_OPEN`, `claims`) and one of a task pinned to another program (`OTHER_PROGRAM`) counts as outside;
 5. the hub holds a login at the log store (`config.LokiLogin`);
 6. the parameters pass the rules of `params`;
 7. this attempt of the operation has not run yet;
@@ -141,9 +141,16 @@ CLAIM_OPEN = "s.outside_claim_position IS NOT NULL"
 """A session's claim of a start or resume outside the permitted access (`claims`) that no report of the session has
 answered yet: no transition that changed its state, other than `resuming`, the device wrote after the claim was applied
 (`claims.answered`)."""
+OTHER_PROGRAM = (
+    "EXISTS (SELECT 1 FROM hub.task_combination c WHERE c.task_id = s.task_id AND c.agent_program <> 'claude-code')"
+)
+"""The session's task is pinned to another agent program than the first (`hub.task_combination`, ADR-1027): its access
+kinds `api_key` and `subscription` have the first program's names but are not Anthropic's (owner decision of
+2026-12-14), so such a session counts as outside. A task without a row runs the first program."""
 OUTSIDE = (
     "SELECT 1 FROM hub.session s WHERE s.task_id = %s AND s.state <> ALL(%s)"
-    f" AND (s.state = %s OR s.model_access IS NULL OR s.model_access <> ALL(%s) OR {CLAIM_OPEN}) LIMIT 1"
+    f" AND (s.state = %s OR s.model_access IS NULL OR s.model_access <> ALL(%s) OR {CLAIM_OPEN}"
+    f" OR {OTHER_PROGRAM}) LIMIT 1"
 )
 COUNTS = (
     "SELECT count(*) FILTER (WHERE finished_at IS NULL AND started_at > %(stale)s),"

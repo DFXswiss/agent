@@ -13,6 +13,7 @@ from __future__ import annotations
 import http.client
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -79,13 +80,14 @@ class Relayed:
 
     def __init__(self) -> None:
         self.seen: list[tuple[str, dict[str, str], bytes]] = []
+        self.answer = b'data: {"type":"response.completed"}\n\n'
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self) -> None:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 owner.seen.append((self.path, {name.lower(): value for name, value in self.headers.items()}, body))
-                answer = b'data: {"type":"response.completed"}\n\n'
+                answer = owner.answer
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(answer)))
@@ -398,6 +400,95 @@ def test_the_secret_never_reaches_the_program(
     status, raw = post(api_port, OPENAI, RESPONSES, SENT)
     assert (status, error(raw)["code"]) == (502, "unavailable")
     assert ACCESS_TOKEN.encode() not in raw
+
+
+USAGE = {
+    "input_tokens": 120,
+    "input_tokens_details": {"cached_tokens": 20},
+    "output_tokens": 30,
+    "output_tokens_details": {"reasoning_tokens": 7},
+}
+
+
+def usage_records(context: Any) -> list[tuple[str | None, dict[str, Any]]]:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        records, _ = context.journal.read(0, 1000)
+        found = [(record["session_id"], record["body"]) for record in records if record["kind"] == "usage"]
+        if found:
+            return found
+        time.sleep(0.02)
+    return []
+
+
+def test_the_direct_form_journals_the_usage_of_each_request(
+    api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Parity with the first program's direct path (``gateway.Gateway._usage``): one ``usage`` record per forwarded
+    request, with the tokens the Responses answer names - cached input apart, reasoning as thinking."""
+    relayed.answer = (
+        b'data: {"type":"response.created"}\n\n'
+        + b"data: "
+        + json.dumps({"type": "response.completed", "response": {"usage": USAGE}}).encode()
+        + b"\n\n"
+    )
+    gateway(monkeypatch, direct(relayed.port, "subscription"))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert status == 200 and raw == relayed.answer  # unchanged for the program
+    [(sid, body)] = usage_records(context)
+    assert sid == SESSION_ID
+    assert {name: body[name] for name in ("model", "input_tokens", "cache_read_tokens", "output_tokens")} == {
+        "model": "gpt-6-codex",
+        "input_tokens": 100,
+        "cache_read_tokens": 20,
+        "output_tokens": 30,
+    }
+    assert (body["thinking_tokens"], body["cache_write_tokens"], body["status"]) == (7, 0, 200)
+    assert (body["context_window_tokens"], body["response_bytes"]) == (400000, len(relayed.answer))
+    assert body["request_bytes"] == len(json.dumps(RESPONSES).encode())
+    assert ACCESS_TOKEN not in json.dumps(body) and ACCOUNT not in json.dumps(body)
+
+
+def test_the_relay_form_journals_no_usage_the_relay_reports(
+    api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
+    assert post(api_port, OPENAI, RESPONSES)[0] == 200
+    time.sleep(0.2)
+    records, _ = context.journal.read(0, 1000)
+    assert [record for record in records if record["kind"] == "usage"] == []
+
+
+def test_the_meter_of_a_responses_answer() -> None:
+    from agent_guest.responses_usage import MAX_ANSWER_BYTES, ResponsesMeter  # noqa: PLC0415
+
+    stream = ResponsesMeter(streaming=True, status=200)
+    data = json.dumps({"type": "response.incomplete", "response": {"usage": USAGE}}).encode()
+    for chunk in (b"event: x\ndata: {bad\n", b"data: " + data[:10], data[10:]):  # split anywhere, no final newline
+        stream.feed(chunk)
+    stream.finish()
+    assert stream.tokens() == {
+        "input_tokens": 100,
+        "output_tokens": 30,
+        "cache_read_tokens": 20,
+        "cache_write_tokens": 0,
+        "thinking_tokens": 7,
+    }
+    plain = ResponsesMeter(streaming=False, status=200)
+    plain.feed(json.dumps({"usage": {"input_tokens": 5, "output_tokens": True}}).encode())
+    plain.finish()
+    assert plain.tokens()["input_tokens"] == 5 and plain.tokens()["output_tokens"] == 0
+    refused = ResponsesMeter(streaming=False, status=403)
+    refused.feed(json.dumps({"error": {"message": "This model is not available for your plan."}}).encode())
+    refused.finish()
+    assert refused.refusal == "model_not_in_plan"
+    big = ResponsesMeter(streaming=False, status=200)
+    big.feed(b"x" * (MAX_ANSWER_BYTES + 1))
+    big.finish()
+    assert big.unread and big.usage is None and big.size == MAX_ANSWER_BYTES + 1
+    nothing = ResponsesMeter(streaming=True, status=200)
+    nothing.finish()
+    assert nothing.tokens()["input_tokens"] == 0
 
 
 def test_a_direct_form_of_the_family_is_never_forwarded_on_another_wire(

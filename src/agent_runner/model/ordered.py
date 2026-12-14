@@ -409,8 +409,10 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
         orders.memory(context).held.pop(desired.session_id, None)
     if found.stamp.operator is None:
         await operator.unbind(context, desired.session_id)
+    # the program the session runs: the hub's pin, the first program for a task that is not pinned
+    program = getattr(desired, "agent_program", None) or provision.FIRST_PROGRAM
     await access.remember(
-        env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id)
+        env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id), program
     )
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)

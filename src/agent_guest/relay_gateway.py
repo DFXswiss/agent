@@ -35,6 +35,8 @@ from __future__ import annotations
 
 import http.client
 import ssl
+import sys
+import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from email.message import Message
@@ -42,10 +44,11 @@ from typing import Any
 from urllib.parse import urlencode
 
 from agent_guest import peer
-from agent_guest.apisock import ApiClient, AuthLimited
+from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
 from agent_guest.gateway import RESPONSE_DROPPED, gateway_for
 from agent_guest.gateway_credentials import Credential
 from agent_guest.relay import DETAIL_RELAY, UNAVAILABLE
+from agent_guest.responses_usage import ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
 from agent_guest.wires import Wire, WireRefused, WireRequest, wire_for
 
@@ -124,6 +127,71 @@ class _Body:
         self._connection.close()
 
 
+class _Metered(_Body):
+    """The provider's answer on the direct path, streamed unchanged while ``responses_usage.ResponsesMeter`` reads it;
+    at its end - read through, broken off or closed - one ``usage`` record of the request is journaled (``journal``),
+    as the first program's gateway journals one per forwarded request (``gateway.Gateway._finish``)."""
+
+    def __init__(
+        self,
+        connection: http.client.HTTPConnection,
+        upstream: http.client.HTTPResponse,
+        meter: ResponsesMeter,
+        journal: Callable[[ResponsesMeter], None],
+    ) -> None:
+        super().__init__(connection, upstream)
+        self._meter = meter
+        self._journal: Callable[[ResponsesMeter], None] | None = journal
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            for chunk in super().__iter__():
+                self._meter.feed(chunk)
+                yield chunk
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        super().close()
+        journal, self._journal = self._journal, None
+        if journal is not None:
+            self._meter.finish()
+            journal(self._meter)
+
+
+def usage_body(call: RelayCall, credential: Credential, status: int, meter: ResponsesMeter) -> dict[str, Any]:
+    """The ``usage`` record of a request on the direct path (``guest/journal/usage.json``): the fields the first
+    program's gateway writes (``gateway.Gateway._usage``) from what the Responses answer names."""
+    body: dict[str, Any] = {
+        "request_id": f"gw_{uuid.uuid4().hex}",
+        "model": call.checked.model,
+        **meter.tokens(),
+        "context_window_tokens": credential.policy.context_window(call.checked.model) or 0,
+        "request_bytes": len(call.raw),
+        "response_bytes": meter.size,
+        "status": status,
+    }
+    if meter.refusal is not None and status >= 400:
+        body["refusal"] = meter.refusal
+    return body
+
+
+def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
+    status = upstream.status
+    wait = (upstream.getheader("Retry-After") or "").strip()
+
+    def journal(meter: ResponsesMeter) -> None:
+        body = usage_body(call, credential, status, meter)
+        if status >= 400 and wait.isdigit() and len(wait) <= 9:
+            body["retry_after"] = int(wait)
+        try:
+            call.control.append("usage", body, call.session_id)
+        except ApiSockError as error:
+            sys.stderr.write(f"agent-guest-api: journal usage failed: {error.code}\n")
+
+    return journal
+
+
 def _connect(credential: Credential) -> http.client.HTTPConnection:
     connection: http.client.HTTPConnection
     if credential.scheme == "https":
@@ -189,7 +257,13 @@ def through_relay(call: RelayCall) -> Response:
         if name.lower() not in RESPONSE_DROPPED:
             headers[name] = f"{headers[name]}, {value}" if name in headers else value
     content_type = upstream.getheader("Content-Type") or "application/json"
-    body = _Body(connection, upstream)
+    body: _Body
+    if credential.relay:
+        body = _Body(connection, upstream)  # the relay reports what the provider answered (ADR-538 section 3a)
+    else:
+        streaming = content_type.lower().startswith("text/event-stream")
+        meter = ResponsesMeter(streaming=streaming, status=upstream.status)
+        body = _Metered(connection, upstream, meter, _journal(call, credential, upstream))
     return Response(status=upstream.status, body=body, content_type=content_type, headers=headers)
 
 

@@ -147,11 +147,26 @@ suspends and resumes a subagent, so its gateway would keep the former token; als
 hub does not order this for a running subagent (ADR-818 section 6: it orders a wait instead)."""
 WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED})
 """The targets that take the access away at once without a deleted record."""
-def family_of_session(env: SessionEnv, session: LocalSession) -> str:
-    """The provider family of the session's own records: its program's (`provision.family_of`; the hub's entry names
-    it, `desired_of`), `claude` for the first program and for a session the hub does not list (a body of the wrong
-    family is refused by the guest: it fails closed)."""
-    return provision.family_of(desired_of(env, session).agent_program) or provision.CLAUDE
+PROGRAM_SQL = "SELECT agent_program FROM runner.session WHERE id = %s"
+
+
+async def family_of_session(env: SessionEnv, session: LocalSession) -> str:
+    """The provider family of the session's own records: the program this device provisioned it for
+    (`runner.session.agent_program`, `access.remember`), also for a session the hub no longer lists; else the program
+    of the hub's entry (`desired_of`), the first program's family for none. A relay-only program has no family of its
+    own records (`provision.family_of`: None) and takes the first program's here: its guest refuses that body, so it
+    fails closed - its access was never provisioned on this device."""
+    program = await stored_program(env, session)
+    if program is None:
+        program = desired_of(env, session).agent_program
+    return provision.family_of(program) or provision.CLAUDE
+
+
+async def stored_program(env: SessionEnv, session: LocalSession) -> str | None:
+    """The program this device provisioned the session for (`runner.session.agent_program`), None before that."""
+    async with store_session(env.db) as conn:
+        row = await (await conn.execute(PROGRAM_SQL, (session.id,))).fetchone()
+    return None if row is None or row[0] is None else str(row[0])
 
 
 def _line(env: SessionEnv, text: str) -> None:
@@ -429,7 +444,13 @@ async def owner_target(
     version is opened and provisioned (for a subscription login the version the one renewing device wrote,
     `quota.program_renewal`)."""
     kind, owner = session.model_access, session.owner_id or ""
-    family = provision.CLAUDE if wanted is None else provision.family_of(wanted.agent_program) or provision.CLAUDE
+    # the program this device provisioned the session for wins over an entry the hub no longer lists
+    program = await stored_program(env, session) if env.context is not None else None
+    if program is None and wanted is not None:
+        program = wanted.agent_program
+    family = provision.family_of(program) or provision.CLAUDE
+    if family != provision.CLAUDE and (wanted is None or wanted.program is None):
+        return KEEP  # no hub entry to take the family's allow-list from: the gateway keeps what it holds
     credential_kind = provision.credential_kind(family, str(kind))
     async with store_session(env.db) as conn:
         found = await cache.cached(conn, owner, credential_kind)
@@ -442,7 +463,7 @@ async def owner_target(
         opened = await access.owner_opened(env, owner, credential_kind)
         if isinstance(opened, str):
             return KEEP
-        body = access.own_body(env, wanted, str(kind), opened)
+        body = access.own_body(env, wanted, str(kind), opened, family)
         return Stamp(access=str(kind), owner_id=owner, version=opened.version), body
     secret_version = await access.owner_secret(env, owner, credential_kind)
     if secret_version is None:
@@ -551,7 +572,7 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
 
 async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     kind = str(session.model_access)
-    family = provision.CLAUDE if kind == "platform" else family_of_session(env, session)
+    family = provision.CLAUDE if kind == "platform" else await family_of_session(env, session)
     if kind == "platform":
         upstream = env.upstream_openrouter
     else:
@@ -717,7 +738,7 @@ async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
     for session in await live_sessions(service.env, set(service.tasks)):
         if session.owner_id != owner or session.model_access != kind:
             continue
-        if family_of_session(service.env, session) != family:
+        if await family_of_session(service.env, session) != family:
             continue
         if await operator.bound(context, session.id) is None:
             await withdraw(service.env, session, "credential_deleted")

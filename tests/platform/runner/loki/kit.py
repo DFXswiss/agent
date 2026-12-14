@@ -52,13 +52,20 @@ def serve(hub: PlatformHub, answers: list[tuple[int, Json]]) -> list[Json]:
     return seen
 
 
-async def add_session(env: Env, n: int, *, state: str = "working", model_access: str | None = "subscription") -> None:
+async def add_session(
+    env: Env,
+    n: int,
+    *,
+    state: str = "working",
+    model_access: str | None = "subscription",
+    agent_program: str | None = "claude-code",
+) -> None:
     """A subagent session of the task in the runner's store (the columns the Anthropic rule reads)."""
     async with env.pool.connection() as conn:
         await conn.execute(
-            "INSERT INTO runner.session (id, task_id, org_id, wg_id, parent_id, depth, state, model_access)"
-            " VALUES (%s, %s, %s, %s, %s, 1, %s, %s)",
-            (pid(f"session/{n}"), TASK, ORG, WG, SESSION, state, model_access),
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, parent_id, depth, state, model_access,"
+            " agent_program) VALUES (%s, %s, %s, %s, %s, 1, %s, %s, %s)",
+            (pid(f"session/{n}"), TASK, ORG, WG, SESSION, state, model_access, agent_program),
         )
 
 

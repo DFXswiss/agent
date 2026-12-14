@@ -137,6 +137,7 @@ def test_unknown_and_foreign_operations_are_not_found(logs: Logs) -> None:
         ("unknown_access", service.NOT_ANTHROPIC),
         ("resuming", service.NOT_ANTHROPIC),
         ("subagent_outside", service.NOT_ANTHROPIC),
+        ("second_program", service.NOT_ANTHROPIC),
         ("finished", service.NOT_OPEN),
         ("session_ended", service.ENDED_TEXT),
         ("task_closed", service.ENDED_TEXT),
@@ -161,6 +162,13 @@ def test_the_hub_refuses_what_it_may_not_run(logs: Logs, change: str, message: s
             new_id(),
             session,
         )
+    elif change == "second_program":
+        # the task is pinned to the second program: its `api_key`/`subscription` are not Anthropic's (2026-12-14)
+        desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, 'codex-app-server', 'openai', 'subscription', now())",
+            task,
+        )
     elif change == "finished":
         logs.ops.finish(operation)
     elif change == "session_ended":
@@ -178,6 +186,17 @@ def test_the_hub_refuses_what_it_may_not_run(logs: Logs, change: str, message: s
         "attempt": 1,
         "outcome": "rights_denied",
     }
+
+
+def test_a_task_pinned_to_the_first_program_still_reads(logs: Logs, store: LogStore) -> None:
+    task, session, operation = ready(logs)
+    logs.desk.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " VALUES (%s, 'claude-code', 'claude', 'subscription', now())",
+        task,
+    )
+    assert logs.answer(operation, session)["outcome"] == "ok"
+    assert len(store.requests) == 1
 
 
 def test_an_ended_subagent_outside_anthropic_does_not_count(logs: Logs, store: LogStore) -> None:

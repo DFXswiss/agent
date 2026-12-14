@@ -187,8 +187,14 @@ def test_the_settings_of_the_direct_path(tmp_path: Path) -> None:
 
 
 def test_the_anthropic_access_kinds_stay_the_first_programs() -> None:
-    assert access.anthropic("api_key") and access.anthropic("subscription") and access.anthropic("operator")
-    assert not access.anthropic("platform")
+    claude = provision.CLAUDE
+    assert access.anthropic("api_key", claude) and access.anthropic("subscription", claude)
+    assert access.anthropic("operator", claude)
+    assert not access.anthropic("platform", claude)
+    # the second program's kinds have the same names but are not Anthropic's; an unknown family fails closed
+    for family in (provision.OPENAI, None, "google"):
+        assert not access.anthropic("api_key", family)
+        assert not access.anthropic("subscription", family)
 
 
 # --- `model.ordered`: the direct path of the second program -----------------------------------------------------
@@ -198,7 +204,7 @@ class Env:
     """The parts of the session environment `ordered.provide` reads on the direct path."""
 
     def __init__(self, opened: access.Opened | str) -> None:
-        self.context = SimpleNamespace(config=None)
+        self.context: Any = None  # no daemon: `_resolved` keeps nothing (tested below on its own)
         self.catalog = load_catalog(None)
         self.device_kind = "org"
         self.desired = None
@@ -291,6 +297,36 @@ def test_a_further_programs_decision_for_the_first_program_is_refused(provide: A
     assert refused.value.reason == orders.ORDER_INVALID
 
 
+@pytest.mark.parametrize(("program", "kept"), [("codex-app-server", "codex-app-server"), (None, "claude-code")])
+def test_a_provisioning_keeps_the_program_of_the_session(
+    monkeypatch: pytest.MonkeyPatch, program: str | None, kept: str
+) -> None:
+    """The Anthropic-only rule of production logs reads the program the session was provisioned for
+    (`runner.session.agent_program`, `loki.reads.task_outside`): `_resolved` hands it to `access.remember`."""
+    from agent_runner.model import operator  # noqa: PLC0415
+
+    remembered: list[tuple[Any, ...]] = []
+
+    async def remember(_env: Any, *args: Any) -> None:
+        remembered.append(args)
+
+    async def unbind(_context: Any, _session_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(access, "remember", remember)
+    monkeypatch.setattr(operator, "unbind", unbind)
+    env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None)
+    found = access.Resolved(
+        choice=ordered.selection.Choice(access="api_key", model_id="m"),
+        credential={},
+        stamp=access.Stamp(access="api_key", owner_id=OWNER, version=1),
+        label="api_key",
+    )
+    asyncio.run(ordered._resolved(env, desired(program, with_program=False), order("api_key"), found))
+    [(_sid, label, key, _bound, stored)] = remembered
+    assert (label, key, stored) == ("api_key", None, kept)
+
+
 # --- `model.gateways`: renewal and withdrawal of a running session of the program ----------------------------------
 
 
@@ -315,7 +351,11 @@ def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def opened(_env: Any, owner: str, kind: str) -> access.Opened | str:
         return access.Opened(TOKEN, state["rows"][kind][0], ACCOUNT)
 
+    async def stored(_env: Any, _session: Any) -> str | None:
+        return state.get("program")
+
     monkeypatch.setattr(gateways, "store_session", session)
+    monkeypatch.setattr(gateways, "stored_program", stored)
     monkeypatch.setattr(cache, "cached", row)
     monkeypatch.setattr(access, "owner_opened", opened)
     return state
@@ -340,6 +380,30 @@ def test_a_running_session_of_the_program_is_renewed_from_its_familys_record(cac
     cached["asked"].clear()
     assert asyncio.run(gateways.owner_target(env, session, desired())) is None  # type: ignore[arg-type]
     assert cached["asked"] == ["openai_subscription"]
+
+
+def test_the_stored_program_wins_over_an_entry_the_hub_no_longer_lists(
+    cached: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A session of the second program the hub does not list any more (`desired_of` falls back to the local row, which
+    names no program): the program this device provisioned it for decides its family - for the withdrawal (the body
+    names the family's wire, so the guest takes it and the key leaves the gateway at once) and for the renewal, which
+    keeps what the gateway holds rather than open the first program's record."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
+    session = SimpleNamespace(id="s1", model_access="api_key", owner_id=OWNER)
+    unlisted = desired(None, with_program=False)
+    monkeypatch.setattr(gateways, "desired_of", lambda _env, _session: unlisted)
+    cached["program"] = "codex-app-server"
+    assert asyncio.run(gateways.family_of_session(env, session)) == provision.OPENAI  # type: ignore[arg-type]
+    cached["rows"]["openai_api_key"] = (2, {})
+    assert asyncio.run(gateways.owner_target(env, session, unlisted)) == gateways.KEEP  # type: ignore[arg-type]
+    assert "anthropic_api_key" not in cached["asked"]
+    cached["program"] = None  # nothing stored: the entry decides, the first program's family for none
+    assert asyncio.run(gateways.family_of_session(env, session)) == provision.CLAUDE  # type: ignore[arg-type]
+    monkeypatch.setattr(gateways, "desired_of", lambda _env, _session: desired())
+    assert asyncio.run(gateways.family_of_session(env, session)) == provision.OPENAI  # type: ignore[arg-type]
 
 
 def test_the_programs_own_access_has_no_access_key() -> None:
