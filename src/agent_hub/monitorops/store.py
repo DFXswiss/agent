@@ -151,7 +151,7 @@ def interval(
 ) -> int:
     """Set the monitor's interval (module docstring); the interval afterwards."""
     _on(connection, task)
-    monitor = cast(monitors.Monitor, monitors.ensure(connection, task, now))
+    monitor = monitors.ensure(connection, task, now)
     if monitor.interval_s == interval_s:
         unchanged()
         return interval_s
