@@ -29,6 +29,7 @@ from agent_hub.failover import sweep as sweep_module
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 from agent_hub.handover import target as handover_target
 from agent_hub.model_credentials import store as credential_store
+from agent_hub.models import access as access_module
 from agent_hub.models.access import RECHECK, SHARED, UNAVAILABLE, Order, relay_online
 from agent_hub.operations import placement as child_placement
 from agent_hub.scheduler import load, reschedule, settings
@@ -592,6 +593,35 @@ def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
     assert row is not None and row[0] is None  # the pin is its binding, never a Claude family
     [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
     assert (entry["access"]["kind"], entry["agent_program"]) == (kind, "codex-app-server")
+
+
+@pytest.mark.parametrize("body", [CODEX_KEY, CODEX_LOGIN], ids=["api_key", "subscription"])
+def test_the_second_programs_family_is_left_out_once_the_task_read_production_logs(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str]
+) -> None:
+    """Production logs stay with Anthropic (ADR-775 section 3, the rule of `walk` for the first program's steps): once
+    the task has read production logs the second program's family is outside, its own step is left out before any
+    record is read (fail closed), and the session gets no access with `model_quota_exhausted` - with a usable record
+    too, never a fallback."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, body).status_code == 200
+    _record(keys, keys.bill.scene.writer.id, f"openai_{body['access_kind']}")
+    _task, session = desk.started()
+    assert _order(keys, session)[:2] == (body["access_kind"], "own")
+    hub = keys.hub
+    with hub.pool.connection() as connection:
+        facts = access_module.facts_of(connection, session, T0, hub.config.platform_root_key)
+        assert facts is not None and not facts.logs
+
+        def never(*_args: Any) -> Any:
+            raise AssertionError("no record is read once the task has read production logs")
+
+        monkeypatch.setattr(access_module, "program_step", never)
+        read = dataclasses.replace(facts, logs=True)
+        assert access_module._program_order(connection, read) == Order(reason=access_module.QUOTA)
+        # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
+        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None)) is None
 
 
 def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:

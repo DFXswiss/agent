@@ -67,7 +67,9 @@ free access:
   the order): once the session's task has read production logs (`LOGS_READ`, `Facts.logs`), a step outside
   Anthropic (DFX access, `platform`) is left out for every decision, whatever the settings allow, and offered as no
   choice; what is left decides as for a used-up access, and with nothing left the session gets no access with
-  `model_quota_exhausted`. The runner still claims a start on DFX access at the hub before it makes it
+  `model_quota_exhausted`. The same holds for the one own step of a session pinned to the second agent program's
+  family (`_program_order`): outside Anthropic, left out once its task has read production logs. The runner still
+  claims a start on DFX access at the hub before it makes it
   (`agent_runner.model.ordered`, `agent_hub.loki.claims`) and refuses the order when the task read the logs meanwhile.
 
 **One model and provider family per session** (ADR-791; ADR-818 section 11). A session is bound to one provider
@@ -1435,11 +1437,20 @@ def _program_order(connection: Connection, facts: Facts) -> Order | None:
     (`program_step`) taken like the first program's own step - free: the pinned kind from the own record (`OWN`);
     not usable on the device: a wait until it is tried again (a child session as on a used-up access); missing:
     `combination_unavailable` with the detail `credential` (`_pinned_order`). No relay, executor or other kind is a
-    condition or a fallback. None for every other session."""
+    condition or a fallback. None for every other session.
+
+    **Production logs stay with Anthropic** (ADR-775 section 3, the rule `walk` applies to the first program's steps):
+    the family is outside Anthropic, so once the session's task has read production logs (`Facts.logs`) its step is
+    left out whatever its record says - fail closed, before any record is read - and, nothing else being left, the
+    session gets no access with `model_quota_exhausted` (`order_of` with `Outcome.logs`), as a first-program session
+    whose only serving step is outside Anthropic."""
     pinned = facts.pinned
     if pinned is None or not pinned.further or pinned.relayed:
         return None
     out = Outcome()
+    if facts.logs:
+        out.logs = True  # the pinned step would serve the session: marked, never taken (`walk`)
+        return _pinned_order(facts, order_of(out, depth=facts.depth, credit_exhausted=False))
     found = program_step(connection, facts)
     if found.state != MISSING:
         _take(out, pinned.kind, found)
