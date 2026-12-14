@@ -1603,6 +1603,9 @@ notices: {<session>: text}}`), not in a table of its own.
 - Item: Tool
   - Hub: `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout)
     A file whose header holds `-- transaction: none` (an index built concurrently) runs after the transaction of the others, statement by statement, under advisory lock `742180105`, taken by asking again every 0.1 s for at most the lock timeout, and stays pending until its last statement ran; it must be safe to run again (`agent_hub.db.migrate`).
+    Its statements must be split for sure: the loader refuses every lexical form it does not implement, among them dollar quotes, nested block comments, escape and Unicode strings and a backslash in a string (rule `outside`, the list in `agent_hub.db.migration_files`).
+    A migration inside a transaction must not require one outside a transaction, which runs after it in the same run (rule `requires_outside`).
+    Only the hub's series takes such files; the runner's store runs every file inside a transaction and refuses the header (rule `transaction`).
   - Runner: applied by `agent-runner` at start under advisory lock `742180200`
   - Guest: applied by `agent-guest` at start
 - Item: Version table

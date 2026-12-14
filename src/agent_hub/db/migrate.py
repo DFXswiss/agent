@@ -130,7 +130,7 @@ def default_directory() -> Traversable:
 
 def load_migrations(directory: Traversable | None = None) -> list[Migration]:
     """Every `*.sql` file of the directory in version order, after the rules of `agent_hub.db.migration_files`."""
-    return load(default_directory() if directory is None else directory)
+    return load(default_directory() if directory is None else directory, outside=True)
 
 
 def compose(migration: Migration, database: str, writer: str) -> sql.Composed:

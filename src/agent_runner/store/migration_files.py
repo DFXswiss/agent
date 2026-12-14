@@ -17,15 +17,31 @@ The header of a file - its leading lines that are comments or empty - may name m
 line that starts like a requirement but is not exactly one stem is refused.
 
 A header line `-- transaction: none` marks a migration that runs outside a transaction block, one statement at a time
-(`outside_transaction`, `split_statements`; the hub's `agent_hub.db.migrate`). Its statements end at a `;` outside
-quotes and comments; a comment after the `;` is allowed. A dollar-quoted body (`DO $$ ... $$`), an unterminated
-quote or an unterminated block comment cannot be split safely, so such a file is refused.
+(`outside_transaction`, `split_statements`), after the transaction of every other pending file of the run; only the
+hub's migration run applies such files (`agent_hub.db.migrate`, `load(..., outside=True)`). Its statements end at a
+`;` outside quotes and comments. `split_statements` implements only a part of PostgreSQL's lexical structure (chapter
+"Lexical Structure" of its documentation) and refuses every other form, so a file it cannot split for sure fails here
+and not at a release:
+
+- supported: key words and plain identifiers, quoted identifiers `"..."` with `""`, string constants `'...'` with
+  `''` (also two of them continued across a line break), numeric constants, operators, special characters other
+  than `$`, comments `-- ...` (also after the `;` of a statement) and block comments `/* ... */`;
+- refused: a `$` anywhere outside quotes and comments (dollar quotes such as `DO $$ ... $$`, positional parameters,
+  identifiers with `$`), a nested block comment, a quote right after a letter, digit, `_`, `$` or `&` (escape
+  strings `E'...'`, Unicode escapes `U&'...'` and `U&"..."`, bit strings `B'...'` and `X'...'`, `N'...'`, a typed
+  constant without a space such as `date'...'`), a backslash in a string constant (what it means depends on
+  `standard_conforming_strings`), and an unterminated quote or block comment.
+
+A migration inside a transaction must not require one outside a transaction (`-- requires:`): the hub applies the
+latter after the transaction of the former, whatever their versions.
 
 `load` refuses a file that breaks one of these rules with `MigrationFileError`, whose `rule` and `name` name the rule
 and the file (never its content): `name` (not `<version>_<name>.sql`), `encoding` (not UTF-8), `duplicate` (a version
 twice), `gap` (the numbers are not 1, 2, ... without a gap), `requires` (a malformed requirement line, or a required
-migration that is missing, in another series or not older) or `outside` (a migration outside a transaction whose
-statements cannot be split). `names` holds every file that breaks the rule - for
+migration that is missing, in another series or not older), `outside` (a migration outside a transaction whose
+statements cannot be split), `transaction` (a migration outside a transaction in a series whose run does not apply
+such files) or `requires_outside` (a migration inside a transaction that requires one outside a transaction). `names`
+holds every file that breaks the rule - for
 `duplicate` each file with that version, in name order - and `files` the same as file names, so a refusal names all of
 them (the hub release of 2026-12-10 stopped with only `failed files` for two hub migrations numbered 0106).
 """
@@ -55,6 +71,8 @@ RULE_DUPLICATE = "duplicate"
 RULE_GAP = "gap"
 RULE_REQUIRES = "requires"
 RULE_OUTSIDE = "outside"
+RULE_TRANSACTION = "transaction"
+RULE_REQUIRES_OUTSIDE = "requires_outside"
 
 
 class MigrationFileError(Exception):
@@ -155,7 +173,7 @@ def outside_transaction(text: str) -> bool:
 
 def _skip(text: str, at: int) -> int:
     """The position after the comment or quoted text that starts at `at`, `at` itself when none starts there;
-    ValueError for one without its end."""
+    ValueError for one without its end and for every form `split_statements` does not implement."""
     if text.startswith("--", at):
         end = text.find("\n", at)
         return len(text) if end < 0 else end
@@ -163,25 +181,33 @@ def _skip(text: str, at: int) -> int:
         end = text.find("*/", at + 2)
         if end < 0:
             raise ValueError("unterminated comment")
+        if "/*" in text[at + 2 : end]:
+            raise ValueError("nested comment")
         return end + 2
     quote = text[at]
     if quote not in "'\"":
         return at
+    if at > 0 and (text[at - 1].isalnum() or text[at - 1] in "_$&"):
+        raise ValueError("prefixed quote")
     end = at + 1
     while True:
-        end = text.find(quote, end)
-        if end < 0:
+        found = text.find(quote, end)
+        if found < 0:
             raise ValueError("unterminated quote")
-        if not text.startswith(quote, end + 1):
-            return end + 1
-        end += 2  # a doubled quote stands for itself
+        if quote == "'" and "\\" in text[end:found]:
+            raise ValueError("backslash in a string")
+        if not text.startswith(quote, found + 1):
+            return found + 1
+        end = found + 2  # a doubled quote stands for itself
 
 
 def split_statements(text: str) -> list[str]:
     """The statements of a migration outside a transaction, each with the comments before it, without the text
     around it: a statement ends at a `;` outside quotes and comments, and text without a statement (comments only) is
-    none. ValueError for a dollar quote (`DO $$ ... $$`, whose body holds `;`) and an unterminated quote or block
-    comment (module docstring)."""
+    none. ValueError for every lexical form it does not implement (module docstring): a `$` (dollar quotes such as
+    `DO $$ ... $$`, positional parameters), a nested block comment, a quote right after a letter, digit, `_`, `$` or
+    `&` (`E'...'`, `U&'...'`, `U&"..."`, `B'...'`, `X'...'`, `N'...'`, `date'...'`), a backslash in a string (its
+    meaning depends on `standard_conforming_strings`), and an unterminated quote or block comment."""
     found: list[str] = []
     start, at, code = 0, 0, False
     while at < len(text):
@@ -192,7 +218,7 @@ def split_statements(text: str) -> list[str]:
             continue
         char = text[at]
         if char == "$":
-            raise ValueError("dollar quote")
+            raise ValueError("dollar")
         if char == ";":
             if code:
                 found.append(text[start : at + 1].strip())
@@ -234,7 +260,8 @@ def read_file(file_name: str, raw: bytes) -> MigrationFile:
 
 
 def check_series(files: Iterable[MigrationFile]) -> list[MigrationFile]:
-    """The files in version order, after the series rules: unique versions, gapless numbers, valid requirements."""
+    """The files in version order, after the series rules: unique versions, gapless numbers, valid requirements, none
+    of a migration inside a transaction on one outside a transaction."""
     ordered = sorted(files, key=lambda item: (item.version, item.name))
     seen: set[int] = set()
     expected = 1
@@ -253,10 +280,18 @@ def check_series(files: Iterable[MigrationFile]) -> list[MigrationFile]:
             target = by_stem.get(required)
             if target is None or target.version >= item.version:
                 raise MigrationFileError(RULE_REQUIRES, item.stem)
+            if outside_transaction(target.text) and not outside_transaction(item.text):
+                raise MigrationFileError(RULE_REQUIRES_OUTSIDE, item.stem)
     return ordered
 
 
-def load(directory: Directory) -> list[MigrationFile]:
-    """Every `*.sql` file of the directory, in version order; other files are ignored."""
+def load(directory: Directory, *, outside: bool = False) -> list[MigrationFile]:
+    """Every `*.sql` file of the directory, in version order; other files are ignored. `outside`: the series' runner
+    applies migrations outside a transaction (the hub's); without it a file with that header is refused (rule
+    `transaction`, every such file named)."""
     entries = sorted((entry for entry in directory.iterdir() if entry.name.endswith(".sql")), key=lambda e: e.name)
-    return check_series(read_file(entry.name, entry.read_bytes()) for entry in entries)
+    files = check_series(read_file(entry.name, entry.read_bytes()) for entry in entries)
+    marked = tuple(item.stem for item in files if outside_transaction(item.text))
+    if marked and not outside:
+        raise MigrationFileError(RULE_TRANSACTION, marked[0], marked)
+    return files

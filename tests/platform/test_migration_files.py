@@ -214,25 +214,81 @@ def test_the_statements_of_a_migration_outside_a_transaction(mf: ModuleType) -> 
 
 
 @pytest.mark.parametrize(
+    "statement",
+    [
+        pytest.param("CREATE INDEX CONCURRENTLY a ON hub.b (c) WHERE d IS NULL;", id="key words and identifiers"),
+        pytest.param('SELECT "a""b;c" FROM "x;y";', id="quoted identifiers"),
+        pytest.param("SELECT 'a''b;c';", id="string constant"),
+        pytest.param("SELECT 'a;'\n  'b;';", id="string constants continued over a line break"),
+        pytest.param("SELECT 1.5e3, .5, 42, 0x1F;", id="numeric constants"),
+        pytest.param("SELECT a::text, b[1], (c) || d, e <> f, g.h FROM t;", id="operators and special characters"),
+        pytest.param("SELECT 1 /* a; block */ + 2;", id="block comment"),
+        pytest.param("SELECT 1 -- a; line comment\n + 2;", id="line comment"),
+    ],
+)
+def test_the_lexical_forms_the_statements_are_split_with(mf: ModuleType, statement: str) -> None:
+    assert mf.split_statements(f"{statement} -- after; it\n{statement}") == [
+        statement,
+        f"-- after; it\n{statement}",
+    ]
+
+
+@pytest.mark.parametrize(
     "body",
     [
-        "DO $$ BEGIN PERFORM 1; END $$;",
-        "DO $body$ BEGIN PERFORM 1; END $body$;",
-        "SELECT 'open;",
-        'SELECT "open;',
-        "SELECT 1; /* open",
+        pytest.param("DO $$ BEGIN PERFORM 1; END $$;", id="dollar quote"),
+        pytest.param("DO $body$ BEGIN PERFORM 1; END $body$;", id="tagged dollar quote"),
+        pytest.param("SELECT $1;", id="positional parameter"),
+        pytest.param("SELECT a$b;", id="identifier with a dollar"),
+        pytest.param(
+            "/* outer /* inner */ still a comment; */\nCREATE INDEX CONCURRENTLY a ON hub.audit (at);",
+            id="nested block comment",
+        ),
+        pytest.param("SELECT E'a\\'b;c\\'d';", id="escape string"),
+        pytest.param("SELECT e'a;b';", id="escape string lower case"),
+        pytest.param("SELECT U&'d\\0061t;a';", id="unicode escape string"),
+        pytest.param('SELECT U&"d;a";', id="unicode escape identifier"),
+        pytest.param("SELECT B'1010';", id="bit string"),
+        pytest.param("SELECT X'1F';", id="hexadecimal bit string"),
+        pytest.param("SELECT N'a;b';", id="national character string"),
+        pytest.param("SELECT date'2026-12-14';", id="typed constant without a space"),
+        pytest.param("SELECT 'a\\';b';", id="backslash in a string"),
+        pytest.param("SELECT 'open;", id="unterminated string"),
+        pytest.param('SELECT "open;', id="unterminated identifier"),
+        pytest.param("SELECT 1; /* open", id="unterminated block comment"),
     ],
 )
 def test_a_migration_outside_a_transaction_that_cannot_be_split_is_refused(
     mf: ModuleType, tmp_path: Path, body: str
 ) -> None:
-    with pytest.raises(ValueError, match=r"dollar quote|unterminated"):
+    with pytest.raises(ValueError, match=r"dollar|nested comment|prefixed quote|backslash|unterminated"):
         mf.split_statements(body)
     directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": f"-- transaction: none\n{body}\n"})
     assert _refused(mf, directory) == (mf.RULE_OUTSIDE, f"{ID}_x.sql")
     # inside a transaction the same text is no concern of the loader
     _write(tmp_path / "m", {f"{ID}_x.sql": f"{body}\n"})
     assert [item.stem for item in mf.load(tmp_path / "m")] == ["0001_a", f"{ID}_x"]
+
+
+def test_only_a_series_that_applies_them_takes_migrations_outside_a_transaction(mf: ModuleType, tmp_path: Path) -> None:
+    outside = "-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": outside, f"{ID + 1}_y.sql": outside})
+    with pytest.raises(mf.MigrationFileError) as caught:
+        mf.load(directory)
+    assert (caught.value.rule, caught.value.names) == (mf.RULE_TRANSACTION, (f"{ID}_x", f"{ID + 1}_y"))
+    assert [item.stem for item in mf.load(directory, outside=True)] == ["0001_a", f"{ID}_x", f"{ID + 1}_y"]
+
+
+def test_a_migration_inside_a_transaction_must_not_require_one_outside(mf: ModuleType, tmp_path: Path) -> None:
+    """The hub applies a migration outside a transaction after the transaction of every other pending file, so one
+    inside a transaction that builds on it would run first."""
+    outside = "-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+    files = {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": outside}
+    later = _write(tmp_path / "m", {**files, f"{ID + 1}_y.sql": f"-- requires: {ID}_x\nSELECT 1;\n"})
+    assert _refused(mf, later) == (mf.RULE_REQUIRES_OUTSIDE, f"{ID + 1}_y")
+    # one outside a transaction may build on either kind
+    allowed = {f"{ID + 1}_y.sql": f"-- requires: {ID}_x\n-- requires: 0001_a\n{outside}"}
+    assert len(mf.load(_write(tmp_path / "n", {**files, **allowed}), outside=True)) == 3
 
 
 def test_read_file_and_check_series(mf: ModuleType) -> None:
@@ -253,7 +309,7 @@ def test_stems_versions_and_errors(mf: ModuleType) -> None:
 
 
 def test_the_packaged_series_load_from_their_resources(mf: ModuleType) -> None:
-    hub = mf.load(resources.files("agent_hub.db").joinpath("migrations"))
+    hub = mf.load(resources.files("agent_hub.db").joinpath("migrations"), outside=True)
     runner = mf.load(REPO_ROOT / "src" / "agent_runner" / "store" / "migrations")
     assert hub[0].stem == "0001_hub"
     assert runner[0].stem == "0001_runner"
