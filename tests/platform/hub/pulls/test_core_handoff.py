@@ -528,6 +528,72 @@ def test_a_deleted_branch_a_tag_and_another_branch(writer: Connection) -> None:
     assert hand(writer, "push", gh.push(double(), "refs/heads/lonely", HEAD, NEW_HEAD, 1000), 6) == []
 
 
+# --- the one-review waiver ----------------------------------------------------------------------------------------
+
+
+def one_review_ready(writer: Connection, authors: list[str] | None) -> None:
+    """Pull request 12 merge-ready with only its Review 1, as the reader stored it; the repository's waiver list."""
+    opened(writer)
+    hand(
+        writer,
+        "check_run",
+        gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1001),
+        2,
+    )
+    writer.execute(
+        "UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true, review1_count = 1,"
+        " review1_result = 'no_defect', review1_head_sha = head_sha, review1_on_head = true, merge_ready = true,"
+        " class = 'merge_ready'"
+    )
+    writer.execute("UPDATE hub.core_repo SET one_review_authors = %s", (authors,))
+
+
+WAIVER_CASES = [
+    # the author is in the list (GitHub's logins ignore case): the waiver holds, Review 1 is enough
+    (["OctoCat", "other"], "merge_ready", True),
+    # a list without the author: Review 2 is missing
+    (["other"], "waiting", False),
+    # the reader has not read the list yet: the stored decision stays
+    (None, "merge_ready", True),
+]
+
+
+@pytest.mark.parametrize(("authors", "pull_class", "merge_ready"), WAIVER_CASES)
+def test_a_payload_write_decides_the_waiver_by_the_list_or_keeps_the_stored_one(
+    writer: Connection, authors: list[str] | None, pull_class: str, merge_ready: bool
+) -> None:
+    listed(writer)
+    one_review_ready(writer, authors)
+    hand(writer, "pull_request", gh.pull_request(double(), pull(labels=["ci", "x"]), "labeled", 1100), 3)
+    found = row(writer)
+    assert (found["labels"], found["class"], found["merge_ready"]) == (["ci", "x"], pull_class, merge_ready)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == (
+        [] if merge_ready else [("class", "merge_ready", "waiting")]
+    )
+
+
+@pytest.mark.parametrize(("authors", "pull_class", "merge_ready"), WAIVER_CASES)
+def test_a_check_write_decides_the_waiver_by_the_list_or_keeps_the_stored_one(
+    writer: Connection, authors: list[str] | None, pull_class: str, merge_ready: bool
+) -> None:
+    listed(writer)
+    one_review_ready(writer, authors)
+    hand(writer, "status", gh.status(double(), CommitStatus(5, HEAD, "agent/migrations", "success"), 1100), 3)
+    found = row(writer)
+    assert (found["ci_counts"], found["class"], found["merge_ready"]) == ({"success": 2}, pull_class, merge_ready)
+    assert [item[:3] for item in changes(writer) if item[4] == 3] == (
+        [] if merge_ready else [("class", "merge_ready", "waiting")]
+    )
+
+
+def test_without_the_list_a_change_the_waiver_does_not_decide_is_written(writer: Connection) -> None:
+    listed(writer)
+    one_review_ready(writer, None)
+    hand(writer, "status", gh.status(double(), CommitStatus(5, HEAD, "agent/migrations", "failure"), 1100), 3)
+    assert (row(writer)["class"], row(writer)["merge_ready"]) == ("red", False)
+    assert ("class", "merge_ready", "red") in [item[:3] for item in changes(writer)]
+
+
 # --- safety, throttle, queue --------------------------------------------------------------------------------------
 
 

@@ -3177,11 +3177,21 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 
 - Method and path: `POST /v1/github/webhooks`
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
-  - Answer: GitHub's delivery (`X-GitHub-Event`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}` or `{status:"ignored"}` (an event outside `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues`, `ping`);
+  - Answer: GitHub's delivery (`X-GitHub-Event`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}` or `{status:"ignored"}`
+    (an event outside `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues`, `ping`);
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
     stores event, action and times, the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and hints `github_events` to every active platform device; audit: the generic row;
-    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the same transaction to the hub's pull reader in memory (`agent_hub.pulls.handoff`): a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one, `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again, a `push` to a listed branch sets the branch's head and marks the merge state of its open pull requests not current, each change a row of `hub.core_pull_change` with cause `delivery`;
-    after the commit the reads GitHub must answer go into the reader's dirty queue (`agent_hub.pulls.queue`: the pull request for `pull_request`, a review, a review comment or a comment, every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event, the branch and the pull requests into it or of it for a push, the repository for `issues`); a database error of the hand-off rolls back the hand-off only, the delivery is stored all the same
+    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the same transaction to the hub's pull reader in memory (`agent_hub.pulls.handoff`):
+    a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
+    `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again,
+    a `push` to a listed branch sets the branch's head and marks the merge state of its open pull requests not current,
+    each change a row of `hub.core_pull_change` with cause `delivery`;
+    the one-review waiver follows `hub.core_repo.one_review_authors`, and while that list is not read yet the stored `class` and `merge_ready` stay where the waiver alone would decide them;
+    after the commit the reads GitHub must answer go into the reader's dirty queue (`agent_hub.pulls.queue`):
+    the pull request for `pull_request`, a review, a review comment or a comment,
+    every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,
+    the branch and the pull requests into it or of it for a push, the repository for `issues`;
+    a database error of the hand-off rolls back the hand-off only, the delivery is stored all the same
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`

@@ -23,8 +23,10 @@ change of a pull request's state, head, draft, CI or class is a row of `hub.core
   current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base).
 
 The derived fields (`class`, `counted`, `merge_ready`, `release`, `on_head` of the reviews) are computed again with
-every write (`agent_hub.pulls.derive`; the one-review waiver of `.github/pr-guard.json` is the reader's, so the
-hand-off never sets it).
+every write (`agent_hub.pulls.derive`). The one-review waiver applies when the pull request's author is in the
+repository's `hub.core_repo.one_review_authors`, the list of its `.github/pr-guard.json` that the reader keeps. While
+the reader has not read that list yet (NULL), the hand-off never decides the waiver: where the waiver alone would decide
+`merge_ready` and the class, the stored row keeps both, and no class change is written for it.
 
 **Queued reads** (`Read`, put into `agent_hub.pulls.queue.QUEUE` by `enqueue` after the commit, reasons of
 `queue.REASONS`):
@@ -99,6 +101,7 @@ PULL_COLUMNS = (
     "review2_result",
     "review2_head_sha",
     "class",
+    "merge_ready",
 )
 WRITTEN = (
     "title",
@@ -132,6 +135,7 @@ NEW_PULL = {
     "review2_result": None,
     "review2_head_sha": None,
     "class": None,
+    "merge_ready": None,
 }
 
 
@@ -146,12 +150,14 @@ class Read:
 
 @dataclass(frozen=True)
 class Repo:
-    """A listed core repository: its row, its organization, its counting base and its listed branches."""
+    """A listed core repository: its row, its organization, its counting base, its listed branches and the authors of
+    its one-review waiver (None while the reader has not read them)."""
 
     id: UUID
     org_id: UUID
     counting_base: str | None
     branches: frozenset[str]
+    one_review_authors: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -285,14 +291,21 @@ def listed_repos(connection: Any, full_name: str) -> list[Repo]:
     """The listed core repositories named `full_name` (one per organization that lists it)."""
     rows = connection.execute(
         "SELECT r.id, r.org_id, r.default_branch,"
-        " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}')"
+        " COALESCE(array_agg(b.name) FILTER (WHERE b.unlisted_at IS NULL AND b.name IS NOT NULL), '{}'),"
+        " r.one_review_authors"
         " FROM hub.core_repo r LEFT JOIN hub.core_branch b ON b.repo_id = r.id"
         " WHERE r.full_name = %s AND r.unlisted_at IS NULL GROUP BY r.id ORDER BY r.id",
         (full_name,),
     ).fetchall()
     return [
-        Repo(row_id, org_id, derive.counting_base(names, default_branch), frozenset(names))
-        for row_id, org_id, default_branch, names in rows
+        Repo(
+            row_id,
+            org_id,
+            derive.counting_base(names, default_branch),
+            frozenset(names),
+            None if authors is None else frozenset(login.lower() for login in authors),
+        )
+        for row_id, org_id, default_branch, names, authors in rows
     ]
 
 
@@ -340,6 +353,18 @@ def _value(value: object) -> str | None:
     return str(value)
 
 
+def derived(facts: derive.Facts, repo: Repo, author: str, old: Mapping[str, Any] | None) -> dict[str, object]:
+    """The derived columns of `facts` (module docstring): with the repository's waiver list the author decides the
+    one-review waiver; without it, where the waiver alone would decide, the stored `class` and `merge_ready` stay."""
+    if repo.one_review_authors is not None:
+        one_review = author.lower() in repo.one_review_authors  # GitHub's logins ignore case
+        return dict(derive.derive(facts, repo.counting_base, one_review=one_review).columns())
+    without = dict(derive.derive(facts, repo.counting_base).columns())
+    if old is None or without == derive.derive(facts, repo.counting_base, one_review=True).columns():
+        return without
+    return {**without, "class": old["class"], "merge_ready": old["merge_ready"]}
+
+
 def store_pull(
     connection: Any,
     repo: Repo,
@@ -370,7 +395,7 @@ def store_pull(
         review2_head_sha=row["review2_head_sha"],
     )
     previous_class = row["class"]
-    row.update(derive.derive(facts, repo.counting_base).columns())
+    row.update(derived(facts, repo, row["author"], old))
     written = [Jsonb(row[name]) if name == "ci_counts" else row[name] for name in WRITTEN]
     if old is None:
         connection.execute(
