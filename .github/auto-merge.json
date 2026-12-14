@@ -47,6 +47,8 @@
         "tests/platform/contracts/test_ctr02.py",
         "tests/platform/contracts/harness.py",
         "tests/platform/migrations/test_positions.py",
+        "tests/platform/migrations/test_released.py",
+        "web/tests/core/crypto/imports.test.ts",
         "tests/platform/tool/realhub/test_examples.py",
         "tests/platform/tool/test_workflows.py",
         "tests/platform/tool/test_task_combination.py",

@@ -2721,6 +2721,8 @@ def test_this_repositorys_own_classes_file_is_in_form() -> None:
         "tests/platform/runner/github/test_label_ci.py",
         "tests/platform/runner/ci/test_controller.py",
         "web/tests/scripts/list-markup.test.ts",
+        "tests/platform/migrations/test_released.py",
+        "web/tests/core/crypto/imports.test.ts",
         "web/tests/ui/setup.ts",
         "tests/platform/runner/crypto/copy_tool.py",
         "tests/platform/runner_decisions/allowed.json",
