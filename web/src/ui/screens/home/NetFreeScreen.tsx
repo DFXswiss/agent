@@ -20,7 +20,7 @@ import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
 import { useChartCode } from '../../charts/Chart';
-import { writableWorkgroups } from '../../../core/tasks/send';
+import { newTaskTarget } from '../../../core/tasks/send';
 import { useOrgView } from '../tasks/hooks';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscriptions/NetFree';
@@ -46,11 +46,10 @@ export function HomeNetFreeScreen() {
   const show = search.get('show');
   if (show !== null) return <Navigate to={`${base}/situation?show=${encodeURIComponent(show)}`} replace />;
   if (search.get('by') === 'person') return <Navigate to={`${base}/people`} replace />;
-  // "New task" (`?new=1`) opens the composer of the workgroup the start page's composer preselected – the default
-  // workgroup first, else the first one the user may write – once the organization is read; one who may write none
-  // stays here
-  const wg = search.get('new') === '1' ? writableWorkgroups(view.state, view.userId)[0] : undefined;
-  if (wg !== undefined) return <Navigate to={`${base}/w/${encodeURIComponent(wg)}?new=1`} replace />;
+  // "New task" (`?new=1`) opens the composer of the workgroup the start page's composer preselected (`newTaskTarget`)
+  // once the organization is read; one who may write none stays here
+  const target = search.get('new') === '1' ? newTaskTarget(org, view.state, view.userId) : null;
+  if (target !== null) return <Navigate to={target.to} replace />;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   const { page } = state;
   return (

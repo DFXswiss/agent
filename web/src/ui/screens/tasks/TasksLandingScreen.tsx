@@ -39,7 +39,7 @@ import { formatNumber } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { readableWorkgroups } from '../../../core/tasks/overview';
-import { writableWorkgroups } from '../../../core/tasks/send';
+import { newTaskTarget, writableWorkgroups } from '../../../core/tasks/send';
 import { STATUSES } from '../../../core/tasks/tickets';
 import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
@@ -112,10 +112,9 @@ export function TasksLandingScreen() {
   const writable = writableWorkgroups(state, userId);
   const wgName = (id: string) => directory.workgroups.get(id) ?? t('tasks.wg.unnamed');
   // the composer of a first task: on the start page, or – while the start page of net free is on, which has none
-  // (ADR-1189) – behind "New task" of the default workgroup's page (`?new=1` opens it)
-  const create = netFree
-    ? `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(state.defaultWg)}?new=1`
-    : `/o/${encodeURIComponent(org)}`;
+  // (ADR-1189) – behind "New task" of the workgroup the start page's composer preselected (`newTaskTarget`); a user
+  // who may write no workgroup gets no way there (the note of `StartViews` says why)
+  const create = netFree ? newTaskTarget(org, state, userId) : { wg: null, to: `/o/${encodeURIComponent(org)}` };
   if (FULL_LIST_KEYS.some((key) => params.has(key)))
     return <Navigate replace to={`${base}/all?${params.toString()}`} />;
   const figure = (id: string, label: string, value: number | undefined, query: string): Figure => ({
@@ -178,16 +177,20 @@ export function TasksLandingScreen() {
             empty={
               <div className="flex flex-col items-start gap-2 text-gray-700">
                 <p>{t('tasks.overview.empty')}</p>
-                <p>{t(netFree ? 'tasks.overview.how.workgroup' : 'tasks.overview.how')}</p>
-                <Link
-                  className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
-                  to={create}
-                  data-testid="tasks.overview.create"
-                >
-                  {netFree
-                    ? t('tasks.overview.create.workgroup', { wg: wgName(state.defaultWg) })
-                    : t('tasks.overview.create')}
-                </Link>
+                {create !== null && (
+                  <>
+                    <p>{t(netFree ? 'tasks.overview.how.workgroup' : 'tasks.overview.how')}</p>
+                    <Link
+                      className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
+                      to={create.to}
+                      data-testid="tasks.overview.create"
+                    >
+                      {create.wg === null
+                        ? t('tasks.overview.create')
+                        : t('tasks.overview.create.workgroup', { wg: wgName(create.wg) })}
+                    </Link>
+                  </>
+                )}
               </div>
             }
           />
