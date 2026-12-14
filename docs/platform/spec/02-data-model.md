@@ -1073,13 +1073,15 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `central_certificate`
   - Columns: PK (`device_id`, `seq`), `seq` bigint ≥ 0, `sig` bytea (64 bytes), `created_at`; writer grants SELECT, INSERT (hub migration `20261210111730_central_executor`)
   - Notes: the root-signed central certificates of central executors (ADR-538 §1, step P1; 04-crypto.md §4.15a): every certificate is kept, one row per device and `seq`, nothing is changed or deleted (E-66); only the newest of a device (its highest `seq`) counts, a certificate with a higher `seq` takes the place of the older ones;
-    it is valid while the device's certification in the verified platform log lies at or before `seq` and has not ended (`agent_hub.central.store`); hub-wide, every self-contained export carries it completely (in the split form, the hub-wide file)
+    it is valid while the device's certification in the verified platform log lies at or before `seq` and has not ended (`agent_hub.central.store`); hub-wide, every self-contained export carries it completely.
+    In the split form of a backup the hub-wide file carries it once.
 - Table: `renewal_handover`
   - Columns: `id` PK, `device_id` (the sender), `executor_id`, `executor_seq` bigint ≥ 0 (the `platform_seq` of the executor's certification whose keys the copy is sealed to), `subscription_id`, `owner_id`, `base_version` bigint ≥ 0, `sealed` bytea (48 to 196608 bytes), `sig` bytea (64 bytes), `created_at`, `confirmed_at` NULL, `confirmed_by` NULL, `outcome` NULL (`written`, `gone`, `superseded`,
     `refused`; the three set together); UNIQUE (`device_id`, `subscription_id`, `base_version`, `executor_id`, `executor_seq`); index (`executor_id`, `executor_seq`, `created_at`) WHERE `confirmed_at` IS NULL; writer grants SELECT, INSERT, UPDATE (hub migration `20261211140635_renewal_handover`)
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
-    the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every self-contained export carries it completely (in the split form, the hub-wide file)
+    the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every self-contained export carries it completely.
+    In the split form of a backup the hub-wide file carries it once.
 - Table: `dfx_key`
   - Columns: `request_id` PK, `org_id`, `device_id`, `requested_at`, `issuer_device_id` NULL, `key_ref` NULL UNIQUE, `envelope` NULL (ciphertext to the org device), `issued_at` NULL, `booked_micro_usd` bigint ≥ 0, `booked_at` NULL, `revoked_at` NULL, `closed_at` NULL
   - Notes: one live key per org device and organization; the highest cumulative provider spend booked (`12-billing.md` §3)
@@ -1089,7 +1091,8 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `ui_health_daily`
   - Columns: (`day` date,`version`,`view`) PK; `reports`, `blocks`, `blocked_ms` bigint; `max_bucket` smallint
   - Notes: anonymous UI health counters of the web clients (`POST /v1/telemetry/ui`, ADR-086 §5, KOR-35): per UTC day, client version and view type (closed list `contracts/enums/ui-views.json`); no user, org, device, address or object ID; only the version the hub serves by name, others count as `other`; kept (E-66;
-    the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every self-contained export carries all rows (in the split form, the hub-wide file)
+    the former 90-day purge job is removed, and the trigger `ui_health_daily_kept` turns a delete into nothing); hub-wide (`08-monitoring.md` §6.1), so every self-contained export carries all rows.
+    In the split form of a backup the hub-wide file carries them once.
 
 CPU health (CPU-HEALTH, hub migration `20261210090918_cpu_health`): `metric_sample` also holds, for a workgroup VM and
 a work VM, what the runner measured inside the guest - `cpu_busy_ratio` (real, 0..1), for a work VM
@@ -1351,7 +1354,8 @@ where the trigger names a hub-wide table; a row without any owner is stored with
 (KONZEPT part D, E-66 (f)).
 `row_history` rows go to the export of the
 scope they name (org, its workgroups, users, devices, tasks and sessions); rows of kind `hub` (the hub-wide tables:
-the community, the platform's invitations) go into every export, also into every org file of the split form (§3).
+the community, the platform's invitations) go into every export.
+In the split form of a backup (§3) they go into every org file, since `row_history` is no hub-wide table.
 The history of a VM start queue follows its live
 rule: only the queues of devices the organization owns, with only the entries that name the organization's own tasks.
 The archives follow their live tables (objects by `org_id`, chunks by their archived object, receipts, samples and
@@ -1376,11 +1380,13 @@ and moves the column's sequence past the highest (`setval`).
   Besides every row of the org and of its principals, each self-contained org export
   holds the hub-wide single chains complete – platform log and the whole audit chain with checkpoints, including
   other orgs' entries – so it is an operator backup, not an org data takeout (DR-01 decision 1,
-  `runbooks/export-restore.md`); in the split form, the hub-wide file holds them.
+  `runbooks/export-restore.md`).
+  In the split form of a backup the hub-wide file holds them instead.
   Split form of a backup of every org (`runbooks/export-restore.md` §1a): `agent-hub export --split --out-dir <dir> [--org <id> …]` writes, from ONE `REPEATABLE READ, READ ONLY` snapshot while the hub runs, `hub-wide.jsonl` and `org-<id>.jsonl` of every named org (every org when none is named) into a directory that exists only once every file is complete.
   `hub-wide.jsonl` holds the tables every self-contained export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`; the rows; a trailer `trailer`, `rows`, `sha256`, `signature`, the signature over `agent-hub-export-hub-wide-v1`, the hub key ID, the rows and the digest).
   An org file of the split form leaves those tables out; its header ends with `hub_wide` `{"sha256","rows"}`, the trailer digest and row count of its hub-wide file.
   Restore takes the org files with their one hub-wide file and refuses a missing, second or other hub-wide file; nothing is left out, and the audit chain is complete in the hub-wide file.
+  A hub without any org has no split backup (`failed org`): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone is no whole backup, and restore refuses one no org file names.
   Required for disaster recovery tests (`07-testing.md` §5.6).
 
 ## 4. Runner store (PostgreSQL schema `runner`, local cluster)

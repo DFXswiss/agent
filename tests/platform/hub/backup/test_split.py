@@ -5,13 +5,19 @@ command `agent-hub export --split --out-dir`."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import os
+import subprocess
+import sys
+import threading
+import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, cast
 from uuid import UUID
 
 import psycopg
@@ -23,9 +29,11 @@ from agent_hub.audit.query import verify as verify_audit
 from agent_hub.backup import cli as backup_cli
 from agent_hub.backup import export as export_module
 from agent_hub.backup import restore as restore_module
+from agent_hub.backup.cli import leftovers
 from agent_hub.backup.export import (
     HUB_WIDE_FORMAT,
     HUB_WIDE_NAME,
+    OrgsMissing,
     OrgUnknown,
     hub_wide_signed_text,
     line,
@@ -33,7 +41,7 @@ from agent_hub.backup.export import (
     write_split,
 )
 from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, Source, restore
-from agent_hub.backup.tables import HUB_WIDE, RULES
+from agent_hub.backup.tables import ALL_ROWS, HUB_WIDE, RULES, TableRule
 from agent_hub.config import load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
 from tests.platform.hub.backup.support import Estate, Json, lines, resign, rows_of, table_rows
@@ -215,20 +223,51 @@ def _rewrite_refused(database: HubDatabase) -> bool:
     return False
 
 
+def locked_tables(database: HubDatabase, pid: int) -> set[str]:
+    """The hub tables on which the backend `pid` holds a granted `ACCESS SHARE` lock (`pg_locks`)."""
+    with database.admin() as admin:
+        found = admin.execute(
+            "SELECT c.relname::text FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+            " JOIN pg_namespace n ON n.oid = c.relnamespace"
+            " WHERE l.pid = %s AND l.mode = 'AccessShareLock' AND l.granted AND n.nspname = 'hub'",
+            (pid,),
+        ).fetchall()
+    return {str(row[0]) for row in found}
+
+
+EXPORTED = {rule.table for rule in RULES}
+
+
+def spy_locks(monkeypatch: pytest.MonkeyPatch, database: HubDatabase, name: str, seen: list[set[str]]) -> None:
+    """Before the export's function `name` runs (its first read of a hub table), keep the tables its backend holds."""
+    real = getattr(export_module, name)
+
+    def spy(connection: Any, *args: Any, **named: Any) -> Any:
+        seen.append(locked_tables(database, connection.info.backend_pid))
+        return real(connection, *args, **named)
+
+    monkeypatch.setattr(export_module, name, spy)
+
+
 def test_a_table_rewrite_during_the_backup_waits_and_the_backup_holds_every_row(
-    estate: Estate, migrated_db: HubDatabase
+    estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After the hub-wide file and before the org files (whose `work_log` is not read yet), a migration's rewrite of
-    `work_log` cannot get its lock: every table is locked before the first read, so the org file holds every row."""
+    """Before its first read of a hub table the export's backend holds an `ACCESS SHARE` lock on every table of the
+    rules (`pg_locks`); so after the hub-wide file and before the org files (whose `work_log` is not read yet) a
+    migration's rewrite of `work_log` cannot get its lock, and the org file holds every row."""
     stored = estate.rows("SELECT count(*) FROM hub.work_log WHERE org_id = %s", estate.org)[0][0]
     assert stored > 0
     refused: list[bool] = []
+    seen: list[set[str]] = []
+    spy_locks(monkeypatch, migrated_db, "export_tables", seen)  # right after `_snapshot`, before any hub table
 
     def rewrite_meanwhile(name: str) -> None:
         if name == org_file_name(UUID(estate.org)):
             refused.append(_rewrite_refused(migrated_db))
 
     files, _written = split_backup(estate, before=rewrite_meanwhile)
+    assert len(seen) == 1
+    assert seen[0] >= EXPORTED, sorted(EXPORTED - seen[0])
     assert refused == [True]
     assert len(rows_of(files[org_file_name(UUID(estate.org))], "work_log")) == stored
     assert not _rewrite_refused(migrated_db)  # after the backup the migration runs
@@ -237,10 +276,13 @@ def test_a_table_rewrite_during_the_backup_waits_and_the_backup_holds_every_row(
 def test_a_table_rewrite_during_a_self_contained_export_waits(
     estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The self-contained export has the same window (between its first read and the read of `work_log`)."""
+    """The self-contained export has the same window (between its first read and the read of `work_log`) and the same
+    locks before its first read (the header)."""
     stored = estate.rows("SELECT count(*) FROM hub.work_log WHERE org_id = %s", estate.org)[0][0]
     real = export_module.select
     refused: list[bool] = []
+    seen: list[set[str]] = []
+    spy_locks(monkeypatch, migrated_db, "header", seen)
 
     def rewrite_meanwhile(*args: Any, **named: Any) -> Any:
         refused.append(_rewrite_refused(migrated_db))
@@ -248,6 +290,8 @@ def test_a_table_rewrite_during_a_self_contained_export_waits(
 
     monkeypatch.setattr(export_module, "select", rewrite_meanwhile)
     data = estate.export()
+    assert len(seen) == 1
+    assert seen[0] >= EXPORTED, sorted(EXPORTED - seen[0])
     assert refused == [True]
     assert len(rows_of(data, "work_log")) == stored
 
@@ -562,6 +606,293 @@ def test_a_leftover_of_a_killed_backup_is_refused_or_cleaned_on_request(
     assert all(path.is_dir() for path in kept)
     assert (tmp_path / ".exports.fedcba9876543210.partial").is_file()
     assert sorted(path.name for path in out.iterdir()) == sorted(split_backup(estate)[0])
+
+
+def waits_for_lock(database: HubDatabase, table: str) -> bool:
+    """Some backend waits for a lock on `hub.<table>` (`pg_locks`)."""
+    with database.admin() as admin:
+        found = admin.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND relation = %s::regclass)", (f"hub.{table}",)
+        ).fetchone()
+    return bool(found and found[0])
+
+
+def wait_until(condition: Callable[[], bool], seconds: float = 60.0) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline, "the condition did not hold in time"
+        time.sleep(0.05)
+
+
+def export_process(*argv: str) -> subprocess.Popen[bytes]:
+    """`agent-hub export …` in a process of its own, with this process's environment (the hub of `source_env`)."""
+    program = "import sys; from agent_hub.cli import main; sys.exit(main(sys.argv[1:]))"
+    return subprocess.Popen(
+        [sys.executable, "-c", program, "export", *argv],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_running_backup_is_neither_removed_nor_called_a_leftover(
+    estate: Estate, migrated_db: HubDatabase, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two processes for one `--out-dir`: run A waits in its `LOCK` behind a session that holds `work_log` exclusively,
+    holding the lock of its partial directory; run B refuses with `failed running <A's directory>`, with and without
+    `--clean-leftovers`, removes nothing and leaves nothing; A then completes its backup."""
+    out = tmp_path / "exports"
+    with migrated_db.admin(autocommit=False) as holder:
+        holder.execute("LOCK TABLE hub.work_log IN ACCESS EXCLUSIVE MODE")
+        first = export_process("--split", "--out-dir", str(out))
+        try:
+            wait_until(lambda: len(leftovers(out)) == 1 and waits_for_lock(migrated_db, "work_log"))
+            running = leftovers(out)[0]
+            assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+            assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 1
+            assert capsys.readouterr().err.splitlines() == [f"failed running {running}"] * 2
+            assert leftovers(out) == [running]
+            assert [path.name for path in tmp_path.iterdir()] == [running.name]
+        finally:
+            holder.rollback()
+        stdout, stderr = first.communicate(timeout=120)
+    assert (first.returncode, stderr) == (0, b"")
+    assert len(stdout.splitlines()) == len(split_backup(estate)[0])
+    assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_partial_directory_another_process_removed_is_no_existing_directory(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another process removes the complete partial directory just before its rename: `failed partial_gone`, not
+    `failed out_exists`, and nothing of the backup's name exists."""
+    real_rename = os.rename
+
+    def removed_first(source: Path, destination: Path) -> None:
+        subprocess.run(["rm", "-r", str(source)], check=True)
+        real_rename(source, destination)
+
+    monkeypatch.setattr(os, "rename", removed_first)
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert capsys.readouterr().err == "failed partial_gone\n"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+def test_another_rename_error_is_a_failed_write(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def cross_device(source: Path, destination: Path) -> None:
+        raise OSError(errno.EXDEV, "cross-device link")
+
+    monkeypatch.setattr(os, "rename", cross_device)
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert capsys.readouterr().err == "failed write\n"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_symbolic_link_named_like_a_leftover_is_neither_followed_nor_removed(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "keep").write_bytes(b"keep")
+    link = tmp_path / ".exports.0123456789abcdef.partial"
+    link.symlink_to(elsewhere, target_is_directory=True)
+    out = tmp_path / "exports"
+    assert leftovers(out) == []
+    assert main_cli.main(["export", "--split", "--out-dir", str(out), "--clean-leftovers"]) == 0
+    assert capsys.readouterr().err == ""
+    assert link.is_symlink()
+    assert (elsewhere / "keep").read_bytes() == b"keep"
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([link.name, "elsewhere", "exports"])
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_leftover_that_is_gone_before_its_lock_is_skipped(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A partial directory listed but removed before this run locks it (its run ended meanwhile) is no refusal."""
+    out = tmp_path / "exports"
+    real = backup_cli.leftovers
+    gone = tmp_path / ".exports.0123456789abcdef.partial"
+    monkeypatch.setattr(backup_cli, "leftovers", lambda target: [gone, *real(target)])
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 0
+    assert capsys.readouterr().err == ""
+    assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+
+
+@pytest.mark.usefixtures("source_env")
+def test_every_file_and_the_directory_are_on_the_disk_before_the_name_appears(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`fsync` of each complete file, then of the partial directory, then the rename, then `fsync` of the directory
+    that holds the new name: a crash of the host never leaves `<dir>` with files that are not on the disk."""
+    root = os.path.realpath(tmp_path)
+    events: list[tuple[str, ...]] = []
+    real_fsync, real_rename = os.fsync, os.rename
+
+    def fsync(descriptor: int) -> None:
+        path = os.readlink(f"/proc/self/fd/{descriptor}")
+        if path.startswith(root):
+            events.append(("fsync", path))
+        real_fsync(descriptor)
+
+    def rename(source: Path, destination: Path) -> None:
+        events.append(("rename", os.path.realpath(source), os.path.realpath(destination)))
+        real_rename(source, destination)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    out = tmp_path / "exports"
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 0
+    names = [item.split()[1] for item in capsys.readouterr().out.splitlines()]
+    assert len(names) == len(split_backup(estate)[0])
+    partial = next(event[1] for event in events if event[0] == "rename")
+    assert events == [
+        *(("fsync", f"{partial}/{name}") for name in names),
+        ("fsync", partial),
+        ("rename", partial, os.path.realpath(out)),
+        ("fsync", root),
+    ]
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_missing_parent_directory_is_a_failed_write(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """`--out-dir` (and `--out`) below a directory that does not exist: `failed write`, nothing is created."""
+    missing = tmp_path / "missing" / "x"
+    assert leftovers(missing) == []
+    assert main_cli.main(["export", "--split", "--out-dir", str(missing)]) == 1
+    assert main_cli.main(["export", "--org", str(new_id()), "--out", str(missing)]) == 1
+    assert capsys.readouterr().err.splitlines() == ["failed write", "failed write"]
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_rule_table_the_schema_lacks_is_refused_before_any_read(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The `LOCK` of `_snapshot` names a table of the rules the schema lacks: `failed value_unwritable` for both
+    forms, nothing left behind."""
+    monkeypatch.setattr(export_module, "RULES", (*RULES, TableRule("not_in_the_schema", ALL_ROWS)))
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert main_cli.main(["export", "--org", estate.org, "--out", str(tmp_path / "org.jsonl")]) == 1
+    assert capsys.readouterr().err.splitlines() == ["failed value_unwritable", "failed value_unwritable"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def hold_exclusively(database: HubDatabase, table: str, seconds: float) -> tuple[psycopg.Connection[Any], Any]:
+    """A session that holds `hub.<table>` in `ACCESS EXCLUSIVE` mode and lets it go after `seconds` at the latest."""
+    holder = database.admin(autocommit=False)
+    holder.execute(f"LOCK TABLE hub.{table} IN ACCESS EXCLUSIVE MODE")
+    timer = threading.Timer(seconds, holder.rollback)
+    timer.start()
+    return holder, timer
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_busy_table_ends_the_export_after_its_lock_timeout(
+    estate: Estate,
+    migrated_db: HubDatabase,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The export waits for a table another session holds exclusively at most `LOCK_TIMEOUT_MS` (here 300 ms; the
+    holder lets go after 30 s, so an export without the timeout would complete instead): `failed lock` for both forms,
+    nothing left behind. The export's transaction sets it, 60 s by default."""
+    assert export_module.LOCK_TIMEOUT_MS == 60_000
+    seen: list[str] = []
+    real = export_module.select
+
+    def timeout_seen(connection: Any, *args: Any, **named: Any) -> Any:
+        seen.append(str(cast(tuple[str], connection.execute("SHOW lock_timeout").fetchone())[0]))
+        return real(connection, *args, **named)
+
+    monkeypatch.setattr(export_module, "select", timeout_seen)
+    estate.export()
+    assert seen == ["1min"]
+    monkeypatch.setattr(export_module, "LOCK_TIMEOUT_MS", 300)
+    holder, timer = hold_exclusively(migrated_db, "work_log", 30)
+    try:
+        started = time.monotonic()
+        assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+        assert main_cli.main(["export", "--org", estate.org, "--out", str(tmp_path / "org.jsonl")]) == 1
+        assert time.monotonic() - started < 20
+    finally:
+        timer.cancel()
+        holder.rollback()
+        holder.close()
+    assert capsys.readouterr().err.splitlines() == ["failed lock", "failed lock"]
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+@pytest.mark.parametrize("split", [True, False])
+def test_a_deadlock_with_a_migration_ends_the_export_with_failed_lock(
+    estate: Estate,
+    migrated_db: HubDatabase,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    split: bool,
+) -> None:
+    """A migration holds the last table of the rules, the export waits for it holding the earlier ones, and the
+    migration then asks for the first: the deadlock detector ends the export after `deadlock_timeout` (the migration's
+    is set higher, so the export's check runs first) with `failed lock`, nothing left behind, and the migration goes
+    on."""
+    first, last = RULES[0].table, RULES[-1].table
+    migration = migrated_db.admin(autocommit=False)
+    migration.execute("SET LOCAL deadlock_timeout = '30s'")
+    migration.execute(f"LOCK TABLE hub.{last} IN ACCESS EXCLUSIVE MODE")
+    took: list[bool] = []
+
+    def migrate() -> None:
+        wait_until(lambda: waits_for_lock(migrated_db, last))
+        migration.execute(f"LOCK TABLE hub.{first} IN ACCESS EXCLUSIVE MODE")
+        took.append(True)
+
+    thread = threading.Thread(target=migrate)
+    thread.start()
+    try:
+        if split:
+            argv = ["export", "--split", "--out-dir", str(tmp_path / "exports")]
+        else:
+            argv = ["export", "--org", estate.org, "--out", str(tmp_path / "org.jsonl")]
+        assert main_cli.main(argv) == 1
+    finally:
+        thread.join(timeout=60)
+        migration.rollback()
+        migration.close()
+    assert took == [True]
+    assert capsys.readouterr().err == "failed lock\n"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_hub_without_any_org_has_no_split_backup(
+    migrated_db: HubDatabase, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub-wide file alone is no whole backup (the platform devices, invitations and nonces go only into org files,
+    and restore refuses a hub-wide file no org file names): a hub without any org is `failed org` before any file is
+    opened, and nothing is left behind."""
+    use(monkeypatch, hub_environ(migrated_db))
+    with migrated_db.admin() as admin:
+        assert admin.execute("SELECT count(*) FROM hub.org").fetchone() == (0,)
+    assert main_cli.main(["export", "--split", "--out-dir", str(tmp_path / "exports")]) == 1
+    assert capsys.readouterr().err == "failed org\n"
+    assert list(tmp_path.iterdir()) == []
+    opened: list[str] = []
+
+    def open_file(name: str) -> io.BytesIO:
+        opened.append(name)
+        return io.BytesIO()
+
+    config = load_config(hub_environ(migrated_db))
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection, pytest.raises(OrgsMissing):
+        write_split(connection, [], config.signer(), open_file, datetime.now(UTC))
+    assert opened == []
 
 
 def _terminate_on_select(monkeypatch: pytest.MonkeyPatch, database: HubDatabase) -> None:

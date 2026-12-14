@@ -35,24 +35,25 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
   `inbox_drained`, live and in its kept rows, as a platform device drains other orgs' workgroups and the column is
   read only while a connection lasts) and the newest VM start queue
   (`device_vm_queue`) only of the devices the organization owns, with only the entries that name its own tasks;
-- the anonymous UI health counters (`ui_health_daily`, hub-wide: complete in every self-contained export; in the
-  split form, in the hub-wide file);
+- the anonymous UI health counters (`ui_health_daily`, hub-wide, complete in every self-contained export);
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
   tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
-  (the community, the platform's invitations) in every export, also in every org file of the split form
-  (`row_history` is no hub-wide table);
+  (the community, the platform's invitations) in every export;
 - the archives `*_removed` (checkpoints and logs, attachments by the org; their chunks by the archived object;
   receipts, samples and rollups by device; the request nonces, live and archived, by the owner of their key: device keys
   with the device's org, agent and session keys with their user's orgs, an orchestrator pairing's key with its
-  session's org, the platform root's in every export and every org file of the split form, a key of no owner or of no
-  known form in none);
+  session's org, the platform root's in every export, a key of no owner or of no known form in none);
 - the passkey ceremonies of the org's users (`ceremony`) without their secrets: the challenge replaced by 32 zero
   bytes, `hub_value` a zero placeholder where it was set, `expires_at` at most the export time and `used_at`
   untouched, so a restored ceremony can never complete; a ceremony without a user goes with the user of its
-  pairing or the org of its invitation (a platform invitation's into every export, also every org file of the split
-  form), otherwise into no export;
+  pairing or the org of its invitation (a platform invitation's into every export), otherwise into no export;
 - rows with no owner at all (an anonymous agent pairing with its network address, its ceremonies and nonces; in
   `row_history` kind `none`) stay in the hub database only and go into no export (KONZEPT part D, E-66 (f)).
+
+In the split form of a backup (section 1a):
+
+- The UI health counters are in the hub-wide file, once.
+- The rows of kind `hub` of `row_history`, the request nonces of the platform root and the ceremonies of platform invitations are in every org file, because their rules select by kind or scope and not all rows (`row_history` is no hub-wide table).
 
 ### 1a. Split form: the hub-wide tables once per backup
 
@@ -76,17 +77,26 @@ Before its first read the transaction takes an `ACCESS SHARE` lock on every expo
 No insert, update or delete of the hub waits for these locks.
 A statement that needs an `ACCESS EXCLUSIVE` lock waits for the end of the export: `agent-hub migrate` waits at most its lock timeout of 60 s (`LOCK_TIMEOUT_MS` in `src/agent_hub/db/migrate.py`) and then fails with `failed lock`, and the hub's queries on that table queue behind the waiting statement meanwhile.
 So no release runs while an export runs; schedule releases outside the backup.
+The other direction: a statement that already holds an `ACCESS EXCLUSIVE` lock when the export starts (a migration, a `VACUUM FULL` of `agent-hub storage-reclaim`, a forgotten session) makes the export wait.
+The export waits at most 60 s for each such lock (`LOCK_TIMEOUT_MS` in `src/agent_hub/backup/export.py`, long enough to wait out a short maintenance statement), then it ends with `failed lock`, exit code 1 and nothing written, for both forms.
+A migration that holds a table late in the export's lock order and then asks for one the waiting export already holds is a deadlock: PostgreSQL ends the side whose `deadlock_timeout` (1 s by default) runs out first, normally the export, which started waiting first (`failed lock` after about a second, not after 60 s); it can also end the migration (`failed migrate`, its transaction rolled back).
+Run the backup again after the maintenance statement, or the release again after the backup.
 The snapshot holds back the vacuum of every row deleted or updated after it began, for as long as it runs; such rows are cleaned up once it ends.
 The call takes about as long as the per-organization exports it replaces, minus the repeated hub-wide part; a full nightly backup took 64 minutes on 2026-12-10, of which 144 s were the database dump.
 Its memory is bounded as for one export (section 2: blocks of at most 500 rows and about 16 MiB, every line written at once).
 
 **A directory of that name is always a whole backup.**
 The files (mode 0600) are written into a private partial directory next to `<dir>` (`.<dir>.<random>.partial`, mode 0700), which is renamed to `<dir>` only when every file is complete.
-Any failure removes the partial directory, and the call ends with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database` (also for the self-contained form).
+Each complete file and then the partial directory are written to the disk (`fsync`) before the rename, and the rename before the call ends, so a crash of the host never leaves `<dir>` with files whose data is not on the disk.
+Any failure removes the partial directory, and the call ends with `failed <step>` and exit code 1: a full disk is `failed write`, an unknown organization `failed org`, a lost database connection or another database error `failed database`, a table lock the export does not get `failed lock` (also for the self-contained form).
+A hub without any organization has no split backup (`failed org`, nothing written): the platform devices, the platform invitations and the hub's request nonces go only into org files, so a hub-wide file alone would be no whole backup, and the restore refuses one no org file names.
 A killed process leaves at most the hidden partial directory, never `<dir>`.
-The next call for the same `<dir>` refuses such a leftover with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
-With `--clean-leftovers` the call first removes the leftovers of exactly this `<dir>`: directories named `.<dir name>.<16 hex digits>.partial` next to it, nothing else.
+One call per `<dir>` runs at a time: a call holds an exclusive `flock` on its partial directory from its creation to its end.
+A partial directory of the same `<dir>` whose lock is held belongs to a running call and is refused with `failed running <path>`, with or without `--clean-leftovers`; nothing is removed.
+A partial directory whose lock is free was left by a killed call: the next call for the same `<dir>` refuses it with `failed leftover <path>`, because it can be a whole uncompressed backup on a disk that is short already.
+With `--clean-leftovers` the call first removes the leftovers of exactly this `<dir>`: directories named `.<dir name>.<16 hex digits>.partial` next to it whose lock is free, each while it holds that lock, nothing else (a symbolic link of such a name is neither followed nor removed).
 An existing `<dir>` is refused (`failed out_exists`), also one that appears during the call and is not empty.
+A partial directory another process removed before its rename is `failed partial_gone`.
 `--split` and `--out-dir` go together and exclude `--out`, and `--clean-leftovers` needs `--split` (`failed out_dir`); an organization named twice is `failed org`, and without `--split` exactly one `--org` is named (`failed org`).
 The files are not compressed: the caller compresses them after the call, and needs the room of the uncompressed set for that time.
 

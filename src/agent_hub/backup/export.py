@@ -24,7 +24,8 @@ split form holds every line of its self-contained form but the rows of those tab
 member `hub_wide` `{"sha256","rows"}`: the digest and row count of the trailer of its hub-wide file, covered by its own
 digest and signature. All files of one split backup are written in ONE snapshot transaction, so their schema and heads
 agree by construction while the hub keeps writing; the restore refuses an org file of the split form without exactly
-its hub-wide file (`agent_hub.backup.restore`). `write_export` writes the self-contained form.
+its hub-wide file (`agent_hub.backup.restore`), and a hub-wide file no org file names, so a hub without any org has no
+split backup (`OrgsMissing`). `write_export` writes the self-contained form.
 
 The rows are read in one `REPEATABLE READ, READ ONLY` transaction of the writer role: the file (or every file of a
 split backup) is one consistent snapshot while the hub keeps running. Before its first read the transaction takes an
@@ -32,7 +33,11 @@ split backup) is one consistent snapshot while the hub keeps running. Before its
 read yet. Those locks let every insert, update and delete of the hub pass; a statement that needs an `ACCESS EXCLUSIVE`
 lock (a migration's `ALTER TABLE`, `TRUNCATE`, `DROP`) waits for the end of the export - `agent-hub migrate` for at
 most its lock timeout of 60 s, then it fails with `failed lock` - and the hub's queries on that table queue behind the
-waiting statement meanwhile, so no release runs while an export runs. The snapshot holds back the vacuum of rows
+waiting statement meanwhile, so no release runs while an export runs. In the other direction the export waits for a
+statement that holds such a lock already at most `LOCK_TIMEOUT_MS` per table lock; a lock the export does not get in
+that time (`LockNotAvailable`), or a deadlock with a statement that holds a later table and then waits for an earlier
+one the export holds (`DeadlockDetected`, after the database's `deadlock_timeout`; the database ends either side), ends
+the export with nothing written (the CLI's `failed lock`). The snapshot holds back the vacuum of rows
 deleted or updated after it began, for as long as it runs. The hub stores only ciphertext and the metadata of
 04-crypto.md section 7 (02-data-model.md section 1.1), and the export copies stored values unchanged, so the file holds
 no plaintext.
@@ -100,10 +105,22 @@ SPLIT_HEADER_ORDER = (*HEADER_ORDER, "hub_wide")
 """The header of an org file of the split form: the self-contained header and the reference to its hub-wide file."""
 HUB_WIDE_REF_ORDER = ("sha256", "rows")
 NIL = UUID(int=0)
+LOCK_TIMEOUT_MS = 60_000
+"""How long the export waits for each table lock of `_snapshot` before it gives up (`LockNotAvailable`): a nightly run
+waits out a short maintenance statement that holds an `ACCESS EXCLUSIVE` lock (a migration's `ALTER TABLE`, which
+itself waits at most the same 60 s, `agent_hub.db.migrate.LOCK_TIMEOUT_MS`), while a forgotten session or a long
+`VACUUM FULL` of `storage-reclaim` ends the backup with a refusal instead of an endless wait. The database counts it per
+lock, so a run that meets several busy tables waits that long for each."""
 
 
 class OrgUnknown(LookupError):
     """No org with this ID exists."""
+
+
+class OrgsMissing(OrgUnknown):
+    """A split backup of a hub without any org (`write_split`): refused, because the rows the rules select by a platform
+    scope or kind (the platform devices with their principals, the platform invitations, the hub's request nonces,
+    `row_history` of kind `hub`) are written only into org files, so a hub-wide file alone is no whole backup."""
 
 
 @dataclass(frozen=True)
@@ -330,10 +347,12 @@ def _snapshot(connection: Connection) -> None:
     `ACCESS SHARE` lock on every table of the rules. A table rewrite (`ALTER ... TYPE`, a column with a volatile
     default, `TRUNCATE`) is not MVCC-safe: committed after the snapshot began on a table it has not read yet, the
     snapshot would see that table empty. With the locks such a statement waits for the end of the export (a migration
-    gives up after its lock timeout); one that holds its lock already makes the export wait. `LOCK` takes no snapshot,
-    so the snapshot begins after every lock is held. A table of the rules the schema lacks is ValueUnwritable, as in
-    `export_tables`."""
+    gives up after its lock timeout); one that holds its lock already makes the export wait, at most `LOCK_TIMEOUT_MS`
+    per lock (`LockNotAvailable`, module docstring). `SET` and `LOCK` take no snapshot (a `SELECT set_config(...)` would
+    take it), so the snapshot begins after every lock is held. A table of the rules the schema lacks is
+    ValueUnwritable, as in `export_tables`."""
     connection.execute(SNAPSHOT)
+    connection.execute(f"SET LOCAL lock_timeout = {int(LOCK_TIMEOUT_MS)}")
     names = ", ".join(f"hub.{rule.table}" for rule in RULES)
     try:
         connection.execute(f"LOCK TABLE {names} IN ACCESS SHARE MODE")
@@ -365,15 +384,18 @@ def write_split(
     """Write one split backup (module docstring): `HUB_WIDE_NAME` and the file of every org of `orgs` (every org of
     the snapshot when empty, by ID), all in ONE `REPEATABLE READ, READ ONLY` transaction, so the heads of every file
     agree by construction and rows written meanwhile belong to no file. The rows per file name, in writing order;
-    OrgUnknown for a named org the snapshot does not hold."""
+    OrgUnknown for a named org the snapshot does not hold, OrgsMissing (before any file is opened) when no org is named
+    and the snapshot holds none."""
     written: dict[str, int] = {}
     with connection.transaction():
         _snapshot(connection)
         tables = export_tables(connection)
+        chosen = list(orgs) or [row[0] for row in connection.execute("SELECT id FROM hub.org ORDER BY id")]
+        if not chosen:
+            raise OrgsMissing("no org")
         with open_file(HUB_WIDE_NAME) as out:
             reference = _hub_wide_file(connection, tables, signer, out, now)
         written[HUB_WIDE_NAME] = reference.rows
-        chosen = list(orgs) or [row[0] for row in connection.execute("SELECT id FROM hub.org ORDER BY id")]
         for org in chosen:
             with open_file(org_file_name(org)) as out:
                 written[org_file_name(org)] = _org_file(
