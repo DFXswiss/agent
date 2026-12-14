@@ -223,7 +223,8 @@ packages that add them.
 - Code: `combination_unavailable`
   - Where: task wait, session failure, operation, request
   - Class: `option`
-  - Why it is needed: a task's combination never falls back to another one (E-81, ADR-1027 §6), so it fails visibly when it cannot run: no device announces its program (`device_runtime`), the owner holds no record of its access kind (`credential`), the central model relay is not there (`relay`), the switch `multi_agent` is off (`feature_off`), a further program cannot run a subagent, a rights profile or a restore yet (`subagents`, `profile`, `restore`), or a subscription login of a new family waits for the owner's decision (`owner_decision_open`)
+  - Why it is needed: a task's combination never falls back to another one (E-81, ADR-1027 §6), so it fails visibly when it cannot run: no device announces its program (`device_runtime`), the owner holds no record of its access kind (`credential`),
+    the central model relay is not there (`relay`), the switch `multi_agent` is off (`feature_off`), a further program cannot run a subagent, a rights profile or a restore yet (`subagents`, `profile`, `restore`), or a subscription login of a new family waits for the owner's decision (`owner_decision_open`)
   - Handling: the step the platform starts (E-05): the task waits and is placed by itself as soon as a device announces the program; the owner stores the missing record; otherwise the user creates a task with another combination
   - Started by: hub, user
 - Code: `community_epoch_exists`

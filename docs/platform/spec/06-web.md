@@ -4390,14 +4390,16 @@ above the guard (measured with `npm run build:check` on develop 53d4d1b6), and t
 the calm pages (ADR-796: the full lists and detail pages of "AI subscriptions" and of the platform overview) and the
 fragment of the sign-in target to 225.2 KiB (measured on 44ec73ab); the areas `tickets`, `workvm`, `mac` and
 `profiles`, which only lazily loaded screens, task tabs and chat items use, are lazily added as well, which brings it
-to 221.6 KiB (measured on 44ec73ab with this change). Later packages took it to 225.5 KiB, the last step the error
-texts of the task model placement (#1011: `device_outdated`, `model_outdated`, 224.8 to 225.5 KiB; measured with
+to 221.6 KiB (measured on 44ec73ab with this change).
+Later packages took it to 225.5 KiB, the last step the error texts of the task model placement (#1011: `device_outdated`, `model_outdated`, 224.8 to 225.5 KiB; measured with
 `npm run build:check` on develop 8e3af63e); the area `credentials`, which only the lazily loaded settings sections use
 (the stored credentials, their forms and checks, the credential fields of the Telegram, GitHub, personal rules and
 subscription sections), is lazily added as well, and the names of the credential kinds and the rotation notice of the
 header stay in the first load as the area `credentials-shell`, which brings it to 223.3 KiB (measured on 8e3af63e with
-this change). The central repository overview (#1035) took it to 223.7 KiB (measured with `npm run build:check` on the
-merge of this change with develop bb586b23). Later packages took it to 225.2 KiB (the texts of the calm task pages,
+this change).
+The central repository overview (#1035) took it to 223.7 KiB (measured with `npm run build:check` on the merge of this
+change with develop bb586b23).
+Later packages took it to 225.2 KiB (the texts of the calm task pages,
 #1034 and #1054, and of the agent combinations, #1027; measured with `npm run build:check` on the merge of this change
 with develop 9698eee3); the area `recover`, which only the lazily loaded recovery screen uses, is lazily added as
 well, and the link to it on the sign-in page stays in the first load as the area `recover-shell`, which brings it to
