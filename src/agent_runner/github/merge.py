@@ -21,7 +21,10 @@
   does not read refuses), and the A38 review comments of exactly `head_sha` let it merge (`review_rule`, ADR-1153: on
   a base of a repository the approval policy serves that asks for `a38` reviews, Review 1 and Review 2 of that head,
   Review 2 without any defect and, where the base names one, of its model, for every opener - `one_review_authors`
-  waives nothing; `rights_denied` with `review_rule=<code>` otherwise - a merge never waives them). The executor
+  waives nothing; `rights_denied` with `review_rule=<code>` otherwise - a merge never waives them), and the light
+  checks of exactly `head_sha` passed (`checks_rule`, ADR-1153 decision 10: whatever the workgroup's criteria say, for
+  a repository whose trusted `.github/pr-guard.json` names light checks, the newest run of each `success` -
+  `rights_denied` with `checks_rule=<code>` otherwise). The executor
   reads and checks everything again right before the merge call (a verdict
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the caller's method (default `merge`; a squash with `squash_text` as title and message,
@@ -72,6 +75,7 @@ from agent_runner.github import (
     access,
     app,
     approval_policy,
+    checks_rule,
     events,
     identity,
     keeper_migrations,
@@ -639,9 +643,10 @@ def gate_reads(settings: WorkgroupSettings, gate: Gate | None, repo: str | None 
     """What `_decide` reads beyond the pull request for a company account's App (ADR-681 section 2): the commits and
     reviews of the pull request (`pull_requests`) for separate duties, verdicts and GitHub approvals; the check runs
     and the status (`checks`, `statuses`) for green checks and agent CI's gate; for a `repo` the review rule may apply
-    to (`review_serves`) its files and comments (`REVIEW_READS`)."""
+    to (`review_serves`) its files and comments (`REVIEW_READS`); for every `repo` the head's check runs and workflow
+    runs of the light-check rule (`LIGHT_READS`)."""
     wanted = settings.merge_criteria
-    found: set[str] = set()
+    found: set[str] = set(LIGHT_READS) if repo is not None else set()
     if settings.separate_duties or wanted.passed_verdicts > 0 or wanted.github_approvals > 0:
         found.add("pull_requests")
     if wanted.checks_green or gate is not None:
@@ -651,6 +656,9 @@ def gate_reads(settings: WorkgroupSettings, gate: Gate | None, repo: str | None 
     return frozenset(found)
 
 
+LIGHT_READS = frozenset({"pull_requests", "checks", "actions"})
+"""What the light-check rule reads besides `contents` (`checks_rule.refusal`): the pull request, the head's check runs
+and its workflow runs."""
 REVIEW_READS = frozenset({"pull_requests", "issues"})
 """What the review rule reads besides `contents` (`review_rule.read_sync`): the pull request, its files and commits,
 and its comments."""
@@ -835,6 +843,7 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                 await text_refusal(github, repo, number, CheckFailed)
                 head = str(request.params["head_sha"]).lower()
                 await review_rule.refusal(github, repo, number, head=head, base_ref=base_ref, failure=CheckFailed)
+                await checks_rule.refusal(github, repo, number, head=head, failure=CheckFailed)
             except ops.NotConnected:  # the files' client of the migration check (the gates' one is open already)
                 raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
             except GitHubError as error:
@@ -887,6 +896,8 @@ async def merge(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
             # the A38 reviews of exactly this head, read again right before the call (a Review 2 posted meanwhile)
             head = str(ctx.params["head_sha"]).lower()
             await review_rule.refusal(reader, repo, number, head=head, base_ref=found, failure=OperationFailed)
+            # the light checks of exactly this head, read again right before the call (a run that failed meanwhile)
+            await checks_rule.refusal(reader, repo, number, head=head, failure=OperationFailed)
             return found
 
         base_ref = str((await _pull(reader, repo, number))["base_ref"])

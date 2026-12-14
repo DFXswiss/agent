@@ -117,7 +117,8 @@ least change of the contract, `contracts/changes/ADR-695.md`): a base the workgr
 workgroup that does not hold; a title or text of the pull request that breaks the binding rule of its repository
 (`text_keeps`, `merge.text_refusal`, CONTRIBUTING.md "Pull request text"; a rule or file list that does not read
 breaks it) is `criteria` false as well; agent CI's merge gate of a gated repository (`merge.gate_of`, spec 16 section
-18.1 step 7) that holds the head (`gate_passes`: `merge._decide` with the gate alone) is `checks` `failure`. The
+18.1 step 7) that holds the head (`gate_passes`: `merge._decide` with the gate alone) is `checks` `failure`, and so
+is a head the light-check rule of every merge holds (`light_passes`, `checks_rule`, ADR-1153 decision 10). The
 attempt runs the text check once more right before the call (`merge_checks`): a text edited since is `refused`
 `rights_denied`.
 
@@ -129,8 +130,8 @@ no `github.merge` of this device and no other attempt passes its checks against 
 the facts again, and only when the head key and the facts key are the ones the hub decided on and the base is still the
 locked one (`same`) does it run `github.merge`'s own checks (`merge_checks`): `merge._decide` with the merger as no
 session - open and not a draft, exactly the head, the workgroup's protected branches, merge criteria and separate
-duties, agent CI's merge gate, the text rule and the A38 review rule of the head (`review_rule.refusal`, ADR-1153) -
-and the migration check against the current tip of the base (`merge.migration_refusal`).
+duties, agent CI's merge gate, the text rule, the A38 review rule of the head (`review_rule.refusal`, ADR-1153) and
+its light checks (`checks_rule.refusal`) - and the migration check against the current tip of the base (`merge.migration_refusal`).
 A protected base or a rule or gate that does not hold is `refused` `rights_denied`, a migration refusal `refused`
 `merge_outdated`, a pull request that changed (not open, another head or base) `outdated`. Only then does the device
 call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`, with the merge account
@@ -169,6 +170,7 @@ from agent_runner.github import (
     app,
     approval_gate,
     approval_policy,
+    checks_rule,
     keeper,
     merge,
     migration_numbers,
@@ -1193,6 +1195,16 @@ async def gate_passes(
     return True
 
 
+async def light_passes(client: GitHubClient, repo: str, number: int, head: str) -> bool:
+    """Whether the light-check rule of every merge lets the head merge (`checks_rule.refusal`, as `github.merge`
+    judges it); a refusal or a read that fails holds the merge."""
+    try:
+        await checks_rule.refusal(client, repo, number, head=head, failure=Refusal)
+    except (Refusal, GitHubError):
+        return False
+    return True
+
+
 async def text_keeps(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
     """Whether the pull request's title and text keep the binding rule of its repository (`pull_text`, as
     `merge.text_refusal` judges them); a rule or file list that does not read does not."""
@@ -1286,6 +1298,8 @@ async def read_facts(
     facts.update(await _check_facts(client, repo, number, pull, config, head=head, base_ref=base_ref, order=order))
     if not await gate_passes(client, pool, settings, target=target, head=head, gate=gate):
         facts["checks"] = "failure"  # agent CI's merge gate holds the merge as `github.merge` would
+    if not await light_passes(client, repo, number, head):
+        facts["checks"] = "failure"  # the light-check rule holds the merge as `github.merge` would (`checks_rule`)
     api = FactsApi(client, asyncio.get_running_loop())
     try:
         guarded = await asyncio.to_thread(guard_sync, api, repo, number, head, config)
@@ -1495,8 +1509,10 @@ async def merge_checks(
         await merge.text_refusal(client, target.repo, target.number, Refusal)
         # the A38 review rule of every merge on exactly this head (`github.merge`'s check, ADR-1153)
         await review_rule.refusal(client, target.repo, target.number, head=head, base_ref=base_ref, failure=Refusal)
+        # the light checks of exactly this head (`github.merge`'s check, ADR-1153 decision 10)
+        await checks_rule.refusal(client, target.repo, target.number, head=head, failure=Refusal)
     except Refusal:
-        return REFUSED, "rights_denied"  # the text or the reviews broke the rule since the facts were read
+        return REFUSED, "rights_denied"  # the text, reviews or light checks broke the rule since the facts were read
     refused = await merge.migration_refusal(
         client, _no_reader, repo=target.repo, number=target.number, base_ref=base_ref, reads=frozenset(READS)
     )
