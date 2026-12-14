@@ -2866,7 +2866,7 @@ Its three routes exist only while the hub has the feature `ai_value` on; off, th
   `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none of them has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
   `api.per_million_micro_usd` and `subscription.per_million_micro_usd` are null only when the span has no tokens.
   It goes on with `series` (tokens and both values per bucket), `tasks`, `people` and `models` with both values, the caps (`limits`, `*_more`, `models_count`, `*_truncated`) and `assumptions` (codes the clients translate).
-  Each entry of `subscriptions` also names `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the record is in the operator's pool).
+  Each entry of `subscriptions` also names `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the rule below).
   A subscription counts when the one rule of the shared subscriptions (ADR-788 section 1) releases it for the organization, or when it served one of the organization's sessions in the span (ADR-1164 section 3).
   The rule releases a further record whose use mirror names the organization while its owner is an active member of it, or one the operator's pool reaches it through.
   A use mirror that names the organization while its owner is no active member of it adds nothing.

@@ -204,8 +204,9 @@ def test_a_price_change_a_tier_without_a_price_and_a_record_created_inside(ai: V
 
 def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     """Each counted subscription names its owner while the owner is an active member (the operator's pool and a
-    stranger's record: null) and whether it is in the operator's pool; a subscription only to look at (no use, never
-    served) is not counted (`view_only_not_counted`)."""
+    stranger's record: null) and whether the operator's pool reaches the organization through it (a pool flag the rule
+    does not honour - here no platform log grants the organization the pool - is false); a subscription only to look
+    at (no use, never served) is not counted (`view_only_not_counted`)."""
     top = ai.hour()
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 10, 10)
@@ -217,7 +218,7 @@ def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     ai.subscription(top - 30 * H, ai.scene.reader)  # view only: never named, never serving
     body = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
     rows = {row["subscription_id"]: (row["owner_id"], row["pool"], row["counted_by"]) for row in body["subscriptions"]}
-    assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, True, "served")}
+    assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, False, "served")}
     assert "view_only_not_counted" in body["assumptions"]
 
 
@@ -286,24 +287,34 @@ def test_a_use_mirror_counts_only_while_its_owner_is_an_active_member(ai: Value)
 def test_the_operators_pool_counts_as_the_rule_releases_it(ai: Value) -> None:
     """A record in the operator's pool counts by its use exactly when the one rule releases it for the organization:
     the verified platform log grants the organization the operator's subscriptions and the owner holds the platform
-    role `operator` (ADR-788 section 1, ADR-079); the owner need not be a member and is then not shown."""
+    role `operator` (ADR-788 section 1, ADR-079); the owner need not be a member and is then not shown. `pool` is true
+    only when the pool reaches the organization under the rule, as `use.pool` of the shared list."""
     top = ai.hour()
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1000, 500)
     params = _span(ai, 24)
     pooled = ai.subscription(top - 30 * H, ai.scene.stranger)
     ai.use(pooled, pool=True)
-    assert _counted(ai, params) == {}
+    # a member's record whose mirror names the organization and sets the pool flag; the member is no operator
+    flagged = ai.subscription(top - 30 * H)
+    ai.use(flagged, ai.org, pool=True)
+    # a pool record of a non-member that served a session of the organization in the span
+    serving = ai.subscription(top - 30 * H, ai.scene.stranger)
+    ai.use(serving, pool=True)
+    ai.served(serving, session, top - 2 * H)
+    counted = {flagged: ("use", ai.scene.writer.id, False), serving: ("served", None, False)}
+    assert _counted(ai, params) == counted
     assert not _assignable(ai, pooled)
     log = PlatformLog()
     log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
     log.add("org_operator_subscriptions", org=ai.org, granted=True)
     insert_platform_entries(ai.costs.hub.pool, log.entries, ai.costs.hub.clock())
-    # granted, but the owner is no operator: the rule releases nothing
-    assert _counted(ai, params) == {}
+    # granted, but the owner is no operator: the rule releases nothing more, the flags still count for nothing
+    assert _counted(ai, params) == counted
+    assert not _assignable(ai, pooled)
     log.add("role_grant", subject=ai.scene.stranger.id, role="operator")
     insert_platform_entries(ai.costs.hub.pool, log.entries[2:], ai.costs.hub.clock(), first=2)
-    assert _counted(ai, params) == {pooled: ("use", None, True)}
+    assert _counted(ai, params) == counted | {pooled: ("use", None, True), serving: ("both", None, True)}
     assert _assignable(ai, pooled)
 
 
@@ -605,7 +616,8 @@ def test_the_statements_read_by_index(ai: Value) -> None:
     (`subscription_usage_org`, ADR-1164's migration), never by a scan of the whole table."""
     top = ai.hour()
     span = periods.span(period="7d", start=None, end=None, bucket=None, tz=None, now=ai.costs.now())
-    params = value._params(UUID(ai.org), span, ai.costs.now()) | {"cost": 0, "total": 0}
+    released: dict[str, list[UUID]] = {"released": [], "pooled": []}
+    params = value._params(UUID(ai.org), span, ai.costs.now(), released) | {"cost": 0, "total": 0}
     _task, session = ai.costs.session()
     ai.tokens(session, top - H, 1, 1)
     with ai.costs.hub.pool.connection() as connection, connection.transaction():

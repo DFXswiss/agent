@@ -129,10 +129,10 @@ export interface ValueSubscription {
   readonly activeDays: number;
   readonly costMicroUsd: number;
   readonly countedBy: CountedBy;
-  /** The record's owner while an active member of the organization; null for the operator's pool, a former member or
-   *  a removed record. */
+  /** The record's owner while an active member of the organization; null when the owner is no active member (a pool
+   *  record of an operator who is no member, a former member's record that served sessions) or for a removed record. */
   readonly ownerId: string | null;
-  /** The record's use puts it into the operator's pool. */
+  /** The operator's pool reaches the organization through the record under the one rule of the shared subscriptions. */
   readonly pool: boolean;
 }
 

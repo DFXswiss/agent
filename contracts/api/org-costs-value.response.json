@@ -318,7 +318,7 @@
           },
           "pool": {
             "type": "boolean",
-            "description": "the record's use mirror puts it into the operator's pool (use.pool of the shared list)"
+            "description": "the operator's pool reaches the organization through the record under the one rule of the shared subscriptions (use.pool of the shared list; ADR-788 section 1)"
           }
         },
         "required": [

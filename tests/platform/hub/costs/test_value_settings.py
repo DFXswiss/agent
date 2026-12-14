@@ -219,7 +219,19 @@ def test_refusals(ai: Value, records: tuple[str, str, str]) -> None:
         contract=False,
     )
     assert twice.json() == {"error": "request_invalid", "detail": {"pointers": ["/assignments/1/subscription_id"]}}
-    for record in (foreign, new_id()):
+    # a use mirror naming the organization counts only while its owner is an active member (ADR-788 section 1): a
+    # non-member's mirror, and the mirror of a member who left, name records the organization does not count
+    stranger = ai.subscription(ai.hour(), ai.scene.stranger)
+    ai.use(stranger, ai.org)
+    left = ai.subscription(ai.hour(), ai.scene.reader)
+    ai.use(left, ai.org)
+    assert ai.put({"assignments": [{"subscription_id": left, "tier": "pro"}]}).status_code == 200
+    ai.costs.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 100 WHERE org_id = %s AND principal_id = %s",
+        ai.org,
+        ai.scene.reader.id,
+    )
+    for record in (foreign, new_id(), stranger, left):
         response = ai.put(
             {"assignments": [{"subscription_id": named, "tier": "pro"}, {"subscription_id": record, "tier": "pro"}]},
             contract=False,
@@ -238,4 +250,5 @@ def test_refusals(ai: Value, records: tuple[str, str, str]) -> None:
     )
     assert response.status_code == 404
     assert ai.costs.rows("SELECT count(*) FROM hub.subscription_tier_price")[0][0] == 0
-    assert _audit(ai) == []
+    # only the assignment of the member's record before the member left was written
+    assert _audit(ai) == [{"prices": 0, "assignments": 1}]
