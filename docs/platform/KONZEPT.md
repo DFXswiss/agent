@@ -2586,8 +2586,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
   nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
   gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
-  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
-  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behielt seine eigene Grenze
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB), die seit dem Nachtrag zu ADR-080 vom 2026-12-12 nichts mehr begrenzt: der
+  Hub speichert kein Protokoll mehr.
 - **Geschärft am 2026-12-12 – der Hub speichert keine Kopien von Code, ohne Ausnahme:** Git (GitHub) hält den Code.
   Der
   Hub speichert keine Kopie von Code oder von Dateien eines Repositorys, in keiner Form, auch nicht verschlüsselt und

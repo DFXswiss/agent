@@ -100,9 +100,9 @@ The hub decides what a checkpoint leaves out and the devices apply it:
 - The conversation's other files of a checkpoint (tool results saved in the companion directory, todo lists): a
   picture file is left out, picture objects of a JSON file and picture data URLs become the placeholder (no contract
   field; ADR-072 addendum, point 2).
-- `guest/session-files-export.response.json`: `excluded` (only with `exclude`), how many entries the rule left out;
-  above zero, a handed-over run's copy is not made and the run stays on its device, so it never gets another workspace
-  (fixture `valid/with-excluded.json`).
+- `guest/session-files-export.response.json`: `excluded` (only with `exclude`), how many entries the rule left out
+  (fixture `valid/with-excluded.json`); nothing hands a copy over any more (ADR-631 addendum of 2026-12-12), so the
+  count only says what the rule left out.
 
 A checkpoint holds no workspace (change `CONTEXT-NO-WORKSPACE`, ADR-072 addendum "a checkpoint holds no workspace" of
 the same day), so in a checkpoint the rule reaches the conversation alone; its workspace fields serve the files export

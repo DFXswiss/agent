@@ -238,9 +238,9 @@ key in step 4 makes every copy of it - the removed file, its blocks in free spac
   and expanded archive (`contexts.checkpoint`, `contexts.restore`, `ctx-*`; the archive walks in the worker processes
   get the seal with their arguments, `contexts.offload`); the exports, packs, merges and push archives of a work VM or
   Mac mirror and of `fetch_file` (`workvm.manager`, `mac.manager`, `workvm.sync`); a test run's workspace export and
-  its output mirror (`workvm.testrun`: the output is kept in memory and written only as sealed pieces); the copy of
-  the workspace of a test run handed to another device, its payload and its cached chunks (`handover.objects`,
-  `handover.runs`, ADR-631 section 8); the browser's
+  its output mirror (`workvm.testrun`: the output is kept in memory and written only as sealed pieces); until the
+  ADR-631 addendum of 2026-12-12 also the copy of the workspace of a test run handed to another device (`handover`,
+  removed since); the browser's
   upload archive (`workvm.browser`); the Cloudflare Pages pack (`cfpages`); the blobs, workspace digest, bundle and
   import archives of `github.checkout`, `github.bundle`, `github.commit`, `github.merge_base`, the branch keeper and the
   pull-request watch (`op-<id>`, `op-keeper-*`, `op-watch-*`).
@@ -249,9 +249,8 @@ key in step 4 makes every copy of it - the removed file, its blocks in free spac
   written for a tool.
   Directories of no task stay plain: the image builds, the login relay (`login-<id>`, a sign-in of
   the owner, not task data), the links of the kept GitHub archives in `op-<id>/repository/` (repository content as
-  GitHub serves it, shared by the tasks that read the same commit; §4) and the payload of a CI check handed to or from
-  another device (`handover.ci`, `handover-<id>.tar`: the pull request's head archive as GitHub serves it and the
-  check's specification, repository content as well).
+  GitHub serves it, shared by the tasks that read the same commit; §4); the payload of a CI check handed to or from
+  another device (`handover-<id>.tar`) is no longer written since the ADR-631 addendum of 2026-12-12.
 - **`<home>/contexts`, the checkpoint cache** (`contexts.cache`): each chunk, already sealed with the workgroup's epoch
   key (ADR-072), is stored sealed once more with the task key (context `context_chunk:<object>:<index>`, marked by a
   prefix).
