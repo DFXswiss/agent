@@ -120,9 +120,9 @@ guest `working`, which may come in the middle of a turn - when
 the checkpoint before was taken, not across the idle time before it), and before a VM is stopped, deleted or replaced
 by a new golden (bounded wait; a due checkpoint stays due until the VM runs again or is gone).
 One checkpoint per
-session runs at a time; requests that arrive while one waits are coalesced into it, and a request that arrives while
-its export runs (the end of a turn during a periodic export) stays due after that take and is taken next, so the
-turn's end is never left to the next checkpoint.
+session runs at a time; a take reads its request again right before the export, so requests that arrive until then
+are coalesced into it, and a request that arrives while its export runs (the end of a turn during a periodic export)
+stays due after that take and is taken next, so the turn's end is never left to the next checkpoint.
 Export and upload are separate steps:
 exports of several sessions run in parallel (bounded), uploads in the background; hashing, compression, encryption
 and file writes run outside the event loop.

@@ -89,7 +89,7 @@
 - names: `agent_runner.contexts.session_state:CHECKPOINT_STATES`, `agent_runner.contexts.session_state:observe`, `agent_runner.contexts.store:mark_due`, `agent_runner.contexts.store:mark_periodic`, `agent_runner.contexts.store:_NOT_ORCHESTRATOR`, `agent_runner.contexts.store:_SETTLED`, `agent_runner.contexts.env:ContextEnv.interval_s`, `agent_runner.config:context_interval_seconds`
 - kind: schedule, threshold, local-state
 - decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600) of work, counted from the `prompt_accepted` that opens a turn (`store.turn_ended`, `store.working_since`), and that an orchestrator session or an "impossible" session is never due.
-  Every mark is a numbered request (`due_seq`): a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
+  Every mark is a numbered request (`due_seq`): a take reads it again right before its export (`store.current`), so a request marked until then is coalesced, and a take or drop clears only the request it read, so the end of a turn marked during a periodic export stays due and is taken next.
 - inputs: guest `session.state` records, local session rows, the setting `AGENT_RUNNER_CONTEXT_INTERVAL_SECONDS`, local `runner.context_session` and `runner.orchestrator`.
 - hub knows today: the outcome only (a committed object and its audit `session.context_saved`, `src/agent_hub/contexts/store.py`); not the period and not that a checkpoint was due.
 - two devices differ: with different periods the work lost at a device failure differs per device (10 minutes on one, any other value on another).

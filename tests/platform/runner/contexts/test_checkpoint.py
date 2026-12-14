@@ -741,6 +741,74 @@ def test_a_turn_that_ends_during_a_periodic_export_gets_its_own_checkpoint(
     run(rig, body)
 
 
+def exports(ck: CKit) -> int:
+    return sum(name == "export_context" for name, _ in ck.guest.calls)
+
+
+def test_a_request_marked_while_the_take_waits_is_coalesced_into_it(rig: Rig) -> None:
+    """Review 1 of #1172: `round` lists the requests before the session's lock and the export gate; a turn's end marked
+    in between got a later number than the one listed, the export held it, and still it stayed due - a second export of
+    the same state. The take reads the request again under the lock: it is coalesced, one export."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        listed = await due_now(ck, sid)
+        await observe(ck, sid, state="idle", at=AT)  # the turn ends while the take waits for the lock
+        assert await worker.take(listed) == "taken"
+        async with env.pool.connection() as conn:
+            assert not await store.pending(conn, sid)
+        assert await worker.round() == 0
+        assert exports(ck) == 1
+
+    run(rig, body)
+
+
+def test_a_request_taken_while_another_take_waited_is_not_exported_again(rig: Rig) -> None:
+    """`round` and `flush_vm` may list the same session: the take that comes second finds nothing due and ends
+    `settled` without an export."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        listed = await due_now(ck, sid)
+        assert await worker.flush_vm((await ck.pk.vm()).id) == ["taken"]
+        assert await worker.take(listed) == "settled"
+        assert exports(ck) == 1
+
+    run(rig, body)
+
+
+def test_an_upload_expired_during_an_identical_export_is_taken_as_a_new_object(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1172: the hub expired an upload (`_expired`: `mark_due` with `forget`) while the next export of the
+    same session ran and found its archive identical; that take wrote the old hash back, so every later export was
+    identical too and no new object ever reached the hub. A forgotten hash stays forgotten for the later request."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        [expired] = await objects(ck)
+        export = ck.guest.export_context
+
+        async def expires_meanwhile(sid_: str, write: Any, **limits: Any) -> None:
+            await export(sid_, write, **limits)
+            if exports(ck) == 2:  # the identical export of the next request: the hub expires the upload meanwhile
+                assert await worker._expired(expired, "not_found") == "expired"
+
+        monkeypatch.setattr(ck.guest, "export_context", expires_meanwhile)
+        assert await worker.take(await due_now(ck, sid)) == "identical"
+        async with env.pool.connection() as conn:
+            assert await store.pending(conn, sid)  # the expiry's request stays due ...
+        assert await worker.round() == 1
+        assert sum("checkpoint_taken" in line for line in ck.lines) == 2  # ... and is taken as a new object
+        assert len([obj for obj in await objects(ck) if obj.object_id != expired.object_id]) == 1
+
+    run(rig, body)
+
+
 def test_a_drop_clears_only_the_request_it_read(rig: Rig) -> None:
     """`drop_due` like `taken`: a request marked after the dropped one was read stays due; every mark - `mark_due`,
     `mark_periodic`, `mark_vm_due` - is a new request."""
