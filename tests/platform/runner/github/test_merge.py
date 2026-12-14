@@ -1001,7 +1001,7 @@ def test_the_state_of_checks() -> None:
 
 def test_the_merge_gate_requires_a_check_of_16_cores(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of 856ae74 (ADR-1085 D10): the merge gate reads `.agent/ci.json` for no particular device, so a check
-    of 16 cores (a size of M5, `platform` of #1173) is required like every other; only a size of no class makes the
+    of 16 cores (a size of M5 only) is required like every other; only a size of no class makes the
     definition unreadable."""
     from agent_runner.ci import github as ci_github  # noqa: PLC0415
     from agent_runner.github.merge import required_checks  # noqa: PLC0415
