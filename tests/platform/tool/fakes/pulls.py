@@ -26,6 +26,9 @@
   the caller reads, each named task with its number, state, owner, person (`Index.agent_owners` makes an owner an
   agent of a person) and its newest stored `task.meta` event, and the named workgroups the caller does not read.
 
+The auto-fix routes of ADR-1088 (`install_auto_fix`) exist only while the fake's `features` name
+`auto_fix_conflicts` on; a row carries `auto_fix` once a test or the route set one.
+
 With `Index.older` all three involvement routes answer `404` like a hub before ADR-650, with `Index.older_who` only the
 last one (a hub before ADR-930).
 
@@ -80,6 +83,8 @@ class Index:
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
     list_queries: list[Json] = field(default_factory=list)
     """The query of every answered list read, in order."""
+    rechecks: list[tuple[str, int, str]] = field(default_factory=list)
+    """`(wg, epoch, tag)` of every answered recheck (ADR-1088 section 2 point 4), in order."""
 
 
 def index(hub: HubFake) -> Index:
@@ -186,7 +191,8 @@ def listed(row: Json) -> Json:
     (ADR-695; absent like from a hub before it)."""
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
     untold = {"untold": row["untold"]} if "untold" in row else {}
-    return {**public(row), "watch": row.get("watch"), **untold, **merge}
+    fix = {"auto_fix": row["auto_fix"]} if "auto_fix" in row else {}
+    return {**public(row), "watch": row.get("watch"), **untold, **merge, **fix}
 
 
 def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple[int, Json]:
@@ -296,8 +302,73 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", links, create)
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
-    install_involvement(hub, place, find)
-    install_auto_merge(hub, place, find)
+    for more in (install_involvement, install_auto_merge, install_auto_fix):
+        more(hub, place, find)
+
+
+def install_auto_fix(
+    hub: HubFake,
+    place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    find: Callable[[str, str, str], Json | None],
+) -> None:
+    """The routes of ADR-1088 sections 2 and 7, served only while `features.auto_fix_conflicts` of `GET /v1/config` is
+    on (else `404 not_found`, as a hub without the routes): `PUT .../pr-links/{epoch}/{tag}/auto-fix {setting}`
+    (`wg:write`; the answer is the link's `auto_fix`: in effect for `on`, an open order of an `off` link outdated) and
+    `POST .../pr-links/{epoch}/{tag}/recheck` (`wg:write`; `{recheck_at}`, counted in `Index.rechecks`)."""
+    found = index(hub)
+
+    def served(request: Request, wg: str, epoch: str, tag: str) -> tuple[int, Json] | Json:
+        if (hub.features or {}).get("auto_fix_conflicts") is not True:
+            return 404, {"error": "not_found"}
+        refused = place(request, wg, True)
+        if refused is not None:
+            return refused
+        known = find(wg, epoch, tag)
+        return (404, {"error": "not_found"}) if known is None else known
+
+    def setting(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        known = served(request, wg, epoch, tag)
+        if isinstance(known, tuple):
+            return known
+        if set(body) != {"setting"} or body["setting"] not in ("on", "off"):
+            return 400, {"error": "request_invalid"}
+        before = known.get("auto_fix") or NO_FIX
+        order = before["order"]
+        if body["setting"] == "off" and order is not None and order["state"] == "ordered":
+            order = {**order, "state": "outdated"}
+        on = body["setting"] == "on"
+        known["auto_fix"] = {
+            **before,
+            "setting": body["setting"],
+            "effective": on,
+            "state": before["state"] if on else "idle",
+            "reason": before["reason"] if on else None,
+            "order": order,
+        }
+        return 200, known["auto_fix"]
+
+    def recheck(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
+        known = served(request, wg, epoch, tag)
+        if isinstance(known, tuple):
+            return known
+        found.rechecks.append((wg, int(epoch), tag))
+        return 200, {"recheck_at": now_ms_text()}
+
+    link = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)"
+    hub.add_route("PUT", link + "/auto-fix", setting)
+    hub.add_route("POST", link + "/recheck", recheck)
+
+
+NO_FIX: Json = {
+    "setting": "on",
+    "effective": True,
+    "state": "idle",
+    "reason": None,
+    "last_ordered_at": None,
+    "order": None,
+    "step": None,
+}
+"""The `auto_fix` of a link without a row of `hub.pr_link_auto_fix` and without an order (ADR-1088 section 7)."""
 
 
 NO_RELEASE: Json = {"enabled": False, "identity_id": None, "set_by": None, "set_at": None}

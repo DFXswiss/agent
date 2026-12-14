@@ -98,7 +98,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, customfields, tickets
+from agent_platform import attachments, autofix, customfields, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
@@ -886,6 +886,9 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
 
     The tool prints one JSON object per command, so following is a loop of calls: each returns the new events (opened
     and verified like `task show`) and `next_after`, the position to pass to the next call, and the task's state.
+    While the hub has `auto_fix_conflicts` on, the chat includes the hand-overs of an auto-fix order
+    (`pr.fix_instruction`, ADR-1088 section 10), each with its one `line` (`autofix.chat_line`, null for a body of
+    another form).
     """
     if after < 0 or not 0 <= wait <= FOLLOW_WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -893,7 +896,9 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     deadline = time.monotonic() + wait
-    query = {"kinds": ",".join(CHAT_KINDS), "task": task}
+    # the hand-over of an auto-fix order (ADR-1088 section 10) is a kind of the hub only while its feature is on
+    kinds = (*CHAT_KINDS, autofix.CHAT_KIND) if autofix.enabled(account) else CHAT_KINDS
+    query = {"kinds": ",".join(kinds), "task": task}
     while True:
         items = scope_events(account, wg, query, after)
         if items or time.monotonic() >= deadline:
@@ -910,6 +915,8 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
         if opened is None or opened["task"] != task:
             skipped += 1
             continue
+        if opened["kind"] == autofix.CHAT_KIND and "body" in opened:
+            opened["line"] = autofix.chat_line(opened["body"])
         events.append(opened)
     now = _task_row(account, task)
     chat = annotate(account, (org, wg, task), events, None)

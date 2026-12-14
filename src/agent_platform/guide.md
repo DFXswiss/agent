@@ -1071,6 +1071,7 @@ agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
+agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it shown: the platform's own fix order (persons only)
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
@@ -1171,6 +1172,20 @@ it with `task follow`.
 The command refuses a pull request without a conflict (`pr_no_conflict` with the `reason`:
 `checking`, `clean`, `closed`, `merged`, `fork` for a branch in another repository) unless `--anyway`; a pull request
 linked to no task needs `--task`, one linked to several tasks as well.
+The instruction is version 2 (`instruction_version: 2`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews the repository requires for the merge commit and then goes back to its work.
+
+**Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): when the device that watches a linked pull request confirms a new conflict, the platform itself sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
+The responsible task is the linked task while it is open, else the open task that pushed last.
+The instruction then comes ahead of every waiting prompt, after the step the session is in, and a task without a running session is started for it.
+`pr show` and `pr list` carry each link's `auto_fix` as the hub decided it: `setting` (`on` unless a person switched it off), `effective`, `state` (`idle`, `ordered`, `handed`, `taken`, `blocked`), `reason` of a blocked one, `last_ordered_at`, the newest `order` and the sealed `step`.
+`auto_fix_line` says it in one line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`).
+`auto_fix_step` names the step that unblocks a blocked state: `text` for its `reason`, and where the device sealed one, its `url` (for a fork the GitHub App's install link) and the fork's `owner`, opened on this computer (`opened: true`).
+The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `no_task` (no open task to send it to) and `wake_failed`; your user is told once per head.
+`pr auto-fix <pull> off` stops it for that pull request (an instruction already handed runs to its end) and `on` switches it on again; only a person may, a session is refused (`forbidden`), so use it only when your user asks.
+Without `on` or `off` it shows the setting of every link of the pull request.
+When `pr list --fresh` or `pr show` reads a conflict the platform does not keep yet, the tool names the link to the platform (`recheck`: `sent`), so its watching device reads it first; only that device's report starts an order.
+`task follow` shows each hand-over as an event `pr.fix_instruction` with its `line` ("agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head ..., base develop at ...").
+While the hub has the feature off, `pr auto-fix` ends as `hub_refused` `auto_fix_conflicts_off`, a link carries no `auto_fix` and nothing is rechecked.
 
 Several members may instruct one task.
 `task queue` lists the prompts that wait for the session in the order they

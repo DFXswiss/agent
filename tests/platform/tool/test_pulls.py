@@ -40,17 +40,6 @@ FIXTURE_WG = "01930033-0000-7000-8000-000000000003"
 _VECTOR_KEY = json.loads((REPO_ROOT / "contracts" / "vectors" / "context.json").read_text())["workgroup_key"]
 FIXTURE_KEY = base64.urlsafe_b64decode(_VECTOR_KEY + "=" * (-len(_VECTOR_KEY) % 4))
 """The workgroup key the shared fixture's links are sealed under."""
-BRIEF_TEXT = """Platform instruction "fix merge conflicts" (v1) for pull request Octo/Repo#5:
-1. Call github.merge_base with {"repo": "Octo/Repo", "number": 5}.
-2. If the result says up_to_date, say so and stop.
-3. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; \
-remove every conflict marker; record a decision for every conflict without markers.
-4. If the repository has tests, run them with test.run on the resolved workspace and fix what the merge broke \
-before you commit.
-5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same \
-branch.
-6. Never merge, close or force-push the pull request.
-7. If a resolution needs a decision of a person, ask with human.question and wait for the answer."""
 JS_STRING = re.compile(r"'((?:\\.|[^'\\])*)'|\"((?:\\.|[^\"\\])*)\"|`((?:\\.|[^`\\])*)`")
 
 
@@ -118,8 +107,9 @@ def requests_of(hub: HubFake) -> list[dict[str, Any]]:
 # --- the instruction ---
 
 
-def test_instruction_is_the_fixed_text_v1() -> None:
-    assert pulls.instruction("Octo/Repo", 5) == BRIEF_TEXT
+def test_instruction_is_the_fixed_text() -> None:
+    """The text v2 itself is checked in `test_auto_fix.py` (ADR-1088 section 9)."""
+    assert pulls.instruction("Octo/Repo", 5).startswith('Platform instruction "fix merge conflicts" (v2, priority 1)')
     assert not pulls.instruction("a/b", 1).endswith("\n")
 
 
@@ -862,7 +852,7 @@ def test_fix_conflicts_sends_the_instruction(tool: Tool, hub: HubFake, account: 
         task,
         "Octo/Repo",
         text,
-        1,
+        2,
     )
     assert (sent["merge_state"], sent["pull"]["mergeable"]) == ("conflict", False)
     assert isinstance(sent["scope_seq"], int)
