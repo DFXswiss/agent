@@ -6270,7 +6270,7 @@
     "pr_text_codes": {
       "description": "the codes of the rules a pull request's title and text break, empty when they keep the rule (text_rules.CODES)",
       "type": "array",
-      "maxItems": 13,
+      "maxItems": 17,
       "uniqueItems": true,
       "items": {
         "type": "string",
@@ -6283,6 +6283,10 @@
           "section_repeated",
           "section_too_long",
           "section_missing",
+          "section_line_missing",
+          "section_line_repeated",
+          "section_line_empty",
+          "section_line_none_reason",
           "docs_only_impact",
           "title_prefix",
           "review_mixed",
