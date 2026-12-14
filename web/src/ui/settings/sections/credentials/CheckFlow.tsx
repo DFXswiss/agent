@@ -9,6 +9,7 @@ import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
 import { BUTTON, DevicePicker } from './DevicePicker';
 import { useRequestView } from './useRequestView';
+import '../../../../core/i18n/lazy/credentials';
 
 type Phase =
   | { readonly kind: 'pick' }

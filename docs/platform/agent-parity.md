@@ -172,6 +172,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: jobs (CK re-wrap)
   - Command: `credentials rotate`
   - State: done
+- Action: model-credential-list
+  - Screen: settings/credentials ("Further model access" while the hub has `multi_agent` on: per kind of the families `openai` and `google` stored or not, its version and whether a central executor can use it now; ADR-1027)
+  - Command: `credentials provider list`
+  - State: done
+- Action: model-credential-set
+  - Screen: settings/credentials (save or replace the API key of `openai` or `google`, sealed to every central executor verified against the platform log; ADR-1027, ADR-538)
+  - Command: `credentials provider set --kind`
+  - State: done
+- Action: model-credential-remove
+  - Screen: settings/credentials (remove the stored access of a kind; the hub hides the record, E-66)
+  - Command: `credentials provider remove --kind`
+  - State: done
+- Action: model-credential-check
+  - Screen: settings/credentials (the check of a stored access on the central executor the hub prefers for `model_access`, never a runner device)
+  - Command: `credentials provider check --kind --request --wait`
+  - State: done
 - Action: quotas
   - Screen: screens/subscriptions (the own subscription is a row of the overview with its windows on the third level; the section of its own is gone, ADR-642)
   - Command: `quotas`
@@ -695,7 +711,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: task-create
   - Screen: screens/home, screens/tasks
-  - Command: `task create --auto --github-identity`; `--device --vm` only for platform operators (rule E-78; the web offers no device)
+  - Command: `task create --auto --github-identity`; `task create --device --vm` only for platform operators (rule E-78; the web offers no device)
   - State: done
 - Action: task-github-identity
   - Screen: screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3)
@@ -1189,9 +1205,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/config`
   - Actions: connect-agent, settings-model
 - Route: `POST /v1/device-requests`
-  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
+  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
 - Route: `GET /v1/device-requests/{request}`
-  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
+  - Actions: github-connect, github-token, github-accounts, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts, subscriptions-add-many, subscriptions-check, subscriptions-mailbox, telegram-link
 - Route: `PUT /v1/github-defaults/{scope}/{scope_id}`
   - Actions: github-company-accounts, github-wg-default
 - Route: `GET /v1/github-identities/{identity}`
@@ -1240,12 +1256,18 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: credential-api-key, credential-mailbox, credential-claude-login, telegram-connect, telegram-unlink
 - Route: `DELETE /v1/me/credentials/{kind}`
   - Actions: credential-delete, github-disconnect, telegram-disconnect
+- Route: `GET /v1/me/model-credentials`
+  - Actions: model-credential-list, model-credential-set
+- Route: `PUT /v1/me/model-credentials/{kind}`
+  - Actions: model-credential-set
+- Route: `DELETE /v1/me/model-credentials/{kind}`
+  - Actions: model-credential-remove
 - Route: `GET /v1/me/github-identities`
   - Actions: github-accounts, github-company-accounts, github-wg-default, task-github-identity, operations-identity, github-rewrap
 - Route: `GET /v1/me/invitees`
   - Actions: members-invitees
 - Route: `GET /v1/me/devices`
-  - Actions: github-connect, github-token, credential-claude-relay, credential-check, pr-view, pr-fix-conflicts
+  - Actions: github-connect, github-token, credential-claude-relay, credential-check, model-credential-check, pr-view, pr-fix-conflicts
 - Route: `GET /v1/me/quotas`
   - Actions: quotas
 - Route: `GET /v1/me/subscriptions`

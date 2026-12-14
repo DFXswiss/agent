@@ -160,11 +160,18 @@ TMP_DIR = "/dev/shm"
 """The script's work directory (`TMPDIR`): a file system in RAM of the unit's own (`TemporaryFileSystem` over the
 private `/dev` of `PrivateDevices`). Not `/tmp`: `DynamicUser` always gives the unit a private `/tmp` (and `/var/tmp`)
 on the guest's disk, which hides a `TemporaryFileSystem` there (measured on systemd 255) and has no total size of its
-own (`LimitFSIZE` bounds each file only); so both are made inaccessible (`InaccessiblePaths`; measured on systemd 255:
-no private directory on the disk is mounted, so in the fresh `ROOT_DIR` neither path is there and the read-only root
-lets nothing make it, and where a mount point of one is left in the root it is an empty, read-only `tmpfs` that runs
-nothing; a Linux test checks both) and the script writes neither. Not `PRIVATE_RUN` either: it has no size of its
-own."""
+own (`LimitFSIZE` bounds each file only); so both are made inaccessible (`InaccessiblePaths`: no private directory on
+the disk is mounted) and each is an empty file system in RAM of the unit's own instead (`EMPTY_TMP`), and the script
+writes neither. Not `PRIVATE_RUN` either: it has no size of its own."""
+EMPTY_TMP = "/tmp:ro,noexec /var/tmp:ro,noexec"
+"""The unit's `/tmp` and `/var/tmp` (`TemporaryFileSystem`, beside `InaccessiblePaths` over the `PrivateTmp` of
+`DynamicUser`): each an empty, read-only, `noexec` `tmpfs` of the unit's own, which it can neither write nor run
+anything from, in a fresh `ROOT_DIR` as in one where their mount points are left (systemd makes the mount points in
+the root and leaves them there). Without it, `InaccessiblePaths` alone mounts nothing there on systemd 255: the path is
+absent in a fresh root, and a left mount point is a directory of the unit's read-only root, whose other mount flags are
+those of the guest's file system under `ROOT_DIR` (its `/run`: `noexec` where the initramfs mounted it, not where
+systemd did); `NoExecPaths` changes nothing inside a `RootDirectory` there. Measured on systemd 255 of Ubuntu 24.04; a
+Linux test checks both roots."""
 TMP_SIZE_MAX = FILE_SIZE_MAX + MAX_AUDIO_BYTES + 4 * 1024 * 1024
 """The size of `TMP_DIR`: the WAV of `FILE_SIZE_MAX`, the audio of `MAX_AUDIO_BYTES` and 4 MiB for the transcript. Its
 pages count to the unit's `MEMORY_MAX` and, with no swap, never reach a disk."""
@@ -397,6 +404,7 @@ class LinuxTranscriber:
             NO_SOCKETS,
             "PrivateTmp=yes",
             "InaccessiblePaths=/tmp /var/tmp",
+            f"TemporaryFileSystem={EMPTY_TMP}",
             f"RootDirectory={self.root_dir}",
             "MountAPIVFS=yes",
             f"BindReadOnlyPaths={' '.join(self.visible())}",
