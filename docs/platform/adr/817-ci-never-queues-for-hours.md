@@ -285,7 +285,7 @@ needs a new push).
   and few, and its suites start when the platform has room - within the tick after the Review 1 comment is found when
   the device admits them (`tests/platform/runner/ci/test_controller.py`: ten reviewed heads with the four checks of
   `.agent/ci.json` all start in the first tick).
-  The room is the pool's: one `platform` check takes 16 CPUs and 32 GiB,
+  The room is the pool's: one `platform` check takes 16 CPUs and 32 GiB (8 CPUs and 16 GiB since #1173, E-78),
   so ten at once need the pool, not one device; the admission queues the rest and the alert of section 5 names a wait
   over 15 minutes.
   The platform's own start queue counts as well: on 2026-12-08 at 19:37 a work VM of this task waited
