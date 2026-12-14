@@ -7,9 +7,11 @@ answer) with `GET /v1/device/requests/{id}`, `POST /v1/device/requests/{id}/resp
 retries, `403 forbidden` once a final response arrived or the request was closed), `POST
 /v1/device/requests/{id}/picture` (the relayed picture of a check for humans, ADR-100 amendment of 2026-12-12), `GET|PUT
 /v1/device/credentials/{owner}/{kind}` (author signature with the device key, `expected_version`, the current `CK`
-epoch, an active request of the owner) and `requests`/`credentials_changed` in the desired state. Requests, responses
-and records are built and opened with the crypto copy's reference functions and the vector identities, independently
-of the code under test.
+epoch, an active request of the owner - or, for `renewal: true`, the rule the hub must keep for it: only kind
+`openai_subscription` and only for an owner the hub names this device for, `renewers`, else `403 forbidden`;
+`contracts/changes/second-program-direct-access.md`) and `requests`/`credentials_changed` in the desired state.
+Requests, responses and records are built and opened with the crypto copy's reference functions and the vector
+identities, independently of the code under test.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ from agent_runner.sync.outbox import open_item
 from agent_runner.sync.runtime import SyncOptions, SyncRuntime, runtime
 
 from ..reconcile.rig import DEVICE, HUB_URL, ROOT, Clock, PlatformHub, World, device_keys, org_log, pid, standard_world
+from ..sync.fakehub import SCHEMAS
 
 Json = dict[str, Any]
 __all__ = ["DEVICE", "pid"]
@@ -172,11 +175,14 @@ class CredHub(PlatformHub):
     """Per PUT, in order: `before` (connection lost before the hub stored), `after` (stored, answer lost), `""`."""
     bot_ids: dict[str, int]
     """The hub's mirror `hub.telegram_bot_use`: the stored `bot_id` of each owner's `telegram_bot` record."""
+    renewers: set[str]
+    """The owners whose subscription login this device renews (the hub names them in `quota_poll_owners`): the only
+    owners a write with `renewal: true` is accepted for."""
 
     def setup(self) -> None:
         self.stored_requests, self.listed, self.records, self.changed = {}, None, {}, []
         self.ck_epoch, self.put_refusals, self.get_refusals, self.put_lost = 1, [], [], []
-        self.bot_ids = {}
+        self.bot_ids, self.renewers = {}, set()
 
     def add_request(self, envelope: Json) -> str:
         self.check("api/device-request-get.response.json", {"envelope": envelope})
@@ -284,9 +290,13 @@ class CredHub(PlatformHub):
             return self.put_refusals.pop(0)
         record = body["record"]
         header = credential_format.verify_credential(record, self.device_public)
-        request = self.stored_requests.get(body["request_id"])
-        if request is None or request.closed or request.envelope["header"]["user"] != owner:
-            return 403, {"error": "forbidden"}
+        if body.get("renewal") is True:  # the renewal write without a request (one renewing device)
+            if kind != "openai_subscription" or owner not in self.renewers:
+                return 403, {"error": "forbidden"}
+        else:
+            request = self.stored_requests.get(body["request_id"])
+            if request is None or request.closed or request.envelope["header"]["user"] != owner:
+                return 403, {"error": "forbidden"}
         if (header["owner"], header["kind"], header["author"]) != (owner, kind, self.device_id):
             return 400, {"error": "header_invalid"}
         # the hub's rule of `bot_id` (`records.put_record`, `telegram.store.require_stored`): required for a
@@ -454,6 +464,21 @@ async def kit_env(
             await built.close()
         await pool.close()
     assert hub.violations == [], hub.violations
+
+
+FAMILY_KINDS = ("openai_api_key", "openai_subscription")
+"""The owner record kinds of the second program's family (`model.provision.CREDENTIAL_KINDS`). They are not yet in the closed
+list of record kinds - the spec, `common.json#/$defs/credential_kind`, the hub's records and the crypto copy are the
+hub's side, PR-A/B (`contracts/changes/second-program-direct-access.md`)."""
+
+
+def with_family_kinds(monkeypatch: Any) -> None:
+    """Admit `FAMILY_KINDS` for one test, in both places that close the list: the crypto copy's `KINDS` (the
+    runner's header check) and the contract's `credential_kind`, which the hub double validates every record against.
+    Everything else stays real - the runner's cache, store and seal; this is the list PR-A/B extends."""
+    monkeypatch.setattr(credential_format, "KINDS", credential_format.KINDS | frozenset(FAMILY_KINDS))
+    found = SCHEMAS.load("common.json")["$defs"]["credential_kind"]
+    monkeypatch.setitem(found, "enum", [*found["enum"], *FAMILY_KINDS])
 
 
 def github_port(offset: int) -> int:

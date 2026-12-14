@@ -2,10 +2,12 @@
 2026-12-14: renewed exactly like the first program's logins, `quota.renewal` - one renewing party, store first, a write
 pinned to the replaced refresh token, never a rotation without the write path).
 
-The owner's record (`credentials.cache`: fetch, open, seal, the renewal write) and the pending row
-(`runner.credential_renewal`) are fakes in memory; the token endpoint is an `httpx.MockTransport` that answers what the
-pinned program's token endpoint answers (openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs`
-lines 1705-1792).
+Built like `test_renewal.py` of the first program: the runner's store (`runner.credential_renewal`, migration
+`20261214101500_credential_renewal`), its credential cache, keys and seal are real. Replaced is only what lies outside
+the runner: the program's token endpoint (an `httpx.MockTransport` that answers what the pinned program's token
+endpoint answers, openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/auth/manager.rs` lines 1705-1792) and the hub
+at the sync client's HTTP level (`CredHub` of the credentials kit, with the renewal rule the hub must keep). The record
+kinds of the family are admitted with `with_family_kinds` (the closed list is the hub's side, PR-A/B).
 """
 
 from __future__ import annotations
@@ -13,24 +15,30 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
 
 from agent_runner.config import DEFAULT_OPENAI_OAUTH_CLIENT_ID, DEFAULT_OPENAI_TOKEN_URL
-from agent_runner.credentials import cache
-from agent_runner.login.program_login import PROGRAM_REFRESH_AGE
+from agent_runner.crypto import credential as credential_format
+from agent_runner.crypto.encoding import parse_json
+from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
 from agent_runner.quota import program_renewal, renewal
 from agent_runner.sessions.records import time_text
-from agent_runner.sync.http import HubTransportError
 
-OWNER = "01930001-0000-7000-8000-0000000000aa"
-OTHER = "01930001-0000-7000-8000-0000000000bb"
+from ..credentials.kit import ALICE, BOB, Env, ck, kit_env, make_record, pid, with_family_kinds
+
 NOW = 1_000_000.0
 EXP = 4_102_444_800
-API = {"subscriptions": {"api": program_renewal.RENEWAL_API}}
+RECORD_ID = "01930001-0000-7000-8000-0000000000aa"
+OLD_ACCESS, OLD_REFRESH = "old-access-SECRETMARK-1", "old-refresh-SECRETMARK-1"
+NEW_ACCESS, NEW_REFRESH = "new-access-SECRETMARK-2", "new-refresh-SECRETMARK-2"
+SECRETS = (OLD_ACCESS, OLD_REFRESH, NEW_ACCESS, NEW_REFRESH)
+Answer = httpx.Response | Callable[[], httpx.Response]
+Body = Callable[[Env, "Endpoint"], Awaitable[None]]
 
 
 def jwt(payload: dict[str, Any]) -> str:
@@ -40,8 +48,8 @@ def jwt(payload: dict[str, Any]) -> str:
 
 def login(expires: float = NOW + 60, **changes: Any) -> dict[str, Any]:
     return {
-        "token": "old-access",
-        "refresh_token": "old-refresh",
+        "token": OLD_ACCESS,
+        "refresh_token": OLD_REFRESH,
         "account_id": "acct-1",
         "expires_at": time_text(expires),
         "kind": "oauth_login",
@@ -49,97 +57,43 @@ def login(expires: float = NOW + 60, **changes: Any) -> dict[str, Any]:
     }
 
 
-def record(version: int, body: dict[str, Any]) -> dict[str, Any]:
-    """A fake sealed record: its header and, in place of the ciphertext, the body."""
-    return {"header": {"id": "record-1", "version": version}, "body": dict(body)}
+def tokens(access: str = NEW_ACCESS, refresh: str | None = NEW_REFRESH) -> httpx.Response:
+    """The token endpoint's `200` of a renewal (the provider rotates the refresh token)."""
+    answer: dict[str, Any] = {"access_token": access, "token_type": "Bearer", "expires_in": 3600}
+    if refresh is not None:
+        answer["refresh_token"] = refresh
+    return httpx.Response(200, json=answer)
 
 
-class Log:
+class Endpoint:
+    """The program's token endpoint: each request takes the next answer (a callable runs first - another write that
+    reaches the hub while the provider answers)."""
+
     def __init__(self) -> None:
-        self.lines: list[str] = []
+        self.answers: list[Answer] = []
+        self.seen: list[httpx.Request] = []
 
-    def write(self, text: str) -> None:
-        self.lines.append(text)
-
-    def flush(self) -> None:
-        return None
-
-
-class Hub:
-    """The owner's records at the hub, the device's pending rows and every step, in order."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, bodies: dict[str, dict[str, Any]]) -> None:
-        self.records = {owner: record(1, body) for owner, body in bodies.items()}
-        self.rows: dict[str, program_renewal.Pending] = {}
-        self.steps: list[str] = []
-        self.fail: Exception | None = None
-        self.conflict_with: dict[str, Any] | None = None
-        self.epoch = 1
-        """The owner's newest `CK` epoch: the device seals under it, the hub refuses an older one (`epoch_stale`)."""
-        self.rotate_on_put = False
-        """Rotate the key once, between a seal and its write."""
-        hub = self
-
-        async def fetch(_context: Any, owner: str, kind: str) -> dict[str, Any] | None:
-            assert kind == "openai_subscription"
-            return hub.records.get(owner)
-
-        async def open_record(_context: Any, owner: str, kind: str, found: Any) -> dict[str, Any]:
-            return dict(found["body"])
-
-        async def seal(_context: Any, owner: str, kind: str, record_id: str, *, version: int, body: Any) -> Any:
-            hub.steps.append(f"seal {version + 1}")
-            return {"header": {"id": record_id, "version": version + 1, "epoch": hub.epoch}, "body": dict(body)}
-
-        async def put_renewal(_context: Any, owner: str, kind: str, sealed: Any, expected: int) -> int | None:
-            hub.steps.append(f"put {expected}")
-            if hub.fail is not None:
-                raise hub.fail
-            if hub.rotate_on_put:
-                hub.rotate_on_put = False
-                hub.epoch += 1
-            if sealed["header"]["epoch"] < hub.epoch:  # checked before the version, as the hub does
-                raise cache.CredentialUnavailable("refused", "epoch_stale")
-            if hub.conflict_with is not None:  # another write reached the hub first
-                hub.records[owner] = record(hub.records[owner]["header"]["version"] + 1, hub.conflict_with)
-                hub.conflict_with = None
-            current = hub.records[owner]["header"]["version"]
-            if current != expected:
-                return None
-            hub.records[owner] = {"header": dict(sealed["header"]), "body": dict(sealed["body"])}
-            return expected + 1
-
-        async def pending(_context: Any, owner: str) -> program_renewal.Pending | None:
-            return hub.rows.get(owner)
-
-        async def keep(_context: Any, item: program_renewal.Pending) -> None:
-            hub.steps.append("keep")
-            hub.rows[item.owner] = item
-
-        async def drop(_context: Any, owner: str, reason: str) -> None:
-            hub.steps.append(f"drop {reason}")
-            hub.rows.pop(owner, None)
-
-        monkeypatch.setattr(cache, "fetch", fetch)
-        monkeypatch.setattr(cache, "open_record", open_record)
-        monkeypatch.setattr(cache, "seal", seal)
-        monkeypatch.setattr(cache, "put_renewal", put_renewal)
-        monkeypatch.setattr(program_renewal, "pending", pending)
-        monkeypatch.setattr(program_renewal, "_keep", keep)
-        monkeypatch.setattr(program_renewal, "_drop", drop)
-
-    def body(self, owner: str = OWNER) -> dict[str, Any]:
-        return dict(self.records[owner]["body"])
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        answer = self.answers.pop(0)
+        return answer if isinstance(answer, httpx.Response) else answer()
 
 
-def renewer(answers: list[httpx.Response], seen: list[httpx.Request]) -> program_renewal.ProgramRenewer:
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return answers.pop(0)
+def run(dsn: str, monkeypatch: pytest.MonkeyPatch, body: Body) -> None:
+    with_family_kinds(monkeypatch)
 
-    context = SimpleNamespace(log=Log(), config=SimpleNamespace(openai_token_url=DEFAULT_OPENAI_TOKEN_URL))
+    async def main() -> None:
+        async with kit_env(dsn) as env:
+            await env.add_ck()
+            env.hub.renewers.add(ALICE)
+            await body(env, Endpoint())
+
+    asyncio.run(main())
+
+
+def renewer(env: Env, endpoint: Endpoint) -> program_renewal.ProgramRenewer:
     return program_renewal.ProgramRenewer(
-        context=context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
     )
 
 
@@ -147,131 +101,286 @@ def desired(*owners: str, api: int = program_renewal.RENEWAL_API) -> dict[str, A
     return {"quota_poll_owners": list(owners), "subscriptions": {"api": api}}
 
 
-def test_without_the_write_path_the_provider_is_never_asked(monkeypatch: pytest.MonkeyPatch) -> None:
-    hub = Hub(monkeypatch, {OWNER: login()})
-    seen: list[httpx.Request] = []
-    found = renewer([], seen)
-    for state in (desired(OWNER, api=6), {"quota_poll_owners": [OWNER]}, None):
-        asyncio.run(found.tick(state, NOW))
-    assert seen == []
-    assert hub.steps == []
-    assert not program_renewal.accepted({"subscriptions": {"api": True}})
+def add(env: Env, body: dict[str, Any], *, version: int = 1, epoch: int = 1, author: str = "alice") -> dict[str, Any]:
+    """The owner's record at the hub (written by the owner unless `author` says otherwise)."""
+    record = make_record(body, kind=KIND, version=version, epoch=epoch, author=author, record_id=RECORD_ID)
+    env.hub.records[(ALICE, KIND)] = record
+    return record
 
 
-def test_a_due_login_is_stored_before_it_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
-    hub = Hub(monkeypatch, {OWNER: login()})
-    seen: list[httpx.Request] = []
-    new = jwt({"exp": EXP})
-    found = renewer([httpx.Response(200, json={"access_token": new, "refresh_token": "new-refresh"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    [request] = seen
-    assert str(request.url) == "https://auth.openai.com/oauth/token"
-    assert json.loads(request.content) == {
-        "grant_type": "refresh_token",
-        "client_id": DEFAULT_OPENAI_OAUTH_CLIENT_ID,
-        "refresh_token": "old-refresh",
-    }
-    # the rotated token is durable before the write, which seals it again under the newest epoch
-    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "drop written"]
-    assert hub.body() == {
-        "token": new,
-        "refresh_token": "new-refresh",
+def device_body(env: Env, record: dict[str, Any]) -> dict[str, Any]:
+    """The body of a record this device wrote, opened with the owner's key - independently of the code under test."""
+    header = record["header"]
+    assert header["author"] == pid("rdev")
+    plain = credential_format.open_credential(ck(ALICE, int(header["epoch"])), record, env.hub.device_public)
+    return cast(dict[str, Any], parse_json(plain))
+
+
+def hub_body(env: Env) -> dict[str, Any]:
+    return device_body(env, env.hub.records[(ALICE, KIND)])
+
+
+async def rows(env: Env) -> list[tuple[Any, ...]]:
+    return await env.rows(
+        "SELECT owner_id::text, kind, base_version, base_record, record, base_record::text || record::text"
+        " FROM runner.credential_renewal"
+    )
+
+
+def puts(env: Env) -> list[dict[str, Any]]:
+    return [r.body for r in env.hub.requests if r.method == "PUT"]
+
+
+def renewed_body(**changes: Any) -> dict[str, Any]:
+    return {
+        "token": NEW_ACCESS,
+        "refresh_token": NEW_REFRESH,
         "account_id": "acct-1",
-        "expires_at": time_text(EXP),
+        "expires_at": time_text(NOW + PROGRAM_REFRESH_AGE),
         "kind": "oauth_login",
+        **changes,
     }
-    assert hub.rows == {}
-    text = "".join(found.context.log.lines)
-    for secret in ("old-refresh", "new-refresh", new):
-        assert secret not in text
+
+
+def assert_no_secret(env: Env) -> None:
+    for secret in SECRETS:
+        assert secret not in env.log()
+
+
+def test_without_the_write_path_the_provider_is_never_asked(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        found = renewer(env, endpoint)
+        for state in (desired(ALICE, api=6), {"quota_poll_owners": [ALICE]}, None):
+            await found.tick(state, NOW)
+        assert endpoint.seen == []
+        assert puts(env) == []
+        assert await rows(env) == []
+        assert not program_renewal.accepted({"subscriptions": {"api": True}})
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_due_login_is_stored_before_it_is_written(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        base = add(env, login())
+        new = jwt({"exp": EXP})
+        endpoint.answers.append(tokens(access=new))
+        await renewer(env, endpoint).tick(desired(ALICE), NOW)
+        [request] = endpoint.seen
+        assert str(request.url) == DEFAULT_OPENAI_TOKEN_URL == "https://auth.openai.com/oauth/token"
+        assert json.loads(request.content) == {
+            "grant_type": "refresh_token",
+            "client_id": DEFAULT_OPENAI_OAUTH_CLIENT_ID,
+            "refresh_token": OLD_REFRESH,
+        }
+        [put] = puts(env)
+        assert (put["renewal"], put["expected_version"], "request_id" in put) == (True, 1, False)
+        stored = env.hub.records[(ALICE, KIND)]
+        assert (stored["header"]["id"], stored["header"]["version"], stored["header"]["epoch"]) == (RECORD_ID, 2, 1)
+        assert hub_body(env) == renewed_body(token=new, expires_at=time_text(EXP))
+        assert stored != base
+        assert await rows(env) == []  # written: the row went
+        assert [(version, record) for _o, _k, version, record in await env.cache_rows()] == [(2, stored)]
+        log = env.log()
+        order = [
+            f"runner.renewal program_renewal_stored owner={ALICE} base=1",
+            f"runner.credentials stored owner={ALICE} kind={KIND} version=2 renewal=true",
+            f"runner.renewal program_pending_dropped owner={ALICE} reason=written",
+            f"runner.renewal program_renewed owner={ALICE} version=2",
+        ]
+        assert [log.index(line) for line in order] == sorted(log.index(line) for line in order)
+        assert_no_secret(env)
+        assert new not in log
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_a_failed_write_keeps_the_row_and_the_next_tick_writes_it_without_asking_again(
-    monkeypatch: pytest.MonkeyPatch,
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hub = Hub(monkeypatch, {OWNER: login()})
-    hub.fail = HubTransportError("hub_unreachable")
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert OWNER in hub.rows
-    assert hub.body()["refresh_token"] == "old-refresh"
-    hub.fail = None
-    asyncio.run(found.tick(desired(OWNER), NOW + renewal.RETRY_S))
-    assert len(seen) == 1  # the revoked old refresh token is never sent again
-    assert (hub.body()["token"], hub.body()["refresh_token"]) == ("a2", "r2")
-    assert hub.rows == {}
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        base = add(env, login())
+        env.hub.renewers.clear()  # the hub refuses the write (403): the device is not named for the owner yet
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        # after the token exchange the rotated token exists only in the row, sealed - never in plaintext
+        [(owner, kind, version, base_record, record, text)] = await rows(env)
+        assert (owner, kind, version, base_record) == (ALICE, KIND, 1, base)
+        assert (record["header"]["id"], record["header"]["version"]) == (RECORD_ID, 2)
+        assert device_body(env, record) == renewed_body()
+        for secret in SECRETS:
+            assert secret not in text
+        assert env.hub.records[(ALICE, KIND)] == base
+        assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
+        assert f"program_pending_kept owner={ALICE} error=CredentialUnavailable" in env.log()
+        await found.tick(desired(ALICE), NOW + 1)  # not before the retry time
+        assert len(puts(env)) == 1
+        env.hub.renewers.add(ALICE)
+        await found.tick(desired(ALICE), NOW + renewal.RETRY_S)
+        assert len(endpoint.seen) == 1  # the revoked old refresh token is never sent again
+        assert hub_body(env) == renewed_body()
+        assert await rows(env) == []
+        assert ALICE not in found.retry_at
+        assert_no_secret(env)
+
+    run(store_dsn, monkeypatch, body)
 
 
-def test_a_pending_row_is_sealed_again_after_a_key_rotation(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_lost_answer_finds_its_own_renewal_stored_and_the_row_goes(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub stored the renewal but its answer was lost: the row stays; the next write conflicts with the stored
+    version, which no longer holds the replaced refresh token - it is this renewal - and the row goes."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        env.hub.put_lost.append("after")
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert len(await rows(env)) == 1
+        assert f"program_pending_kept owner={ALICE} error=HubTransportError" in env.log()
+        await found.tick(desired(ALICE), NOW + renewal.RETRY_S)
+        assert await rows(env) == []
+        assert hub_body(env) == renewed_body()
+        assert len(endpoint.seen) == 1
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_pending_row_is_sealed_again_after_a_key_rotation(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 pass 2 (D5): the key rotated while a renewal was pending - the row's record is under an epoch the hub
     refuses (`epoch_stale`). The next write seals it again under the newest epoch, as `quota.renewal.flush` does, and
     the rotated refresh token reaches the hub instead of being retried forever."""
-    hub = Hub(monkeypatch, {OWNER: login()})
-    hub.fail = HubTransportError("hub_unreachable")
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert hub.rows[OWNER].record["header"]["epoch"] == 1  # stored under the epoch of its renewal
-    hub.fail = None
-    hub.epoch = 2  # the owner's CK rotated meanwhile
-    asyncio.run(found.tick(desired(OWNER), NOW + renewal.RETRY_S))
-    assert (hub.body()["token"], hub.body()["refresh_token"]) == ("a2", "r2")
-    assert hub.records[OWNER]["header"]["epoch"] == 2
-    assert hub.rows == {}
-    assert len(seen) == 1
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        env.hub.renewers.clear()
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        [row] = await rows(env)
+        assert row[4]["header"]["epoch"] == 1  # stored under the epoch of its renewal
+        await env.add_ck(epoch=2)  # the owner's CK rotated meanwhile
+        env.hub.ck_epoch = 2
+        env.hub.renewers.add(ALICE)
+        await found.tick(desired(ALICE), NOW + renewal.RETRY_S)
+        assert env.hub.records[(ALICE, KIND)]["header"]["epoch"] == 2
+        assert hub_body(env) == renewed_body()
+        assert await rows(env) == []
+        assert len(endpoint.seen) == 1
+
+    run(store_dsn, monkeypatch, body)
 
 
-def test_a_rotation_between_seal_and_write_is_sealed_again_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    hub = Hub(monkeypatch, {OWNER: login()})
-    hub.rotate_on_put = True
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "seal 2", "put 1", "drop written"]
-    assert hub.records[OWNER]["header"]["epoch"] == 2
-    assert hub.rows == {}
+def test_an_epoch_refusal_is_sealed_again_at_once(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        env.hub.put_refusals.append((400, {"error": "epoch_stale"}))
+        endpoint.answers.append(tokens())
+        await renewer(env, endpoint).tick(desired(ALICE), NOW)
+        assert [put["expected_version"] for put in puts(env)] == [1, 1]
+        first, second = puts(env)
+        assert first["record"]["header"]["salt"] != second["record"]["header"]["salt"]  # sealed anew
+        assert f"program_pending_resealed owner={ALICE} reason=epoch_stale" in env.log()
+        assert hub_body(env) == renewed_body()
+        assert await rows(env) == []
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_a_conflict_that_kept_the_refresh_token_is_merged_into_the_current_record(
-    monkeypatch: pytest.MonkeyPatch,
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The current record changed another field (still the replaced refresh token): its fields win, the new tokens
     are merged in and written for its version."""
-    hub = Hub(monkeypatch, {OWNER: login()})
-    hub.conflict_with = login(note="kept")
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "seal 3", "keep", "seal 3", "put 2", "drop written"]
-    body = hub.body()
-    assert (body["token"], body["refresh_token"], body["note"]) == ("a2", "r2", "kept")
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+
+        def meanwhile() -> httpx.Response:
+            add(env, login(note="kept", relogin="x"), version=2)  # the owner changed a field
+            return tokens()
+
+        endpoint.answers.append(meanwhile)
+        await renewer(env, endpoint).tick(desired(ALICE), NOW)
+        assert [put["expected_version"] for put in puts(env)] == [1, 2]
+        assert env.hub.records[(ALICE, KIND)]["header"]["version"] == 3
+        assert hub_body(env) == renewed_body(note="kept")  # its fields win, `relogin` goes, the new tokens in
+        assert await rows(env) == []
+        assert f"program_renewed owner={ALICE} version=3" in env.log()
+
+    run(store_dsn, monkeypatch, body)
 
 
-def test_a_newer_login_wins_over_a_pending_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The current record holds another refresh token: a newer login won, the row goes, nothing overwrites it."""
-    hub = Hub(monkeypatch, {OWNER: login()})
-    hub.conflict_with = login(refresh_token="newer-login", token="newer-access")
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(200, json={"access_token": "a2", "refresh_token": "r2"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert hub.steps == ["seal 2", "keep", "seal 2", "put 1", "drop newer_login"]
-    assert hub.body()["refresh_token"] == "newer-login"
-    assert hub.rows == {}
+@pytest.mark.parametrize("change", ["newer_login", "gone"])
+def test_a_newer_login_or_a_gone_record_wins_over_a_pending_renewal(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """The current record holds another refresh token (a newer login won) or is gone: the row goes, nothing overwrites
+    the record."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        newer = login(refresh_token="newer-login-refresh", token="newer-login-access")
+
+        def meanwhile() -> httpx.Response:
+            if change == "gone":
+                del env.hub.records[(ALICE, KIND)]
+            else:
+                add(env, newer, version=2)
+            return tokens()
+
+        endpoint.answers.append(meanwhile)
+        await renewer(env, endpoint).tick(desired(ALICE), NOW)
+        assert len(puts(env)) == 1
+        assert await rows(env) == []
+        assert f"program_pending_dropped owner={ALICE} reason={change}" in env.log()
+        if change == "gone":
+            assert (ALICE, KIND) not in env.hub.records
+            assert await env.cache_rows() == []
+        else:
+            assert env.hub.records[(ALICE, KIND)]["header"]["author"] == pid("alice")
+            assert env.hub.records[(ALICE, KIND)]["header"]["version"] == 2
+
+    run(store_dsn, monkeypatch, body)
 
 
-def test_only_the_owners_this_device_measures_are_renewed(monkeypatch: pytest.MonkeyPatch) -> None:
-    Hub(monkeypatch, {OWNER: login(), OTHER: login()})
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(200, json={"access_token": "a"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert len(seen) == 1
-    asyncio.run(found.tick(desired(), NOW))
-    assert len(seen) == 1
+def test_conflicts_without_end_keep_the_row_for_later(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        env.hub.put_refusals.extend([(409, {"error": "version_conflict", "detail": {"expected": 1}})] * 3)
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert len(puts(env)) == 3
+        [row] = await rows(env)
+        assert row[2] == 1  # merged into the unchanged record, kept
+        assert device_body(env, row[4]) == renewed_body()
+        assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
+        assert f"program_pending_kept owner={ALICE} error=attempts" in env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_only_the_owners_this_device_measures_are_renewed(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        endpoint.answers.append(tokens())
+        found = renewer(env, endpoint)
+        await found.tick(desired(), NOW)
+        await found.tick({"quota_poll_owners": [BOB, "not-an-owner"], "subscriptions": {"api": 7}}, NOW)
+        assert [r.target for r in env.hub.requests if f"/{ALICE}/" in r.target] == []
+        await found.tick(desired(ALICE), NOW)
+        assert len(endpoint.seen) == 1
+
+    run(store_dsn, monkeypatch, body)
 
 
 @pytest.mark.parametrize(
-    "body",
+    "record",
     [
         login(expires=NOW + renewal.RENEW_BEFORE_S + 60),  # not due yet
         login(kind="setup_token"),
@@ -279,71 +388,181 @@ def test_only_the_owners_this_device_measures_are_renewed(monkeypatch: pytest.Mo
     ],
 )
 def test_a_login_that_is_not_due_or_not_renewable_is_left_alone(
-    monkeypatch: pytest.MonkeyPatch, body: dict[str, Any]
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, record: dict[str, Any]
 ) -> None:
-    hub = Hub(monkeypatch, {OWNER: body})
-    seen: list[httpx.Request] = []
-    asyncio.run(renewer([], seen).tick(desired(OWNER), NOW))
-    assert seen == []
-    assert hub.steps == []
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, record)
+        assert await renewer(env, endpoint).renew(ALICE, NOW) is False
+        assert endpoint.seen == []
+        assert puts(env) == []
+        assert await rows(env) == []
+
+    run(store_dsn, monkeypatch, body)
 
 
-def test_a_missing_record_is_no_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    Hub(monkeypatch, {})
-    seen: list[httpx.Request] = []
-    found = renewer([], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert seen == []
-    assert found.retry_at == {}
+def test_a_forced_renewal_renews_a_login_that_is_not_due(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login(expires=NOW + renewal.RENEW_BEFORE_S + 60))
+        endpoint.answers.append(tokens())
+        assert await renewer(env, endpoint).renew(ALICE, NOW, force=True) is True
+        assert hub_body(env) == renewed_body()
+
+    run(store_dsn, monkeypatch, body)
 
 
-def test_a_dead_login_is_marked_for_a_new_login_only_while_it_holds_the_refused_token(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_missing_record_is_no_failure(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert endpoint.seen == []
+        assert found.retry_at == {}
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("case", ["hub_refused", "record_refused", "key_missing"])
+def test_a_record_that_cannot_be_read_is_tried_again_later(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    hub = Hub(monkeypatch, {OWNER: login()})
-    seen: list[httpx.Request] = []
-    found = renewer([httpx.Response(400, json={"error": "invalid_grant"})], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    body = hub.body()
-    assert "token" not in body
-    assert "refresh_token" not in body
-    assert (body["relogin"], body["account_id"]) == ("renewal_refused", "acct-1")
-    hub2 = Hub(monkeypatch, {OWNER: login(refresh_token="newer")})
-    assert asyncio.run(found._refused(OWNER, "old-refresh", NOW)) is False
-    assert hub2.steps == []
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        if case == "hub_refused":
+            add(env, login())
+            env.hub.get_refusals.append((403, {"error": "forbidden"}))
+        elif case == "record_refused":
+            add(env, login(), author="bob")  # an author not eligible for the owner's CK
+        else:
+            add(env, login(), epoch=2)  # no CK of the record's epoch on this device
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert endpoint.seen == []
+        assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
+        assert f"program_renew_failed owner={ALICE} stage=record" in env.log()
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_dead_login_is_marked_for_a_new_login(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        endpoint.answers.append(httpx.Response(400, json={"error": "invalid_grant"}))
+        await renewer(env, endpoint).tick(desired(ALICE), NOW)
+        assert hub_body(env) == {
+            "account_id": "acct-1",
+            "expires_at": login()["expires_at"],
+            "kind": "oauth_login",
+            "relogin": renewal.RELOGIN,
+        }
+        assert puts(env)[0]["renewal"] is True
+        assert await rows(env) == []
+        assert f"program_relogin owner={ALICE} version=2" in env.log()
+        assert_no_secret(env)
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("case", ["newer_login", "gone", "refused", "conflicts"])
+def test_a_dead_login_is_marked_only_while_the_record_holds_the_refused_token(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+
+        def meanwhile() -> httpx.Response:
+            if case == "newer_login":
+                add(env, login(refresh_token="newer-login-refresh"), version=2)
+            elif case == "gone":
+                del env.hub.records[(ALICE, KIND)]
+            elif case == "refused":
+                env.hub.renewers.clear()
+            else:
+                env.hub.put_refusals.extend([(409, {"error": "version_conflict"})] * 3)
+            return httpx.Response(401, json={"error": "invalid_grant"})
+
+        endpoint.answers.append(meanwhile)
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert len(puts(env)) == {"newer_login": 0, "gone": 0, "refused": 1, "conflicts": 3}[case]
+        assert f"program_relogin owner={ALICE}" not in env.log()
+        if case == "refused":
+            assert f"program_relogin_failed owner={ALICE} error=CredentialUnavailable" in env.log()
+            assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
+        if case == "newer_login":
+            assert env.hub.records[(ALICE, KIND)]["header"]["author"] == pid("alice")
+
+    run(store_dsn, monkeypatch, body)
 
 
 @pytest.mark.parametrize(
     "answer",
     [
         httpx.Response(500, json={}),
+        httpx.Response(400, json={"error": "invalid_request"}),
         httpx.Response(200, json={"refresh_token": "r"}),  # no access token
         httpx.Response(200, json={"access_token": "a", "refresh_token": "two words"}),
         httpx.Response(200, content=b"not json"),
+        httpx.Response(200, json=["a list"]),
     ],
 )
-def test_any_other_answer_is_tried_again_later(monkeypatch: pytest.MonkeyPatch, answer: httpx.Response) -> None:
-    hub = Hub(monkeypatch, {OWNER: login()})
-    seen: list[httpx.Request] = []
-    found = renewer([answer], seen)
-    asyncio.run(found.tick(desired(OWNER), NOW))
-    assert hub.steps == []
-    assert found.retry_at[OWNER] == NOW + renewal.RETRY_S
-    asyncio.run(found.tick(desired(OWNER), NOW + 1))
-    assert len(seen) == 1  # not before the retry time
+def test_any_other_answer_is_tried_again_later(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, answer: httpx.Response
+) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        endpoint.answers.append(answer)
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert puts(env) == []
+        assert await rows(env) == []
+        assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
+        await found.tick(desired(ALICE), NOW + 1)
+        assert len(endpoint.seen) == 1  # not before the retry time
+
+    run(store_dsn, monkeypatch, body)
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectError("down"), RuntimeError("broken")])
+def test_a_failing_token_endpoint_is_tried_again_later(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """A transport error of the token endpoint, and any other error of one owner, never stops the others."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+
+        def failing() -> httpx.Response:
+            raise error
+
+        endpoint.answers.append(failing)
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        assert found.retry_at[ALICE] == NOW + renewal.RETRY_S
+        assert f"program_renew_failed owner={ALICE} error={type(error).__name__}" in env.log()
+        assert await rows(env) == []
+
+    run(store_dsn, monkeypatch, body)
 
 
 def test_the_renewed_body_of_an_answer() -> None:
     body = login(relogin="x")
+
+    def expiry(token: str) -> str:
+        found = program_renewal.renewed(body, {"access_token": token}, NOW)
+        assert found is not None
+        return str(found["expires_at"])
+
     found = program_renewal.renewed(body, {"access_token": "opaque"}, NOW)
     assert found is not None
-    assert found["refresh_token"] == "old-refresh"  # an answer without a new one keeps the old one
+    assert found["refresh_token"] == OLD_REFRESH  # an answer without a new one keeps the old one
     assert "relogin" not in found
     assert found["expires_at"] == time_text(NOW + PROGRAM_REFRESH_AGE)
+    for exp in (True, NOW - 1, "soon"):  # no usable `exp`: the program's own renewal age
+        assert expiry(jwt({"exp": exp})) == time_text(NOW + PROGRAM_REFRESH_AGE)
+    assert expiry(jwt({"exp": EXP})) == time_text(EXP)
     assert program_renewal.renewed(body, {"access_token": 5}, NOW) is None
+    assert program_renewal.renewed(body, {"access_token": "a", "refresh_token": 5}, NOW) is None
 
 
 def test_the_renewer_is_one_per_daemon() -> None:
     context = SimpleNamespace()
     assert program_renewal.renewer(context) is program_renewal.renewer(context)
-    assert API["subscriptions"]["api"] == 7
+    assert program_renewal.RENEWAL_API == 7

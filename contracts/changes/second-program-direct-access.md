@@ -69,5 +69,7 @@ kept): the guest gateway injects it.
 
 Runner and guest of this change first: without the hub's records and orders (PR-A/B) the hub orders no direct access
 of the family, and nothing changes.
+The record kinds `openai_api_key` and `openai_subscription` are not yet in the closed list of credential kinds (the spec, `common.json#/$defs/credential_kind`, the hub's records and the crypto copy of both sides); PR-A/B adds them, and until then the runner refuses such a record (`header_invalid`), so nothing of the family is opened, provisioned or renewed.
+The runner's tests admit the two kinds for the test only (`tests/platform/runner/credentials/kit.py`, `with_family_kinds`).
 An older guest refuses the field `wire` (closed object) and so never takes a
 credential of the second program's family in the direct form.
