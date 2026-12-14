@@ -359,6 +359,8 @@ In `not_recovering` such a reason has `subscriptions` beside `reason` and `count
 One of them also has `next`, the command that logs it in again, exactly when its entry of `subscriptions list` has
 that command as `next`.
 `subscriptions history --preview` names them the same way in `held`.
+These names and that command are the tool's own: the page's sentence below the chart gives the count per reason, and
+every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.

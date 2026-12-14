@@ -26,7 +26,9 @@ tool's.
   label, a record without a name or one that does not open by its key -, then by key), `least-free` (the hub's rank by
   the figure, none last) or `usable-again` (the hub's rank: usable now first, then the soonest usable again); the
   subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the same order
-  among themselves, as on the page.
+  among themselves, as on the page. Every figure is the page's; the names behind a reason and their `next` are the
+  tool's own: the page's sentence below the chart gives the count per reason (a written exception of
+  `docs/platform/agent-parity.md`, rows `subscriptions-summary` and `subscriptions-preview`).
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
@@ -77,7 +79,8 @@ RANGES = {
 DEFAULT_RANGE = "24h"
 NOTE = (
     'figures of the hub (GET /v1/me/subscriptions/summary), exactly as the page "My subscriptions" shows them:'
-    " quote them, never compute them yourself"
+    " quote them, never compute them yourself; the names of the subscriptions that do not recover without an action"
+    " and their login command are the tool's own (the page gives the count per reason)"
 )
 
 
@@ -292,7 +295,8 @@ def _held_text(item: dict[str, Any]) -> str:
 def _sentence(
     section: dict[str, Any], milestones: list[dict[str, Any]], held: list[dict[str, Any]] | None = None
 ) -> str:
-    """The line of a category as the page shows it."""
+    """The line of a category: the figures as the page shows them, and per reason of `held` the subscriptions behind it
+    by name (`_held_text`, the tool's own: the page's sentence gives the count per reason)."""
     count = len(section["subscriptions"])
     parts = [f"{count} subscription{'s' if count != 1 else ''}"]
     if section["counted"] > 0:
@@ -440,9 +444,10 @@ def register(tree: Tree) -> None:
         group,
         "summary",
         _summary,
-        'how much is left of the subscriptions, exactly as the page "My subscriptions" shows it: per category'
-        ' "usable now: x of y", "net x% free", the next release, when it is free again, the subscriptions that do not'
-        " recover without an action, by name, and every subscription",
+        'how much is left of the subscriptions, with the figures exactly as the page "My subscriptions" shows them: per'
+        ' category "usable now: x of y", "net x% free", the next release, when it is free again, the subscriptions that'
+        " do not recover without an action (by name, the tool's own: the page gives the count per reason), and every"
+        " subscription",
         example="agent-platform subscriptions summary",
         words=(
             "restguthaben rest übrig wie viel frei netto nutzbar abos cloud-abos kontingent zusammenfassung sortiert"
