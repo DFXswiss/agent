@@ -253,13 +253,18 @@ The hub is operated as exactly one process
     Used when the new passkey gives no PRF output (KOR-22, ADR-055)
 - Endpoint: `PUT /v1/me/settings`
   - Right: user
-  - Request → Response: `{model_access,model_id,locale,fallback?:{own_to_dfx,operator_to_platform},theme?}` → settings; without `fallback` the stored fallback settings stay; `settings` (also in `GET /v1/me`) always carries `fallback` (defaults `own_to_dfx: false`, `operator_to_platform: true`; KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1).
+  - Request → Response: `{model_access,model_id,locale,fallback?:{own_to_dfx,operator_to_platform},theme?,subagent_model_id?}` → settings; without `fallback` the stored fallback settings stay; `settings` (also in `GET /v1/me`) always carries `fallback` (defaults `own_to_dfx: false`, `operator_to_platform: true`;
+    KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1).
     `theme` (`system` | `light` | `dark`; WM-04, [ADR-906](../adr/906-work-management.md) §10) is the theme the person chose for the web client, `system` – follow the device – being the value of a person who chose nothing: without it the stored theme stays, and while the feature `work_management` is on, `settings` (also in `GET /v1/me`) and the audit row `settings.put` carry it.
     While the feature is off, `theme` in the request is `400 request_invalid` with the pointer `/theme` and no answer and no audit row carries it (ADR-906 §11, §12 invariants 10 and 11).
     **(ADR-906 §9, WM-16a)** While the feature `work_management` is on, `settings` also carries `work_notifications`, the person's preference per notification kind of work management (§4.9): one boolean per preference key (`assigned`, `status`, `changed`, `mentioned`; a later package adds the key of its kind), true unless the person switched it off;
     stored centrally (rule E-50, `hub.user_settings.work_notifications`).
     The PUT takes it optionally (`work_notifications?:{<key>:bool}`, at least one key): the named keys are set, the others stay, and a request without the field keeps every preference;
-    a key the hub does not know and an empty object are `400 request_invalid` at `/work_notifications`, and while the feature is off the field is refused exactly like a field the PUT does not take (the same status, body and pointers); the audit row `settings.put` names each preference the request changed (`notify_<key>`)
+    a key the hub does not know and an empty object are `400 request_invalid` at `/work_notifications`, and while the feature is off the field is refused exactly like a field the PUT does not take (the same status, body and pointers); the audit row `settings.put` names each preference the request changed (`notify_<key>`).
+    `subagent_model_id` ([ADR-1032](../adr/1032-a-personal-model-for-subagents.md)) is the model of the person's subagents - a child session of `subagent.request` of a task the person owns that names no model itself runs it, as a required model, before the task's model and the person's default (§8.3); `model_id` stays the model of the main agent.
+    It is not read for a task handled by `orchestrator`, whose subagents keep the models of ADR-1012 §4.
+    A model sets it - checked exactly like `model_id` of the same request, else `400 params_invalid` with the pointer `/subagent_model_id` -, `null` clears it (like the main agent, the default), and without the field the stored value stays.
+    `settings` (also in `GET /v1/me`) carries it only while one is set, the answer of this request and the audit row `settings.put` also whenever the request named it (`null` for a cleared one); it changes no existing session
 - Endpoint: `GET /v1/me/devices`
   - Right: user
   - Request → Response: → devices eligible for device requests of this user (assigned to a wg in which the user is a member), with presence, announced `features` and the purposes each `can` serve (computed by the hub:
@@ -620,7 +625,8 @@ New audit actions: `auth.method_add`,
     a subagent accepted before the choice that still waits to start (`requested`) on such a device is ended the same way (`failed`) and not continued - on the parent's own device that device stops it at its next reconcile, at the earliest 60 s after the child was created (`FRESH_S`;
     a start it already began may run on the access default until then), and the parent reads it `stopped` (its device answers `get_subagent_result` from its own store); on another device (ADR-631 §7, `AGENT_HUB_CAPACITY_MOVE` on) the parent's remote record takes the `failed`, so its waiting `subagent.request` fails with `upstream_error` and a read answers `failed`;
     either way the parent may ask again; audit `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions:
-    the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start (KONZEPT E-65, ADR-641 §1–3)
+    the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start
+    (unless the task's owner set a model for their subagents, `settings.subagent_model_id`, which comes before the task's model, ADR-1032) (KONZEPT E-65, ADR-641 §1–3)
 - Endpoint: `PUT /v1/tasks/{task}/github-identity`
   - Right: wg:write
   - Request → Response: `{identity_id|null}` → `{}`: set or clear the task's GitHub identity (same checks as at creation, and the task owner must also be able to use it: the task acts with the owner's records, whoever of its writers chooses, ADR-628, ADR-636 - `403 identity_forbidden` for another writer's own record; clearing is always allowed; audit `task.github_identity`; KOR-47)
@@ -3243,12 +3249,16 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `GET /v1/device/state`
   - Right: device:any
   - Request → Response: pending device → `{state:"pending_certification",hub_time}`; active device → desired state: `{state:"active",last_origin_seq,orgs:[{org_id,log_head}],assigned:[{org_id,wg_id}],sessions:[{session_id,task_id,org_id,wg_id,state,parent_session_id,depth,owner_id,model_access_pref,model_id_pref,model_required?` (the model a child's `subagent.request` asked for,
-    or the hub chose for it - the executor model of a subagent of an orchestrator task at any depth whose request named no model (`session.requested_model`, ADR-818 §5, ADR-1012 §4) -, else the task's model when one is chosen for the task, as `model_id_pref`;
-    with `model_required: true` - a required model the session runs on only where the catalog allows it - only for a model a person chose (the request's `model_id` or a person's model of the task), never for the executor model or a role model the hub chose (a preference, `access.REQUIRED_MODEL`, ADR-1012 §4);
+    or the hub chose for it - the executor model of a subagent of an orchestrator task at any depth whose request named no model (`session.requested_model`, ADR-818 §5, ADR-1012 §4) -,
+    else, for a child that took it, the model of its owner's setting for subagents, before the task's model (`session.subagent_setting_model`, ADR-1032 §2 and §5; such a child is listed no binding of its parent),
+    else the task's model when one is chosen for the task, as `model_id_pref`;
+    with `model_required: true` - a required model the session runs on only where the catalog allows it - only for a model a person chose (the request's `model_id`, the model of the owner's setting for subagents or a person's model of the task),
+    never for the executor model or a role model the hub chose (a preference, `access.REQUIRED_MODEL`, ADR-1012 §4);
     else, for a child whose parent runs on another device, the model its parent runs on, not required (ADR-631 §7); else the owner's default;
     KONZEPT E-65, ADR-641 §2)`,binding?:{family,model_id}` (ADR-791: the provider family `claude`|`openrouter` and the model the session is bound to for its lifetime, set by the hub with its first order of a model access that a runner carries out (ADR-818 §11:
     the hub decides only inside the bound family and for the bound model, and a child session nobody chose a model for takes its parent's binding), else by its first transition that reported a model access, else that of the session it continues after a device failure or a failed attempt, `failover_of`,
-    else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none) nor its `subagent.request` named a model (`requested_model`, ADR-818 §5) - its parent's binding (ADR-791 §2;
+    else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none)
+    nor its `subagent.request` (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (ADR-1032) named a model - its parent's binding (ADR-791 §2;
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?,vm_new_allowed?` (no longer sent,
     ADR-075 addendum 2)`,vm_dedicated?,task_closed?,orchestrator_kept?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
@@ -3301,8 +3311,9 @@ receive → browser frame: p95 < 300 ms on LAN.
     `requested_at`: the hub's time and identity of the request, new for every new request after `busy`, after its timeout or after the session's next start), each `requested_at` answered once with `session_release` (05-runner.md §6.7);
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
-    `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
-    each while the parent's device has not completed the operation; `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
+    `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
+    each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
+    `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
     `handed_runs:[{operation_id,session_id,task_id,wg_id,object_id,decided_at?,cancel?}]` – test runs of other devices' sessions the hub handed to this device with the object of their workspace copy (`13-work-vm.md` §12.2a), each while it has not started and a started one while it must end:
     `decided_at` the hub time of the operation's acceptance (the hub expires the run 30 minutes later while it has not started), `cancel` `"task_closed"|"session_ended"|"operation_ended"` – the device ends the run of that operation alone (`operation_ended`: the hub or the session's device ended the operation while its session and task live on);
     `handed_runs_out:[{operation_id,state:"succeeded"|"failed"|"expired",error_code,result_event_id}]` – the test runs this device handed away that ended in the last hour, with the hub's final state, from which the device ends them and takes only the attested result;
@@ -4293,13 +4304,16 @@ profile as `child_profile` (`null` = every right); without one the answer has no
 parent's rights.
 The access order (ADR-818 §5): the hub decides the model access of the child in the registration's transaction - for
 `child_model` when the registration names it (the `model_id` the request asked for and the runner allowed, plaintext,
-only to a hub with `subscriptions.api >= 6`; kept as `session.requested_model`, a required model), else for the task's
-or the owner's model - and answers the order as `child_access` (the form of `sessions[].access`, §6.1; `null` while
+only to a hub with `subscriptions.api >= 6`; kept as `session.requested_model`, a required model), else for the model
+of the task owner's setting for subagents (ADR-1032, below), else for the task's or the owner's model - and answers the order as `child_access` (the form of `sessions[].access`, §6.1; `null` while
 the hub made no decision), because the child starts before the next device state lists it, and with it
 `child_model:{model_id,required}`: the model the child runs, read after the order was recorded
 (`agent_hub.models.access.model_of`).
-The hub decides the access for the registration's `child_model`, else the task's
-(both required models, ADR-641 §2: a child that names no model runs the task's), else - for a child nobody chose a
+The hub decides the access for the registration's `child_model`, else the
+model of the task owner's setting for subagents, else the task's (the request's and the task's required when a person
+chose them, a preference when the hub chose them as an executor or role model, ADR-1012 §4; the setting's always
+required; ADR-641 §2 as amended by
+ADR-1032: a child that names no model runs the setting's model, else the task's), else - for a child nobody chose a
 model for - the model of the binding it takes over from its parent (ADR-791 §2, ADR-818 §11: the parent's family and
 model), else the owner's default.
 An order with an access binds the child in the same transaction, and the answer
@@ -4309,13 +4323,39 @@ binding -, else the default of the ordered kind: the platform default with `requ
 `model_id: null` with `required: false` for a subscription or an API key (the agent's own default runs there; also
 for a parent's binding to its family's default).
 While the order bound nothing (it names no access): the
-registration's `child_model`, else the task's, both with `required: true`, else the owner's default with
+registration's `child_model`, else the subagent setting's, else the task's, with `required: true` unless the hub chose
+it as an executor or role model (ADR-1012 §4), else the owner's default with
 `required: false`; `model_id` `null` when none of them names one.
 The runner starts the
 child on that model, as a required one where the hub says so.
 Only a device whose
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
 of this answer, and for such a runner the order is recorded as not applied.
+The model of the subagents ([ADR-1032](../adr/1032-a-personal-model-for-subagents.md)): between the registration's
+`child_model` and the task's model stands the model of the task owner's setting for subagents
+(`settings.subagent_model_id`, §4.1) - the request's model, else the setting's, else the task's, else the owner's
+default.
+The hub reads the setting once, in the transaction that creates the child, and keeps it with the child
+(`session.subagent_setting_model`; a later change of the setting changes no existing child).
+For a child of a task handled by `orchestrator` the hub does not read the setting: its subagents keep the models of
+ADR-1012 §4 (§4.1, `executor_model`).
+It is a required model
+like the request's and the task's (only access kinds whose catalog allows it, never another model), a child on it
+takes no binding of its parent and is bound by its own first order to the family of that model, and `child_model`
+then also carries `source: "subagent_setting"` (absent for every other model): a child the hub ordered no access for
+fails at its start with the order's reason (`model_access_unavailable`, `model_quota_exhausted`, or
+`combination_unavailable` on a task pinned to a combination whose access does not serve the model), and its runner fails
+the `subagent.request` with a sentence that names the model, the setting it came from, that reason and the two ways on
+(an explicit `model_id`, or another setting).
+A child the hub placed on another device fails its request with the same sentence: the hub lists it to the parent's
+device with `remote_children[].setting_failure` `{model_id, reason}` (§6.1).
+While the requesting device has not announced `model.access_order`, a `subagent.request` whose child would take the
+setting is `denied` with `model_not_allowed` and no child is created, whatever `AGENT_HUB_CAPACITY_MOVE` says, and a
+child placed on another device goes only to a device that announced it - the rule of the task's model (ADR-641,
+amendment 2026-12-12): such a runner gets no `child_model` (and does not name the
+model its request asked for), so it would start the child on another model.
+With the setting null nothing of this
+applies, and every answer is the one of before.
 Central executors (ADR-538 §4, step P1, §4.16a): an accepted operation that needs a credential (`github.*`,
 `mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b, `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a, `telegram.find`, `telegram.send` of ADR-904 S2b) of a session on a platform device goes to a central executor when the registering runner
 announced `central.handover` and an online valid central executor that announced `central.operations` serves the

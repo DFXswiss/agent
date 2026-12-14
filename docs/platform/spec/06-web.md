@@ -3575,6 +3575,24 @@ German addresses the person as "du" and says "Session".
   While `task_handling` is on, a new task without a model
   takes the model of its workgroup's default agent or the organization's role model first (§4.1, ADR-1012 §7), and
   this setting only when neither applies.
+- **Main agent and subagents** ([ADR-1032](../adr/1032-a-personal-model-for-subagents.md)): the model stands in one
+  group "Model" with two rows, "Main agent" - the model above, unchanged - and directly under it "Subagents"
+  (`settings.subagent_model_id`): the model of the child sessions a main agent starts without naming one.
+  Its first
+  option is "Like the main agent", selected by default; the others are exactly the choices of the main agent's model
+  for the chosen preference, and a model the new preference does not allow falls back to "Like the main agent" as
+  the main agent's falls back to the default.
+  A stored model that is not in that list (set with the agent tool, or
+  kept by the hub after a change of the preference) is shown as it is, as one more option, because the hub holds and
+  runs it; choosing "Like the main agent" clears it.
+  One helper line below it: "Applies to every subagent for which the
+  main agent names no model of its own at the start."
+  (The hub does not use it on a task handled by an orchestrator session, ADR-1032 §2; the line does not say so while
+  that owner decision is open.)
+  Saved with the same button and the same message; the request
+  names `subagent_model_id` only when the person changed it (`null` for "Like the main agent"), so a hub of an older
+  release keeps taking every other save.
+  No page and no section of its own.
 - **Fallback** (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1), saved with the same button: "Use DFX access when my own subscription is used
   up" (`fallback.own_to_dfx`, default off; charged) and "Use DFX access over OpenRouter when the organization's
   subscriptions are used up" (`fallback.operator_to_platform`, default on).
