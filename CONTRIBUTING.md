@@ -459,12 +459,28 @@ A retry reuses the existing draft.
 
 ## Pull request text
 
+This section is the single binding rule for the title and text of every pull request of this repository.
+The platform reads the lines below from this file on the base branch and refuses a title or text that breaks them: on `github.create_pull_request` and `github.update_pull_request`, on `github.merge` and on auto-merge, also for a text edited on GitHub ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), refusal codes `comment_rules=<codes>`).
+Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)).
+
 Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
+`EN:` comes first, `DE:` is optional; each label stands alone on its own line, once, also for a single sentence.
+
+Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is not Markdown-only, each once and at most six sentences or lines.
+The check accepts exactly these headings, in either order: `Production impact`, and `Depends on` or `Depends on / conflicts with`; as a Markdown heading (`## Production impact`), in bold, or as the name followed by `:` and its text.
+A section must have text; write `none` and the reason when there is nothing to say.
+No other heading may be visible after the first section.
+
+Markdown-only: a pull request whose changed files all end with `.md` shows the single line `Production impact: none — docs only` after the summary instead (`-` or `–` in place of `—` is accepted); `Depends on` is optional there.
+The changed files are those of the pull request on GitHub (for a new pull request GitHub's comparison of its base with its head branch); a pull request without a changed file, or with a file list GitHub cut, is not Markdown-only.
+A pull request with 500 or more changed files is not Markdown-only either and shows both sections (the guard's ceiling of a file list it trusts).
+A pull request that changes any other file must not claim `none — docs only`.
+
 Details go in `<details>`.
 
-After the summary the sections `Production impact` and `Depends on` may be visible, each once and at most six sentences or lines (ADR-702).
+Exempt: the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`, from this repository's own branch, opened by the release bot).
 
 Commit messages: a short English sentence ending with a period.
 No session-id prefix on commits.

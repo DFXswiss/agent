@@ -55,6 +55,13 @@ A missed reuse is a defect unless the pull request names the element and the dif
 A hard requirement, or a contradiction of `CONTRIBUTING.md`, stays a defect even when the pull request discusses it.
 Zero defects means no such violation remains.
 
+## The pull request text
+
+Both review runs read the title and text of the pull request as they stand on GitHub at the reviewed head.
+A title or text that breaks the rule in `CONTRIBUTING.md` ("Pull request text", read at the base revision) is a defect of the pull request, as a defect of its diff is.
+That includes a title without the session prefix, a summary over its bound or without its `EN:` label, a missing, empty or repeated `Production impact` or `Depends on` in a pull request that is not Markdown-only, a Markdown-only pull request without `Production impact: none — docs only`, and visible text after the sections outside `<details>`.
+The finding names the part and the fix; the release pull requests of the release automation are exempt, as `CONTRIBUTING.md` says.
+
 ## Every view in one place (web client)
 
 This is a hard rule of the owner ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61)).

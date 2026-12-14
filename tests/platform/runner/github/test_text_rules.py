@@ -62,7 +62,8 @@ REPORT_PAYLOAD = {
 
 def test_the_rule_of_this_repository_is_read_from_its_contributing_md() -> None:
     text = (ROOT / "CONTRIBUTING.md").read_text("utf-8")
-    assert repo_rule(text, "here") == Rule(en=4, de=4, labels=True, source="here")
+    # the owner's decision of 2026-12-14: the title prefix and the sections are required here (ADR-702 amendment)
+    assert repo_rule(text, "here") == Rule(en=4, de=4, labels=True, source="here", title_prefix=True, sections=True)
 
 
 @pytest.mark.parametrize(
@@ -527,6 +528,9 @@ def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None
         "section_unknown",
         "section_repeated",
         "section_too_long",
+        "section_missing",
+        "docs_only_impact",
+        "title_prefix",
         "review_mixed",
         "review_unmarked",
         "local_ci_report_invalid",
