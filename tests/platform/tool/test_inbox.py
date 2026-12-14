@@ -22,6 +22,12 @@ OVERVIEW = FIXTURES / "monitoring-overview.response/valid/figures.json"
 RANGE = FIXTURES / "monitoring-series.response/valid/range.json"
 
 
+def _url(hub: HubFake, row: dict[str, Any]) -> str | None:
+    """The link of the task a hub row names (`agent_platform.weblinks`), null for a row of no task."""
+    org, task = row.get("org_id"), row.get("task_id")
+    return f"{hub.origin}/o/{org}/t/{task}" if isinstance(org, str) and isinstance(task, str) else None
+
+
 def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
     org = private_org(hub, account)
     first = add_notification(hub, account.id, org=org)
@@ -71,7 +77,9 @@ def test_notifications(tool: Tool, hub: HubFake, account: User) -> None:
         },
     )
     paged = tool.run("notifications", "list", "--before", "c")[1]
-    assert (paged["notifications"], paged["next_before"]) == ([{k: v for k, v in good.items() if k != "ref"}], "n")
+    # a notification of no task: its link is null
+    shown = {**{k: v for k, v in good.items() if k != "ref"}, "url": None}
+    assert (paged["notifications"], paged["next_before"]) == ([shown], "n")
     assert [r.query for r in hub.requests if r.path == "/v1/notifications"][-1] == {
         "account": "1",
         "limit": "50",
@@ -88,7 +96,11 @@ def test_notifications_print_the_hubs_detail_and_target(tool: Tool, hub: HubFake
     rows = json.loads(fixture.read_text(encoding="utf-8"))["notifications"]
     add_rows(hub, account.id, rows)
     listed = tool.run("notifications", "list")[1]
-    assert listed["notifications"] == [{k: v for k, v in row.items() if k != "ref"} for row in rows]
+    assert listed["notifications"] == [
+        {**{k: v for k, v in row.items() if k != "ref"}, "url": _url(hub, row)} for row in rows
+    ]
+    # a notification of a task names the link of its page (`agent_platform.weblinks`)
+    assert any(row["url"] is not None for row in listed["notifications"])
     unread = tool.run("notifications", "list", "--unread")[1]["notifications"]
     assert [row["notification_id"] for row in unread] == [r["notification_id"] for r in rows if r["read_at"] is None]
 
@@ -310,6 +322,12 @@ def test_audit(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     assert [row["action"] for row in shown["rows"]] == ["task.close", "operation.succeeded", "log.grant"]
     filtered = tool.run("audit", "--org", org, "--action", "operation", "--task", task, "--wg", wg)[1]
     assert [row["action"] for row in filtered["rows"]] == ["operation.succeeded"]
+    # a row of a task with the link of its page, a row of no task without (`agent_platform.weblinks`)
+    assert {row["action"]: row["url"] for row in shown["rows"]} == {
+        "task.close": None,
+        "operation.succeeded": f"{hub.origin}/o/{org}/t/{task}",
+        "log.grant": None,
+    }
     by = tool.run("audit", "--org", org, "--actor", bob.id, "--before", "c")[1]
     assert [row["action"] for row in by["rows"]] == ["task.close"]
     # a member sees own rows and rows of readable workgroups only

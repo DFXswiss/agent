@@ -30,6 +30,7 @@ from agent_platform.eventio import open_all, pull, rows_of
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import OPERATIONS_LIMIT, session_row
+from agent_platform.weblinks import task_url
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.state import WG
@@ -324,7 +325,8 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
     if not isinstance(task, str):
         raise unverified("response_invalid")
     items, _last = pull(account, wg, {"kinds": f"{RUN_KIND},{STATE_KIND}", "task": task})
-    events, skipped = open_all(account, find_org(account, wg), (WG, wg), items)
+    org = find_org(account, wg)
+    events, skipped = open_all(account, org, (WG, wg), items)
     invalid = 0
     states: list[tuple[object, dict[str, Any]]] = []
     runs: dict[str, dict[str, Any]] = {}
@@ -361,6 +363,7 @@ def session_workvm(account: Account, session: str) -> dict[str, Any]:
     return {
         "session_id": session,
         "task_id": task,
+        "url": task_url(account, org, task),  # the task's page (`agent_platform.weblinks`)
         **panel,
         "runtime": {
             "session_ms": workvm_runtime(of_session, now)["ms"],
