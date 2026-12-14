@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
 autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 2026-12-12 (stored operations carry
-no file contents); the deletion rule of 1 December is replaced by
+no file contents); addendum 2026-12-14 (the visibility map of the routing's tables); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08); section 1 is sharpened by the owner's decision of 2026-12-12
 ([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
 **a checkpoint holds no workspace** - the hub stores no copies of code, git holds it
@@ -852,3 +852,14 @@ The previous hub code refuses to export against the new schema (its rules name t
 **Expected.**
 The database goes from about 110 GB to about 61 GB right after the release: about 49 GB of archives (45 GB + 1758 MB + 1188 MB + 781 MB, and the two archives not among the ten largest) are dropped.
 The `pg_dump` shrinks correspondingly: the archives are about 45 of the about 69 GiB of the dump; the dump measured after the release tells the exact figure.
+
+## Addendum 2026-12-14: the visibility map of the routing's tables
+
+**Why.**
+The prompt routing reads a session's transitions and refusals from partial indexes alone (migration `20261214164819_routing_indexes`), and a row on a page the visibility map does not mark all-visible is fetched from the table as well.
+`hub.audit` and `hub.session_transition` only receive inserts, and with the server default (`autovacuum_vacuum_insert_scale_factor` 0.2) an insert-triggered vacuum came only after a fifth of the table was new: about 1.1 million transitions or 2.4 million audit rows at the size measured on 2026-12-14.
+
+**The change.**
+Migration `20261214231626_insert_vacuum_routing_tables` sets `autovacuum_vacuum_insert_scale_factor = 0` and `autovacuum_vacuum_insert_threshold = 10000` on both tables, so the unvacuumed tail of each stays at about 10,000 rows plus what arrives during the autovacuum naptime.
+They are the second and third hub tables with storage parameters, after `hub.context_chunk` (addendum of 2026-12-08); they are storage parameters only, taken under a SHARE UPDATE EXCLUSIVE lock for the moment of the change, which blocks no read and no write.
+Nothing is deleted or rewritten (E-66).
