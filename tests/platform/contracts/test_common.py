@@ -142,6 +142,23 @@ CASES: list[tuple[str, object, bool]] = [
     ("task_key_number", 0, False),
     ("task_key_number", 1000000000, False),
     ("task_key_number", 9007199254740991, False),
+    # ADR-906 section 3: the rank of a task (at most 40 base-36 digits, never ending in 0), the WIP limit of a column
+    # and a board in a path (its ID or default-<topic ID>)
+    ("task_rank", "0000100i", True),
+    ("task_rank", "1", True),
+    ("task_rank", "z" * 40, True),
+    ("task_rank", "z" * 41, False),
+    ("task_rank", "10", False),
+    ("task_rank", "A", False),
+    ("task_rank", "", False),
+    ("board_wip", 1, True),
+    ("board_wip", 9999, True),
+    ("board_wip", 0, False),
+    ("board_wip", 10000, False),
+    ("board_ref", "01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
+    ("board_ref", "default-01936f0e-8a2b-7c3d-9e4f-0a1b2c3d4e5f", True),
+    ("board_ref", "default-", False),
+    ("board_ref", "default-todo", False),
     # ADR-706: a counter of a Telegram bot (refused updates, blocked messages), the bound of its tables
     ("telegram_counter", 0, True),
     ("telegram_counter", 2147483647, True),

@@ -38,17 +38,19 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
 
-def _waiters(desk: Desk) -> int:
+def _waiters(desk: Desk, event: str = "advisory") -> int:
+    """The sessions that wait for a lock of the kind `event` (`advisory`, or any lock for "")."""
     with desk.hub.pool.connection() as connection:
         found = connection.execute(
-            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'"
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND (%s = '' OR wait_event = %s)",
+            (event, event),
         ).fetchone()
     return int(found[0]) if found else 0
 
 
-def _race(desk: Desk, first: Callable[[Any], None], second: Callable[[], Any]) -> Any:
-    """`first(connection)` in an open transaction, then `second()` in a thread, which must wait for an advisory lock;
-    then `first` commits. The result (or the exception) of `second`."""
+def _race(desk: Desk, first: Callable[[Any], None], second: Callable[[], Any], event: str = "advisory") -> Any:
+    """`first(connection)` in an open transaction, then `second()` in a thread, which must wait for a lock (an advisory
+    one unless `event` says otherwise); then `first` commits. The result (or the exception) of `second`."""
     out: dict[str, Any] = {}
 
     def run() -> None:
@@ -63,7 +65,7 @@ def _race(desk: Desk, first: Callable[[Any], None], second: Callable[[], Any]) -
             thread = threading.Thread(target=run)
             thread.start()
             deadline = time.monotonic() + 10
-            while _waiters(desk) == 0:
+            while _waiters(desk, event) == 0:
                 assert time.monotonic() < deadline, "the second writer never waited for the lock"
                 time.sleep(0.02)
         thread.join(10)
@@ -115,7 +117,8 @@ def test_two_inserts_of_the_previous_code_take_two_ranks(desk: Desk) -> None:
         with desk.hub.pool.connection() as connection, connection.transaction():
             insert(connection)
 
-    assert _race(desk, insert, other) is None
+    # the second insert waits for the first one's row of the task counter (`task_number`) and then for its rank lock
+    assert _race(desk, insert, other, event="") is None
     found = desk.rows("SELECT rank FROM hub.task WHERE org_id = %s", desk.org)
     assert len({row[0] for row in found}) == len(found) == 3
 

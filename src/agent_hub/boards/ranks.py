@@ -187,21 +187,33 @@ def plan(
         outer_low = below[width][1] if len(below) > width else ""
         outer_high = above[width][1] if len(above) > width else None
         window = [*reversed(below[:width]), *[(task, "") for task in moved], *above[:width]]
-        for extra in range(3):
-            # a planned rank equal to the moved task's current one would leave that task unchanged while its
-            # neighbours change; one more slot shifts every rank of the spread
-            spread = fill(outer_low, outer_high, len(window) + extra)[: len(window)]
-            if not _fits(spread):
-                break
-            start = len(below[:width])
+        found = _spread_window(window, outer_low, outer_high, start=len(below[:width]), current=current)
+        if found is not None:
+            return found
+        width *= 2
+    raise conflict()
+
+
+def _spread_window(
+    window: Sequence[tuple[UUID, str]], low: str, high: str | None, *, start: int, current: Sequence[str]
+) -> Plan | None:
+    """New ranks for the `window` (neighbours with their ranks, the moved tasks from `start` on with none) spread over
+    the gap `(low, high)`, or None when they do not fit. A planned rank equal to a moved task's current one would leave
+    that task unchanged while its neighbours change: then the spread is taken with one or two slots more, cut at its
+    end and at its start, until no moved task keeps its rank."""
+    size, count = len(window), len(current)
+    for extra in range(3):
+        full = fill(low, high, size + extra)
+        if not _fits(full):
+            return None
+        for spread in (full[:size], full[extra:]):
             mine = spread[start : start + count]
             if all(new != old for new, old in zip(mine, current, strict=True)):
                 neighbours = [
                     (task, old, new) for (task, old), new in zip(window, spread, strict=True) if old and old != new
                 ]
                 return Plan(mine, neighbours)
-        width *= 2
-    raise conflict()
+    return None
 
 
 def store_neighbours(connection: Connection, plan_: Plan, *, actor: Actor, now: datetime, effects: Effects) -> None:

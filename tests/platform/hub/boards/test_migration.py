@@ -60,7 +60,9 @@ def test_the_migration_ranks_the_existing_tasks_by_creation(hub_db: HubDatabase,
         assert writer.execute("SELECT count(*) FROM hub.row_history").fetchone() == history
         # the previous code inserts without a rank: the trigger ranks the task after the last of its organization
         added = _task(writer, FIRST_ORG, 40)
-        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (added,)).fetchone() == (rank.head(4 * rank.STEP),)
+        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (added,)).fetchone() == (
+            rank.head(4 * rank.STEP),
+        )
         assert writer.execute("SELECT count(*) FROM hub.board").fetchone() == (0,)
     # the migrations after it apply as well
     assert run_migrate(hub_db.migrate_env())[1] == 0

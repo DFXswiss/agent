@@ -69,23 +69,36 @@ def test_midpoints_lie_strictly_inside_their_gap() -> None:
         low = ranks[index - 1] if index else ""
         high = ranks[index] if index < len(ranks) else None
         middle = rank.between(low, high)
-        assert low < middle and (high is None or middle < high), (low, middle, high)
+        assert low < middle, (low, middle, high)
+        assert high is None or middle < high, (low, middle, high)
         assert rank.valid(middle) or len(middle) > rank.MAX
         ranks.insert(index, middle)
-    assert ranks == sorted(ranks) and len(set(ranks)) == len(ranks)
+    assert ranks == sorted(ranks)
+    assert len(set(ranks)) == len(ranks)
 
 
 def test_a_spread_is_ordered_inside_its_gap() -> None:
     for low, high, count in (("", None, 7), ("0000100i", "0000200i", 401), ("", "1", 3), ("1", None, 5), ("a", "b", 0)):
         found = rank.spread(low, high, count)
-        assert len(found) == count and found == sorted(found) and len(set(found)) == count
+        assert len(found) == count
+        assert found == sorted(found)
+        assert len(set(found)) == count
         assert all(low < value and (high is None or value < high) for value in found)
         assert all(rank.valid(value) for value in found)
 
 
 @pytest.mark.parametrize(
     ("value", "valid"),
-    [("0000100i", True), ("1", True), ("0", False), ("10", False), ("A", False), ("", False), (1, False), ("a" * 41, False)],
+    [
+        ("0000100i", True),
+        ("1", True),
+        ("0", False),
+        ("10", False),
+        ("A", False),
+        ("", False),
+        (1, False),
+        ("a" * 41, False),
+    ],
 )
 def test_the_form_of_a_rank(value: object, valid: bool) -> None:
     assert rank.valid(value) is valid

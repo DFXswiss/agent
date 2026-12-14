@@ -78,11 +78,14 @@ def put_board(
     mode: str = "kanban",
     swimlane: str = "none",
     actor: Actor | None = None,
+    checked: bool = True,
 ) -> httpx.Response:
+    """`PUT /v1/orgs/{org}/boards/{board}`; `checked` False: a body out of form, whose refusal is the hub's to give."""
     body: Json = {"expected_version": version, "mode": mode, "swimlane": swimlane, "columns": list(columns)}
     if topic_id is not None:
         body["topic_id"] = topic_id
-    return (actor or desk.scene.admin).browser.put(f"/v1/orgs/{desk.org}/boards/{board}", json=body)
+    path = f"/v1/orgs/{desk.org}/boards/{board}"
+    return (actor or desk.scene.admin).browser.put(path, json=body, extensions={"contract": checked})
 
 
 def board_of(desk: Desk, topic_id: str, *columns: Json, swimlane: str = "none") -> tuple[str, Json]:

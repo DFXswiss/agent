@@ -249,6 +249,8 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
             "type.profile",
             "topic.key",
+            # the names of a board and its columns and its quick filters (ADR-906 section 3)
+            "board.profile",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"

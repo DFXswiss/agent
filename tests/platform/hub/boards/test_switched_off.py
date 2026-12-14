@@ -5,12 +5,14 @@ does not have; the task row carries no rank. The integrity stays on: a new task 
 
 from __future__ import annotations
 
+from typing import Any
+
 from tests.platform.hub.boards.support import capture, fields, rank_of, refusal
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
-OFF_CONTRACT = {"extensions": {"contract": False}}
+OFF_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
 
 
 @switched_off
@@ -29,7 +31,8 @@ def test_switched_off_the_routes_the_field_the_order_and_the_kind_are_unknown(de
     )
     for method, template in routes:
         path = template.format(**values)
-        for body in (None, {}):
+        empty: dict[str, Any] = {}
+        for body in (None, empty):
             found = admin.request(method, path, json=body, **OFF_CONTRACT)
             never = admin.request(method, path.replace("/v1/", "/v1/nope-", 1), json=body, **OFF_CONTRACT)
             assert (found.status_code, found.content) == (never.status_code, never.content), (method, path)

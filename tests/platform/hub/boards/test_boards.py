@@ -29,7 +29,8 @@ def test_a_topic_without_a_board_has_the_computed_default_board(desk: Desk) -> N
     found = ok(get(desk, f"/topics/{topic_id}/boards"))
     assert (found["live"], found["archived"]) == (0, 0)
     (board,) = found["boards"]
-    assert board["board_id"] == f"default-{topic_id}" and board["computed"] is True
+    assert board["board_id"] == f"default-{topic_id}"
+    assert board["computed"] is True
     assert [entry["column_id"] for entry in board["columns"]] == ["todo", "inProgress", "completed"]
     assert ok(get(desk, f"/boards/default-{topic_id}"))["board"] == board
 
@@ -92,7 +93,9 @@ def test_a_stored_board_is_written_whole_and_read(desk: Desk) -> None:
         (second, [], False),
         (third, ["inProgress", "completed"], True),
     ]
-    ended = desk.rows("SELECT count(*) FROM hub.board_column_status WHERE board_id = %s AND ended_at IS NOT NULL", board)
+    ended = desk.rows(
+        "SELECT count(*) FROM hub.board_column_status WHERE board_id = %s AND ended_at IS NOT NULL", board
+    )
     assert ended == [(2,)]
     # the same body again changes nothing and audits nothing
     again = put_board(
@@ -118,7 +121,7 @@ def test_the_statuses_a_board_shows_are_judged(desk: Desk) -> None:
     first, second = new_id(), new_id()
 
     def put(*columns: dict[str, object]) -> object:
-        return refusal(put_board(desk, board, list(columns), topic_id=topic_id))
+        return refusal(put_board(desk, board, list(columns), topic_id=topic_id, checked=False))
 
     def pointer(path: str) -> tuple[int, str, dict[str, list[str]]]:
         return (400, "request_invalid", {"pointers": [path]})
@@ -136,8 +139,14 @@ def test_the_statuses_a_board_shows_are_judged(desk: Desk) -> None:
     assert found["columns"][0]["statuses"] == ["todo", review]
     assert found["unmapped"] == ["inProgress", "completed"]
     stored_columns = [column(first, "todo"), column(second, "completed")]
-    assert refusal(put_board(desk, board, stored_columns[:1], version=1)) == (400, "request_invalid", {"pointers": ["/columns"]})
-    assert refusal(put_board(desk, board, [column(first, archived=True), column(second, archived=True)], version=1))[:2] == (
+    assert refusal(put_board(desk, board, stored_columns[:1], version=1)) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/columns"]},
+    )
+    assert refusal(put_board(desk, board, [column(first, archived=True), column(second, archived=True)], version=1))[
+        :2
+    ] == (
         400,
         "request_invalid",
     )
@@ -152,24 +161,48 @@ def test_the_head_of_a_board_is_judged(desk: Desk) -> None:
     board, _found = board_of(desk, topic_id)
     shown = [column(new_id(), "todo")]
     assert refusal(put_board(desk, new_id(), shown)) == (400, "request_invalid", {"pointers": ["/topic_id"]})
-    assert refusal(put_board(desk, new_id(), shown, topic_id=new_id())) == (400, "request_invalid", {"pointers": ["/topic_id"]})
-    assert refusal(put_board(desk, board, shown, topic_id=other, version=1)) == (400, "request_invalid", {"pointers": ["/topic_id"]})
+    assert refusal(put_board(desk, new_id(), shown, topic_id=new_id())) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/topic_id"]},
+    )
+    assert refusal(put_board(desk, board, shown, topic_id=other, version=1)) == (
+        400,
+        "request_invalid",
+        {"pointers": ["/topic_id"]},
+    )
     assert refusal(put_board(desk, board, shown, version=0)) == (409, "version_conflict", {"expected": 1})
     assert put_board(desk, "not-an-id", shown, topic_id=topic_id).status_code == 404
     assert put_board(desk, "0193002d-0000-4000-8000-000000000042", shown, topic_id=topic_id).status_code == 404
     assert put_board(desk, new_id(), shown, topic_id=topic_id, actor=desk.scene.writer).status_code == 403
     taken = desk.rows("SELECT id FROM hub.board_column WHERE board_id = %s LIMIT 1", board)[0][0]
-    assert refusal(put_board(desk, new_id(), [column(str(taken), "todo")], topic_id=topic_id))[:2] == (409, "id_conflict")
+    assert refusal(put_board(desk, new_id(), [column(str(taken), "todo")], topic_id=topic_id))[:2] == (
+        409,
+        "id_conflict",
+    )
     for body in ({"mode": "sprint"}, {"swimlane": "label"}):
         response = desk.scene.admin.browser.put(
             f"/v1/orgs/{desk.org}/boards/{new_id()}",
-            json={"expected_version": 0, "topic_id": topic_id, "mode": "kanban", "swimlane": "none", "columns": shown, **body},
+            json={
+                "expected_version": 0,
+                "topic_id": topic_id,
+                "mode": "kanban",
+                "swimlane": "none",
+                "columns": shown,
+                **body,
+            },
             extensions={"contract": False},
         )
         assert refusal(response) == (400, "request_invalid", {"pointers": [f"/{next(iter(body))}"]})
     response = desk.scene.admin.browser.put(
         f"/v1/orgs/{desk.org}/boards/{new_id()}",
-        json={"expected_version": 0, "topic_id": topic_id, "mode": "kanban", "swimlane": "none", "columns": [{"column_id": "x"}]},
+        json={
+            "expected_version": 0,
+            "topic_id": topic_id,
+            "mode": "kanban",
+            "swimlane": "none",
+            "columns": [{"column_id": "x"}],
+        },
         extensions={"contract": False},
     )
     assert refusal(response) == (400, "request_invalid", {"pointers": ["/columns/0/column_id"]})
@@ -191,7 +224,8 @@ def test_a_board_of_another_organization_is_unknown(desk: Desk) -> None:
 
 
 @pytest.mark.parametrize(
-    "path", ["/boards/nope", "/boards/default-", "/boards/default-nope", f"/boards/default-{'0' * 40}", "/boards/" + "x" * 300]
+    "path",
+    ["/boards/nope", "/boards/default-", "/boards/default-nope", f"/boards/default-{'0' * 40}", "/boards/" + "x" * 300],
 )
 def test_a_board_address_out_of_form_is_unknown(desk: Desk, path: str) -> None:
     assert get(desk, path).status_code == 404
@@ -207,12 +241,16 @@ def test_archive_and_unarchive(desk: Desk) -> None:
     board, _found = board_of(desk, topic_id)
     admin = desk.scene.admin.browser
     archived = ok(admin.post(f"/v1/orgs/{desk.org}/boards/{board}/archive", json={}))["board"]
-    assert archived["archived_at"] is not None and archived["version"] == 2
+    assert archived["archived_at"] is not None
+    assert archived["version"] == 2
     # the topic has the computed default board again
     listed = ok(get(desk, f"/topics/{topic_id}/boards"))
     assert (listed["live"], listed["archived"], listed["boards"][0]["computed"]) == (0, 1, True)
     assert len(ok(get(desk, f"/topics/{topic_id}/boards", archived="true"))["boards"]) == 2
-    assert get(desk, f"/topics/{topic_id}/boards", archived="yes").status_code == 400
+    answer = desk.scene.reader.browser.get(
+        f"/v1/orgs/{desk.org}/topics/{topic_id}/boards", params={"archived": "yes"}, extensions={"contract": False}
+    )
+    assert refusal(answer) == (400, "request_invalid", {"pointers": ["/archived"]})
     # an archived board is written no more until its archive is taken back
     assert refusal(put_board(desk, board, [column(new_id(), "todo")], version=2)) == (
         409,
@@ -238,14 +276,20 @@ def test_the_bounds_of_boards_and_columns(desk: Desk, monkeypatch: pytest.Monkey
     )
     monkeypatch.setattr(store, "LIVE_BOARDS", 1)
     board, _found = board_of(desk, topic_id)
-    assert refusal(put_board(desk, new_id(), [column(new_id(), "todo")], topic_id=topic_id))[:2] == (413, "quota_exceeded")
+    assert refusal(put_board(desk, new_id(), [column(new_id(), "todo")], topic_id=topic_id))[:2] == (
+        413,
+        "quota_exceeded",
+    )
     admin = desk.scene.admin.browser
     assert admin.post(f"/v1/orgs/{desk.org}/boards/{board}/archive", json={}).status_code == 200
     other, _found = board_of(desk, topic_id)
     assert refusal(admin.post(f"/v1/orgs/{desk.org}/boards/{board}/unarchive", json={}))[:2] == (413, "quota_exceeded")
     assert admin.post(f"/v1/orgs/{desk.org}/boards/{other}/archive", json={}).status_code == 200
     monkeypatch.setattr(store, "STORED_BOARDS", 2)
-    assert refusal(put_board(desk, new_id(), [column(new_id(), "todo")], topic_id=topic_id))[:2] == (413, "quota_exceeded")
+    assert refusal(put_board(desk, new_id(), [column(new_id(), "todo")], topic_id=topic_id))[:2] == (
+        413,
+        "quota_exceeded",
+    )
 
 
 def test_a_status_that_goes_leaves_no_board_naming_it(desk: Desk) -> None:

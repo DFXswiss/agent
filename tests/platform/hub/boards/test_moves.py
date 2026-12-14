@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.boards import rank, ranks
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor
 from tests.platform.hub.boards.support import (
     audited,
     capture,
@@ -87,7 +88,10 @@ def test_a_drop_sets_the_status_and_the_rank_in_one_request(desk: Desk) -> None:
         {"before_task_id": None},
         {"after_task_id": "nope"},
         {"beside_task_id": "0193002d-0000-7000-8000-000000000042"},
-        {"before_task_id": "0193002d-0000-7000-8000-000000000042", "after_task_id": "0193002d-0000-7000-8000-000000000042"},
+        {
+            "before_task_id": "0193002d-0000-7000-8000-000000000042",
+            "after_task_id": "0193002d-0000-7000-8000-000000000042",
+        },
         "after",
         None,
     ],
@@ -142,7 +146,7 @@ def test_the_route_of_many_checks_every_task_and_the_anchor(desk: Desk) -> None:
     hidden_wg = second_wg(desk)
     hidden = capture(desk, actor=desk.scene.admin, wg=hidden_wg)
     before = [rank_of(desk, task) for task in (first, second, third)]
-    assert refusal(rank_many(desk, [first, first], before=third))[:2] == (400, "request_invalid")
+    assert refusal(rank_many(desk, [first, first], before=third, checked=False))[:2] == (400, "request_invalid")
     assert refusal(rank_many(desk, [first], before=first))[:2] == (400, "request_invalid")
     assert rank_many(desk, [first], before=hidden).status_code == 404
     assert rank_many(desk, [first], before=new_id()).status_code == 404
@@ -155,7 +159,9 @@ def test_the_route_of_many_checks_every_task_and_the_anchor(desk: Desk) -> None:
     assert rank_many(desk, [first], before="nope", checked=False).status_code == 400
     assert rank_many(desk, [first], after="nope", checked=False).status_code == 400
     assert rank_many(desk, [], before=first, checked=False).status_code == 400
-    assert rank_many(desk, [new_id() for _ in range(ranks.MOVE_MAX + 1)], before=first, checked=False).status_code == 400
+    assert (
+        rank_many(desk, [new_id() for _ in range(ranks.MOVE_MAX + 1)], before=first, checked=False).status_code == 400
+    )
     assert [rank_of(desk, task) for task in (first, second, third)] == before
 
 
@@ -234,34 +240,21 @@ def test_a_spread_never_plans_the_current_rank_of_a_moved_task(desk: Desk, monke
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "1", first)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "2", second)
     monkeypatch.setattr(ranks, "SPREAD_START", 1)
+    monkeypatch.setattr(ranks, "SPREAD_MAX", 1)
+    own = rank_of(desk, mover)
     real = ranks.fill
-    calls: list[int] = []
-
-    def fill(low: str, high: str | None, count: int) -> list[str]:
-        found = real(low, high, count)
-        calls.append(count)
-        if len(calls) == 2:
-            # the first spread would give the moved task its current rank
-            found[1] = rank_of(desk, mover)
-        return found
-
-    monkeypatch.setattr(ranks, "fill", fill)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        planned = ranks.plan(
-            connection,
-            desk.rows("SELECT org_id FROM hub.task WHERE id = %s", first)[0][0],
-            rank_of(desk, first),
-            rank_of(desk, second),
-            moved=[desk.rows("SELECT id FROM hub.task WHERE id = %s", mover)[0][0]],
-            current=[rank_of(desk, mover)],
-        )
-    assert planned.ranks[0] != rank_of(desk, mover)
-    assert calls[1:] == [3, 4]
+    monkeypatch.setattr(ranks, "fill", lambda low, high, count: [own] * count if count > 1 else real(low, high, count))
+    # every spread would give the moved task its current rank: no plan, the move is refused and nothing moves
+    assert refusal(move(desk, mover, after=first)) == (409, "conflict", {"reason": "rank"})
+    assert rank_of(desk, mover) == own
+    assert second
 
 
 def test_store_neighbours_without_neighbours_writes_nothing(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        ranks.store_neighbours(connection, ranks.Plan(["1"]), actor=ranks.Actor("user"), now=desk.hub.clock(), effects=Effects())
+        ranks.store_neighbours(
+            connection, ranks.Plan(["1"]), actor=Actor("user"), now=desk.hub.clock(), effects=Effects()
+        )
     assert audited(desk, "task.rank") == []
 
 

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-boards.request.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/boards request",
+  "description": "Query of GET /v1/orgs/{org}/topics/{topic}/boards (03-api.md section 4.6.10, ADR-906 section 3): archived=true adds the archived boards.",
+  "type": "object",
+  "properties": {
+    "archived": {
+      "type": "string",
+      "enum": [
+        "true"
+      ],
+      "description": "true: the archived boards as well"
+    }
+  },
+  "additionalProperties": false
+}

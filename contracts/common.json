@@ -109,6 +109,11 @@
       "maximum": 9999,
       "description": "the WIP limit of a column of a board (ADR-906 section 3): 1 to 9999 (agent_hub.boards.store.WIP_MAX, the CHECK of hub.board_column.wip_max); a column over it is marked, never refused"
     },
+    "board_ref": {
+      "type": "string",
+      "pattern": "^(default-)?[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "a board in a path (ADR-906 section 3): a stored board's ID, or default-<topic ID> for the computed default board of a topic without a live stored board"
+    },
     "board_status_key": {
       "anyOf": [
         {
@@ -1326,7 +1331,7 @@
             },
             "quota": {
               "type": "object",
-              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4), or the open watchers of a task, in watchers (scope task, ADR-906 section 9), or the live objects of work management (ADR-906 section 1): the live workflows (50) and stored workflows (200) and the live resolutions (20) and stored resolutions (100) of an organization (scope org), the live statuses (30) and live transitions (200) of a workflow (scope workflow, with `pointers` naming the list); or the time of one statement of a read that carries a query, in milliseconds (scope query, ADR-906 section 6: the statement was stopped at the limit, used equals limit)",
+              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4), or the open watchers of a task, in watchers (scope task, ADR-906 section 9), or the live objects of work management (ADR-906 section 1): the live workflows (50) and stored workflows (200) and the live resolutions (20) and stored resolutions (100) of an organization (scope org), the live statuses (30) and live transitions (200) of a workflow (scope workflow, with `pointers` naming the list); or the time of one statement of a read that carries a query, in milliseconds (scope query, ADR-906 section 6: the statement was stopped at the limit, used equals limit); or the live columns of a board (10, scope board) or the live boards (10) and stored boards (50) of a topic (scope topic, ADR-906 section 3)",
               "properties": {
                 "scope": {
                   "type": "string",
@@ -1335,7 +1340,9 @@
                     "org",
                     "task",
                     "workflow",
-                    "query"
+                    "query",
+                    "board",
+                    "topic"
                   ]
                 },
                 "limit": {
