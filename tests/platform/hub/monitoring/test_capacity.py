@@ -413,8 +413,8 @@ def back_fill_steps(watch: Watch, limit: int | None = None) -> int:
 
 
 def test_the_device_steps_give_exactly_the_figures_of_the_5_minute_rollups(watch: Watch) -> None:
-    """`24h`, `7d` and `90d` from `device_capacity_step` - complete, and partly back-filled with the rest from the
-    5-minute and two-hour rollups - equal the same ranges computed from the 5-minute rollups."""
+    """`24h`, `7d`, `30d` and `90d` from `device_capacity_step` - complete, and partly back-filled with the rest from
+    the 5-minute and two-hour rollups - equal the same ranges computed from the 5-minute rollups."""
     cpus(watch, watch.own, 8)
     cpus(watch, watch.shared, 4)
     fill_history(watch, [("device", watch.own.id), ("device", watch.shared.id)], 91)

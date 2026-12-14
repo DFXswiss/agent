@@ -58,7 +58,7 @@ def five_minute(hub: HubHarness, ts: datetime, *, samples: int, cpu: float | Non
 
 
 def test_the_step_lengths() -> None:
-    assert DEVICE_STEPS == (300, 1800, 21600)
+    assert DEVICE_STEPS == (300, 1800, 7200, 21600)
     assert all(STEPS_SECONDS % length == 0 for length in DEVICE_STEPS)
     assert COARSE_BACKFILL.total_seconds() % STEPS_SECONDS == 0
     assert steps_start(T0 + timedelta(seconds=STEPS_SECONDS - 1)) == T0
@@ -94,13 +94,14 @@ def test_the_pass_fills_the_steps_its_device_samples_touch(hub: HubHarness) -> N
     with hub.pool.connection() as connection:
         connection.execute("UPDATE hub.metric_rollup_cursor SET steps_before = %s WHERE id = 1", (NEVER,))
         result = roll_up(connection, hub.clock())
-    assert (result.steps, result.steps_backfilled) == (2 + 1 + 1, 0)
+    assert (result.steps, result.steps_backfilled) == (2 + 1 + 1 + 1, 0)
     found = steps(hub)
     eight = T0 + timedelta(hours=2)
     assert found == {
         (300, eight): (1.0, 2000.0, 4000.0),
         (300, eight + timedelta(minutes=5)): (None, None, 4000.0),
         (1800, eight): (1.0, 2000.0, 4000.0),
+        (7200, eight): (1.0, 2000.0, 4000.0),
         (21600, T0): (1.0, 2000.0, 4000.0),
     }
     # a late sample of the same steps recomputes them, idempotently
@@ -150,19 +151,19 @@ def test_the_back_fill_walks_backwards_in_bounded_restartable_steps(hub: HubHarn
         return written
 
     assert bound(hub) is None
-    assert step() == 3
+    assert step() == 4  # one row per step length
     assert bound(hub) == first_end - COARSE_BACKFILL
     with pytest.raises(RuntimeError, match="the pass failed"):
         step(fail=True)
     assert bound(hub) == first_end - COARSE_BACKFILL
-    assert len(steps(hub)) == 3
-    assert step() == 3  # 3 days back
-    assert step() == 3  # 5 days back: down to the oldest row's step
+    assert len(steps(hub)) == 4
+    assert step() == 4  # 3 days back
+    assert step() == 4  # 5 days back: down to the oldest row's step
     assert bound(hub) == steps_start(rollup.bucket_start(now - timedelta(days=5)))
     assert step() == 0  # nothing older (the VM's row is no device's)
     assert bound(hub) == NEVER
     assert step() == 0
-    assert len(steps(hub)) == 9
+    assert len(steps(hub)) == 12
 
 
 def test_steps_progress_without_a_cursor_row(hub: HubHarness) -> None:
@@ -190,6 +191,7 @@ def test_the_device_plan_with_the_device_steps() -> None:
     # 90d: the steps where complete, before them the two-hour rollups
     quarter = Window(h(0), h(48), 21600, True)
     assert device_plan(quarter, NEVER, h(24)) == Plan((h(0), h(24)), (), None, (h(24), h(48)))
-    # 30d: steps of two hours are not held, the two-hour rollups are
+    # 30d: the steps once complete, the two-hour rollups before
     month = Window(h(0), h(48), 7200, True)
-    assert device_plan(month, NEVER, NEVER) == Plan((h(0), h(48)), (), None)
+    assert device_plan(month, NEVER, NEVER) == Plan(None, (), None, (h(0), h(48)))
+    assert device_plan(month, NEVER, None) == Plan((h(0), h(48)), (), None)

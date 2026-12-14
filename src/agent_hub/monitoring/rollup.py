@@ -361,9 +361,9 @@ COARSE_RANGE = (
 """Recompute the two-hour buckets of `[since, before)` (both bucket starts) from the 5-minute rollups: the back-fill."""
 
 
-DEVICE_STEPS = (300, 1800, 21600)
-"""The steps of the free capacity chart that `device_capacity_step` holds (`24h`, `7d`, `90d`; `30d` reads the
-two-hour rollups). Each divides the longest, so a bound at a multiple of it is a step boundary of every one."""
+DEVICE_STEPS = (300, 1800, 7200, 21600)
+"""The steps of the free capacity chart that `device_capacity_step` holds (`24h`, `7d`, `30d`, `90d`). Each divides the
+longest, so a bound at a multiple of it is a step boundary of every one."""
 STEPS_SECONDS = DEVICE_STEPS[-1]
 GAUGE_SUMS = (("cpu_sum", "cpu_samples"), ("mem_used_sum", "mem_used_samples"), ("mem_limit_sum", "mem_limit_samples"))
 """The averaged gauges of the capacity chart: per gauge the sum term of `COARSE_TERMS` and its samples."""

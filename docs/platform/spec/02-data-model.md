@@ -943,8 +943,8 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Notes: sums, never averages, in `numeric`, so a window summed from these rows equals the same window summed from the 5-minute rollups exactly (`08-monitoring.md` §6.3).
     Filled by the rollup pass for every two-hour bucket a received sample touches, and back-filled by it in bounded steps backwards (`coarse_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214200254_metric_rollup_2h`)
 - Table: `device_capacity_step`
-  - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 21600), `ts` timestamptz, a multiple of `step`) PK; `cpu_ratio`, `mem_used_bytes`, `mem_limit_bytes` double precision NULL
-  - Notes: a device's averaged CPU and memory per step of the free capacity chart (`24h`, `7d`, `90d`; `08-monitoring.md` §6.3), computed by the chart's own expression over the device's 5-minute rollups of the step, so a step read from here equals the step computed from them.
+  - Columns: (`device_id` uuid, `step` integer CHECK in (300, 1800, 7200, 21600), `ts` timestamptz, a multiple of `step`) PK; `cpu_ratio`, `mem_used_bytes`, `mem_limit_bytes` double precision NULL
+  - Notes: a device's averaged CPU and memory per step of the free capacity chart (`24h`, `7d`, `30d`, `90d`; `08-monitoring.md` §6.3), computed by the chart's own expression over the device's 5-minute rollups of the step, so a step read from here equals the step computed from them.
     Filled by the rollup pass for every step a received sample touches, and back-filled by it in bounded steps backwards (`steps_before`); a row is replaced only by its own recomputation (class `3c`, §2.10), none is deleted (migration `20261214230136_device_capacity_step`)
 - Table: `metric_rollup_cursor`
   - Columns: `id` smallint PK (= 1), `received_through` timestamptz, `folded_through` timestamptz NULL, `coarse_before` timestamptz NULL, `steps_before` timestamptz NULL

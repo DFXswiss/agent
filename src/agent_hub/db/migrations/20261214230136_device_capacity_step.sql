@@ -3,7 +3,7 @@
 --
 -- `device_capacity_step`: one row per device, step length and step (a multiple of the length since the epoch) in which
 -- the device has 5-minute rollups, for the steps of the free capacity chart that are read from the rollups: 300 s
--- (`24h`), 1800 s (`7d`) and 21600 s (`90d`); `30d` reads the two-hour rollups. A row holds the device's `cpu_ratio`,
+-- (`24h`), 1800 s (`7d`), 7200 s (`30d`) and 21600 s (`90d`). A row holds the device's `cpu_ratio`,
 -- `mem_used_bytes` and `mem_limit_bytes` averaged over the step exactly as the chart computes them from the 5-minute
 -- rollups (the sum of each average times its samples over the samples, in `numeric`, then `float8`;
 -- `agent_hub.monitoring.capacity`), so a step read from here equals the step computed there, bit for bit.
@@ -17,7 +17,7 @@
 
 CREATE TABLE hub.device_capacity_step (
   device_id       uuid             NOT NULL,
-  step            integer          NOT NULL CHECK (step IN (300, 1800, 21600)),
+  step            integer          NOT NULL CHECK (step IN (300, 1800, 7200, 21600)),
   ts              timestamptz      NOT NULL CHECK (extract(epoch FROM ts) % step = 0),
   cpu_ratio       double precision NULL,
   mem_used_bytes  double precision NULL,

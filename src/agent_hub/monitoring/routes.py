@@ -21,6 +21,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from fastapi import Query
+from fastapi.responses import JSONResponse
 
 from agent_hub import features
 from agent_hub.errors import HubError
@@ -131,9 +132,16 @@ async def get_capacity(
     principal: CurrentPrincipal,
     org: str | None = None,
     range_id: str | None = Query(default=None, alias="range"),
-) -> dict[str, Any]:
+) -> JSONResponse:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_capacity, context, user, org, range_id)
+    return await asyncio.to_thread(_capacity_response, context, user, org, range_id)
+
+
+def _capacity_response(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> JSONResponse:
+    """The answer written as JSON at once: it holds only JSON values (strings, numbers, null, lists and objects), and
+    the generic conversion of FastAPI took 17 ms of a 90-day answer of 50 devices (18 000 points), a third of its bound
+    of 50 ms (CONTRIBUTING.md, "Every page within 100 ms")."""
+    return JSONResponse(_capacity(context, user, org, range_id))
 
 
 @router.get(

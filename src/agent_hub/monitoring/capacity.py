@@ -134,7 +134,7 @@ def _coarse(start: datetime, end: datetime, complete: datetime | None) -> Span |
 
 def device_plan(window: Window, complete: datetime | None, steps_complete: datetime | None = None) -> Plan:
     """The free capacity reads a raw window from the raw samples; a rolled-up one from the device steps where they are
-    complete (`steps_complete`) and hold the window's step (`24h`, `7d`, `90d`), and before that from the two-hour
+    complete (`steps_complete`) and hold the window's step (every rolled-up range), and before that from the two-hour
     rollups where they are complete and the window's steps are whole buckets (`30d`, `90d`), else from the 5-minute
     rollups."""
     if not window.rollup:
