@@ -441,8 +441,9 @@ subscriptions of the operator, records measured by the central executor, and end
      scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points, its
      milestones over the next 7 days (the milestones of the page) and `held`, the subscriptions that do not recover
-     without an action (since 2026-12-12), as the hub gives them (§3e); `subscriptions summary` names the milestones of
-     each category and, as `not_recovering` and at the end of its line, those subscriptions per reason.
+     without an action (since 2026-12-12), as the hub gives them (§3e), each by its name; `subscriptions summary` names
+     the milestones of each category and, as `not_recovering` and at the end of its line, those subscriptions per
+     reason, each by its name and, for an own further record the provider refused, with the command that logs it in.
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.

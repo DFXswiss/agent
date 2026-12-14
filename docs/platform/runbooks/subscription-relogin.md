@@ -4,7 +4,8 @@ For the operator when a subscription of "My subscriptions" shows **Check needed*
 (`login_needed`) or **no data** ("keine Daten") instead of its quota.
 The commands are those of the agent tool
 (`agent-platform`, guide section 4 "Account"); `subscriptions list` shows `status`, `email`, `use` and, for a
-subscription that needs a login, `next` with the command that logs it in.
+further subscription that needs a login, `next` with the command that logs it in.
+**Login needed** (`login_needed`) also names a subscription the provider refuses (a `401`/`403` of a session on it): its `need` is `{"cause": "provider_refused", "blocker": "manual"}` with `since` the time of the first refusal that holds, and `subscriptions summary` names it among those "refused by the provider (a new login: …)".
 Placeholders: `<subscription_id>`,
 `<request_id>`, `<address>` (the address the subscription signs in with).
 
@@ -90,6 +91,7 @@ signs in with the account of the first.
    a `429` of the usage endpoint runs, or while a failing reading is tried again - at most about 8 minutes, then with
    the next 900 s round; 05-runner.md §10.6a); until then it may still show the old
    `check_needed` or `login_needed`.
+   The refusal of the provider (`provider_refused`) ends at once with the login, which stores a new version of the record.
    If the address is wrong, log it out at once
    (`subscriptions logout --id <subscription_id>`) and start again at step 1.
    Then sign out of claude.ai before the
