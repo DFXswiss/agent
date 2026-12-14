@@ -145,6 +145,7 @@ and says how to do it again; the runner's walk itself is gone with step 5.
   - When: used up for the session's model: `quotas.subscription_state` with the model's family names a release
 - Reason: `blocked`
   - When: the provider refused its credential (`401`/`403`), until a new login or a new file content
+  - Amendment 2026-12-14: for a record of the organization also until its current version is shown to work after the block (a readable reading or an answered request, section 6), unless the block is confirmed.
 - Reason: `deferred`
   - When: the provider answered `429`, for 300 s, for new placements only: a session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one
 - Reason: `refuses_model`
@@ -312,9 +313,21 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   version is the refused one (the runner kept it in memory with the same time); and a **token file** has no identity
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
-  new version of the record.
+  new version of the record or when its current version is shown to work after the block (below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
+  A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
+  A reading the usage endpoint refused (`unavailable`) ends nothing, and a usage item without the time of its request ends nothing either.
+  The end is kept with its cause in `hub.access_limit.ended_by` (`reading` or `success`); nothing is deleted.
+  After a reading or an answered request ended its block the record is on probation until an answered request on it made after that end, at most for 24 hours after the end.
+  The request that ended the block does not end the probation; a record that really works leaves it with the next answer of the session placed on it.
+  While it is on probation the decision places one session at a time on it: a further session finds it deferred until 600 s after the newest order that placed a session on it since the end.
+  A block made within 24 hours after an earlier block of the same record version was ended, by a reading or an answered request, is confirmed when the refused session ran on an order the hub made since that end: only a new version ends it.
+  A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
+  So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
+  The next block of that version by a session placed since the end is confirmed.
+  A healthy record pays for this with the wait of its sessions for the one session on probation, and with a block until its next version when that session is refused for another reason of the same version within 24 hours.
+  The untrusted guest can forge an answered request only for a record its session's order named at that time and cannot end a confirmed block, so forged answers cost at most that bound.
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
   (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the

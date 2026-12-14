@@ -121,7 +121,10 @@ session ran on is gone), `blocked` and `deferred` (a central limit, or the devic
 refused the order, `limits.refuse`). The runner's refusal also bars the owner's own
 record (`own_step`) and DFX access (`platform_step`) on that device while it holds. A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
-all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. Among
+all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
+(`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after
+that end) is `deferred` for a session while another live session runs on it by an order made since that end, until
+`limits.PROBATION_SPACING` after the newest such order: one session at a time tries it (`_on_probation`). Among
 the rest the highest **rank** wins: the free figure of "My subscriptions" (`summary.account_free`, the Fable variant
 for a Fable model) less `START_SHARE` points for each other session placed on it - on any device - after the
 `fetched_at` of the reading the figure comes from. A candidate without a figure ranks after every one with a figure,
@@ -678,13 +681,15 @@ def _former(connection: Connection, scope: Scope, known: set[str]) -> list[Draft
 
 
 PLACED = (
-    "SELECT a.key, COALESCE(a.placed_at, a.decided_at), s.state NOT IN ('stopped', 'failed')"
+    "SELECT a.key, COALESCE(a.placed_at, a.decided_at), s.state NOT IN ('stopped', 'failed'), a.wait IS NULL,"
+    " a.decided_at"
     " FROM hub.session_access a"
     " JOIN hub.session s ON s.id = a.session_id WHERE a.applied AND a.key = ANY(%s) AND a.session_id <> %s"
 )
 """The other sessions placed on some subscriptions: since when each is on it (`placed_at`: the time of the order
 that put it there, which a later order for the same subscription keeps - a wait that ended or a runner that starts
-to obey is no new start in flight) and whether the session lives."""
+to obey is no new start in flight), whether the session lives, whether it runs on it (its order does not wait) and
+since when its current order holds (`decided_at`: a session that waited on it runs on it from then)."""
 
 
 def _count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None) -> int:
@@ -692,6 +697,17 @@ def _count(placed: Sequence[tuple[datetime, bool]], measured_at: datetime | None
     if measured_at is None:
         return sum(1 for _at, live in placed if live)
     return sum(1 for at, _live in placed if at > measured_at)
+
+
+def _on_probation(since: datetime | None, placed: Sequence[tuple[datetime, bool]]) -> datetime | None:
+    """Until when a record on probation since `since` (`limits.probation`) is deferred for a further session: one
+    session at a time is placed on it, so `limits.PROBATION_SPACING` after the newest placement of another live
+    session that runs on it (`placed`: the time its order that does not wait was made) since then; None while it is
+    on no probation or nobody was placed on it since."""
+    if since is None:
+        return None
+    tried = [at for at, live in placed if live and at >= since]
+    return max(tried) + limits.PROBATION_SPACING if tried else None
 
 
 def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
@@ -704,8 +720,12 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     marks = limits.marks(connection, keys, scope.now, model=scope.model, device=scope.device)
     refusals = limits.refusals(connection, keys, scope.now, model=scope.model)
     placed: dict[str, list[tuple[datetime, bool]]] = {}
-    for key, at, live in connection.execute(PLACED, (keys, scope.session)).fetchall():
+    running: dict[str, list[tuple[datetime, bool]]] = {}
+    for key, at, live, runs, since in connection.execute(PLACED, (keys, scope.session)).fetchall():
         placed.setdefault(key, []).append((at, bool(live)))
+        if runs:
+            running.setdefault(key, []).append((since, bool(live)))
+    unproven = limits.probation(connection, keys, scope.now)
     found = []
     for draft in drafts:
         free, measured_at = _figure(draft.row, scope.family == quotas.FABLE, scope.now)
@@ -714,6 +734,9 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
         # a subscription that refuses the session's model serves it again when the refusal's time has passed; a
         # refusal of the runner names no release here
         until = refusals.get(draft.key) if reason == REFUSES_MODEL else draft.until if reason == draft.reason else None
+        tried = _on_probation(unproven.get(draft.key), running.get(draft.key, ()))
+        if reason is None and tried is not None and tried > scope.now:
+            reason, until = DEFERRED, tried
         found.append(
             Candidate(
                 draft.key,
