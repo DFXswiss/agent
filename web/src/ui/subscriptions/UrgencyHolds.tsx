@@ -3,12 +3,12 @@
 // first, `core/urgency/hold.ts`), each a link to the paused tasks of that organization (the start page with its tile
 // "Paused", `?show=paused`, the one place of that list, rule E-61; it also holds the tasks that wait for model quota,
 // the hub's situation `paused`), and the thresholds. The line names at most `OVERVIEW_LIMIT` (10) organizations (calm
-// pages, ADR-796 C3); with more, "Show all {n}" below it opens every one in place (a disclosure of the calm building
-// blocks, C6) – the list is the summary's, so it has no sub-page of its own. The hub gives no total over the
+// pages, ADR-796 C3); with more, "{n} more – show" below it opens the rest in place, each organization once on the page
+// (a disclosure of the calm building blocks, C6; 06-web.md section 12.3b) – the list is the summary's, so it has no
+// sub-page of its own. The hub gives no total over the
 // organizations, so none is shown (the client adds nothing up, owner rule 2026-12-10). Nothing is shown while the
 // feature `urgency_quota_pause` is off or the hub names no holds; with no organization that holds a task the line says
 // "none".
-import '../../core/i18n/lazy/calm';
 import { Fragment } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
@@ -55,6 +55,8 @@ export function UrgencyHoldsLine({ holds }: { readonly holds: UrgencyHolds | nul
   if (!on || holds === null) return null;
   const { low, normal, high } = holds.thresholds;
   const { orgs } = holds;
+  // the organizations after the first ten: each is shown once on the page (06-web.md section 12.3b)
+  const rest = orgs.slice(OVERVIEW_LIMIT);
   return (
     <>
       <p className="text-sm text-gray-700" data-testid="subscriptions.urgency">
@@ -63,13 +65,13 @@ export function UrgencyHoldsLine({ holds }: { readonly holds: UrgencyHolds | nul
         {' – '}
         {t('subscriptions.urgency.thresholds', { low: percent(low), normal: percent(normal), high: percent(high) })}
       </p>
-      {orgs.length > OVERVIEW_LIMIT && (
+      {rest.length > 0 && (
         <Disclosure
-          summary={t('calm.overview.show-all', { count: formatNumber(orgs.length, locale) })}
-          testId="subscriptions.urgency.all"
+          summary={t('subscriptions.urgency.more', { count: formatNumber(rest.length, locale) })}
+          testId="subscriptions.urgency.more"
         >
           <p className="text-sm text-gray-700">
-            <Orgs orgs={orgs} />
+            <Orgs orgs={rest} />
           </p>
         </Disclosure>
       )}

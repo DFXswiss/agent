@@ -792,7 +792,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
   Without an organization that holds a task the count reads "none" / "keine".
   The organizations stand in the hub's order, the most held first.
-  The line names at most ten organizations (C3 of §12.3c); with more, the disclosure "Show all {n}" / "Alle {n} anzeigen" below it (`calm/Disclosure.tsx`) opens every one in place, in the same form.
+  The line names at most ten organizations (C3 of §12.3c); with more, the disclosure "{n} more – show" / "{n} weitere – anzeigen" below it (`calm/Disclosure.tsx`, `{n}` the number of the rest) opens the organizations after the first ten in place, in the same form.
+  Each organization stands once on the page, also with the disclosure open (§12.3b).
   Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
   The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
   While the switch is off the line is not shown.

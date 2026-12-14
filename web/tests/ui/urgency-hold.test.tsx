@@ -139,10 +139,10 @@ describe('the line of "My subscriptions"', () => {
     ]);
     expect(links.map((link) => link.getAttribute('data-held'))).toEqual(['2', '1']);
     // ten organizations and fewer: no way to more
-    expect(screen.queryByTestId('subscriptions.urgency.all')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.urgency.more')).toBeNull();
   });
 
-  it('names at most ten organizations in the line and every one on request (calm pages, C3)', async () => {
+  it('names at most ten organizations in the line and the rest on request (calm pages, C3)', async () => {
     const t = await taskWorld();
     switched(t, true);
     // eleven and twelve organizations in the hub's order (the most held first)
@@ -170,19 +170,26 @@ describe('the line of "My subscriptions"', () => {
       '4',
       '3',
     ]);
-    const all = screen.getByTestId('subscriptions.urgency.all');
-    expect(screen.getByTestId('subscriptions.urgency.all.toggle')).toHaveTextContent('Show all 12');
-    expect(all).toHaveAttribute('data-open', 'false');
-    expect(within(all).queryAllByTestId('subscriptions.urgency.org')).toEqual([]);
-    fireEvent.click(screen.getByTestId('subscriptions.urgency.all.toggle'));
-    const every = within(screen.getByTestId('subscriptions.urgency.all.panel')).getAllByTestId(
+    const more = screen.getByTestId('subscriptions.urgency.more');
+    expect(screen.getByTestId('subscriptions.urgency.more.toggle')).toHaveTextContent('2 more – show');
+    expect(more).toHaveAttribute('data-open', 'false');
+    expect(within(more).queryAllByTestId('subscriptions.urgency.org')).toEqual([]);
+    fireEvent.click(screen.getByTestId('subscriptions.urgency.more.toggle'));
+    // opened: only the eleventh and twelfth, each organization once on the page (06-web.md section 12.3b)
+    const rest = within(screen.getByTestId('subscriptions.urgency.more.panel')).getAllByTestId(
       'subscriptions.urgency.org',
     );
-    expect(every.map((link) => link.getAttribute('data-held'))).toEqual(orgs(12).map((org) => String(org.held)));
-    expect(every[11]).toHaveAttribute('href', `/o/${orgs(12)[11]!.org_id}?show=paused`);
+    expect(rest.map((link) => link.getAttribute('data-org'))).toEqual(
+      orgs(12)
+        .slice(10)
+        .map((org) => org.org_id),
+    );
+    expect(rest[1]).toHaveAttribute('href', `/o/${orgs(12)[11]!.org_id}?show=paused`);
+    const shown = screen.getAllByTestId('subscriptions.urgency.org').map((link) => link.getAttribute('data-org'));
+    expect(shown).toEqual(orgs(12).map((org) => org.org_id));
   });
 
-  it('shows the way to all organizations from the eleventh on', async () => {
+  it('shows the way to the rest from the eleventh organization on', async () => {
     const t = await taskWorld();
     switched(t, true);
     const orgs = (count: number) =>
@@ -196,15 +203,16 @@ describe('the line of "My subscriptions"', () => {
       '/s',
     );
     expect(screen.getAllByTestId('subscriptions.urgency.org')).toHaveLength(10);
-    expect(screen.queryByTestId('subscriptions.urgency.all')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.urgency.more')).toBeNull();
     const u = await taskWorld();
     switched(u, true);
     mount(
       u,
       [{ path: '/e', element: <UrgencyHoldsLine holds={urgencyHolds(servedHolds({ orgs: orgs(11) }))} /> }],
       '/e',
+      'de',
     );
-    expect(screen.getByTestId('subscriptions.urgency.all.toggle')).toHaveTextContent('Show all 11');
+    expect(screen.getByTestId('subscriptions.urgency.more.toggle')).toHaveTextContent('1 weitere – anzeigen');
   });
 
   it('says none when the hub counts no organization, in German too', async () => {
