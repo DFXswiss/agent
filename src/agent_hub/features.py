@@ -76,6 +76,10 @@ REFERRAL = "referral"
 referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
 and other credit of every organization are recorded whatever the switch: a period switched on later must already know
 them."""
+START_NET_FREE = "start_net_free"
+"""The start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace" and its
+course instead of the situation view. The hub only publishes the switch: no route, field or sealed event kind is behind
+it, and the page reads the routes of "My subscriptions" that answer whatever the switch."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -87,6 +91,7 @@ FEATURES = (
     DIRECT_MESSAGES,
     MILESTONES,
     REFERRAL,
+    START_NET_FREE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

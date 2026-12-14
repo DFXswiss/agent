@@ -194,6 +194,10 @@
         "referral": {
           "type": "boolean",
           "description": "ADR-1104 (contracts/changes/ADR-1104.md): the settle books referral credit for the VM charges of referred customers; absent from a hub older than the feature, which a client reads as off"
+        },
+        "start_net_free": {
+          "type": "boolean",
+          "description": "contracts/changes/START-NET-FREE.md: the start page of the web client shows the net free figure of the subscription DFX Workspace and its course instead of the situation view; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
