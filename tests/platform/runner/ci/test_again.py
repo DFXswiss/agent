@@ -10,8 +10,11 @@ from typing import Any
 
 import pytest
 
+from agent_hub.handover import ci_retry
+from agent_runner.ci.area import schedule_of
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import Commands, Order
+from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA
@@ -163,6 +166,33 @@ def test_the_retries_of_a_check_survive_a_restart_of_the_controller(tmp_path: Pa
     _tick(restarted)
     assert len([body for body in link2.ops("check") if body["check"]["name"] == "unit"]) == 1
     assert _statuses(github2, "agent/unit")[-1] == ("error", "error (vm_lost) after 2 attempts")
+
+
+def test_a_check_the_restarted_runner_no_longer_knows_runs_again_by_the_hubs_own_schedule(tmp_path: Path) -> None:
+    """The runner restarted under a running check (`result` answers `not_found`): the controller ends it `error`
+    `runner_restarted`, and the schedule the hub really sends (`agent_hub.handover.ci_retry`, through the area's
+    `schedule_of`) runs it again - as the release head fa98772b of 2026-12-14 needed (agent/checks `runner_restarted`)."""
+    schedule = schedule_of(ci_retry.policy())
+    assert schedule is not None
+    control, link, github, clock, _logs = _scene(tmp_path, schedule)
+    _started(control, link, github, clock)
+    del link.results["ck-000000000001"]
+    link.fail["result"] = [LinkRefused("not_found")]
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "retry 2/3 after runner_restarted")
+    clock[0] += 61.0
+    _tick(control, poll=False)
+    assert _keys(link)[-1] == f"{REPO}#7@{SHA}/{VERSION}/unit#1"
+
+
+@pytest.mark.parametrize("reason", ["runner_restarted", "vm_lost", "workvm_unavailable", "hub_unreachable", "timeout"])
+def test_every_end_a_restart_of_the_runner_or_hub_leaves_is_on_the_hubs_list(reason: str) -> None:
+    """What the controller and the area write when the runner restarts under a check (`runner_restarted`: `result`
+    answers `not_found`), when its VM went with it (`vm_lost`), when no VM came (`workvm_unavailable`, the queue's
+    `timeout`) or the hub did not answer (`hub_unreachable`) is an infrastructure fault the hub's schedule names."""
+    assert reason in ci_retry.REASONS
 
 
 # -- a person's new command for a check that ended `error` -------------------------------------------------------
