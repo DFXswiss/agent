@@ -2705,9 +2705,10 @@ Deltas of different subscriptions are not merged.
   `pull {repo, number}` in the clear; the hub names both, the device decides nothing (E-76).
   A row of another organization never carries `pull`, also for a listed repository: its tag stays opaque (ADR-650).
   An empty list sends every row as before.
-  Without the hub's list - a transport failure or any refusal, also an older hub's `404` - the round holds: it sends
-  nothing, its rows stay due for the next round, and one log line names the failure
-  (`pr_involvement_core_repos_retry`, no payload, no repository); the device sets no default (ADR-820 §4, §5).
+  Without the hub's list - a transport failure or any refusal, also an older hub's `404` - the round sends nothing, one
+  log line names the failure (`pr_involvement_core_repos_retry`, no payload, no repository), and every due row takes
+  the backoff of a failing hub below (its attempts count, never given up); the list is read again only when a row is
+  due again, and the device sets no default (ADR-820 §4, §5).
   The hub is released before the runners (ADR-027, additive), so an older hub only delays the registrations until its
   release.
   A failing

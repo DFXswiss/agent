@@ -369,24 +369,45 @@ def test_another_organizations_row_of_a_core_repository_stays_opaque(rig: Rig) -
 
 
 def test_the_core_list_read_fails(rig: Rig) -> None:
-    """Without the hub's list - a transport failure or any refusal - the round sends nothing and its rows stay due,
-    with one log line naming the failure."""
+    """Without the hub's list - a transport failure or any refusal - the round sends nothing, logs the failure once and
+    gives every due row the backoff of a failing hub: a round right after it sends no second list read, and the rows go
+    out once their delay has passed (no schedule of the device's own, never given up)."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         ck.store.core_org, ck.store.core_repos = ORG, [REPO.lower()]
         first = await op(ck, "github.comment", pull(body="x"))
+        reads = ("GET", involvement.CORE_TARGET)
         ck.hub.target_errors[involvement.CORE_TARGET] = [transport_error(), HubRefusal(503, "unavailable")]
-        assert await involvement.round(ck.contexts) == 0
-        assert await involvement.round(ck.contexts) == 0
-        assert await states(ck) == {}
+        assert await involvement.round(ck.contexts) == 1
+        assert await states(ck) == {first: "pending"}
         assert ck.store.involved == {}
+        # within the delay: no row is due, so no list read and no log line
+        assert await involvement.round(ck.contexts) == 0
+        assert ck.hub.targets.count(reads) == 1
+        async with ck.contexts.sessions.transaction() as conn:
+            cur = await conn.execute(
+                "SELECT attempts, next_at > %s FROM runner.context_pr_involvement WHERE operation_id = %s",
+                (ck.contexts.now(), first),
+            )
+            assert await cur.fetchone() == (1, True)
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")  # the delay has passed
+        assert await involvement.round(ck.contexts) == 1
+        assert ck.hub.targets.count(reads) == 2
+        async with ck.contexts.sessions.transaction() as conn:
+            cur = await conn.execute("SELECT attempts, state FROM runner.context_pr_involvement")
+            assert await cur.fetchone() == (2, "pending")
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
         retries = [line for line in ck.lines if "pr_involvement_core_repos_retry" in line]
         assert len(retries) == 2
         assert "code=" not in retries[0]
-        assert any("pr_involvement_core_repos_retry code=unavailable" in line for line in ck.lines)
+        assert retries[1].endswith("pr_involvement_core_repos_retry code=unavailable")
+        assert any(
+            f"pr_involvement_retry operation_id={first} core_repos code=unavailable" in line for line in ck.lines
+        )
         assert await involvement.round(ck.contexts) == 1
         assert ck.store.involved[first]["pull"] == {"repo": REPO, "number": 544}
+        assert await states(ck) == {first: "done"}
 
     run(rig, body)
 
@@ -394,20 +415,23 @@ def test_the_core_list_read_fails(rig: Rig) -> None:
 @pytest.mark.parametrize(("status", "code"), [(404, "not_found"), (403, "forbidden")])
 def test_a_refused_core_list_holds_the_round(rig: Rig, status: int, code: str) -> None:
     """A refusal of the list - also an older hub's `404` - is no list: the round sends nothing (the device sets no
-    default, ADR-820), its rows stay due, and one log line names the refusal; with the hub's list they go out."""
+    default, ADR-820), its rows take the backoff of a failing hub, and one log line names the refusal; with the hub's
+    list they go out."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         ck.store.core_org, ck.store.core_repos = ORG, [REPO.lower()]
         first = await op(ck, "github.comment", pull(body="x"))
         ck.store.refuse["core"] = (status, code)
-        assert await involvement.round(ck.contexts) == 0
-        assert await states(ck) == {}
+        assert await involvement.round(ck.contexts) == 1
+        assert await states(ck) == {first: "pending"}
         assert ck.store.involved == {}
         held = [line for line in ck.lines if "pr_involvement_core_repos_retry" in line]
         assert len(held) == 1
         assert held[0].endswith(f"pr_involvement_core_repos_retry code={code}")
         del ck.store.refuse["core"]
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
         assert await involvement.round(ck.contexts) == 1
         assert ck.store.involved[first]["pull"] == {"repo": REPO, "number": 544}
 

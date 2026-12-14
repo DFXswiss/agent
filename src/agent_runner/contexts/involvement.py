@@ -25,9 +25,10 @@ organization and of a repository on that list (compared in lower case) also carr
 so the hub joins the pull request to its task - a row of another organization never does, even for a listed
 repository (its tag stays opaque, ADR-650). The device decides nothing about it (E-76): the hub's answer names the
 organization and the repositories, and an empty list sends every row as before. Without
-the hub's list - a transport failure or any refusal, also an older hub's `404` - the round holds: it sends nothing,
-its rows stay due for the next round, and one log line names the failure (no payload, no repository). The hub is
-released before the runners (ADR-027, additive), so an older hub only delays the registrations until its release.
+the hub's list - a transport failure or any refusal, also an older hub's `404` - the round sends nothing: one log line
+names the failure (no payload, no repository), and every due row is retried with the backoff of a failing hub below
+(its attempts count, never given up), so the list is read again only when a row is due again. The hub is released
+before the runners (ADR-027, additive), so an older hub only delays the registrations until its release.
 
 A read counts once per session and pull request (the first one). A `github.create_pull_request` that found the pull
 request open already (`result.existing`) only took it over: its role is `adopted`, never `created`, so no reader takes
@@ -132,19 +133,20 @@ device) and its listed repositories, `owner/name` in lower case."""
 NO_CORE: Core = (None, frozenset())
 
 
-async def core_repos(env: ContextEnv) -> Core | None:
+async def core_repos(env: ContextEnv) -> Core | str:
     """The core organization and repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module
-    docstring); None without the hub's answer - a transport failure or any refusal, also an older hub's `404` - and the
-    round holds."""
+    docstring); without the hub's answer - a transport failure or any refusal, also an older hub's `404` - the failure
+    (logged once), and the round sends nothing."""
     try:
         answer = await env.hub.request("GET", CORE_TARGET)
     except HubTransportError as failed:
-        env.line(f"pr_involvement_core_repos_retry {failed.describe()}")
-        return None
+        why = failed.describe()
     except HubRefusal as refused:
-        env.line(f"pr_involvement_core_repos_retry code={refused.code}")
-        return None
-    return cast(str | None, answer["org_id"]), frozenset(cast(list[str], answer["repositories"]))
+        why = f"code={refused.code}"
+    else:
+        return cast(str | None, answer["org_id"]), frozenset(cast(list[str], answer["repositories"]))
+    env.line(f"pr_involvement_core_repos_retry {why}")
+    return why
 
 
 async def register(env: ContextEnv, touch: Touch, core: Core = NO_CORE) -> str:
@@ -225,15 +227,17 @@ async def _retry(env: ContextEnv, touch: Touch, why: str, *, waiting: bool = Fal
 
 
 async def round(env: ContextEnv) -> int:
-    """The due registrations, after one read of the hub's core repositories; without the hub's list the round holds
-    (`core_repos`: nothing is sent, the rows stay due for the next round)."""
+    """The due registrations, after one read of the hub's core repositories; without the hub's list nothing is sent
+    and every due row takes the backoff of a failing hub (`_retry`: its attempts count, it is never given up), so the
+    list is read again only when a row is due again - no schedule of its own."""
     async with env.sessions.transaction() as conn:
         work = await store.involvement_work(conn, env.now())
     if not work:
         return 0
     core = await core_repos(env)
-    if core is None:
-        return 0
     for touch in work:
-        await register(env, touch, core)
+        if isinstance(core, str):
+            await _retry(env, touch, f"core_repos {core}")
+        else:
+            await register(env, touch, core)
     return len(work)
