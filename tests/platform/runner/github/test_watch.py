@@ -947,7 +947,15 @@ def test_the_daemon_tick_runs_the_watch_before_the_keeper(monkeypatch: pytest.Mo
 
 
 RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
-KEPT = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+KEPT = (
+    "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
+    "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
+    "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody.\n\n"
+    "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
+    "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
+)
+PROSE = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+"""#1184's form: both headings, prose instead of the lines of the template (ADR-702 second amendment)."""
 
 
 def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
@@ -988,11 +996,17 @@ def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == ["section_missing", "title_prefix"]
         assert len(files.prompts) == 2
+        # both headings with prose (#1184): every line of the template is missing, told again
+        pull.title, pull.body = "01a27446 - Feature", PROSE
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["section_line_missing"]
+        assert len(files.prompts) == 3
+        assert "comment_rules=section_line_missing" in files.prompts[-1][2]
         # fixed: it keeps the rule again
-        pull.title, pull.body = "01a27446 - Feature", KEPT
+        pull.body = KEPT
         await watch.run_once(deliverer)
         assert hub.reports[-1]["text"] == []
-        assert len(files.prompts) == 2
+        assert len(files.prompts) == 3
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

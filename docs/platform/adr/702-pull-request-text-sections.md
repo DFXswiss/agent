@@ -1,6 +1,7 @@
 # ADR-702: A pull request text may show the sections Production impact and Depends on
 
-Status: Accepted (2026-12-03); amended 2026-12-14 (owner decision): where the repository's `CONTRIBUTING.md` requires them, the sections, the title prefix and the docs-only impact are required and enforced on create, update, merge and auto-merge (section "Amendment of 2026-12-14")
+Status: Accepted (2026-12-03); amended 2026-12-14 (owner decision): where the repository's `CONTRIBUTING.md` requires them, the sections, the title prefix and the docs-only impact are required and enforced on create, update, merge and auto-merge (section "Amendment of 2026-12-14");
+amended again 2026-12-14 (owner decision on pull request 1184): every line of the pull request template is answered (section "Amendment of 2026-12-14: every line of the template is answered")
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-37](../KONZEPT.md#e-37)
 - Deviates from DESIGN.md: no
@@ -177,3 +178,32 @@ The gate only allowed the sections (point 5 above), nothing checked a text edite
 (`pull_text`) - it needs a change of the contract, the hub's reasons and the web; the nearest fact keeps the hub from
 ordering a merge `github.merge` refuses, and the link's `watch.text` names the codes; requiring the prefix of the
 calling session's own id (a subagent may open the pull request of its main session's task).
+
+## Amendment of 2026-12-14: every line of the template is answered
+
+Context: pull request 1184 showed both headings, but its sections were free prose without the lines of the team's pull request template.
+The owner: the hub must block the creation of such non-conforming pull request texts and prevent it technically.
+The team's norm requires the bullet lines of the template, each answered, `none` only with a reason; the amendment above required only the headings.
+
+1. **The template.**
+   `.github/PULL_REQUEST_TEMPLATE.md` holds both sections with the lines of the team's template: `Running processes`, `Customers and partners`, `Data changes`, `Deploy concerns`, `Who has to act after the merge` under `## Production impact`, and `Companion PRs`, `PRs touching the same files or functions`, `Merge order` under `## Depends on / conflicts with`.
+   Each line's placeholder is an HTML comment, which the check reads as no answer, so the template left unedited is refused.
+2. **The lines are written in `CONTRIBUTING.md`.**
+   The lines `Lines of `Production impact`: ...` and `Lines of `Depends on`: ...` of the section "Pull request text" name them (`text_rules.lines_of`, read with the other lines by `text_rules.repo_rule`), so the single binding rule stays the one file; a repository whose `CONTRIBUTING.md` requires the sections but names no lines keeps the amendment above unchanged.
+   The template is not read by the check (rejected below).
+3. **What a line needs** (`text_rules._lines`).
+   Each named line is a list item `- <name>: <answer>` (`-`, `*` or `+`, the name in any case, also in bold) in its own section, shown exactly once there (`section_line_missing`, `section_line_repeated`).
+   Its answer follows the colon on the same line and is no placeholder: nothing, an HTML comment, only punctuation, `TODO`, `TBD`, `TBA` or `n/a` (`section_line_empty`).
+   An answer that starts with the word `none` gives its reason in at least three more words (`NONE_REASON`; `section_line_none_reason`).
+   Further lines may follow within the section's limit.
+   A missing or empty section stays `section_missing` alone.
+4. **Markdown-only.**
+   The single line `Production impact: none - docs only` stands for the lines of `Production impact`; `Depends on` stays optional there, and when it is shown it answers its lines like any other.
+5. **The limit stays six.**
+   Five lines of `Production impact` and three of `Depends on`, each one sentence, fit `SECTION_LIMIT`; an answer of two sentences uses the one spare sentence.
+6. **Refusals.**
+   Four new codes follow `section_missing` in `text_rules.CODES`; each refusal names every line it concerns as `<section> / <name>` and the fix.
+   They take effect wherever the amendment above judges a text: create, update, merge (pre-check and executor), auto-merge and the watch, whose codes the hub keeps (`pr_text_codes`, `watch.TEXT_CODES`; hub migration `20261214171500_pr_watch_text_lines` widens the check of `hub.pr_link_watch.text_codes`).
+   Release pull requests stay exempt.
+
+*Rejected:* reading the line names from the template (one more GitHub read per text and a second place of the rule; `CONTRIBUTING.md` names them once); accepting a section of prose that mentions the names (the norm asks for the lines, and the owner for a hard check); a switch (it is a fix).

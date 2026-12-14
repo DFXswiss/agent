@@ -2581,9 +2581,21 @@ RULES = {
 """The repository's written rule of the pull request text on the base branch (`.github/` has none: GitHub's 404)."""
 KEPT_TEXT = {
     "title": "01a27446 - Feature",
+    "body": (
+        "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
+        "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
+        "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody.\n\n"
+        "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
+        "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
+    ),
+}
+"""A title and text that keep the rule: the summary and both sections of a pull request that changes code, with every
+line of the template answered."""
+PROSE_TEXT = {
+    "title": "01a27446 - Feature",
     "body": "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n",
 }
-"""A title and text that keep the rule: the summary and both sections of a pull request that changes code."""
+"""#1184's form: both headings, prose instead of the lines of the template (ADR-702 second amendment)."""
 
 
 def test_a_pull_request_text_that_breaks_the_rule_is_criteria_false() -> None:
@@ -2592,6 +2604,9 @@ def test_a_pull_request_text_that_breaks_the_rule_is_criteria_false() -> None:
     # pull request 1135: code changed, neither section shown
     broken = FakeClient({**routes(pull=pull_data(title="Feature", body="EN:\nThe feature.")), **RULES})
     assert facts_read(broken).facts["criteria"] is False
+    # pull request 1184: both headings, but prose instead of the lines of the template
+    prose = FakeClient({**routes(pull=pull_data(**PROSE_TEXT)), **RULES})
+    assert facts_read(prose).facts["criteria"] is False
     # a rule that does not read fails closed
     unread = {("GET", f"/repos/{REPO}/contents/CONTRIBUTING.md"): GitHubError("server_error", status=502)}
     failing = FakeClient({**routes(pull=pull_data(**KEPT_TEXT)), **unread})
@@ -2600,16 +2615,17 @@ def test_a_pull_request_text_that_breaks_the_rule_is_criteria_false() -> None:
     assert facts_read(FakeClient(routes(pull=pull_data(title="Feature")))).facts["criteria"] is True
 
 
+@pytest.mark.parametrize("text", [{"title": "Feature", "body": "EN:\nThe feature."}, PROSE_TEXT])
 def test_a_pull_request_text_that_breaks_the_rule_refuses_the_attempt(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, text: dict[str, str]
 ) -> None:
     """A text edited on GitHub after the facts were read: `github.merge`'s own text check refuses the attempt before
-    the merge call (`merge.text_refusal`)."""
+    the merge call (`merge.text_refusal`), also for #1184's prose sections."""
     merger = Merger()
     merger.client.routes.update(RULES)
     merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/reviews")] = []
     merger.client.routes[("ITEMS", f"/repos/{REPO}/pulls/5/files")] = [{"filename": "src/app.py", "status": "modified"}]
-    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(title="Feature", body="EN:\nThe feature.")
+    merger.client.routes[("GET", f"/repos/{REPO}/pulls/5")] = pull_data(**text)
     merger.install(monkeypatch)
 
     async def body(env: Any) -> None:

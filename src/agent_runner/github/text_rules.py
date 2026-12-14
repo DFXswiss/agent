@@ -40,6 +40,19 @@ with an en or em dash) and may show `Depends on` (`docs_only_impact` otherwise).
 automation (`pull_text.release_of`) is exempt from every rule. A repository without these lines requires neither, as
 before.
 
+**Required lines** (owner decision of 2026-12-14 on #1184, ADR-702 second amendment; `lines_of`, `unanswered`): a
+repository whose `CONTRIBUTING.md` also states the lines `Lines of `Production impact`: `<name>`, ...` and `Lines of
+`Depends on`: `<name>`, ...` (`_LINES_RULE`, the names of its pull request template) requires each named line in its
+section: a list item `- <name>: <answer>` (`-`, `*` or `+`; the name may be in bold), shown exactly once in that section
+(`section_line_missing`, `section_line_repeated`), with an answer after the colon on the same line that is no
+placeholder - nothing, an HTML comment (the template's own), only punctuation, `TODO`, `TBD`, `TBA` or `n/a`
+(`section_line_empty`, `_PLACEHOLDER`) - and an answer that starts with the word `none` gives its reason in at least
+`NONE_REASON` more words (`section_line_none_reason`, `none - no process reads the table`). A section that is missing
+or empty is `section_missing` alone. A Markdown-only pull request needs no `Production impact` lines (its docs-only
+line stands for them), and a `Production impact` that is the docs-only line is judged by `docs_only_impact` alone; a
+`Depends on` a Markdown-only pull request shows answers its lines. Each refusal names every line it concerns, as
+`<section> / <name>`.
+
 **Kinds of text** (`kind`, read from the raw text as the guard reads a comment: a marker inside code counts too,
 KONZEPT E-80): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged by the
 guard's own parser when it is posted (`github.a38`), in every repository, adopter of A38 or not; an A38 local CI
@@ -78,6 +91,10 @@ CODES = (
     "section_repeated",
     "section_too_long",
     "section_missing",
+    "section_line_missing",
+    "section_line_repeated",
+    "section_line_empty",
+    "section_line_none_reason",
     "docs_only_impact",
     "title_prefix",
     "review_mixed",
@@ -128,7 +145,9 @@ _LABELED = re.compile(r"^(EN|DE):")
 SECTION_LIMIT = 6
 """The most sentences or lines one section of a pull request text may show (ADR-702): the longest section of the
 template, `Production impact`, has five bullets of one sentence each; one more leaves room for a `none` with its
-reason, and more belongs into `<details>` like a long summary."""
+reason, and more belongs into `<details>` like a long summary. The required lines (module docstring "Required lines")
+fit: five of `Production impact` and three of `Depends on`, each one sentence, with room for one more sentence or line;
+the limit stays the same for both sections."""
 PRODUCTION_IMPACT = "Production impact"
 DEPENDS_ON = "Depends on"
 _SECTION = re.compile(
@@ -220,7 +239,8 @@ class Rule:
     more than one sentence; `source`: where it is written, for the refusal; `title_prefix`: the title starts with the
     first eight characters of the session id and ` - ` (the `Title:` line); `sections`: a pull request text shows the
     sections `Production impact` and `Depends on`, a Markdown-only one `Production impact: none - docs only` (the
-    `Required sections:` line, module docstring "Required parts")."""
+    `Required sections:` line, module docstring "Required parts"); `lines`: the lines each section must answer, per
+    section (the `Lines of` lines, module docstring "Required lines")."""
 
     en: int
     de: int
@@ -228,6 +248,7 @@ class Rule:
     source: str
     title_prefix: bool = False
     sections: bool = False
+    lines: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentence visible)")
@@ -255,21 +276,46 @@ def _number(word: str | None) -> int | None:
 
 def repo_rule(contributing: str, source: str) -> Rule | None:
     """The rule the `Visible summary:` line of a `CONTRIBUTING.md` states, None when it states none; with its `Title:`
-    and `Required sections:` lines (`_TITLE_RULE`, `_SECTIONS_RULE`) the title prefix and the sections are required."""
+    and `Required sections:` lines (`_TITLE_RULE`, `_SECTIONS_RULE`) the title prefix and the sections are required, and
+    with the sections the lines its `Lines of` lines name (`lines_of`)."""
     match = _REPO_RULE.search(contributing)
     if match is None:
         return None
     en, de = _number(match.group("en")), _number(match.group("de"))
     if not en or de is None:
         return None
+    sections = _SECTIONS_RULE.search(contributing) is not None
     return Rule(
         en=en,
         de=de,
         labels=True,
         source=source,
         title_prefix=_TITLE_RULE.search(contributing) is not None,
-        sections=_SECTIONS_RULE.search(contributing) is not None,
+        sections=sections,
+        lines=lines_of(contributing) if sections else (),
     )
+
+
+_LINES_RULE = re.compile(
+    r"^Lines of `(?P<section>Production impact|Depends on)`: (?P<names>`[^`\n]+`(?:, `[^`\n]+`)*)\.[ \t]*$",
+    re.MULTILINE,
+)
+"""A line of a `CONTRIBUTING.md` that names the lines a section must answer (module docstring "Required lines"):
+``Lines of `Depends on`: `Companion PRs`, `Merge order`.``"""
+_NAME = re.compile(r"`([^`\n]+)`")
+
+
+def lines_of(contributing: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The required lines per section that the `Lines of` lines of a `CONTRIBUTING.md` name (`_LINES_RULE`), in the
+    order `PRODUCTION_IMPACT`, `DEPENDS_ON`; a section without such a line requires none, and a second line of the same
+    section adds its names (each name once)."""
+    found: dict[str, list[str]] = {}
+    for match in _LINES_RULE.finditer(contributing):
+        names = found.setdefault(match.group("section"), [])
+        for name in _NAME.findall(match.group("names")):
+            if name.strip() and name.strip() not in names:
+                names.append(name.strip())
+    return tuple((name, tuple(found[name])) for name in (PRODUCTION_IMPACT, DEPENDS_ON) if found.get(name))
 
 
 _TITLE_RULE = re.compile(
@@ -810,11 +856,17 @@ def title_of(title: str, rule: Rule) -> list[Broken]:
 
 def _section_missing(name: str, rule: Rule, *, empty: bool) -> Broken:
     what = "is empty" if empty else "is not visible"
+    named = dict(rule.lines).get(name)
+    fill = (
+        f"its lines {', '.join(named)} from .github/PULL_REQUEST_TEMPLATE.md, each answered"
+        if named
+        else "at most six sentences or lines"
+    )
     return Broken(
         "section_missing",
         f"The section {name} {what}, but {rule.source} requires the sections {PRODUCTION_IMPACT} and {DEPENDS_ON}"
-        f" after the summary of every pull request that changes more than Markdown files; add `## {name}` with at"
-        " most six sentences or lines (`none` and its reason when there is nothing to say).",
+        f" after the summary of every pull request that changes more than Markdown files; add `## {name}` with {fill}"
+        " (`none` and its reason when there is nothing to say).",
     )
 
 
@@ -857,15 +909,90 @@ def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) 
     _lines, _found, texts = _scan(shown.splitlines(), rule)
     impact = texts.get(PRODUCTION_IMPACT)
     docs = impact is not None and len(impact) == 1 and DOCS_ONLY.match(_text(impact[0])) is not None
+    # the lines of the shown sections; the docs-only line stands for the lines of `Production impact`, and a
+    # Markdown-only pull request is judged there by `docs_only_impact` alone
+    answered = {
+        name: lines
+        for name, lines in texts.items()
+        if lines and not (name == PRODUCTION_IMPACT and (docs or markdown_only))
+    }
     if markdown_only:
-        return [] if docs else [_docs_only(rule, markdown_only=True)]
+        return [*([] if docs else [_docs_only(rule, markdown_only=True)]), *unanswered(answered, rule)]
     found: list[Broken] = []
     for name in (PRODUCTION_IMPACT, DEPENDS_ON):
         if name not in texts or not texts[name]:
             found.append(_section_missing(name, rule, empty=name in texts))
     if docs:
         found.append(_docs_only(rule, markdown_only=False, many=many))
+    return [*found, *unanswered(answered, rule)]
+
+
+_BULLET = re.compile(r"^[-*+][ \t]+")
+"""The marker of a list item that may hold a required line (module docstring "Required lines")."""
+_PLACEHOLDER = re.compile(r"^(?:[\W_]*|todo|tbd|tba|n/?a)[\W_]*$", re.IGNORECASE)
+"""An answer that is no answer: nothing (also what is left of an HTML comment, the template's placeholder), only
+punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`."""
+_NONE = re.compile(r"^none\b", re.IGNORECASE)
+_WORD = re.compile(r"[^\W_]+")
+NONE_REASON = 3
+"""The fewest words of the reason after an answer's `none` (`none - no process reads the table`)."""
+
+
+def _answers(texts: Mapping[str, list[str]], section: str, name: str) -> list[str]:
+    """The answers of the shown line `name` of `section`: the text after its colon, once per list item that holds it."""
+    pattern = re.compile(r"^" + r"\s+".join(map(re.escape, name.split())) + r"\s*:(.*)$", re.IGNORECASE)
+    found: list[str] = []
+    for line in texts.get(section, []):
+        bullet = _BULLET.match(line)
+        matched = pattern.match(_text(line[bullet.end() :])) if bullet else None
+        if matched is not None:
+            found.append(matched.group(1).strip())
     return found
+
+
+def unanswered(texts: Mapping[str, list[str]], rule: Rule) -> list[Broken]:
+    """The broken required lines of the shown sections `texts` (module docstring "Required lines"), one refusal per
+    code that names every line it concerns."""
+    by_code: dict[str, list[str]] = {}
+    for section, names in rule.lines:
+        if section not in texts:
+            continue  # a missing or empty section is `section_missing` alone
+        for name in names:
+            answers = _answers(texts, section, name)
+            if not answers:
+                code = "section_line_missing"
+            elif len(answers) > 1:
+                code = "section_line_repeated"
+            elif _PLACEHOLDER.match(answers[0]):
+                code = "section_line_empty"
+            elif _NONE.match(answers[0]) and len(_WORD.findall(answers[0])) <= NONE_REASON:
+                code = "section_line_none_reason"
+            else:
+                continue
+            by_code.setdefault(code, []).append(f"{section} / {name}")
+    return [
+        Broken(code, _LINE_TEXTS[code].format(lines="; ".join(named), source=rule.source))
+        for code, named in by_code.items()
+    ]
+
+
+_LINE_FORM = (
+    "; write each line of the pull request template (.github/PULL_REQUEST_TEMPLATE.md) as the list item `- <name>:"
+    " <answer>` in its section, as {source} requires."
+)
+_LINE_TEXTS = {
+    "section_line_missing": "These lines are not shown in their section: {lines}" + _LINE_FORM,
+    "section_line_repeated": "These lines are shown more than once in their section: {lines}" + _LINE_FORM,
+    "section_line_empty": (
+        "These lines have no answer after the colon (nothing, the template's comment, `TODO` or the like): {lines}"
+        + _LINE_FORM
+    ),
+    "section_line_none_reason": (
+        f"These lines answer `none` without a reason of at least {NONE_REASON} words: {{lines}}; write `none - <the"
+        " reason>`, as {source} requires."
+    ),
+}
+"""The sentence of each refusal of a required line (`unanswered`)."""
 
 
 def pull_request(

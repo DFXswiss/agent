@@ -15,8 +15,20 @@ ROOT = Path(__file__).resolve().parents[4]
 RULE = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md of o/r at develop")
 TITLE = "01a27446 - Hub refuses pull request texts that break the rule"
 SUMMARY = "EN:\nThe hub refuses texts that break the rule.\n\nDE:\nDer Hub lehnt solche Texte ab.\n\n"
-IMPACT = "## Production impact\n\nRunner and hub refuse such texts from deploy on.\n\n"
-DEPENDS = "## Depends on\n\nNothing.\n\n"
+IMPACT_LINES = (
+    "- Running processes: runner and hub refuse such texts from deploy on.\n"
+    "- Customers and partners: a session gets the refusal with the fix.\n"
+    "- Data changes: none - no table or row changes.\n"
+    "- Deploy concerns: none - any order of hub and runners works.\n"
+    "- Who has to act after the merge: nobody.\n"
+)
+DEPENDS_LINES = (
+    "- Companion PRs: none - this change ships alone.\n"
+    "- PRs touching the same files or functions: none - no open change touches them.\n"
+    "- Merge order: any.\n"
+)
+IMPACT = "## Production impact\n\n" + IMPACT_LINES + "\n"
+DEPENDS = "## Depends on\n\n" + DEPENDS_LINES + "\n"
 DETAILS = "<details>\n<summary>Details</summary>\n\nEverything else. More of it. And more.\n\n</details>\n"
 GOOD = SUMMARY + IMPACT + DEPENDS + DETAILS
 
@@ -102,19 +114,20 @@ def test_a_section_inside_details_is_not_visible() -> None:
 
 def test_the_accepted_headings() -> None:
     for depends in (
-        "## Depends on / conflicts with\n\nNone.\n\n",
-        "**Depends on**\n\nNone.\n\n",
-        "Depends on: none.\n\n",
+        "## Depends on / conflicts with\n\n" + DEPENDS_LINES + "\n",
+        "**Depends on**\n\n" + DEPENDS_LINES + "\n",
+        "Depends on:\n" + DEPENDS_LINES + "\n",
     ):
-        assert codes(TITLE, SUMMARY + "Production impact: none in production.\n\n" + depends + DETAILS) == []
+        assert codes(TITLE, SUMMARY + "Production impact:\n" + IMPACT_LINES + "\n" + depends + DETAILS) == []
 
 
 def test_a_repeated_section_is_refused() -> None:
-    assert codes(TITLE, SUMMARY + IMPACT + DEPENDS + IMPACT + DETAILS) == ["section_repeated"]
+    again = "## Production impact\n\nMore.\n\n"
+    assert codes(TITLE, SUMMARY + IMPACT + DEPENDS + again + DETAILS) == ["section_repeated"]
 
 
 def test_a_too_long_section_is_refused() -> None:
-    long = "## Production impact\n\n" + "".join(f"- Line {n}.\n" for n in range(7)) + "\n"
+    long = "## Production impact\n\n" + IMPACT_LINES + "".join(f"- Line {n}.\n" for n in range(2)) + "\n"
     assert codes(TITLE, SUMMARY + long + DEPENDS + DETAILS) == ["section_too_long"]
 
 
@@ -146,6 +159,14 @@ def test_the_release_pull_requests_of_the_release_automation_are_exempt() -> Non
     assert not pull_text.release_of({**pull, "head": {"ref": "develop", "repo": {"full_name": "x/r"}}}, "o/r")
     assert not pull_text.release_of({**pull, "base": {"ref": "main"}}, "o/r")  # develop -> main is no release pair
     assert not pull_text.release_of({**pull, "head": {"ref": "feature", "repo": own}}, "o/r")
+
+
+def test_the_template_names_the_sections_this_rule_requires() -> None:
+    template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text("utf-8")
+    assert "\n## Production impact\n" in template
+    assert "\n## Depends on / conflicts with\n" in template
+    assert RULE is not None
+    assert [name for name, _lines in RULE.lines] == ["Production impact", "Depends on"]
 
 
 def test_a_repository_without_the_lines_requires_neither() -> None:

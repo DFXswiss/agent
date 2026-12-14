@@ -1001,7 +1001,15 @@ def test_the_state_of_checks() -> None:
 # -- the pull request text (owner decision of 2026-12-14, ADR-702 amendment) ------------------------------------------
 
 RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
-KEPT_BODY = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+KEPT_BODY = (
+    "EN:\nThe feature.\n\n## Production impact\n\n- Running processes: the feature runs.\n"
+    "- Customers and partners: none - nobody sees a change.\n- Data changes: none - no row changes.\n"
+    "- Deploy concerns: none - any order works.\n- Who has to act after the merge: nobody.\n\n"
+    "## Depends on\n\n- Companion PRs: none - it ships alone.\n"
+    "- PRs touching the same files or functions: none - no other open change.\n- Merge order: any.\n"
+)
+PROSE_BODY = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+"""#1184's form: both headings, prose instead of the lines of the template (ADR-702 second amendment)."""
 
 
 def with_rules() -> dict[str, Any]:
@@ -1033,6 +1041,12 @@ def test_a_pull_request_text_that_breaks_the_rule_blocks_the_merge(
         again = await r.run(sid, "github.merge", merge(head), key="again")
         assert refused(again) == "rights_denied"
         assert message(again).startswith("comment_rules=section_missing: ")
+        # both headings with prose: every line of the template is missing (#1184)
+        pull.body = PROSE_BODY
+        prose = await r.run(sid, "github.merge", merge(head), key="prose")
+        assert refused(prose) == "rights_denied"
+        assert message(prose).startswith("comment_rules=section_line_missing: The title or text of the pull request")
+        assert "Depends on / Merge order" in message(prose)
         pull.body = KEPT_BODY
         done = await r.run(sid, "github.merge", merge(head), key="kept")
         assert done.state == "succeeded", done.answer
