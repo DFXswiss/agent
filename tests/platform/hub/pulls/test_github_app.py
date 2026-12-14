@@ -122,13 +122,13 @@ def ok(data: Any, **extra: Any) -> httpx.Response:
     return httpx.Response(200, json={"data": data, **extra})
 
 
-def query(app: GitHubApp, purpose: github_app.Purpose = "reconcile") -> GraphQLAnswer:
-    return asyncio.run(app.graphql(QUERY, {"n": 1}, purpose=purpose))
+def query(app: GitHubApp) -> GraphQLAnswer:
+    return asyncio.run(app.graphql(QUERY, {"n": 1}))
 
 
-def failure(app: GitHubApp, purpose: github_app.Purpose = "reconcile") -> GitHubAppError:
+def failure(app: GitHubApp) -> GitHubAppError:
     with pytest.raises(GitHubAppError) as error:
-        query(app, purpose)
+        query(app)
     return error.value
 
 
@@ -405,7 +405,7 @@ def test_without_a_usable_rate_limit_in_the_body_the_headers_count(app: GitHubAp
             json={"data": {"viewer": None} if limit is None else {"rateLimit": limit}},
         ),
     )
-    query(app, "event")
+    query(app)
     assert (app.guard.remaining, app.guard.reset_at) == (150, NOW + 100)
 
 
@@ -521,8 +521,8 @@ def test_graphql_rate_limited_holds_until_the_known_reset(app: GitHubApp, github
     )
     error = failure(app)
     assert (error.code, error.reset_at, error.types) == ("rate_limited", NOW + 900, ("RATE_LIMITED",))
-    # held: also a read on an event waits, and nothing is sent
-    again = failure(app, "event")
+    # held: every query waits, and nothing is sent
+    again = failure(app)
     assert (again.code, again.reset_at, again.status) == ("throttled", NOW + 900, None)
     assert github.paths() == [TOKEN_PATH, "/graphql"]
 
@@ -533,7 +533,7 @@ def test_graphql_rate_limited_without_a_known_reset_holds_a_minute(
     app.guard.observe(10, NOW - 5)  # an old reading: its reset has passed
     github.token()
     github.queue("/graphql", ok(None, errors=[{"type": "RATE_LIMITED"}]))
-    assert failure(app, "event").reset_at == NOW + 60
+    assert failure(app).reset_at == NOW + 60
     clock.now += 61
     github.queue("/graphql", ok(rate()))
     assert query(app).data == rate()
@@ -566,10 +566,10 @@ def test_every_rate_limit_answer_holds_the_reader(
 ) -> None:
     github.token()
     github.queue("/graphql", answer)
-    error = failure(app, "event")
+    error = failure(app)
     assert (error.code, error.status, error.reset_at) == ("rate_limited", answer.status_code, reset_at)
     assert app.status() == {"reader": "throttled", "reset_at": iso(reset_at)}
-    assert failure(app, "event").code == "throttled"
+    assert failure(app).code == "throttled"
     assert github.paths() == [TOKEN_PATH, "/graphql"]
 
 
@@ -667,7 +667,7 @@ def test_the_guard_without_a_reading_lets_everything_read() -> None:
     guard = RateGuard()
     assert guard.state(NOW) == "ok"
     assert guard.reconcile_seconds(NOW) == 60
-    assert guard.admits("reconcile", NOW)
+    assert guard.admits(NOW)
     assert guard.paused_until(NOW) is None
 
 
@@ -677,24 +677,29 @@ def test_below_one_thousand_points_the_reconciliation_slows() -> None:
     assert guard.state(NOW) == "ok"
     guard.observe(999, NOW + 600)
     assert (guard.state(NOW), guard.reconcile_seconds(NOW)) == ("slow", 300)
-    assert guard.admits("reconcile", NOW)
+    assert guard.admits(NOW)
     # once GitHub's window has reset, the old reading no longer counts
     assert guard.state(NOW + 600) == "ok"
 
 
-def test_below_two_hundred_points_only_events_are_read(app: GitHubApp, github: GitHub, clock: Clock) -> None:
+def test_below_two_hundred_points_no_query_is_sent_until_the_reset(
+    app: GitHubApp, github: GitHub, clock: Clock
+) -> None:
+    # ADR-1137 section 3: every read is queued (by the caller) and no query is sent until reset_at
     app.guard.observe(199, NOW + 600)
     assert app.guard.state(NOW) == "throttled"
     assert app.guard.reconcile_seconds(NOW) is None
     assert app.status() == {"reader": "throttled", "reset_at": iso(NOW + 600)}
-    error = failure(app, "reconcile")
-    assert (error.code, error.reset_at) == ("throttled", NOW + 600)
+    for moment in (NOW, NOW + 599):
+        clock.now = moment
+        error = failure(app)
+        assert (error.code, error.status, error.reset_at) == ("throttled", None, NOW + 600)
     assert github.requests == []
     github.token()
-    github.queue("/graphql", ok(rate(150, iso(NOW + 600))), ok(rate(4999, iso(NOW + 4200))))
-    query(app, "event")
+    github.queue("/graphql", ok(rate(4999, iso(NOW + 4200))))
     clock.now = NOW + 600
-    query(app, "reconcile")
+    query(app)
+    assert github.paths() == [TOKEN_PATH, "/graphql"]
     assert reader_status(app) == {"reader": "ok", "reconcile_seconds": 60}
 
 
@@ -703,14 +708,17 @@ def test_a_hold_holds_every_query_until_the_latest_time() -> None:
     guard.hold(NOW + 100)
     guard.hold(NOW + 50)
     assert guard.hold_until == NOW + 100
-    assert not guard.admits("event", NOW)
+    assert not guard.admits(NOW)
     assert guard.paused_until(NOW) == NOW + 100
-    # a low reading that resets later than the hold: the later time counts
+    # a low reading that resets later than the hold: the later time counts, and nothing is sent before it
     guard.observe(10, NOW + 300)
     assert guard.paused_until(NOW) == NOW + 300
     assert guard.paused_until(NOW + 100) == NOW + 300
-    assert guard.admits("event", NOW + 100)
-    assert not guard.admits("reconcile", NOW + 100)
+    assert not guard.admits(NOW + 100)
+    assert not guard.admits(NOW + 299)
+    assert guard.state(NOW + 299) == "throttled"
+    assert guard.admits(NOW + 300)
+    assert guard.state(NOW + 300) == "ok"
 
 
 def test_iso_writes_gitHubs_form() -> None:

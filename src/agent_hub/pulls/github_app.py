@@ -12,10 +12,11 @@
   `expires_at` when that comes first; a 401 drops it, so the next call takes a new one. `graphql` sends one query
   (`POST /graphql`) that must ask `rateLimit { remaining resetAt }`.
 - `RateGuard`: below `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below
-  `PAUSE_BELOW` (200) it pauses until `resetAt` and only `purpose="event"` queries are sent; a primary limit spent
-  or a secondary rate limit (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED` error) holds
-  every query until the time GitHub names (60 seconds when it names none). While paused or held the reader is
-  `throttled` with `reset_at`.
+  `PAUSE_BELOW` (200) no query is sent until `resetAt`; a primary limit spent or a secondary rate limit
+  (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED` error) holds every query until the time
+  GitHub names (60 seconds when it names none). While paused or held every query is refused `throttled` before any
+  request (the caller queues its reads; only writes from a payload go on), and the reader is `throttled` with
+  `reset_at`.
 
 Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
 `not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
@@ -61,7 +62,6 @@ SLOW_RECONCILE_SECONDS = 300
 HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
 
-Purpose = Literal["event", "reconcile"]
 ReaderState = Literal["ok", "slow", "throttled"]
 
 _ID_RE = re.compile(r"[1-9][0-9]{0,19}")
@@ -220,7 +220,7 @@ class RateGuard:
         )
 
     def paused_until(self, now: float) -> float | None:
-        """Until when the reconciliation waits; None while it may read."""
+        """Until when every query waits; None while the reader may read."""
         held = self.hold_until if self._held(now) else None
         low = self.reset_at if self._below(PAUSE_BELOW, now) else None
         found = [value for value in (held, low) if value is not None]
@@ -235,11 +235,9 @@ class RateGuard:
         """The period of the reconciliation: 60 seconds, 300 below 1,000 remaining points, None while paused."""
         return {"ok": RECONCILE_SECONDS, "slow": SLOW_RECONCILE_SECONDS, "throttled": None}[self.state(now)]
 
-    def admits(self, purpose: Purpose, now: float) -> bool:
-        """A held query waits whatever it is for; below 200 remaining points only the reads on events go on."""
-        if self._held(now):
-            return False
-        return purpose == "event" or self.paused_until(now) is None
+    def admits(self, now: float) -> bool:
+        """No query is sent while held or below 200 remaining points, whatever it is for (ADR-1137 section 3)."""
+        return self.paused_until(now) is None
 
 
 def _hold_until(status: int, headers: httpx.Headers, body: bytes, now: float) -> float | None:
@@ -421,15 +419,13 @@ class GitHubApp:
             raise GitHubAppError(_query_code(types), status, types=types)
         raise GitHubAppError("invalid_answer", status)
 
-    async def graphql(
-        self, query: str, variables: Mapping[str, Any] | None = None, *, purpose: Purpose = "reconcile"
-    ) -> GraphQLAnswer:
+    async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:
         """One GraphQL query with the installation token. The guard refuses it `throttled` before any request while
-        the budget is paused for its purpose (module docstring)."""
+        the budget is paused or held (module docstring)."""
         if "rateLimit" not in query:
             raise ValueError("a query of the reader asks rateLimit { remaining resetAt } (ADR-1137 section 3)")
         now = self._clock()
-        if not self.guard.admits(purpose, now):
+        if not self.guard.admits(now):
             raise GitHubAppError("throttled", reset_at=self.guard.paused_until(now))
         token = await self.token()
         payload = {"query": query, "variables": dict(variables or {})}
