@@ -27,6 +27,10 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
       - run: pip install -e ".[platform-test]"
+      # The image's apt source packages.microsoft.com answered 403 and was "no longer signed" on 14 December (run
+      # 49248094058): `apt-get update` then ends with exit code 100. No step needs a package of it.
+      - name: Drop the image's packages.microsoft.com apt sources
+        run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       # The audio encoder and decoder of tests/platform/guest_linux/test_transcribe_linux.py (ADR-835).
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends opus-tools
       # The logs of a public repository's runs need a sign-in; on a failure the job summary names each failed test for
