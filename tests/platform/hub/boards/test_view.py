@@ -180,6 +180,7 @@ def test_a_cursor_out_of_form_is_refused(desk: Desk, cursor: str) -> None:
 
 def test_a_long_cursor_is_never_decoded(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
+
     def decode(text: str) -> bytes:
         seen.append(text)
         return b64u_decode(text)
