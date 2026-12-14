@@ -24,7 +24,7 @@ checkpoint and attachment objects still move to `hub.<table>_removed` (section 8
 - Data: Logs of test runs and work VM jobs
   - Bound of the live table: no new log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12: the hub takes no object of kind `log`), so `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing;
     the logs stored before go a closed task's `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30) days after it closed
-  - Where: the commit; job `storage.context_retention` (hourly)
+  - Where: job `storage.context_retention` (hourly); the commit no longer prunes logs (no log is stored since 2026-12-12)
   - What is kept: `context_object_removed` (the object's metadata); the chunks are deleted (section 8)
 - Data: Terminal recording (`session.terminal`)
   - Bound of the live table: none (rule E-46): the hub refuses the kind; every stored event goes

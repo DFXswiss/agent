@@ -2394,7 +2394,7 @@ The log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step
 The event carries names, states, closed reasons, times and counts - never the command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that device wrote first; devices never pull it.
 The readers are the task's readers.
 A report that fails changes no check and no status.
-A running check is reported once more when its VM is ready (its start); a final report waits while the area still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to 15 minutes.
+A running check is reported once more when its VM is ready (its start); a final report waits while the area still ends the check (`not_ready`: its summary and log reference are not taken yet), and the last reports of a head that ended are asked again for up to 15 minutes.
 A restarted controller follows a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as replaced (a run of another device never replaces one).
 
 ### 18.2 Release `develop` → `main`

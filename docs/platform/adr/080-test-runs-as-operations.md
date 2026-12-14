@@ -4,10 +4,11 @@ Status: Accepted (2026-11-24)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §1 (the duplicate join) - with the last steps of P7 the session's guest hands the runner a digest over the fields of the join, and the runner joins by that digest;
 §3 - with the last steps of P7 the central executor seals the logs of test runs, and the runner carries what the VM gives it sealed to the central executor's key; the parameters and results of `test.run` are sealed between the guests (§4a, D-538-3).
 Until then this decision holds as written.
+§3 is withdrawn for new output by the addendum of 2026-12-12 (owner decisions of 2026-12-12 and 2026-12-14): the hub stores no full log, a result names the output's size and where it stays.
 
 - [KONZEPT](../KONZEPT.md): [Idee 27](../KONZEPT.md#k-idee-27), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)
 - Deviates from DESIGN.md: no
-- Summary: Test runs as platform operations: `test.run` in a fresh VM per run with result, exit code and summary; the complete output kept as an encrypted log object (own labels, reuse of the context object store) for the browser and `agent-platform`; work and run VMs billed; paused sessions stop their VM; closing a task deletes its VMs
+- Summary: Test runs as platform operations: `test.run` in a fresh VM per run with result, exit code and summary; the complete output kept as an encrypted log object (own labels, reuse of the context object store) for the browser and `agent-platform` until 2026-12-12, since then its size and place (addendum); work and run VMs billed; paused sessions stop their VM; closing a task deletes its VMs
 
 ## Context
 - Concept idea 27 ([KONZEPT](../KONZEPT.md#k-idee-27)): lint, formatting, unit and integration tests are requested
@@ -103,6 +104,7 @@ Until then this decision holds as written.
 - Teardown reasons (migration): `run_ended`, `credit_exhausted`, `session_paused`.
 
 ### 3. Logs are kept encrypted (reuse of the context objects, ADR-072)
+*Withdrawn for new output by the addendum of 2026-12-12 at the end of this ADR: the hub stores no full log; this section describes the logs stored before.*
 - The complete output of a run is read from the VM before the teardown (raw bytes, pieces of 1 MiB) and stored as an
   object of kind `log` in the context object store: chunks of at most 256 KiB **uncompressed** output under labels of
   their own (`k_log` with info `run-log\0`, AAD `run-log-chunk\0`, signature label `run-log\0`), and a manifest that
