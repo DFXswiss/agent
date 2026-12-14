@@ -64,11 +64,12 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   while the owner reads the task's workgroup. It names no command, path
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
 - `model.access_none` (`no_access_rule`, 2026-12-14): to every admin of an organization when the hub's access decision
-  finds no access of a session's family free and orders it a wait (`agent_hub.models.access.decide`) - the platform
-  has no usable model access for the organization until the release `ref` (the earliest release, or the time of the
-  next try of an access whose release nobody knows). Once per outage: not again for an admin while an earlier row of
-  the organization names a release that has not passed, so many waiting sessions notify once; written in the
-  deciding transaction and sent after its commit (also as a push notification).
+  orders a session a wait while no subscription of the organization (its further subscriptions and the token files of
+  its pool) is usable for the session's family (`agent_hub.models.access._outage`) - `ref` the true release of those
+  subscriptions, none while nobody knows it (a time of the next try is no release). Once per outage: not again for an
+  admin while no session of the organization got an order on one of its subscriptions without a wait since the
+  earlier row, so many waiting sessions and every next try notify once; written in the deciding transaction and sent
+  after its commit (also as a push notification).
 - `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
   transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
@@ -514,21 +515,24 @@ _ADMINS = (
     " AND removed_seq IS NULL ORDER BY principal_id"
 )
 _TOLD = (
-    "SELECT 1 FROM hub.notification WHERE recipient_id = %(admin)s AND kind = %(kind)s AND org_id = %(org)s"
-    " AND ref > %(now)s"
+    "SELECT 1 FROM hub.notification n WHERE n.recipient_id = %(admin)s AND n.kind = %(kind)s AND n.org_id = %(org)s"
+    " AND n.created_at >= COALESCE((SELECT max(d.decided_at) FROM hub.access_decision d WHERE d.org_id = %(org)s"
+    " AND d.source IN ('shared', 'file') AND d.wait IS NULL), '-infinity')"
 )
-"""An earlier notice of the same outage: its release (`ref`, the hub's time text, whose order is that of the times)
-has not passed yet."""
+"""An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
+without a wait (`hub.access_decision`, `agent_hub.models.access.record`) since it was written. A time of the next
+try or a passed release ends no outage: only an order that runs on the organization's subscriptions again does."""
 
 
-def no_access_rule(connection: Connection, org_id: UUID, until: datetime, now: datetime) -> list[Notification]:
-    """`model.access_none` to every admin of the organization (module docstring): once per outage - not while an
-    earlier one of the organization names a release that has not passed, read or not; `ref` the release `until`."""
+def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None, now: datetime) -> list[Notification]:
+    """`model.access_none` to every admin of the organization (module docstring): once per outage, read or not;
+    `ref` the true release `until`, none while nobody knows it."""
     written: list[Notification] = []
+    ref = None if until is None else format_time(until)
     for (admin,) in connection.execute(_ADMINS, (org_id,)).fetchall():
-        told = {"admin": admin, "kind": MODEL_ACCESS_NONE, "org": org_id, "now": format_time(now)}
+        told = {"admin": admin, "kind": MODEL_ACCESS_NONE, "org": org_id}
         if connection.execute(_TOLD, told).fetchone() is None:
-            written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=format_time(until))
+            written += _write(connection, admin, MODEL_ACCESS_NONE, now, org_id=org_id, ref=ref)
     return written
 
 

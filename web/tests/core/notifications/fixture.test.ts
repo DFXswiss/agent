@@ -53,8 +53,9 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['monitor.alert', 'notifications.text.monitor.stale', `/o/${O}/t/${T}`],
   // a session waits for the owner's laptop bridge (ADR-904 stage S4b)
   ['host.waiting', 'notifications.text.host.waiting', `/o/${O}/t/${T}`],
-  // no model access of the organization is usable until the release, to its admins (2026-12-14)
+  // no subscription of the organization is usable until the release, or for an unknown time, to its admins (2026-12-14)
   ['model.access_none', 'notifications.text.model.access_none.until', `/o/${O}`],
+  ['model.access_none', 'notifications.text.model.access_none', `/o/${O}`],
 ];
 
 describe('the shared fixture of every kind', () => {

@@ -2370,7 +2370,7 @@ the same decision again changes nothing; another decision of a decided one `409 
   - Right: user
   - Request → Response: → `{}`; an unknown or foreign ID is `404 not_found`
 
-The kind `model.access_none` (2026-12-14) has the detail `{until}`, the release until which no model access of the organization is usable, opens the organization's home (`org`) and is pushed with the variant `no_access`.
+The kind `model.access_none` (2026-12-14) has the detail `{until}`, the release until which no subscription of the organization is usable (null while nobody knows it), opens the organization's home (`org`) and is pushed with the variant `no_access`.
 
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per

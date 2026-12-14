@@ -4,7 +4,7 @@ how they are sent.
 `deliver(rows)` is called by `agent_hub.notifications.rules.publish_rows` after the commit, for every notification row
 the hub publishes. Only the kinds of `VARIANTS` are pushed - a task is done, failed, waits for an answer or a decision,
 is blocked, was assigned to a person, got a reply on an assigned task, a session waits for the owner's laptop, a
-direct message arrived (ADR-1050), or the organization has no usable model access - and
+direct message arrived (ADR-1050), or no subscription of the organization is usable - and
 only to subscriptions of the row's
 recipient. The work runs on a thread of its own (the push services are on the internet; a slow one never delays the
 notification worker or a request).
@@ -52,8 +52,8 @@ VARIANTS = {
     "model.access_none": "no_access",
 }
 """The pushed kinds and their variant (`task.attention`: by its reference, `variant`); `host.waiting`: a session waits
-for the owner's laptop (ADR-904 stage S4b); `model.access_none`: the organization's sessions wait because no model
-access is usable (2026-12-14, to its admins, once per outage). A direct message (ADR-1050 C5) is pushed as the
+for the owner's laptop (ADR-904 stage S4b); `model.access_none`: no subscription of the organization is usable
+(2026-12-14, to its admins, once per outage). A direct message (ADR-1050 C5) is pushed as the
 variant `message` with the URL `/notifications`: the payload names neither its sender nor its text (the row's `ref`
 with the sender's ID is not part of it)."""
 _context: dict[str, Any] = {}

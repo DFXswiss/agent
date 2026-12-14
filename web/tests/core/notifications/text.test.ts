@@ -478,13 +478,13 @@ describe('model switches (ADR-081 section 5)', () => {
   });
 });
 
-describe('no usable model access (2026-12-14)', () => {
+describe('no usable subscription of the organization (2026-12-14)', () => {
   const none = (detail: Detail) => notification('n1', { kind: ACCESS_NONE_KIND, detail });
 
   it('reads the release from the detail and refuses anything else', () => {
     const until = '2026-12-14T21:40:00.000Z';
     expect(accessNoneUntil({ detail: { until } })).toBe(Date.parse(until));
-    for (const detail of [null, {}, { until: 'soon' }]) expect(accessNoneUntil({ detail })).toBeNull();
+    for (const detail of [null, {}, { until: null }, { until: 'soon' }]) expect(accessNoneUntil({ detail })).toBeNull();
   });
 
   it('names the organization and the release, without one only the organization', () => {

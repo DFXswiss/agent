@@ -15,9 +15,10 @@ from agent_hub.models.access import FILE, Order
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _child, _current, _decide, _files, _session, _settings
+from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.models.test_logs_kept import _read
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.usage.support import window
-
 
 SPREAD = access.SPREAD
 """The real bound: the hub suites set it to 0 (`waits_at_the_release` of `tests/platform/hub/conftest.py`)."""
@@ -49,12 +50,12 @@ def _platform(keys: Keys) -> None:
     _settings(keys, "subscription")
 
 
-def _notices(keys: Keys) -> list[tuple[str, str, str]]:
+def _notices(keys: Keys) -> list[tuple[str, str, str | None]]:
     rows = keys.rows(
         "SELECT recipient_id::text, org_id::text, ref FROM hub.notification WHERE kind = 'model.access_none'"
         " ORDER BY created_at, recipient_id"
     )
-    return [(str(recipient), str(org), str(ref)) for recipient, org, ref in rows]
+    return [(str(recipient), str(org), ref) for recipient, org, ref in rows]
 
 
 def _admins(keys: Keys) -> list[str]:
@@ -129,16 +130,89 @@ def test_the_admins_are_told_once_per_outage(keys: Keys) -> None:
     # many waiting sessions of one outage: one row per admin, with the true release
     first = [(admin, keys.org, format_time(release)) for admin in admins]
     assert _notices(keys) == first
-    # still the same outage (its release has not passed), also when the rows were read
+    # still the same outage, also when the rows were read and after its release passed: only an order on one of the
+    # organization's subscriptions without a wait ends it
     keys.execute("UPDATE hub.notification SET read_at = created_at WHERE kind = 'model.access_none'")
-    _decide(keys, _session(keys, keys.device), release - timedelta(minutes=1))
-    assert _notices(keys) == first
-    # the release passed and a new outage starts: told again, with its release
     later = release + timedelta(hours=5)
     _used_up(keys, later)
     _decide(keys, _session(keys, keys.device), release + timedelta(minutes=1))
-    assert _notices(keys) == [*first, *[(admin, keys.org, format_time(later)) for admin in admins]]
-    # a session with an access tells nobody
+    assert _notices(keys) == first
+    # a session runs on the organization's subscription again: the outage has ended, and the next one is told
     _used_up(keys, T0)
-    _decide(keys, _session(keys, keys.device), later + timedelta(minutes=1))
-    assert len(_notices(keys)) == 2 * len(admins)
+    free = _decide(keys, _session(keys, keys.device), later + timedelta(minutes=1))
+    assert free == Order("subscription", FILE, "operator:herni")
+    assert _notices(keys) == first
+    last = later + timedelta(hours=5)
+    _used_up(keys, last)
+    _decide(keys, _session(keys, keys.device), later + timedelta(minutes=2))
+    assert _notices(keys) == [*first, *[(admin, keys.org, format_time(last)) for admin in admins]]
+
+
+def test_an_unknown_release_is_told_once_and_never_as_a_time(keys: Keys) -> None:
+    """2026-12-14, Review 1: the time of the next try is no end of an outage - a subscription used up for a time nobody
+    knows is told once, without a release, however many tries pass."""
+    _platform(keys)
+    used = window("five_hour", 100, None)
+    _files(keys, keys.device, _subscription("herni", "usable", windows=[used], fetched_at=format_time(T0)))
+    session = _session(keys, keys.device)
+    for tries in range(4):
+        at = T0 + tries * (limits.PROBE + timedelta(minutes=1))
+        assert _decide(keys, session, at, again=tries > 0) is not None
+        assert _current(keys, session)[0] == tries + 1  # a new time of the next try each time
+        _decide(keys, _session(keys, keys.device), at)
+    assert _notices(keys) == [(admin, keys.org, None) for admin in _admins(keys)]
+
+
+def test_a_wait_that_is_no_outage_of_the_organization_tells_nobody(keys: Keys) -> None:
+    """The notice concerns the organization's subscriptions, never one session's walk: a member's own subscription
+    used up while the organization's are free, a task that read production logs while they are free, and an
+    organization without any subscription for the session tell nobody; its subscriptions used up tell once."""
+    _platform(keys)
+    _used_up(keys, T0)  # its reset has passed at every time below: free
+    # a task that read production logs, the organization's subscription free: it runs there
+    logs = _session(keys, keys.device)
+    _read(keys, logs, "ok")
+    assert _decide(keys, logs, T0 + timedelta(minutes=1)) == Order("subscription", FILE, "operator:herni")
+    # the member's own subscription used up: the session waits on it, the organization's subscription is free
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, "claude_subscription")
+    keys.execute(
+        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
+        writer,
+        T0 + timedelta(hours=1),
+        T0,
+        keys.device.id,
+    )
+    session = _session(keys, keys.device)
+    own = _decide(keys, session, T0 + timedelta(minutes=1))
+    assert own is not None
+    assert own.wait_until is not None
+    assert (own.kind, own.source) == ("subscription", "own")
+    assert own.wait_until - access.offset(session) == T0 + timedelta(hours=1)
+    assert _notices(keys) == []
+    # the organization's subscription used up: one notice
+    _used_up(keys, T0 + timedelta(hours=2))
+    _decide(keys, _session(keys, keys.device), T0 + timedelta(minutes=2))
+    assert _notices(keys) == [(admin, keys.org, format_time(T0 + timedelta(hours=2))) for admin in _admins(keys)]
+
+
+def test_an_organization_without_subscriptions_for_the_session_has_no_outage(keys: Keys) -> None:
+    """The own subscription used up and the organization has no subscription at all: the session waits, nobody is
+    told - there is no subscription of the organization that could be usable again."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription", own_to_dfx=True)
+    _record(keys, writer, "claude_subscription")
+    keys.execute(
+        'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
+        " VALUES (%s, 'five_hour', 100, %s, NULL, %s, %s)",
+        writer,
+        T0 + timedelta(hours=1),
+        T0,
+        keys.device.id,
+    )
+    session = _session(keys)
+    order = _decide(keys, session, T0)
+    assert order is not None
+    assert order.wait_until == T0 + timedelta(hours=1) + access.offset(session)
+    assert _notices(keys) == []

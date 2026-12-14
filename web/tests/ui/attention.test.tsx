@@ -1877,7 +1877,7 @@ describe('badge and notifications', () => {
     ]);
   });
 
-  it('renders the notice that no model access is usable with its release (2026-12-14)', async () => {
+  it('renders the notice that no subscription of the organization is usable, with its release (2026-12-14)', async () => {
     const t = await taskWorld();
     const until = '2026-11-21T14:05:00.000Z';
     const row = {
@@ -1897,14 +1897,14 @@ describe('badge and notifications', () => {
         t,
         <MemoryRouter>
           <NotificationText row={row} />
-          <NotificationText row={{ ...row, detail: null }} />
+          <NotificationText row={{ ...row, detail: { until: null } }} />
         </MemoryRouter>,
       ),
     );
     const time = formatClock(Date.parse(until), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
     const texts = screen.getAllByTestId('notifications.text').map((node) => node.textContent);
-    expect(texts[0]).toMatch(new RegExp(`^No model access of “.+” is usable until ${time} – its sessions wait$`));
-    expect(texts[1]).toMatch(/^No model access of “.+” is usable for now – its sessions wait$/);
+    expect(texts[0]).toMatch(new RegExp(`^No subscription of “.+” is usable until ${time} – sessions on them wait$`));
+    expect(texts[1]).toMatch(/^No subscription of “.+” is usable for an unknown time – sessions on them wait$/);
   });
 
   it('formats durations in the largest whole unit', () => {

@@ -58,8 +58,9 @@ free access:
 - an own record the session's device cannot open (no `CK`) is not usable now: tried again after `RECHECK` - a
   time of the next try, not a release, so a decision made again before it keeps it (`recheck`) and records nothing;
 - an own subscription that is used up without a known end (`quotas.own_release` answers a time that is not after
-  now) names no release: it is used up, and a session with nothing else waits until the time of its next try
-  (`recheck` after `limits.PROBE`, `Step.probe`) - never until a time that has passed, and never without access;
+  now) names no release: it is used up, and a session with nothing else gets a wait until the time of its next try
+  (`recheck` after `limits.PROBE`, `Step.probe`) - never until a time that has passed, and never an order without a
+  wait (what the runner does with a wait: below, "Nothing free is left");
 - an own subscription its provider refused (`401`/`403`, a block the hub keeps since ADR-818 section 6) is no access
   only for the session that runs on it (`own_step`, `walk` with `on`, `_holds`): a start is tried on it as before,
   because the runner's walk kept such a block for token files only (`_unblocked`);
@@ -108,11 +109,17 @@ on the skipped access with the earliest release, a child session not at all (`mo
 release time, or when only an own record that does not open could be waited for, the session gets no access
 (`model_access_unavailable`). A subscription that serves the session but is used up, blocked or refused by the
 runner for a time nobody knows (`HELD`) has a release time for this rule: the time of its next try after
-`limits.PROBE` (`pool`, `own_step`), so such a session - a child as well - waits and is never failed for it. Every
-wait is moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one
-after the other; the release an order names for the access it leaves stays the true one. With such a wait the admins
-of the organization are told once per outage that no model access is usable until the release
-(`agent_hub.notifications.rules.no_access_rule`).
+`limits.PROBE` (`pool`, `own_step`). What the runner makes of such an order is unchanged: a running child keeps its
+gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access` `KEEP`,
+`agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
+like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main session waits on a used-up one;
+and a new main session whose only access is blocked or refused by the runner gets an order without a kind that waits,
+and fails at its start with `model_access_unavailable` - a running one is suspended until that time. Every wait is
+moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one after the
+other; the release an order names for the access it leaves stays the true one. When a wait comes with no
+subscription of the organization usable for the session (`_outage`: the step of the organization's subscriptions was
+asked and is used up or held), its admins are told once per outage that none of them is usable until the true
+release, or for an unknown time (`agent_hub.notifications.rules.no_access_rule`).
 
 **Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
@@ -227,8 +234,11 @@ its deferral ends."""
 HELD = (USED_UP, BLOCKED, RUNNER_REFUSED)
 """The reasons of a subscription that exists and serves the session but cannot be used for a time nobody knows: used
 up without a known release, blocked by its provider until a new token or reading, refused by the runner of the device
-- in this order of preference. A session with nothing else waits for the next try (`pool`, `limits.PROBE`) instead
-of getting no access: a main session on the used-up one (it can start there and wait), a child session on any."""
+- in this order of preference. A session with nothing else gets a wait until the next try (`pool`, `limits.PROBE`)
+instead of an order without a wait: a main session on the used-up one (it can start there and wait), else an order
+without a kind that waits - a new main session fails at its start with it (`model_access_unavailable`), a running one
+is suspended until that time. A running child keeps its gateway and waits on any of them; a child that has not
+started fails at its start with `model_quota_exhausted`, as on every wait (module docstring)."""
 KEPT = (None, DEFERRED)
 """The reasons with which a session keeps the subscription it runs on (`Scope.keep`): none, and a deferral - that
 holds for new placements only and moves nobody (ADR-818 sections 3 and 6)."""
@@ -326,8 +336,9 @@ class Step:
     lasting: bool = False
     """A `refused` own subscription is, besides the refusal, used up for a time nobody knows (no `until`)."""
     probe: bool = False
-    """A `used_up` access whose release nobody knows: `until` is the time of the next try (`recheck`), no release -
-    nothing names it as the time the access is free again (`Reader.former`)."""
+    """A `used_up` (or, of the organization's subscriptions, `unusable`) access whose release nobody knows: `until` is
+    the time of the next try (`recheck`), no release - nothing names it as the time the access is free again
+    (`Reader.former`, the notice of `_outage`)."""
 
 
 @dataclass
@@ -792,8 +803,8 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         return Step(FREE, chosen.source, chosen.key, offered=True), found
     waiting = [(item.until, item.key) for item in found if item.reason in WAITED and item.until is not None]
     if not waiting:
-        # used up or limited without a known end: tried again after `limits.PROBE` - a wait, never no access (the
-        # outage of 2026-12-14: a used-up token file whose release was unknown failed every subagent on it)
+        # used up or limited without a known end: tried again after `limits.PROBE` - a wait, never an order without
+        # one (the outage of 2026-12-14: a used-up token file whose release was unknown failed every running subagent)
         held = sorted((HELD.index(item.reason), item.key) for item in found if item.reason in HELD)
         if not held:
             return Step(MISSING), found
@@ -801,7 +812,7 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         first = next(item for item in found if item.key == held[0][1])
         if first.reason != USED_UP:
             # blocked or refused by the runner: nothing a session could start on, only a time to look again
-            return Step(UNUSABLE, until=retry), found
+            return Step(UNUSABLE, until=retry, probe=True), found
         return Step(USED_UP, first.source, first.key, retry, probe=True), found
     until, key = min(waiting)
     first = next(item for item in found if item.key == key)
@@ -1079,7 +1090,7 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         # its provider refused the record (`401`/`403`): no access, and no release time, until the record changes -
         # for the session that got the refusal; a start is tried on it (`_unblocked`)
         return Step(REFUSED, until=until, lasting=latest is not None and until is None)
-    # used up - for a time nobody knows: tried again after `limits.PROBE`, a wait and never no access
+    # used up - for a time nobody knows: tried again after `limits.PROBE`, a wait and never an order without one
     probe = until is None
     retry = recheck(facts.now, limits.PROBE, facts.waiting) if probe else until
     return Step(FREE) if latest is None else Step(USED_UP, until=retry, probe=probe)
@@ -1412,15 +1423,26 @@ def decide(
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
-        if order.wait_until is not None:
-            # nothing of the session's family is free: the admins learn it once per outage, with the true release
-            release = order.wait_until - offset(facts.session)
-            found += rules.no_access_rule(connection, facts.org, release, facts.now)
+        found += _outage(connection, facts, order, reader)
         if notices is not None:
             notices.extend(found)
         if again and effects is not None:
             effects.hint(facts.device, RECONCILE_HINT, {})
     return order
+
+
+def _outage(connection: Connection, facts: Facts, order: Order, reader: Reader) -> list[Notification]:
+    """The notice to the admins of the organization whose subscriptions serve the session (`Reader.org`) that none
+    of them is usable (`rules.no_access_rule`): only for an order that waits while the step of the organization's
+    subscriptions was asked and is not free (`pool`) - a wait because of the session's own subscription, its
+    preference, the crossing rules, the binding to another family or production logs tells nobody, because the
+    organization's subscriptions are free or were never asked for it. The notice names the true release of those
+    subscriptions; a time of the next try is no release, so it names none then (`Step.probe`)."""
+    pooled = reader.seen.get(OPERATOR)
+    if order.wait_until is None or pooled is None or pooled.state not in (USED_UP, UNUSABLE):
+        # free, or the organization has no subscription that serves the session at all (`MISSING`): no outage
+        return []
+    return rules.no_access_rule(connection, reader.org, None if pooled.probe else pooled.until, facts.now)
 
 
 @dataclass(frozen=True)

@@ -25,7 +25,7 @@ values and split nothing themselves.
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
 | `monitor.alert` | the event: `degraded`, `stale`, `wake_cap`, `cost_cap`, `recovered` | `{event}` (ADR-940) |
 | `host.waiting` | the host operation that waits for the owner's laptop | `{operation}` (ADR-904 stage S4b) |
-| `model.access_none` | the release: the hub's time text | `{until}` (2026-12-14, opens the org's home) |
+| `model.access_none` | the release of the org's subscriptions, none if unknown | `{until}` (null without one) |
 | `message.direct` | `<sender>:<message>` | `{from, message}` (ADR-1050) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 
@@ -201,7 +201,9 @@ def _monitor(ref: str | None) -> Detail | None:
 
 
 def _until(ref: str | None) -> Detail | None:
-    return {"until": ref} if ref is not None and _time(ref) else None
+    if ref is None:
+        return {"until": None}  # nobody knows the release
+    return {"until": ref} if _time(ref) else None
 
 
 def _direct(ref: str | None) -> Detail | None:
