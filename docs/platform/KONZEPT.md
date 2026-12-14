@@ -2537,7 +2537,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `20261210092540_row_history`) für Lesungen, Warteschlangen, Verbindungen, Zugangsdaten, Agenten, Links, Einstellungen,
   Geräte, VMs und die übrigen Zeilen, die eine Person oder ein Gerät entfernt oder ersetzt; die Archive
   `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
-  Rohmesswerte und Rollups, deren Fristjobs die Zeilen bis 2026-12-14 verschoben statt löschten (seither nur noch die Objekte von Checkpoints und Anhängen, Ergänzung unten): die Grenzen von
+  Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
   [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7).
   Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
@@ -2545,27 +2545,25 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geheime Spalten werden nie kopiert.
   Die anonymen UI-Zähler (`ui_health_daily`) löscht kein Job mehr, und der Trigger `ui_health_daily_kept` macht ein Löschen der Vorversion wirkungslos; der Export
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
-  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (bis 2026-12-14 auch `request_nonce_removed` und die übrigen fünf entfernten Archive: die Anfrage-Nonces
-  wurden bis dahin nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
+  werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
   die Datenbank, am stärksten mit den Kontext-Archiven (Zahlen und Quellen in ADR-111 §7 und unter
   [Offene Abweichungen](#d-offen)).
-- **Ergänzt am 2026-12-14 – was nichts liest und nichts braucht, wird gelöscht:**
-  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14): „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
-  - **Anlass:** Die Backup-Platte der Produktion (200 GiB) fasste kein Backup mehr; der Auftraggeber entschied, sie nicht zu vergrössern, sondern zu löschen, was nicht gespeichert gehört.
-    Gemessen am 2026-12-14 um 10:05 UTC (nur lesend): Datenbank `agent_hub` 110 GB, davon `hub.context_chunk_removed` 45 GB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB und `hub.outbox_receipt_removed` 781 MB.
-  - **Geltungsbereich:** Zeilen, die nichts liest und nichts braucht.
-    Das sind die Archive `hub.<tabelle>_removed` der Chunks von Checkpoints, Protokollen und Anhängen, der Outbox-Quittungen, der Rohmesswerte, der Rollups und der Anfrage-Nonces.
-    Keine Schnittstelle und kein Leser liest sie (die Replay-Prüfung, die Prüfung auf erneutes Senden, die Diagramme und die Wiederherstellung eines Checkpoints lesen nur die Live-Tabellen); nur der Export einer Organisation kopierte sie.
-    Die Fristjobs dieser Tabellen löschen wieder, ohne Kopie, jeder mit seiner unveränderten Frist: ein Checkpoint je Aufgabe beim Commit seines Nachfolgers, abgeschlossene Aufgaben nach `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30 Tage), Uploads ohne Chunk nach 6 Stunden, Quittungen 1 Stunde unter der Position des Geräts, Rohmesswerte nach 7 Stunden, Rollups nach 90 Tagen, Nonces nach 600 Sekunden.
-    Diese Fristen sind die Regel, die die Tabellen nicht wieder wachsen lässt.
-  - **Bleibt unter E-66:** das Audit, das Plattform-Log, die Ereignisse (`hub.event`), `hub.row_history` und die Metadaten entfernter Checkpoints, Protokolle und Anhänge (`hub.context_object_removed`, `hub.attachment_object_removed`: was es gab, ohne Inhalt, klein).
-    Für alles andere gilt E-66 unverändert; eine weitere Löschung braucht einen eigenen Entscheid des Auftraggebers.
-  - **Umsetzung:** Migration `20261214104832_drop_unneeded_archives` entfernt die sechs Archive mit ihren Triggern und Triggerfunktionen; `src/agent_hub/storage/history.py` führt die sechs Live-Tabellen als ausgenommen mit der Klasse `deleted` und dem Grund je Tabelle ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
-    Vorarbeit: der Entwurf DFXswiss/agent#1016 (Aufgabe 01a2699c), der auf diesen Entscheid wartete.
-    Erwartet: die Datenbank von etwa 110 GB auf etwa 61 GB direkt nach dem Release (etwa 49 GB Archive entfernt), der `pg_dump` entsprechend kleiner.
+- **Ergänzung vom 2026-12-14, am selben Tag abgelöst:** An die Stelle des vollen Abbaus von sechs Archiven (#1133)
+  tritt nach dem Entscheid B des Auftraggebers eine engere Bereinigung.
+  Wortlaut: „der hub speichert alles was der hub bekommt, nicht was local passiert“ und „diese Dinge löschen“.
+  Der Abbau ist nicht zurückgenommen: Die Migration `20261214104832_drop_unneeded_archives` steht auf develop und
+  bleibt, wie sie ist; sie löscht die sechs Archive mit ihren Zeilen überall, wo sie läuft.
+  DEV und STG haben sie ausgeführt und ihre Archivzeilen von vorher verloren.
+  `20261214151831_restore_archives` legt die sechs Archive wieder an, wo sie fehlen, und ändert nichts, wo sie bestehen.
+  Die Produktion führt den vollen Abbau nie aus (Entscheid des Auftraggebers, R2): Das Release, das #1133 in die
+  Produktion bringt, läuft nur mit dem Pflichtschritt des Betreibers ([Runbook hub-storage](runbooks/hub-storage.md)
+  §8); ohne ihn liefe der volle Abbau, und rund 49 GB Archivzeilen gingen verloren.
+  Die engere Bereinigung folgt in einem eigenen Pull Request
+  ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
 
 <a id="e-67"></a>
 
@@ -3642,6 +3640,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
 - **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`); den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
 
+<a id="e-86"></a>
+
+### E-86 – Ein ganzer Mac mini wird vom Workspace für mindestens 24 Stunden gebucht und ist jederzeit zwischen seinen Agenten wechselbar
+
+- **Datum:** 2026-12-14
+- **Regel:**
+  1. **Mindestens 24 Stunden.**
+     Ein ganzer Mac mini ([E-08](#e-08), [ADR-325](adr/325-dedicated-mac.md)) wird für mindestens 24 Stunden am Stück gebucht und für mindestens 24 Stunden berechnet.
+     Grund ist die Lizenz von macOS: Apple erlaubt die Vermietung eines Mac nur für mindestens 24 aufeinanderfolgende Stunden (Lizenzvertrag von macOS, Abschnitt 3A(ii)).
+  2. **Die Buchung gehört dem Workspace.**
+     Workspace heisst hier die Arbeitsgruppe: Buchung, Belastung und Mitglieder der Plattform hängen an ihr und an ihrer Organisation.
+     Die Buchung gehört weder einem Agenten noch einer Session noch einer Aufgabe; belastet wird die Organisation der Arbeitsgruppe, gleich welcher Agent den Mac benutzt.
+  3. **Zuweisen und Wechseln jederzeit.**
+     Innerhalb der Buchung ist der Mac genau einem Agenten (einer Session) der Arbeitsgruppe zugewiesen.
+     Er wechselt jederzeit zu einem anderen Agenten derselben Arbeitsgruppe, ohne dass die Buchung endet und ohne neue Mindestdauer.
+     Ein Mitglied mit Schreibrecht bucht den Mac im Web oder im Werkzeug für einen Agenten und gibt ihn einem anderen; ein Agent nimmt ihn mit seiner eigenen Anforderung.
+     Die Sitzungen der Arbeitsgruppe starten bevorzugt auf dem Gerät, das den gebuchten Mac steuert, damit jeder ihrer Agenten ihn nehmen kann.
+     Beim Wechsel wird der Mac nicht gelöscht: Dateien und Konto gehören der Arbeitsgruppe; laufende Jobs des bisherigen Agenten werden beendet.
+  4. **Nie ein anderer Kunde.**
+     Während einer laufenden Buchung geht der Mac nie an eine andere Arbeitsgruppe oder Organisation.
+     Gelöscht und neu aufgesetzt wird er erst, wenn die Buchung endet.
+- **Wortlaut:** „das mit den 24h ist korrekt, der mac soll für mindestens 24h gebucht werden müssen, er kann dann aber innerhalb vom workspace einem agenten zugewiesen werden, und der wechsel innerhalb des workflows ist jederzeit möglich. de buchung läuft auf workspace ebene“
+  (Entscheid des Auftraggebers vom 2026-12-14.)
+- **Bezug:** [ADR-1106](adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md); ändert [ADR-325](adr/325-dedicated-mac.md) (bisher je Aufgabe oder Session, ohne Mindestdauer); Preis nach [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) und dem Paketpreis des Mac.
+- **Umsetzung:** hinter dem Feature-Schalter `mac_booking` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
+  Der Hub entscheidet die Buchung, der Runner des Geräts, in dessen Bestand der Mac steht, führt sie aus ([E-76](#e-76)).
+  Ein Agent übernimmt den Mac der Arbeitsgruppe mit `mac.request` und gibt ihn mit `mac.release` frei; ein Mitglied beendet die Buchung frühestens nach der Mindestdauer.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -4059,7 +4085,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
-    Seit dem Entscheid vom 2026-12-14 ([E-66](#e-66), Ergänzung) gibt es `outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed`, `request_nonce_removed` und die Archive der Chunks (`context_chunk_removed`, `attachment_chunk_removed`) nicht mehr; die Zahlen oben sind der Stand davor
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.

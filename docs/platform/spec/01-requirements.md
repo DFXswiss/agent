@@ -574,7 +574,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.3
   - Ref: [§7 b2](../KONZEPT.md#k-7-b2)
   - Requirement: … and historised.
-  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows deleted without a copy since 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14; kept in archives from 2026-12-08 until then); Prometheus retention as in the existing stack.
+  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows kept in their archives ([E-66](../KONZEPT.md#e-66), ADR-111 §7); Prometheus retention as in the existing stack.
   - Comp: HUB, MON
   - Spec: 02 §2.8
   - Tests: E2E-17
@@ -1767,6 +1767,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
   - Status: gebaut
   - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
+- ID: E-86
+  - Ref: [E-86](../KONZEPT.md#e-86)
+  - Rule (short): A whole Mac mini is booked by a workgroup for at least 24 hours (Apple's macOS licence, section 3A(ii)) and charged for at least 24 hours to its organization; inside the booking one session of the workgroup holds it and any other session of the workgroup takes it at any time, without a new minimum and without an erase; it never goes to another workgroup during the booking.
+  - Status: teilweise
+  - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_hub.scheduler.load`, `agent_runner.mac.manager`, `web/src/ui/screens/wg-settings/MacBookingSection.tsx`, `agent-platform wg mac-booking`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`).
+    Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

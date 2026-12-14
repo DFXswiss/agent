@@ -165,6 +165,22 @@ describe('the query', () => {
     expect(window.from).toBe(historyWindow(historyRange('24h'), NOW).from - 300_000);
     expect(query.get('ahead')).toBe('86400');
   });
+
+  it('asks for one variant of the switch "Fable" and refuses an answer without it (SUB-VARIANT)', async () => {
+    const client = new FakeClient();
+    const both = answer(NOW, variant(NOW, [])) as Record<string, unknown>;
+    const one: Record<string, unknown> = { ...both, fable: null };
+    client.on(`GET ${SUMMARY}`, () => one);
+    const context = { client, store: { getState: () => ({ me: { userId: 'u', profile: null }, orgs: {} }) } } as never;
+    const found = await loadSummary(context, [], null, NOW, 'general');
+    expect(client.calls[0]!.target).toBe(`${SUMMARY}?variant=general`);
+    expect(found.fable).toBeNull();
+    expect(found.general).not.toBeNull();
+    // the variant asked for is missing, or both were asked for and one is missing: no figures
+    await expect(loadSummary(context, [], null, NOW, 'fable')).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(loadSummary(context, [], null, NOW)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(parseSummary({ ...one, general: null, fable: one.general }).general).toBeNull();
+  });
 });
 
 describe('the answer', () => {
@@ -246,8 +262,8 @@ describe('the answer', () => {
   it('reads every figure of a good answer', () => {
     const found = parseSummary(good());
     expect(found.at).toBe(NOW);
-    expect(found.fable.accounts).toEqual([]);
-    const general = found.general;
+    expect(found.fable!.accounts).toEqual([]);
+    const general = found.general!;
     expect(general.accounts[0]).toEqual({
       key: id(1),
       source: 'record',
@@ -334,7 +350,7 @@ describe('the answer', () => {
     for (const name of readdirSync(join(dir, 'valid'))) {
       const body = read(`valid/${name}`) as { general: { subscriptions: unknown[] } };
       // nothing of a valid answer is left out
-      expect(parseSummary(body).general.accounts, name).toHaveLength(body.general.subscriptions.length);
+      expect(parseSummary(body).general!.accounts, name).toHaveLength(body.general.subscriptions.length);
     }
     expect(codeOf(() => parseSummary(read('invalid/missing-orders.json')))).toBe('unavailable');
   });
@@ -390,7 +406,7 @@ describe('the answer', () => {
       { ...line, values: [1] },
       { ...line, provider: 'openai' },
     ];
-    const found = parseSummary(body).general;
+    const found = parseSummary(body).general!;
     expect([...found.preview.lines.keys()]).toEqual(['workspace:openai']);
     expect(found.preview.milestones.get('workspace:openai')).toBeNull();
     expect(found.history!.series.map((series) => series.metric)).toEqual(['workspace:openai']);
@@ -406,12 +422,12 @@ describe('the answer', () => {
       { reason: 'blocked', count: 1.5 },
       'x',
     ];
-    expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([
+    expect(parseSummary(body).general!.preview.held.get('workspace:claude')).toEqual([
       { reason: 'blocked', count: 3 },
       { reason: 'unknown_release', count: 1 },
     ]);
     body.general.preview.lines[0].held = 'x';
-    expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([]);
+    expect(parseSummary(body).general!.preview.held.get('workspace:claude')).toEqual([]);
   });
 
   it('leaves a malformed subscription out', () => {
@@ -530,7 +546,7 @@ describe('the answer', () => {
       { ...sec, groups: ['x', { ...sec.groups[0], provider: 5 }] },
       { ...sec, category: 'view', groups: [{ ...sec.groups[0], counted: 'x' }, sec.groups[0]] },
     ];
-    const found = parseSummary(body).general;
+    const found = parseSummary(body).general!;
     expect(found.sections.map((found_) => [found_.category, found_.groups.length])).toEqual([['view', 1]]);
   });
 });
@@ -562,7 +578,7 @@ describe('what the page shows', () => {
           },
         ),
       ),
-    ).general;
+    ).general!;
   const rows = [
     row(id(3), { name: 'Beta' }),
     row(id(1), { name: 'alpha' }),
@@ -613,7 +629,7 @@ describe('what the page shows', () => {
           [1, 2, 3, 9].map((n) => account(id(n))),
         ),
       ),
-    ).general;
+    ).general!;
     const order = (rows_: SubscriptionRow[]) =>
       sorted(
         entries(rows_, variant_),

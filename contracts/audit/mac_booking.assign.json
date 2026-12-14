@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/mac_booking.assign.json",
+  "title": "audit detail mac_booking.assign",
+  "description": "detail of audit rows with action mac_booking.assign: a member gave the workgroup's booked Mac to another agent of the workgroup (ADR-1106 section 3); the workgroup is target_id (target_kind workgroup). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "booking_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "booking_id",
+    "session_id"
+  ],
+  "additionalProperties": false
+}

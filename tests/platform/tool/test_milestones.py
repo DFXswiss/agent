@@ -25,6 +25,9 @@ class Hub:
     """The account as the module uses it: scripted answers of the hub (an exception is raised), the user's
     organizations and no keys."""
 
+    origin = "https://hub.example"
+    """The address the account signs in with: the origin of the tasks' links (`agent_platform.weblinks`)."""
+
     def __init__(self, *answers: Any, orgs: list[Any] | None = None) -> None:
         self.answers = list(answers)
         self.asked: list[tuple[str, str, Any]] = []
@@ -207,6 +210,9 @@ def test_a_pull_request_of_the_milestone_opens_from_its_link_row(monkeypatch: py
     row = {"id": uuid7(), "wg_id": WG, "epoch": 1, "tag": TAG, "task_id": uuid7(), "state": "open", "link": None}
     gone = milestones.open_pr(Hub(), ORG, row)  # type: ignore[arg-type]
     assert (gone["details"], gone["repo"], gone["outcome"], gone["state"]) == ("missing", None, None, "open")
+    # the pull request's task with the link of its page after its `task_id` (`agent_platform.weblinks`)
+    assert gone["url"] == f"https://hub.example/o/{ORG}/t/{row['task_id']}"
+    assert list(gone).index("url") == list(gone).index("task_id") + 1
     for odd in ({**row, "link": "no object"}, {**row, "link": {}, "wg_id": None}, {**row, "link": {"task_id": 1}}):
         assert milestones.open_pr(Hub(), ORG, odd)["details"] == "unverified", odd  # type: ignore[arg-type]
     opened = {"repo": "Octo/Repo", "number": 5, "outcome": "merged", "details": "available"}
@@ -284,6 +290,16 @@ def test_writes_whose_answer_names_another_object_are_not_taken(monkeypatch: pyt
     task = uuid7()
     for answer in ({}, {"task": {"task_id": uuid7()}}):
         assert run(milestones.link_task, Hub(answer), ORG, MILESTONE, task).fields["reason"] == "response_invalid"
+    # `unlink-task`: the ended link with the page of its task (`agent_platform.weblinks`); an answer without an object
+    # for it is shown as it came, without a link
+    row = {"id": uuid7(), "task_id": task, "state": "open"}
+    ended = {"task": {**row, "state": "ended"}, "milestone": stone()}
+    unlinked = milestones.unlink_task(Hub(detail(tasks=[row]), ended), ORG, MILESTONE, task)  # type: ignore[arg-type]
+    assert unlinked["unlinked"]["url"] == f"https://hub.example/o/{ORG}/t/{task}"
+    for odd in (None, "ended"):
+        plain: dict[str, Any] = {"task": odd, "milestone": stone()}
+        shown = milestones.unlink_task(Hub(detail(tasks=[row]), plain), ORG, MILESTONE, task)  # type: ignore[arg-type]
+        assert shown["unlinked"] == odd
     monkeypatch.setattr(milestones, "_sealed", lambda *_args, **_kwargs: {"sealed": True})
     for answer in ({}, {"item": {"id": uuid7()}}):
         hub = Hub(detail(), answer)

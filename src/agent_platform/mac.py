@@ -12,6 +12,13 @@ and the chat item `mac.state`).
 - `mac restore --device --box`: the device request `mac.restore` (the emergency path, ADR-325 section 6b); the device
   answers `done` with the box's state (`erasing`, or `failed` with the reason) or `failed` (`forbidden` for anyone
   who is not an operator of the device's dedicated Macs).
+- `wg mac-booking --wg [--book SESSION [--hours N] | --assign SESSION | --end BOOKING]` (ADR-1106, the twin of the web
+  client's `MacBookingSection`): the workgroup's booking of a dedicated Mac as the hub serves it (`GET
+  /v1/workgroups/{wg}/mac-booking`: state, minimum period, end, holders, the agents that can take it, the hours and the
+  prices), a member's booking for an agent (`POST .../mac-booking`), the move to another agent (`PUT
+  .../mac-booking/holder` with the live booking's ID), or its end once the minimum period passed (`POST
+  .../mac-booking/end`). A booked Mac's `mac.state` events carry scope `workgroup` and, for a move between the
+  workgroup's sessions, reason `moved`.
 """
 
 from __future__ import annotations
@@ -22,9 +29,12 @@ from typing import Any, cast
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import choose_device, finish, submit, wait
+from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull
+from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import session_row
+from agent_platform.weblinks import task_url
 from agent_platform.workvm import (
     _COUNT,
     Check,
@@ -37,6 +47,7 @@ from agent_platform.workvm import (
     _time,
     now_ms,
 )
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import WG
 
 STATE_KIND = "mac.state"
@@ -54,6 +65,7 @@ REASONS = (
     "credit_exhausted",
     "failed",
     "timeout",
+    "moved",
 )
 
 
@@ -68,7 +80,7 @@ def _name(value: object) -> bool:
 STATE_SHAPE: Mapping[str, Check] = {
     "mac_id": _pattern(r"mac-[0-9a-f]{8}"),
     "state": _one_of(*STATES),
-    "scope": _one_of("task", "session"),
+    "scope": _one_of("task", "session", "workgroup"),
     "purpose": _purpose,
     "box": _nullable(_pattern(r"[a-z][a-z0-9-]{0,31}")),
     "model": _nullable(_name),
@@ -113,7 +125,8 @@ def session_macs(account: Account, session: str) -> dict[str, Any]:
     if not isinstance(task, str):
         raise unverified("response_invalid")
     items, _last = pull(account, wg, {"kinds": STATE_KIND, "task": task})
-    events, skipped = open_all(account, find_org(account, wg), (WG, wg), items)
+    org = find_org(account, wg)
+    events, skipped = open_all(account, org, (WG, wg), items)
     invalid = 0
     of_task: list[Mapping[str, Any]] = []
     of_session: list[Mapping[str, Any]] = []
@@ -135,6 +148,7 @@ def session_macs(account: Account, session: str) -> dict[str, Any]:
     return {
         "session_id": session,
         "task_id": task,
+        "url": task_url(account, org, task),  # the task's page (`agent_platform.weblinks`)
         "macs": macs,
         "runtime": {"session_ms": mac_runtime(of_session, now), "task_ms": mac_runtime(of_task, now)},
         "locked": sum(1 for event in events if event.get("locked")),
@@ -145,6 +159,88 @@ def session_macs(account: Account, session: str) -> dict[str, Any]:
 
 def _macs(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return session_macs(account, args.session)
+
+
+BOOKING_KEYS = frozenset(
+    {
+        "booking_id",
+        "state",
+        "device_id",
+        "booked_by",
+        "minimum_hours",
+        "created_at",
+        "started_at",
+        "minimum_until",
+        "ends_at",
+        "ended_at",
+        "ended_by",
+        "minimum_charged",
+        "holders",
+    }
+)
+
+
+VIEW_KEYS = frozenset({"booking", "can_end", "agents", "hours", "mac_hour_micro_usd", "minimum_charge_micro_usd"})
+MIN_HOURS, MAX_HOURS = 24, 168
+"""The hours a member books at once (`agent_hub.macbooking.routes`; the hub checks them again)."""
+
+
+def _checked_booking(booking: object) -> None:
+    if booking is not None and (
+        not isinstance(booking, dict) or set(booking) != BOOKING_KEYS or not isinstance(booking["holders"], list)
+    ):
+        raise unverified("response_invalid")
+
+
+def _booking(answer: object) -> dict[str, Any]:
+    """`{booking}` of the end as the hub serves it (`workgroup-mac-booking-end.response`), else `response_invalid`."""
+    if not isinstance(answer, dict) or set(answer) != {"booking"}:
+        raise unverified("response_invalid")
+    _checked_booking(answer["booking"])
+    return dict(answer)
+
+
+def _view(answer: object) -> dict[str, Any]:
+    """The booking with the agents, the hours and the prices as the hub serves them (`workgroup-mac-booking.response`),
+    else `response_invalid`."""
+    if not isinstance(answer, dict) or set(answer) != VIEW_KEYS or not isinstance(answer["agents"], list):
+        raise unverified("response_invalid")
+    _checked_booking(answer["booking"])
+    return dict(answer)
+
+
+def wg_mac_booking(
+    account: Account,
+    wg: str,
+    end: str | None = None,
+    *,
+    book: str | None = None,
+    hours: int = MIN_HOURS,
+    assign: str | None = None,
+) -> dict[str, Any]:
+    """The workgroup's booking of a dedicated Mac (module docstring): read it; `book` it for an agent (a session of the
+    workgroup) for `hours`; `assign` it to another agent; or `end` it."""
+    chosen = [value for value in (end, book, assign) if value is not None]
+    if not is_uuid7(wg) or len(chosen) > 1 or not all(is_uuid7(value) for value in chosen):
+        raise PlatformError("invalid_argument")
+    if not MIN_HOURS <= hours <= MAX_HOURS:
+        raise PlatformError("invalid_argument")
+    target = f"/v1/workgroups/{segment(wg)}/mac-booking"
+    if end is not None:
+        return {"wg_id": wg, **_booking(account.call("POST", f"{target}/end", {"booking_id": end}))}
+    if book is not None:
+        return {"wg_id": wg, **_view(account.call("POST", target, {"session_id": book, "hours": hours}))}
+    found = _view(account.call("GET", target))
+    if assign is None:
+        return {"wg_id": wg, **found}
+    if found["booking"] is None:
+        raise PlatformError("not_found")
+    body = {"booking_id": found["booking"]["booking_id"], "session_id": assign}
+    return {"wg_id": wg, **_view(account.call("PUT", f"{target}/holder", body))}
+
+
+def _wg_booking(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return wg_mac_booking(account, args.wg, args.end, book=args.book, hours=args.hours, assign=args.assign)
 
 
 def _restore(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -178,3 +274,21 @@ def register(tree: Tree) -> None:
     sub.add_argument("--device", help="the device that controls the box (default: the only eligible one)")
     sub.add_argument("--box", required=True)
     sub.add_argument("--wait", type=int, default=60, help="seconds to wait for the device's answer")
+    group = tree.group("wg", "workgroups")
+    sub = tree.command(
+        group,
+        "mac-booking",
+        _wg_booking,
+        "the workgroup's booking of a whole Mac mini (at least 24 hours): state, end, the agent that holds it, the"
+        " agents that can take it and the prices; --book books it for an agent, --assign gives it to another agent,"
+        " --end ends it once the 24 hours passed (members with write access)",
+        writes=True,
+        example="agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48",
+        words="mac macmini buchung buchen 24 stunden mindestdauer arbeitsgruppe workspace zuweisen agent beenden"
+        " booking book assign minimum end",
+    )
+    sub.add_argument("--wg", required=True)
+    sub.add_argument("--book", metavar="SESSION_ID", help="book the Mac for this agent of the workgroup")
+    sub.add_argument("--hours", type=int, default=MIN_HOURS, help="hours of a new booking (24 to 168, default 24)")
+    sub.add_argument("--assign", metavar="SESSION_ID", help="give the booked Mac to this agent of the workgroup now")
+    sub.add_argument("--end", metavar="BOOKING_ID", help="end this booking now (only after its minimum period)")

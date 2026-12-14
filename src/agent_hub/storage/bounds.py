@@ -13,10 +13,8 @@ of four kinds:
   the keep tables); it grows with the actions, never with copies.
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
-the checkpoint and attachment objects move it to their archive `<table>_removed`, the others copy it into
-`row_history`; both are records that are never deleted and that no reader loads, so the bounds above are bounds on what
-the readers load. The amendment of 2026-12-14 (owner's decision; `history.DELETED`): the retention of the chunks,
-receipts, samples, rollups and nonces deletes again, without a copy - for these tables the bound is on what is stored.
+the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
+that are never deleted and that no reader loads, so the bounds above are bounds on what the readers load.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -66,7 +64,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum); deleted without a copy (owner's decision of 2026-12-14)",
+            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed",
         ),
         "context_start_failure": (
             "entity",
@@ -84,17 +82,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "outbox_receipt": (
             "retention",
-            "1 h below the device's position (outbox.prune_receipts); deleted without a copy (owner's decision of"
-            " 2026-12-14)",
+            "1 h below the device's position (outbox.prune_receipts); live rows move to outbox_receipt_removed",
         ),
         "metric_sample": (
             "retention",
-            "raw samples 7 h (monitoring rollup pass); deleted without a copy (owner's decision of 2026-12-14)",
+            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed",
         ),
         "metric_rollup": (
             "retention",
-            "5-minute rollups 90 days (monitoring rollup pass); deleted without a copy (owner's decision of"
-            " 2026-12-14)",
+            "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
         ),
         "subscription_sample": (
             "retention",
@@ -112,8 +108,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "retention",
-            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
-            " a copy (owner's decision of 2026-12-14)",
+            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); live rows move"
+            " to request_nonce_removed",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (
@@ -347,7 +343,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "attachment_chunk": (
             "entity",
-            "the chunks of attachment_object (cascade); deleted without a copy (owner's decision of 2026-12-14)",
+            "the chunks of attachment_object (cascade); live rows move to attachment_chunk_removed",
         ),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),
         "community_epoch": ("entity", "one per community key epoch"),

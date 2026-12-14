@@ -34,7 +34,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import taskkeys, work
+from agent_platform import taskkeys, weblinks, work
 from agent_platform.account import Account, unverified
 from agent_platform.agentnames import handle
 from agent_platform.commands import Context, Tree
@@ -337,11 +337,12 @@ def _task_row(account: Account, task: str) -> dict[str, Any]:
 
 
 def _named(keys: taskkeys.Keys, org: str, row: Mapping[str, Any]) -> dict[str, Any]:
-    """How every task object of these commands names its task: the ID, the number with its handle `#<number>`
-    (`agent_platform.agentnames.handle`) and the key beside it (`taskkeys.Keys.of`)."""
+    """How every task object of these commands names its task: the ID with its link (`weblinks`), the number with its
+    handle `#<number>` (`agent_platform.agentnames.handle`) and the key beside it (`taskkeys.Keys.of`)."""
     number = row.get("number")
     return {
         "task_id": row.get("task_id"),
+        **weblinks.linked(keys.account, org, row),
         "number": number if handle(number) is not None else None,
         "handle": handle(number),
         **keys.of(org, row),

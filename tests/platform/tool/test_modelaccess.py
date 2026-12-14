@@ -161,7 +161,8 @@ def test_model_consent(tool: Tool, hub: HubFake, account: User, tmp_path: Path) 
     task = new_task(tool, default_wg(hub, account))
     code, shown = tool.run("task", "model-consent", "--task", task)
     assert code == 0, shown
-    assert shown == {"ok": True, "task_id": task, "model_consent": True}
+    url = f"{hub.origin}/o/{private_org(hub, account)}/t/{task}"  # the task's page (`agent_platform.weblinks`)
+    assert shown == {"ok": True, "task_id": task, "url": url, "model_consent": True}
     assert model_access(hub).consents == [task]
     # writers only; unknown and malformed IDs
     assert tool.run("task", "model-consent", "--task", "x")[1]["error"] == "invalid_argument"
