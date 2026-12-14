@@ -52,6 +52,7 @@ class StreamingGuest(ContextGuest):
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        exclude: Any = None,
         folder_key: str | None = None,
         body: bytes | None = None,
     ) -> None:
@@ -101,7 +102,7 @@ def test_a_checkpoint_of_a_large_workspace_leaves_the_event_loop_responsive(
 REPOS = 4
 PATHS_PER_REPO = checkpoint.TREE_FILES_MAX // REPOS
 EXPORTS = checkpoint.EXPORTS_AT_ONCE
-LIMITS: dict[str, int] = {"workspace_max_bytes": 1, "transcript_max_bytes": 1, "dirs_max": 1, "files_max": 1}
+LIMITS: dict[str, Any] = {"workspace_max_bytes": 1, "transcript_max_bytes": 1, "dirs_max": 1, "files_max": 1}
 
 
 def large_tree(repo: int) -> dict[str, str]:

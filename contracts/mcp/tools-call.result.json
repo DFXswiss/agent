@@ -2,31 +2,24 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/mcp/tools-call.result.json",
   "title": "tools/call result",
-  "description": "Result of tools/call: one text item with the JSON result (mcp/tools/<tool>.output.json) or, with isError true, the JSON of mcp/tool-error.json.",
+  "description": "Result of tools/call: one text item with the JSON result (mcp/tools/<tool>.output.json) or, with isError true, the JSON of mcp/tool-error.json; a successful result whose JSON holds pictures (an object {format, data} with format png or jpeg, for example the image of host.browser.screenshot in an operation result) carries each picture as an image item after the text, in the order of the pictures, and the text names it {format, image_item} instead of its data (ADR-072 addendum 2026-12-12 \"a checkpoint holds no picture\": the conversation holds a picture only as an image block, which a checkpoint replaces).",
   "type": "object",
   "properties": {
     "content": {
       "type": "array",
+      "description": "the text item first, then the image items (the guest writes them in this order; the schema checks each item's kind)",
       "items": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "text"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/text_item"
           },
-          "text": {
-            "type": "string",
-            "maxLength": 1048576
+          {
+            "$ref": "#/$defs/image_item"
           }
-        },
-        "required": [
-          "type",
-          "text"
-        ],
-        "additionalProperties": false
+        ]
       },
       "minItems": 1,
-      "maxItems": 1
+      "maxItems": 9
     },
     "isError": {
       "type": "boolean"
@@ -36,5 +29,52 @@
     "content",
     "isError"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "text_item": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "text"
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 1048576
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "image_item": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "image"
+        },
+        "data": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+          "maxLength": 160000
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": [
+            "image/png",
+            "image/jpeg"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "data",
+        "mimeType"
+      ],
+      "additionalProperties": false
+    }
+  }
 }

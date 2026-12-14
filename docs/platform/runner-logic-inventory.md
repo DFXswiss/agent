@@ -76,10 +76,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 79 | 193 |
-| total | 433 | 54 | 96 | 583 |
+| low | 92 | 22 | 80 | 194 |
+| total | 433 | 54 | 97 | 584 |
 
-583 items in 829 modules; 356 modules decide nothing (their line in the module table names why).
+584 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -2825,8 +2825,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, threshold
-  - Where: `src/agent_runner/workvm/browser.py` `redact_url` (109), `picture` (202), `Browsers._action_event` (538)
-  - Decides: which URL parameters are redacted (`code`, `state`), that typed text of a password field is masked, and when the picture is left out.
+  - Where: `src/agent_runner/workvm/browser.py` `redact_url` (106), `Browsers._action_event` (527)
+  - Decides: which URL parameters are redacted (`code`, `state`) and that typed text of a password field is masked (no picture since the ADR-085 amendment of 2026-12-12).
   - Package: WP-04
 - ID: WV-42
   - Risk: medium
@@ -2917,8 +2917,8 @@ covers that.
   - Risk: medium
   - Verdict: removed
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (40), `ORCHESTRATION_WRITES` (22), `AGENT_ROUTES` (37); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
-  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, nine named writes); anything else is answered `refused` on the device.
+  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (43), `ORCHESTRATION_WRITES` (24), `AGENT_ROUTES` (40); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
+  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, ten named writes); anything else is answered `refused` on the device.
   - Package: WP-13
 - ID: MI-39
   - Risk: medium
@@ -4810,6 +4810,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/schema.py`
   - Items: none - schema validator only
+- Module: `src/agent_guest/screenshots.py`
+  - Items: none - records the path a screenshot tool's answer names as written (observation); which tools' files an export into the hub's storage leaves out is the hub's `contexts.exclude` (ADR-072 addendum 2026-12-12)
 - Module: `src/agent_guest/server.py`
   - Items: GU-14
 - Module: `src/agent_guest/sessions.py`
@@ -5880,6 +5882,8 @@ covers that.
   - Items: none - step wiring only
 - Module: `src/agent_runner/requests/service.py`
   - Items: SE-42, SE-62, SE-64
+- Module: `src/agent_runner/requests/shape.py`
+  - Items: none - the form of a `claude.login` response as its contract states it (format)
 - Module: `src/agent_runner/requests/tasks.py`
   - Items: none - task wiring only
 - Module: `src/agent_runner/retention/__init__.py`

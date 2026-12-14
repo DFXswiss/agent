@@ -40,6 +40,7 @@
 - `src/agent_guest/routing.py` | GU-14
 - `src/agent_guest/scanner.py` | GU-26
 - `src/agent_guest/schema.py` | none - schema validator only
+- `src/agent_guest/screenshots.py` | none - records the path a screenshot tool's answer names as written (observation); which tools' files an export into the hub's storage leaves out is the hub's `contexts.exclude` (ADR-072 addendum 2026-12-12)
 - `src/agent_guest/server.py` | GU-14
 - `src/agent_guest/sessions.py` | GU-15, GU-20, GU-24, GU-25, GU-30, RV-08
 - `src/agent_guest/state.py` | none - carries out assignment
