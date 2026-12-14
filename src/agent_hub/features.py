@@ -66,6 +66,8 @@ asked for a program's runtime and its request fields are refused (another progra
 `409 combination_unavailable`, `agent_hub.agents.pinning.refused_fields`)."""
 TASK_HANDLING = "task_handling"
 """The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
+DIRECT_MESSAGES = "direct_messages"
+"""Members write to each other end-to-end encrypted (ADR-1050): the routes of `agent_hub.directmessages`."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -74,6 +76,7 @@ FEATURES = (
     COST_MONITORING,
     MULTI_AGENT,
     TASK_HANDLING,
+    DIRECT_MESSAGES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

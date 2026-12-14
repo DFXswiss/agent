@@ -916,6 +916,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/community (key request, serving requests of others; background job)
   - Command: `community key --wait`, `community serve`
   - State: done
+- Action: direct-messages-send
+  - Screen: screens/messages (write to a member, reply; ADR-1050, feature `direct_messages`)
+  - Command: `message send --org --to --text`, `message reply --message --text`
+  - State: done
+- Action: direct-messages-read
+  - Screen: screens/messages (conversations with unread counts, one conversation, read marks; ADR-1050, feature `direct_messages`)
+  - Command: `message list --org --with --before`, `message read --org --with --until`
+  - State: done
 - Action: account-user-id
   - Screen: settings/account
   - Command: `status`
@@ -1272,6 +1280,16 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: community-key
 - Route: `POST /v1/community/wraps`
   - Actions: community-key
+- Route: `POST /v1/direct-messages`
+  - Actions: direct-messages-send
+- Route: `GET /v1/direct-messages/conversations`
+  - Actions: direct-messages-read
+- Route: `GET /v1/direct-messages`
+  - Actions: direct-messages-read
+- Route: `GET /v1/direct-messages/{}`
+  - Actions: direct-messages-send
+- Route: `PUT /v1/direct-messages/read`
+  - Actions: direct-messages-read
 - Route: `GET /v1/notifications`
   - Actions: notifications-list
 - Route: `POST /v1/notifications/read`
@@ -1677,6 +1695,15 @@ persons.
   - Kind: built
 - Step: next:community_key_missing
   - Way without a person: `community key --wait` (the client of any online member, person or agent, hands the key over)
+  - Kind: built
+- Step: next:readers_changed
+  - Way without a person: `message send --org --to --text` or `message reply --message --text` again (the tool reads the organization's log anew and seals for the readers the hub names; ADR-1050)
+  - Kind: built
+- Step: next:message_unverified
+  - Way without a person: `message send --org --to --text` (a new message to the person instead of an answer to a message that does not verify; ADR-1050)
+  - Kind: built
+- Step: next:to
+  - Way without a person: `member list --org` (the user IDs of the other members to write to; ADR-1050)
   - Kind: built
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`

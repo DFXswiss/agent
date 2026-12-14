@@ -296,6 +296,8 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
+MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
+MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
@@ -529,6 +531,8 @@ def test_outbox_audit_actions() -> None:
 
 DEVICE_RETIRE_AUDIT = "device.retire"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
+DIRECT_MESSAGES_AUDIT = "direct_message.send"
+"""ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): a direct message between two members was stored."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 # ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
 ADR1027_AUDIT = "workgroup.agent_default"
