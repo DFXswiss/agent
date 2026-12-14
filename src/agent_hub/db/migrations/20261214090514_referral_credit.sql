@@ -1,6 +1,6 @@
 -- 20261214090514_referral_credit: referral credit: the relation of a referred organization, the purchased and other credit of every organization and the cover of every charge
 --
--- Rule E-83 (ADR-1104, 12-billing.md section 11): whoever brought a customer to the platform receives 10 % of every
+-- Rule E-84 (ADR-1104, 12-billing.md section 11): whoever brought a customer to the platform receives 10 % of every
 -- VM charge of that customer that purchased credit paid, as platform credit, without a time limit.
 --
 -- - `credit_entry.kind` gains `purchase` (credit the organization paid for, recorded by the operator) and `referral`

@@ -14,7 +14,7 @@ transaction. A hand-set value is therefore never lost, never doubled and always 
   that moment (`AGENT_HUB_BILLING_START_CREDIT_USD`, history `start`).
 - **Exhausted**: billing active and balance <= 0.
 - Every history entry keeps its CHF equivalent at the rate of its day (`agent_hub.billing.fx`).
-- **Origin and referral** (rule E-83, ADR-1104): the settle also keeps the org's purchased and other credit and the
+- **Origin and referral** (rule E-84, ADR-1104): the settle also keeps the org's purchased and other credit and the
   split of every charge it took (`agent_hub.billing.referral.settled`) and books the referral credits they earn to the
   referrer while the feature `referral` is on and billing is active (`_referral_credit`). Credit the organization
   bought is recorded by the operator as kind `purchase` (`purchase`).

@@ -3555,9 +3555,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
   mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
-<a id="e-83"></a>
+<a id="e-84"></a>
 
-### E-83 – Wer einen Kunden bringt, erhält 10 % von dessen Umsatz als Guthaben, unbefristet
+### E-84 – Wer einen Kunden bringt, erhält 10 % von dessen Umsatz als Guthaben, unbefristet
 
 - **Datum:** 2026-12-14
 - **Regel:** Wer einen Kunden auf die Plattform gebracht hat, erhält 10 % jedes Umsatzes dieses Kunden, ohne zeitliche Grenze, als Guthaben der Plattform ([E-14](#e-14)), nie als Geld.

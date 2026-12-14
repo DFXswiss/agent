@@ -1753,8 +1753,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling`, on in dev;
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
-- ID: E-83
-  - Ref: [E-83](../KONZEPT.md#e-83)
+- ID: E-84
+  - Ref: [E-84](../KONZEPT.md#e-84)
   - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
   - Status: gebaut
   - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral`, on in dev

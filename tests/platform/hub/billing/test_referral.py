@@ -1,4 +1,4 @@
-"""U-HUB-billing (referral credit, rule E-83, ADR-1104, 12-billing.md section 11): 10 % of the purchased part of every
+"""U-HUB-billing (referral credit, rule E-84, ADR-1104, 12-billing.md section 11): 10 % of the purchased part of every
 VM charge of a referred organization, credited once per source charge to the referrer; nothing for token charges,
 for charges covered by operator or referral credit (no loop, also along a chain), while the feature is off, while
 billing is inactive or for charges before the relation; the split of every charge, the purchased and other credit of

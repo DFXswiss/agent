@@ -4,7 +4,7 @@ Status: Accepted (2026-12-14; decision of the owner).
 Behind the feature switch `referral` (ADR-906 §11), on in `dev` and `local`, off in `stg` and `prd`.
 Supersedes nothing; builds on ADR-062 (prepaid credit and usage billing), ADR-026 (private organizations from a platform invitation) and ADR-005 (platform invitations).
 
-- [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-14](../KONZEPT.md#e-14), [E-16](../KONZEPT.md#e-16), [E-17](../KONZEPT.md#e-17), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-77](../KONZEPT.md#e-77)
+- [KONZEPT](../KONZEPT.md): [E-84](../KONZEPT.md#e-84), [E-14](../KONZEPT.md#e-14), [E-16](../KONZEPT.md#e-16), [E-17](../KONZEPT.md#e-17), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-77](../KONZEPT.md#e-77)
 - Deviates from DESIGN.md: no
 - Summary: Whoever brought a customer to the platform receives 10 % of the part of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit.
   The hub keeps per organization the purchased and the other credit in a fixed order, records the split of every settled charge once and books the referral credit in the same settle, once per source charge.
@@ -87,7 +87,7 @@ Lock order: the settle locks the referred organization's account and then update
 ### 6. The rate
 
 The rate is the hub constant `agent_hub.billing.referral.RATE_PERCENT = 10`, pinned by `tests/platform/hub/billing/test_referral.py`, and each `referral_credit` row records the rate it was booked with.
-Reason: the price list is the place of prices that change with the market (E-15), while the rate is a rule of the owner (E-83); a change of the rule is a change of this ADR and of the constant.
+Reason: the price list is the place of prices that change with the market (E-15), while the rate is a rule of the owner (E-84); a change of the rule is a change of this ADR and of the constant.
 
 ### 7. The switch
 

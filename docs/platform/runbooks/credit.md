@@ -73,7 +73,7 @@ agent-hub billing show [--org <org-id>]          # balance, exhausted, account c
 ```
 
 Credit an organization paid for is recorded with `--purchase` (kind `purchase`, one organization, a positive amount).
-Only the use of purchased credit earns the referral credit of rule E-83 ([ADR-1104](../adr/1104-referral-credit.md)); credit added with `--add`, `--set` or by hand never does.
+Only the use of purchased credit earns the referral credit of rule E-84 ([ADR-1104](../adr/1104-referral-credit.md)); credit added with `--add`, `--set` or by hand never does.
 Recording a payment with `--add` instead loses the referrer's credit for it.
 
 ## 3. What users see when the credit is used up
