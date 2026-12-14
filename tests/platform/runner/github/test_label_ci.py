@@ -28,6 +28,7 @@ from agent_runner.github import label_ci, label_names, pull_update, text_gate
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
+from agent_runner.operations.failures import message_text
 from agent_runner.subagents import guest_features
 from agent_runner.vaultuse import web
 
@@ -868,6 +869,93 @@ def test_through_the_pipeline_the_hub_refuses_ci_without_review_1(store_dsn: str
         assert not any(line.startswith("PATCH") for line in github.paths())
 
     pipeline_run(store_dsn, github, body)
+
+
+def _older_and_current(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`guest_features.current_guest` for a guest without the change `ADR-983` (`vm-old`) and one with every change."""
+    everything = [path.stem for path in (ROOT / "src/agent_guest/contract_changes").glob("*.json")]
+    changes: dict[str, list[str]] = {"vm-old": [name for name in everything if name != "ADR-983"], "vm-new": everything}
+
+    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
+        return vm_id is None or guest_features.supports(("0.32.0", changes[vm_id]), version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+
+
+def test_the_case_of_backend_6915_answers_the_rule_and_the_next_step(
+    store_dsn: str, github: Double, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """DFXswiss/backend#6915, 2026-12-14 14:54 UTC: a session asked for the label `ci` six minutes before its Review 1
+    comment, got the hub's refusal without any text (as `params_invalid`, its guest had no ADR-983), concluded that
+    the platform does not let it set the label and never asked again. The answer now names the rule and the next step,
+    for a current guest (`label_forbidden`) and for one without the change (`params_invalid`), the same sentence."""
+    _older_and_current(monkeypatch)
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": 2}}
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "label_forbidden"})
+        op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "labels": ["bug", "ci"]})
+        (registration,) = kit.hub.requests
+        assert registration["label_ci"] == {"requested": True, "present": False, "review1": False}
+        assert op.answer is not None
+        error = op.answer["error"]
+        assert error == {"code": "label_forbidden", "message": label_ci.FORBIDDEN_MESSAGE}
+        nothing: Any = None
+        new = await guest_features.answer_for(nothing, "vm-new", op.answer)
+        old = await guest_features.answer_for(nothing, "vm-old", op.answer)
+        assert new["error"] == error
+        assert old["error"] == {"code": "params_invalid", "message": label_ci.FORBIDDEN_MESSAGE}
+
+    pipeline_run(store_dsn, github, body)
+
+
+def test_a_registration_without_the_facts_answers_that_the_device_cannot_read_them(
+    store_dsn: str, github: Double
+) -> None:
+    """The hub's fail-closed refusal of a registration without `label_ci` (`params_invalid`, the runner did not name
+    the facts) says so - not the Review 1 rule, which the facts would have decided."""
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": 1}}  # the runner names no facts
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "params_invalid"})
+        op = await kit.run(sid, "github.update_pull_request", {"repo": REPO, "number": 1, "title": "T"})
+        (registration,) = kit.hub.requests
+        assert "label_ci" not in registration
+        assert op.answer is not None
+        assert op.answer["error"] == {"code": "params_invalid", "message": label_ci.OUTDATED_MESSAGE}
+
+    pipeline_run(store_dsn, github, body)
+
+
+def test_the_sentence_of_each_refusal_of_the_label_ci() -> None:
+    """`refusal_message`: a fixed sentence per known code of the hub's refusal (`agent_hub.operations.labels`), within
+    the contract of an operation error message; nothing for another code, another type or a local refusal."""
+    from agent_hub.operations import labels  # noqa: PLC0415 - the hub's codes, which the sentences answer
+
+    assert (label_ci.FORBIDDEN_CODE, label_ci.OUTDATED_CODE) == (labels.CODE, labels.OUTDATED_CODE)
+    assert set(label_ci.HUB_TYPES) == set(labels.LABEL_TYPES)
+    named = {"local_check": "passed", "label_ci": {"requested": True, "present": False, "review1": False}}
+    bare = {"local_check": "passed"}
+    message = label_ci.refusal_message
+    assert message("github.update_pull_request", "label_forbidden", named) == label_ci.FORBIDDEN_MESSAGE
+    assert message("github.update_issue", "label_forbidden", named) == label_ci.ISSUE_MESSAGE
+    assert message("github.create_issue", "label_forbidden", named) == label_ci.ISSUE_MESSAGE
+    assert message("web.request", "label_forbidden", named) == label_ci.WEB_MESSAGE
+    for op_type in label_ci.HUB_TYPES:
+        assert message(op_type, "params_invalid", bare) == label_ci.OUTDATED_MESSAGE
+        assert message(op_type, "params_invalid", named) is None  # another check's refusal: not guessed
+        assert message(op_type, "rights_denied", named) is None
+        assert message(op_type, "label_forbidden", {"local_check": "rejected"}) is None
+        assert message(op_type, "label_forbidden", None) is None
+    assert message("github.merge", "label_forbidden", named) is None
+    sentences = (label_ci.FORBIDDEN_MESSAGE, label_ci.ISSUE_MESSAGE, label_ci.WEB_MESSAGE, label_ci.OUTDATED_MESSAGE)
+    for sentence in sentences:
+        assert message_text(sentence) == sentence
+        assert "ADR-983" in sentence
+    assert "Review 1 comment once more" in label_ci.FORBIDDEN_MESSAGE
+    assert "cannot read the facts for the label ci yet" in label_ci.OUTDATED_MESSAGE
 
 
 def test_through_the_pipeline_ci_after_a_clean_review_1_reaches_the_double(store_dsn: str, github: Double) -> None:
