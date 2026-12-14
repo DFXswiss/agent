@@ -675,6 +675,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/workgroups
   - Command: `wg vm-switch --wg --vm [--preview]`
   - State: done
+- Action: wg-mac-booking
+  - Screen: screens/wg-settings (the workgroup's booking of a whole Mac mini for at least 24 hours: shown, booked for an agent, given to another agent, ended, ADR-1106)
+  - Command: `wg mac-booking --wg --book --hours --assign --end`
+  - State: done
 - Action: devices-unassign
   - Screen: screens/devices
   - Command: `device unassign`
@@ -851,6 +855,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: pr-auto-merge
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off or as the task, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
+  - State: done
+- Action: pr-assignee
+  - Screen: screens/pulls (the responsible person of a linked pull request, set by hand: a member of the organization, or "As the task", contracts/changes/PR-AGE-RESPONSIBLE.md)
+  - Command: `pr assign --task --pr --assignee|--as-task`
   - State: done
 - Action: wg-auto-merge
   - Screen: screens/wg-settings (the workgroup's auto-merge switch and merge account, set by the admins of the organization, ADR-695 §10)
@@ -1592,6 +1600,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: prompt-attachments
 - Route: `POST /v1/workgroups/{wg}/vms/{vm}/switch`
   - Actions: wg-vm-switch
+- Route: `GET /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking`
+  - Actions: wg-mac-booking
+- Route: `PUT /v1/workgroups/{wg}/mac-booking/holder`
+  - Actions: wg-mac-booking
+- Route: `POST /v1/workgroups/{wg}/mac-booking/end`
+  - Actions: wg-mac-booking
 - Route: `GET /v1/workgroups/{wg}/tasks`
   - Actions: tasks-list, tasks-overview, tasks-filters, tasks-dashboard, task-order-consumption
 - Route: `GET /v1/workgroups/{wg}/pr-links`
@@ -1604,6 +1620,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: pr-unlink
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`
   - Actions: pr-auto-merge
+- Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
+  - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`
   - Actions: wg-auto-merge
 - Route: `PUT /v1/workgroups/{wg}/auto-merge`
