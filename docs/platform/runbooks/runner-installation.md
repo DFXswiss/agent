@@ -276,6 +276,11 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     warn `version_mismatch` (value: the host's version) – install the pinned version; warn `version_unknown` – no answer within 10 s or no version in the output, check `claude --version` by hand; warn `pin_missing` – `images/versions.json` of the checkout is unreadable.
     A different `LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`.
     The release of step P6 removes this check on platform devices; on a device of an organization it stays until D-538-1 (ADR-538 §6)
+- Check: `program_login_cli` (the second agent program's subscription login, which runs on every device: owner decision of 2026-12-14)
+  - ok: the login command (`OPENAI_LOGIN_ARGV`, default the pinned build the installation put at `<payload>/host/bin/codex`, an absolute path) runs; for the default command its `--version` equals the golden's `codex` pin (value: the version)
+  - Typical fail / warn and remedy: `program_login_cli_missing` – missing, not executable or `--version` fails: the installation (root helper or maintenance run) downloads the pinned build for the Mac's architecture from the signed manifest and verifies its SHA-256 (`host_tools` in `state.json` names a failure such as `host_tools_invalid`); run the installation again or wait for the next maintenance run, never install the program by hand;
+    warn `version_mismatch`, `version_unknown` or `pin_missing` as for `login_cli`.
+    A different `OPENAI_LOGIN_ARGV` (test double) is only checked for being executable: ok `executable`
 - Check: `hardware_only`
   - ok: `clean`: nothing of a credential function is on the device (rule E-62, ADR-538 §6)
   - Typical fail / warn and remedy: warn `credential_functions`, the value names each item left, never its value: `setting:<NAME>` (a credential setting in the caller's environment or in the installed plist), `program:claude` (a login program in the daemon's `PATH`), `extra:login` (Playwright importable), `browser:chromium` (`<home>/ms-playwright`),

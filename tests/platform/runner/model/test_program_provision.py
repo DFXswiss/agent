@@ -164,7 +164,8 @@ def test_the_settings_of_the_direct_path(tmp_path: Path) -> None:
     assert found.model_upstream_openai == "https://api.openai.com"
     assert found.model_upstream_openai_subscription == "https://chatgpt.com/backend-api/codex"
     assert found.openai_token_url == "https://auth.openai.com/oauth/token"
-    assert found.openai_login_argv == ("codex", "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+    program = "/Library/Application Support/DFXAgentRunner/host/bin/codex"  # the pinned build of the installation
+    assert found.openai_login_argv == (program, "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
     assert not any("OPENAI" in name for name in config.environment(found))  # defaults are not written
     changed = config.load_config(
         {

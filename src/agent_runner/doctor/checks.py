@@ -32,6 +32,15 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   `version_unknown` (no answer within the limit, or no version in the output) or `pin_missing` (the pin cannot be
   read; value: the version found). A different `LOGIN_ARGV` (a test double) is only checked for being executable: ok
   `executable`. It stays until the strip of ADR-538 (step P6), while the login still runs on the device.
+- `program_login_cli`: the host program of the second agent program's subscription login (`OPENAI_LOGIN_ARGV`, default
+  the pinned build the installation put at `host/bin/codex`, `install.hosttools.ensure_program`; owner decision of
+  2026-12-14: `program.login` runs on every device), as `login_cli`: resolved with `relay.resolve` (the default is an
+  absolute program, never looked up in a `PATH`; a different command without a path in the daemon's `PATH`); fail
+  `program_login_cli_missing` when it is missing, cannot be executed, cannot start or exits with a failure; for the
+  default command `<program> --version` runs like the login's version
+  check of `login_cli`, ok `version` when it equals the golden's pin (`images/versions.json` `codex`), else warn
+  `version_mismatch`, `version_unknown` or `pin_missing` as there. A different `OPENAI_LOGIN_ARGV` (a test double) is
+  only checked for being executable: ok `executable`.
 - `hardware_only` (rule E-62, ADR-538 section 6): a runner device is only hardware. Ok `clean` when none of the items
   below is left on the device; warn `credential_functions` otherwise, the value naming each item left
   (never a value of it): `setting:<NAME>` for every setting of `CREDENTIAL_SETTINGS` set in the caller's environment or
@@ -133,7 +142,7 @@ from psycopg import sql
 
 from agent_runner import files
 from agent_runner.central import role
-from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config
+from agent_runner.config import DEFAULT_LOGIN_ARGV, DEFAULT_OPENAI_LOGIN_ARGV, PREFIX, Config
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import verify_platform_log
@@ -174,6 +183,9 @@ ORG_STOPPED = "org_stopped_"
 REVOKED = "device_revoked"
 REMOVED = "device_removed"
 LOGIN_CLI = "login_cli"
+PROGRAM_LOGIN_CLI = "program_login_cli"
+PROGRAM_PIN = "codex"
+"""The second program's pin in `images/versions.json` (the golden's build, `install.hosttools.ensure_program`)."""
 OPERATOR_SUBSCRIPTIONS = "operator_subscriptions"
 LOGIN_VERSION_TIMEOUT_S = 10.0
 _CLI_VERSION_RE = re.compile(r"(?<![\w.])(\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*)?)(?![\w.-])")
@@ -571,6 +583,39 @@ def check_login_cli(config: Config, search_path: str, timeout: float) -> Check:
     if pin is None:
         return Check(LOGIN_CLI, WARN, "pin_missing", found)
     return Check(LOGIN_CLI, OK, "version", found) if found == pin else Check(LOGIN_CLI, WARN, "version_mismatch", found)
+
+
+def program_pin(template: Path | None) -> str | None:
+    """The second program's version the golden build pins (`PROGRAM_PIN`); None when unreadable."""
+    try:
+        found = golden_module.load_source(template).versions.get(PROGRAM_PIN)
+    except RunnerError:
+        return None
+    return found if isinstance(found, str) else None
+
+
+def check_program_login_cli(config: Config, search_path: str, timeout: float) -> Check:
+    """`program_login_cli` (module docstring); `search_path` only for a different command named without a path, as
+    the login resolves it (`login.program_login`)."""
+    missing = Check(PROGRAM_LOGIN_CLI, FAIL, "program_login_cli_missing")
+    try:
+        program = resolve(config.openai_login_argv, search_path)[0]
+    except LoginFailed:
+        return missing
+    if config.openai_login_argv != DEFAULT_OPENAI_LOGIN_ARGV:
+        return Check(PROGRAM_LOGIN_CLI, OK, "executable")
+    try:
+        found = login_cli_version(program, timeout)
+    except OSError:
+        found = FAILED_EXIT
+    if found == FAILED_EXIT:
+        return missing
+    if found is None:
+        return Check(PROGRAM_LOGIN_CLI, WARN, "version_unknown")
+    pin = program_pin(config.golden_template)
+    if pin is None:
+        return Check(PROGRAM_LOGIN_CLI, WARN, "pin_missing", found)
+    return Check(PROGRAM_LOGIN_CLI, *((OK, "version") if found == pin else (WARN, "version_mismatch")), found)
 
 
 def _present(path: Path) -> bool:

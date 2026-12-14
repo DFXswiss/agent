@@ -22,6 +22,7 @@ from urllib.parse import urlsplit
 from agent_runner import vm_size
 from agent_runner.encoding import b64u_decode
 from agent_runner.errors import RunnerError
+from agent_runner.install.layout import Layout
 
 PREFIX = "AGENT_RUNNER_"
 SUPPORTED_PLATFORM = "darwin"
@@ -42,10 +43,18 @@ DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM = "https://chatgpt.com/backend-api/codex"
 (openai/codex tag `rust-v0.166.0`, `codex-rs/model-provider-info/src/lib.rs` line 85, chosen for a ChatGPT login in
 `to_api_provider`, lines 468-482); its Responses wire is `<base>/responses` (`codex-rs/codex-api/src/endpoint/
 responses.rs` line 67)."""
-DEFAULT_OPENAI_LOGIN_ARGV = ("codex", "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+DEFAULT_OPENAI_LOGIN_ARGV = (
+    str(Layout().program_login()),
+    "-c",
+    'cli_auth_credentials_store="file"',
+    "login",
+    "--device-auth",
+)
 """The device-code login of the second program (tag `rust-v0.166.0`: `codex-rs/cli/src/main.rs` line 544, flow
 `codex-rs/login/src/device_code_auth.rs` lines 150-212): it prints the verification address and a one-time code and
-stores its tokens in `$CODEX_HOME/auth.json` (forced to the file store, `codex-rs/config/src/types.rs` line 138)."""
+stores its tokens in `$CODEX_HOME/auth.json` (forced to the file store, `codex-rs/config/src/types.rs` line 138). The
+program is the pinned build the installation put on the host (`install.hosttools.ensure_program`, an absolute path:
+never a program of the device's own `PATH`); `agent-runner doctor` checks it (`program_login_cli`)."""
 DEFAULT_OPENAI_TOKEN_URL = "https://auth.openai.com/oauth/token"
 DEFAULT_OPENAI_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 """Token endpoint and client ID the pinned second program renews its login with (tag `rust-v0.166.0`:

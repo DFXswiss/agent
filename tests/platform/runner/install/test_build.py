@@ -52,6 +52,13 @@ LIBRARY = "python/lib/python3.12"
 FINAL = "/Library/Application Support/DFXAgentRunner/versions/" + VERSION
 CLAUDE_URL = "https://registry.example/claude-code-darwin-arm64-2.1.330.tgz"
 CLAUDE_SHA = "cd" * 32
+PROGRAM_URL = "https://releases.example/codex-aarch64-apple-darwin.tar.gz"
+PROGRAM_X86_URL = "https://releases.example/codex-x86_64-apple-darwin.tar.gz"
+PROGRAM_LOCK = {
+    "version": "0.166.0",
+    "darwin-x86_64": {"url": PROGRAM_X86_URL, "sha256": "ef" * 32},
+    "darwin-arm64": {"url": PROGRAM_URL, "sha256": "ee" * 32},
+}
 IDENTITY = "Developer ID Application: Example (TEAM)"
 INSTALLER_IDENTITY = "Developer ID Installer: Example (TEAM)"
 
@@ -118,6 +125,7 @@ def lock_doc(**change: Any) -> dict[str, Any]:
     for name, data in INPUTS.items():
         lock[name] = {"url": url(name), "sha256": hashlib.sha256(data).hexdigest()}
     lock["claude_code"] = {"version": "2.1.330", "url": CLAUDE_URL, "sha256": CLAUDE_SHA}
+    lock["codex"] = PROGRAM_LOCK
     lock.update(change)
     return lock
 
@@ -125,6 +133,8 @@ def lock_doc(**change: Any) -> dict[str, Any]:
 def write_source(tree: Path, lock: dict[str, Any] | None = None) -> None:
     """A minimal tree of the commit: lock, requirements, entitlements, packages and golden sources."""
     write_golden_source(tree)
+    versions = tree / "images/versions.json"
+    versions.write_text(json.dumps({**json.loads(versions.read_text(encoding="utf-8")), "codex": "0.166.0"}))
     (tree / "images/.DS_Store").write_bytes(b"finder")
     macos = tree / "scripts/macos-package"
     (macos / "entitlements").mkdir(parents=True)
@@ -319,7 +329,11 @@ def test_a_build_from_a_checkout(tmp_path: Path, keys: Keys) -> None:
         HUB,
         ROOT_KEY,
     )
-    assert manifest.fetch == (release.Fetch("claude-code", CLAUDE_URL, CLAUDE_SHA),)
+    assert manifest.fetch == (
+        release.Fetch("claude-code", CLAUDE_URL, CLAUDE_SHA),
+        release.Fetch("codex-darwin-arm64", PROGRAM_URL, "ee" * 32),  # every pinned build, in a fixed order
+        release.Fetch("codex-darwin-x86_64", PROGRAM_X86_URL, "ef" * 32),
+    )
     files = manifest.files
     assert files["python/bin/python3"] == hashlib.sha256(MACHO).hexdigest()
     assert files["python/bin/python3.12"] == "link:python3"
@@ -623,6 +637,48 @@ def test_the_claude_code_pin_must_match_the_golden(tmp_path: Path) -> None:
     write_source(tmp_path, lock_doc(claude_code=claude))
     with refused("build_failed", "claude_pin"):
         build.read_lock(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "program",
+    [
+        None,
+        "x",
+        {"version": "0.166.0"},
+        {**PROGRAM_LOCK, "darwin-ppc": {"url": PROGRAM_URL, "sha256": "ee" * 32}},
+        {**PROGRAM_LOCK, "darwin-arm64": "https://x"},
+        {**PROGRAM_LOCK, "darwin-arm64": {"url": "http://releases.example/x.tar.gz", "sha256": "ee" * 32}},
+        {**PROGRAM_LOCK, "darwin-arm64": {"url": PROGRAM_URL, "sha256": "EE" * 32}},
+        {**PROGRAM_LOCK, "darwin-arm64": {"url": PROGRAM_URL}},
+    ],
+    ids=["missing", "no_object", "no_build", "unknown_arch", "no_item", "http", "digest_case", "no_digest"],
+)
+def test_an_invalid_program_lock_is_refused(tmp_path: Path, program: Any) -> None:
+    lock = lock_doc()
+    if program is None:
+        del lock["codex"]
+    else:
+        lock["codex"] = program
+    write_source(tmp_path, lock)
+    with refused("build_failed", "lock"):
+        build.read_lock(tmp_path)
+
+
+def test_the_program_pin_must_match_the_golden(tmp_path: Path) -> None:
+    write_source(tmp_path, lock_doc(codex={**PROGRAM_LOCK, "version": "0.165.0"}))
+    with refused("build_failed", "codex_pin"):
+        build.read_lock(tmp_path)
+
+
+def test_the_repository_lock_pins_the_goldens_program_for_both_mac_architectures() -> None:
+    root = Path(__file__).resolve().parents[4]
+    lock = json.loads((root / build.LOCK).read_text(encoding="utf-8"))
+    versions = json.loads((root / build.VERSIONS).read_text(encoding="utf-8"))
+    builds = build.program_builds(lock, versions)
+    assert sorted(builds) == ["darwin-arm64", "darwin-x86_64"]
+    tag = f"rust-v{versions['codex']}"
+    for name, member in (("darwin-arm64", "aarch64-apple-darwin"), ("darwin-x86_64", "x86_64-apple-darwin")):
+        assert builds[name]["url"] == f"https://github.com/openai/codex/releases/download/{tag}/codex-{member}.tar.gz"
 
 
 def test_inputs_are_downloaded_once_and_checked(tmp_path: Path) -> None:

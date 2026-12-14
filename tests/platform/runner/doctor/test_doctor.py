@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -26,6 +27,7 @@ import pytest
 
 from agent_cli.pg import PgError
 from agent_runner import admission
+from agent_runner import config as config_module
 from agent_runner.cli import run_cli
 from agent_runner.config import load_config
 from agent_runner.crypto import central as central_crypto
@@ -58,6 +60,9 @@ URL = f"http://{HOST}"
 DEVICE_ID = pid("rdev")
 PIN = golden_module.load_source().claude_version
 """The Claude Code pin of the golden build (`images/versions.json` of this checkout)."""
+PROGRAM_PIN = str(golden_module.load_source().versions["codex"])
+"""The second program's pin of the golden build (`images/versions.json` `codex`)."""
+PROGRAM_ARGS = ("-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
 ASKED_SERVER = cluster_module.admits_without_password
 """The real question to the running server (the fixture `case` answers it for the shared test server)."""
 
@@ -121,6 +126,19 @@ class Case:
         path.chmod(mode)
         return path
 
+    @property
+    def program_path(self) -> Path:
+        """Where the installation puts the second program in this test (the patched absolute default)."""
+        return self.bin.parent / "host" / "bin" / "codex"
+
+    def program(self, body: str = f"echo 'codex-cli {PROGRAM_PIN}'", *, mode: int = 0o755) -> Path:
+        """The second program at the default's absolute path: a shell script with `body`."""
+        path = self.program_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(mode)
+        return path
+
     def golden(self, abi: int | None = 4) -> None:
         ensure_private_dir(self.home)
         self.sql(
@@ -167,6 +185,12 @@ def case(
     hub.wall = lambda: WALL
     built = Case(runner_home, store_dsn, env, make_host, hub, Limactl(), [], tools)
     built.claude()
+    # the installation's absolute path of the second program (`install.hosttools.ensure_program`) lies below `/`;
+    # here the default names the same place below the test's directory, and the program is a script there
+    default = (str(built.program_path), *PROGRAM_ARGS)
+    monkeypatch.setattr(config_module, "DEFAULT_OPENAI_LOGIN_ARGV", default)
+    monkeypatch.setattr(checks, "DEFAULT_OPENAI_LOGIN_ARGV", default)
+    built.program()
     # the shared test server admits every login; here it stands for a device's own cluster, which asks for the
     # password (the doctor with a real one: `test_the_store_check_asks_the_running_server`)
     monkeypatch.setattr(cluster_module, "admits_without_password", lambda _pg_dir, _dsn: False)
@@ -195,7 +219,8 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     found = check_map(out)
     assert list(found) == [
         "os", "lima", "vz", "postgresql", "store_connections", "golden", "guest_stand", "golden_disk", "landlock",
-        "login_cli", "hardware_only", "hub", "clock", "textfile", "operator_subscriptions", "operator_github",
+        "login_cli", "program_login_cli", "hardware_only", "hub", "clock", "textfile", "operator_subscriptions",
+        "operator_github",
         "test_mode",
         "workvm_volume", "workvm_image", "workvm_boundary", "service_throttle", "open_files", "workvm_queue", "sync",
     ]  # fmt: skip
@@ -209,6 +234,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["golden_disk"] == [("ok", "measured", "0")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
+    assert found["program_login_cli"] == [("ok", "version", PROGRAM_PIN)]
     # the login program is still on the device until the strip of ADR-538: only a warning
     assert found["hardware_only"] == [("warn", "credential_functions", "program:claude")]
     assert found["hub"] == [("ok", "pinned_key", "active")]
@@ -847,6 +873,90 @@ def test_without_a_readable_pin_the_version_is_reported_with_a_warning(case: Cas
     template.write_text("images: []\n")
     case.env["AGENT_RUNNER_GOLDEN_TEMPLATE"] = str(template)
     assert login_cli(case) == (0, [("warn", "pin_missing", PIN)])
+
+
+# --- program_login_cli (owner decision of 2026-12-14) ---------------------------------------------------------------
+
+
+def program_login_cli(case: Case) -> tuple[int, list[tuple[str, str, str | None]]]:
+    """Exit code and `program_login_cli` line of a device whose other checks pass (the test mode only warns)."""
+    if not (case.home / "device.json").exists():
+        case.enroll()
+        case.golden()
+    code, out, err = case.cli("doctor")
+    assert err == ""
+    return code, check_map(out)["program_login_cli"]
+
+
+def test_the_installed_program_at_the_pin_passes_and_another_version_warns(case: Case) -> None:
+    assert program_login_cli(case) == (0, [("ok", "version", PROGRAM_PIN)])
+    case.program("echo 'codex-cli 9.9.9'")
+    assert program_login_cli(case) == (0, [("warn", "version_mismatch", "9.9.9")])
+    case.program("echo 'no version here'")
+    assert program_login_cli(case) == (0, [("warn", "version_unknown", None)])
+
+
+def test_a_missing_program_fails_and_the_path_is_never_searched(case: Case) -> None:
+    case.program_path.unlink()
+    case.claude(f"echo 'codex-cli {PROGRAM_PIN}'", name="codex")  # one in the daemon's PATH does not count
+    assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
+    case.program(mode=0o644)
+    assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
+    case.program("exit 3")  # starts, but fails
+    assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
+    case.program().write_text("no interpreter line\n")  # executable, but exec(2) refuses it
+    assert program_login_cli(case) == (1, [("fail", "program_login_cli_missing", None)])
+
+
+def test_the_programs_version_check_runs_with_the_allow_list_environment(case: Case) -> None:
+    seen = case.bin / "program-seen"
+    script = case.program(f"env > {seen}\necho 'codex-cli {PROGRAM_PIN}'")
+    case.env["OPENAI_API_KEY"] = "never-passed-on"
+    assert program_login_cli(case) == (0, [("ok", "version", PROGRAM_PIN)])
+    env = dict(line.split("=", 1) for line in seen.read_text().splitlines())
+    workdir = Path(env["HOME"]).parent
+    assert {k: v for k, v in env.items() if k not in {"PWD", "SHLVL", "_", "OLDPWD"}} == login_env(workdir, str(script))
+    assert not workdir.exists()
+
+
+def test_a_different_program_is_only_checked_for_being_executable(case: Case) -> None:
+    ran = case.bin / "ran"
+    double = case.claude(f"touch {ran}", name="program-double")
+    case.env["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] = json.dumps([str(double), "login"])
+    assert program_login_cli(case) == (0, [("ok", "executable", None)])
+    case.env["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] = json.dumps(["program-double"])  # looked up in the daemon's PATH
+    assert program_login_cli(case) == (0, [("ok", "executable", None)])
+    assert not ran.exists()
+
+
+def test_without_a_readable_pin_the_programs_version_is_reported_with_a_warning(case: Case, tmp_path: Path) -> None:
+    template = tmp_path / "elsewhere" / "images" / "golden.yaml"
+    template.parent.mkdir(parents=True)
+    template.write_text("images: []\n")
+    case.env["AGENT_RUNNER_GOLDEN_TEMPLATE"] = str(template)
+    assert program_login_cli(case) == (0, [("warn", "pin_missing", PROGRAM_PIN)])
+
+
+def test_a_program_that_cannot_be_started_fails(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(_program: str, _timeout: float) -> str | None:
+        raise OSError("spawn")
+
+    monkeypatch.setattr(checks, "login_cli_version", refuse)
+    case.enroll()
+    case.golden()
+    code, out, _err = case.cli("doctor")
+    assert check_map(out)["program_login_cli"] == [("fail", "program_login_cli_missing", None)]
+    assert code == 1
+
+
+@pytest.mark.parametrize("versions", [{}, {"codex": 1}])
+def test_a_golden_source_without_a_text_pin_of_the_program_has_none(
+    monkeypatch: pytest.MonkeyPatch, versions: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(golden_module, "load_source", lambda _template: SimpleNamespace(versions=versions))
+    assert checks.program_pin(None) is None
+    monkeypatch.setattr(golden_module, "load_source", lambda _template: SimpleNamespace(versions={"codex": "0.1.0"}))
+    assert checks.program_pin(None) == "0.1.0"
 
 
 # --- hardware_only (rule E-62, ADR-538) -----------------------------------------------------------------------------

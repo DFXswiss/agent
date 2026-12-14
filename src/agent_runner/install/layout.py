@@ -45,7 +45,8 @@ class Layout:
 
     @property
     def host_tools(self) -> Path:
-        """Claude Code for the host, downloaded at installation (not part of the signed payload)."""
+        """The login programs for the host, downloaded at installation (not part of the signed payload;
+        `install.hosttools`)."""
         return self.payload / "host"
 
     @property
@@ -115,6 +116,11 @@ class Layout:
 
     def claude_bin(self) -> Path:
         return self.host_tools / "bin"
+
+    def program_login(self) -> Path:
+        """The second agent program for the host (`install.hosttools.ensure_program`): the absolute default of
+        `OPENAI_LOGIN_ARGV` (`config.DEFAULT_OPENAI_LOGIN_ARGV`)."""
+        return self.claude_bin() / "codex"
 
     def runner_path(self) -> str:
         """`PATH` of the runner daemon: the payload's Lima and PostgreSQL, Claude Code for the host, then the system."""
