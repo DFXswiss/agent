@@ -41,12 +41,13 @@ export function HomeNetFreeScreen() {
   // the chart's code is read beside its data, not after it (06-web.md section 12.2a), as on "My subscriptions"
   useChartCode();
   // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
-  // sub-page, the view "By person" to every person (C6: a deep link keeps opening its target)
+  // sub-page, the view "By person" to every person (C6: a deep link keeps opening its target); "By person" first, as
+  // on the page of before, whose switch keeps `?show=` in the address beside `?by=person` (`HomeScreen`)
   // (literal paths, so the one-place check sees these links: `web/tests/ui/one-place.test.tsx`)
+  if (search.get('by') === 'person') return <Navigate to={`/o/${encodeURIComponent(org)}/people`} replace />;
   const show = search.get('show');
   if (show !== null)
     return <Navigate to={`/o/${encodeURIComponent(org)}/situation?show=${encodeURIComponent(show)}`} replace />;
-  if (search.get('by') === 'person') return <Navigate to={`/o/${encodeURIComponent(org)}/people`} replace />;
   // "New task" (`?new=1`) opens the composer of the workgroup the start page's composer preselected (`newTaskTarget`)
   // once the organization is read; one who may write none stays here
   const target = search.get('new') === '1' ? newTaskTarget(org, view.state, view.userId) : null;

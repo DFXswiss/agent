@@ -284,6 +284,11 @@ describe('the start page of net free', () => {
     await act(() => router.navigate(`/o/${t.org}?by=person`));
     expect(await screen.findByTestId('people')).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
+    // the switch "By person" of before kept the situation in the address: "By person" wins, as it did there
+    await act(() => router.navigate(`/o/${t.org}?show=stuck&by=person`));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/people`));
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByTestId('situation')).toBeNull();
     // any other address of the start page shows the page
     await act(() => router.navigate(`/o/${t.org}?by=situation`));
     expect(await screen.findByTestId('home.netfree')).toBeInTheDocument();
