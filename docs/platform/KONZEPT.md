@@ -2639,10 +2639,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Geschärft am 2026-12-14 – der Hub speichert, was er bekommt, nicht was lokal passiert:** Was auf einem Gerät
   oder in einer Arbeits-VM geschieht – die vollständige Ausgabe eines Testlaufs, eines CI-Checks oder eines Jobs –,
   wird nicht in den Hub kopiert.
-  Alles, was der Hub bekommt, speichert er: keine empfangene Nachricht, kein Ereignis, kein Ergebnis und keine Antwort
-  wird aus Speichergründen verworfen, gekürzt oder abgelehnt.
-  Die Sitzung bekommt das Ende der Ausgabe mit der Antwort der Operation; die Aufgabe nennt die Grösse und wo die
-  vollständige Ausgabe liegt (die Maschine, solange sie lebt).
+  Was der Hub bekommt, speichert er.
+  Die Session bekommt das Ende der Ausgabe mit der Antwort der Operation; die Aufgabe nennt die Grösse und wo die
+  vollständige Ausgabe liegt (bei einem Job die Maschine, solange sie lebt; bei einem Testlauf und einem CI-Check
+  nirgends, ihre VM geht mit ihnen).
   - **Wortlaut:** „nein, der hub speichert alles was der hub bekommt, nicht was local passiert“ (Entscheid des
     Auftraggebers vom 2026-12-14, auf die Frage, ob vollständige Protokolle von Testläufen, CI-Checks und Jobs im Hub
     gespeichert werden).

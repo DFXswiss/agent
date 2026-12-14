@@ -191,7 +191,7 @@ Section 3 is withdrawn for new output; what the hub stored before stays (rule E-
 
 Owner decision of 2026-12-14 on the full logs, verbatim: „nein, der hub speichert alles was der hub bekommt, nicht was local passiert".
 What happens locally on a device or in a work VM - the full output of a test run, a CI check or a job - is not copied into the hub.
-Everything the hub does receive it stores: no received message, event, result or answer is dropped, shortened or refused for storage reasons.
+What the hub does receive it stores.
 So this addendum rests on both decisions; the question whether full logs are still stored in the hub is settled and no open point any more.
 
 - **No log object any more.**
