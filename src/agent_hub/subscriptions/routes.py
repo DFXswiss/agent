@@ -373,7 +373,8 @@ def _device_write_allowed(
     found = records.load_identity(connection, record_id, KIND)
     if found is None or found.owner.id != owner or found.primary:
         return False
-    # the one rule of a write without a request, shared with the second program's subscription login
+    # rules 1 to 4 of a write without a request (`renewal.may_renew`); the second program's subscription login takes
+    # only rules 2 and 3 (`renewal.measures_owner`)
     return renewal.may_renew(
         connection,
         owner=owner,
