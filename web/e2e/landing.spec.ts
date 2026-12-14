@@ -82,6 +82,8 @@ async function serveOffers(page: Page): Promise<string[][]> {
 test('parallelism comes first, the offers and the calculator show the route', async ({ page }) => {
   const asked = await serveOffers(page);
   await page.goto('/');
+  // the order is read once the page has rendered its sections
+  await expect(page.getByTestId('landing.cta')).toBeAttached();
   const sections = await page
     .locator('main > section[data-testid]')
     .evaluateAll((all) => all.map((section) => section.getAttribute('data-testid')));
