@@ -118,7 +118,9 @@ export function AutoMergeSection({
               className="min-h-11 rounded border border-gray-400 px-3"
               value={release.identityId ?? NONE}
               disabled={busy}
-              onChange={(event) => void change(release.enabled, event.target.value === NONE ? null : event.target.value)}
+              onChange={(event) =>
+                void change(release.enabled, event.target.value === NONE ? null : event.target.value)
+              }
               data-testid="wg-settings.auto-merge.account"
             >
               <option value={NONE}>{t('wg-settings.auto-merge.account.none')}</option>
@@ -132,9 +134,7 @@ export function AutoMergeSection({
               ))}
             </select>
           ) : (
-            <p data-testid="wg-settings.auto-merge.account.view">
-              {account}
-            </p>
+            <p data-testid="wg-settings.auto-merge.account.view">{account}</p>
           )}
           <p className="text-sm text-gray-700">{t('wg-settings.auto-merge.account.hint')}</p>
         </>

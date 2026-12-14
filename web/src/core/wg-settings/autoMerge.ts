@@ -41,7 +41,5 @@ export async function setAutoMerge(
   enabled: boolean,
   identityId: string | null,
 ): Promise<AutoMergeRelease> {
-  return parseRelease(
-    await context.client.request('PUT', path(wg), { body: { enabled, identity_id: identityId } }),
-  );
+  return parseRelease(await context.client.request('PUT', path(wg), { body: { enabled, identity_id: identityId } }));
 }

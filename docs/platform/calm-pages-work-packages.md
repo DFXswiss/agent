@@ -421,7 +421,7 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
   `sections/org-skills/` (WP-3) and `sections/subscription-logins/` (#796),
   `web/src/ui/screens/platform-invites/`; catalogs `catalog/settings` (it also holds the title of the page
   "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `catalog/github`, `catalog/mailboxes`,
-  `catalog/credentials`, `lazy/platform-invites`, `catalog/platform-invitesnav`, `lazy/account`, `lazy/agents`,
+  `lazy/credentials`, `catalog/credentials-shell`, `lazy/platform-invites`, `catalog/platform-invitesnav`, `lazy/account`, `lazy/agents`,
   `lazy/pushview`, `lazy/mailbox`, `lazy/model`, `lazy/login-check`, `lazy/requests`, `lazy/telegram-bot`; specs `web/e2e/settings.spec.ts`, `passkeys.spec.ts`, `recovery-code.spec.ts`,
   `platform-invites.spec.ts`, `invite-platform.spec.ts`, `web/e2e/volume/settings.spec.ts`,
   `platform-invites.spec.ts` there, and the unit tests of these screens.
@@ -552,8 +552,8 @@ None of them holds a list of data, so C3, C4 and C5 rarely apply; C2, C10, C11 a
   - Target: the link leads to `/` without a sign-in and into the app with one
 
 - **Files:** `web/src/ui/screens/landing/`, `login/`, `invite/`, `recover/`, `connect/`, `security/`, `notfound/`,
-  `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `catalog/recover`,
-  `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
+  `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `lazy/recover`,
+  `catalog/recover-shell`, `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
   `invite-agent.spec.ts`, `recover.spec.ts`, `connect.spec.ts`, `security.spec.ts`, `notfound.spec.ts`,
   `errors.spec.ts`, `web/e2e/volume/anonymous.spec.ts`, `security.spec.ts` and `unlock.spec.ts` there, and the unit
   tests of these screens.

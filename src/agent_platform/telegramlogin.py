@@ -8,10 +8,17 @@ sign-in that needs the owner: the code Telegram sends to the owner's other devic
 account has one. This module does that sign-in on the owner's computer, never in a session or on a platform device -
 `agent-platform vault telegram` (`agent_platform.vault`) then seals the fields into the vault like `vault add`/`rotate`.
 
-`sign_in(context)` reads, one per line from stdin, the `api_id`, the `api_hash` and the phone number; it asks Telegram
-for a code (`send_code_request`), reads the code from the next line and signs in; when Telegram asks for the two-step
-password (`SessionPasswordNeededError`) it reads it from the next line. A prompt for each line goes to stderr; nothing
-it reads is printed, logged or put into an error. The client is the sign-in client of the executor's code
+It is a program of its own, `python -m agent_platform.telegramlogin` (`main`), which `vault telegram` starts on the
+owner's computer with its standard input and error (`vault.telegram_sign_in`); no entry point of the agent tool imports
+it. So neither this module nor the client library is in the import closure of the tool, and the tool in a VM image
+(key-model.md KM-37: its wheels are `cryptography`, `httpx` and their dependencies) neither has nor needs them - a
+session refuses `vault telegram` anyway (`relay.refused_in_session`). `main` writes one JSON line to standard output:
+`{"fields": {...}}` after a sign-in, `{"error": <code>, "reason": <reason>}` after a failure below (exit code 1).
+
+`sign_in(stream, environ)` reads, one per line from stdin, the `api_id`, the `api_hash` and the phone number; it asks
+Telegram for a code (`send_code_request`), reads the code from the next line and signs in; when Telegram asks for the
+two-step password (`SessionPasswordNeededError`) it reads it from the next line. A prompt for each line goes to stderr;
+nothing it reads is printed, logged or put into an error. The client is the sign-in client of the executor's code
 (`agent_runner.vaultuse.telegram.new_client`, the same pinned library; one more attempt per request, so at the code
 request it follows Telegram's `PHONE_MIGRATE_<dc>` to the account's home data centre and asks for the code there again;
 a later move is not followed: at the code step it ends `telegram_refused` `code`, at the password step
@@ -33,16 +40,17 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
+import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, TextIO
 
 from telethon import errors
 from telethon.client.telegrambaseclient import DEFAULT_DC_ID, DEFAULT_IPV4_IP, DEFAULT_PORT
 from telethon.sessions import StringSession
 
-from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
 from agent_runner.vaultuse import telegram, telegramform
 
@@ -142,13 +150,12 @@ async def _signed_in(
         await client.disconnect()
 
 
-def sign_in(context: Context) -> dict[str, str]:
+def sign_in(stream: TextIO, environ: Mapping[str, str]) -> dict[str, str]:
     """The fields of a `telegram_account` item after the owner's sign-in (module docstring)."""
-    stream = context.stdin
     api_id = _line(stream, "api_id", telegramform.API_ID_RE)
     api_hash = _line(stream, "api_hash", telegramform.API_HASH_RE)
     phone = _line(stream, "phone", PHONE_RE)
-    dc = data_centre(context.environ)
+    dc = data_centre(environ)
     patterns = {"code": CODE_RE, "password": None}
     limits = {"code": MAX_LINE, "password": MAX_PASSWORD}
 
@@ -164,3 +171,20 @@ def sign_in(context: Context) -> dict[str, str]:
     except telegram.PROTOCOL_ERRORS as broken:
         raise _transport(broken) from None
     return {"api_id": api_id, "api_hash": api_hash, "session": session}  # the item's form check follows (`vault`)
+
+
+def main() -> int:
+    """The program (module docstring): the sign-in on this process's standard input, its one answer line on standard
+    output."""
+    try:
+        fields = sign_in(sys.stdin, os.environ)
+    except PlatformError as failed:
+        reason = failed.fields.get("reason")
+        sys.stdout.write(json.dumps({"error": failed.code, **({"reason": reason} if reason else {})}) + "\n")
+        return 1
+    sys.stdout.write(json.dumps({"fields": fields}) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
