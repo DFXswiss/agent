@@ -3547,9 +3547,6 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Davon gehen 10 % als Referral weg (Punkt 9); deshalb 0.0647 / 0.9 = 0.0719 USD, aufgerundet auf 0.072 USD, damit die Einnahmen nach dem Referral nicht unter den Kosten liegen.
      Probe: 26'280 × 0.072 × 0.9 = USD 1'702.94.
      Auf die Frage, wie der Preis mit den 10 % umgehen soll, die vom Umsatz weggehen, wählte der Auftraggeber 0,072 USD; das ersetzt die frühere Fassung mit 0,065 USD.
-  9. **10 % Referral.**
-     Die Plattform zahlt 10 % Referral.
-     Offen und in dieser Aufgabe nicht gebaut: Es gibt keinen Weg, das Referral auszuzahlen, und worauf die 10 % gezahlt werden, an wen und wie lange, hat der Auftraggeber nicht entschieden.
   8. **Die öffentliche Seite verkauft autonome Agenten in hoher Zahl.**
      Die Seite agent.dfx.swiss verkauft vor allem autonome KI-Agenten, die in hoher Zahl und mit hoher Zuverlässigkeit laufen und alles haben, was sie zum Arbeiten brauchen: eine Ubuntu-VM auf Anforderung, einen ganzen Mac Mini als dedizierten Mac, skalierbar über die Hardware hinaus, die man lokal hätte.
      Als wichtigsten Vorteil präsentiert sie die Parallelität: viele Agenten gleichzeitig, rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
@@ -3558,8 +3555,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grössen und Preise kommen nur aus dem Katalog `contracts/vm/packages.json` (derselbe für Hub, Runner, CLI, Web und Seite; keine Stelle hält eine eigene Liste) und der Preisliste vom 2026-12-14.
      Wie fein abgerechnet wird, nennt die Seite so, wie es tatsächlich gebaut ist.
      Damit wirbt die Seite mit einem Preis, obwohl die Abrechnung noch ausgeschaltet und keine Preisliste in Kraft ist; das Einschalten der Abrechnung bleibt ein eigener Entscheid des Auftraggebers.
-     Den Preis des ganzen Mac Mini hat der Auftraggeber nicht entschieden: Die Preisliste vom 2026-12-14 behält dafür nur zur Abrechnung die 1,44 USD pro Stunde des früheren `default`, und die Seite zeigt keinen Mac-Preis, solange er nicht entscheidet.
+     Sie zeigt auch den Preis des ganzen Mac Mini (Punkt 10).
      Das ersetzt die früheren Fassungen dieses Punkts.
+  9. **10 % Referral.**
+     Die Plattform zahlt 10 % Referral.
+     Offen und in dieser Aufgabe nicht gebaut: Es gibt keinen Weg, das Referral auszuzahlen, und worauf die 10 % gezahlt werden, an wen und wie lange, hat der Auftraggeber nicht entschieden.
+  10. **Ein ganzer Mac Mini kostet so viel wie eine VM mit 12 Paketen.**
+      Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)), ein ganzer Mac Mini, kostet je Stunde genau so viel wie eine VM mit 12 Paketen: 12 × 0,072 = 0,864 USD.
+      Der Preis wird aus dem Paketpreis abgeleitet (Schlüssel `mac_packages: 12` der Preisliste), nie als zweite Zahl geführt.
+      Er ersetzt die 1,44 USD pro Stunde, die die Preisliste vorher nur zur Abrechnung behielt, und die öffentliche Seite zeigt ihn.
 - **Wortlaut:** „geld verdienen wir mit der vermietung von LIM VM Kapazität“ – „der zentrale Hub Koordinator ist kostenlos“ –
   „wir könnnten ram und cpu fix koppeln“ –
   „ok, nehmen wir an das grösste packet das wir verkaufen ist 12 Kern, 24 GB RAM, aber wenn wir mehrere Kunden haben dann überbuchen wir leicht“ –
@@ -3567,6 +3571,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Es gibt also exakt 12 Möglichkeiten die man buchen kann korrekt? 1 - 12 CPU ?“ –
   zur Festplatte: „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“ –
   zum Referral: „wir zahlen 10% Refferal“ –
+  zum Mac Mini: „ein macMini kostet gleich viel wie das 12 Kern CPU VM“ –
   zum Preis: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ –
   „das soll jetzt umgesetzt werden! agent hub soll nur noch diese 12 Möglichkeiten anbieten. ich bin mir nicht ganz sicher wie es heute gemacht wird, aber das sollten wir jetzt so umsetzen, fix nur noch diese 12 Möglichkeiten. auch alle LIM VM die Agent Hub vergibt.“ –
   „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“ –
@@ -3588,11 +3593,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** **Ändert** [E-79](#e-79) Punkt 1: Der Kunde wählt Kerne und RAM nicht mehr unabhängig voneinander, sondern nur die Anzahl Pakete; die Punkte 2 bis 4 von E-79 bleiben, und die grösste Grösse erfüllt Punkt 2.
   Zu E-79 Punkt 5 (Preis je Kern nach Chip-Generation): Der Paketpreis ist vorerst für jede Generation gleich; ein Preis je Generation bleibt offen.
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46); hält [E-78](#e-78) (der Hub entscheidet die Grösse, das Gerät führt aus).
-  Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)) ist keine Lima-VM und kein Paket.
+  Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)) ist keine Lima-VM und kein Paket; sein Preis folgt aus dem Paketpreis (Punkt 10).
 - **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: der Katalog `contracts/vm/packages.json`, die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen,
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /api/public/vm-offers` mit den 12 Angeboten, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
-  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), der Preis des ganzen Mac Mini (Entscheid des Auftraggebers) und das Referral von Punkt 9 (kein Auszahlungsweg; worauf, an wen und wie lange: Entscheid des Auftraggebers); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers) und das Referral von Punkt 9 (kein Auszahlungsweg; worauf, an wen und wie lange: Entscheid des Auftraggebers); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4041,9 +4046,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine der 12 Paketgrössen, jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5).
-    Den Preis des ganzen Mac Mini hat der Auftraggeber nicht entschieden; die Preisliste behält dafür nur zur Abrechnung 1,44 USD pro Stunde, und die öffentliche Seite zeigt keinen Mac-Preis (E-83 Punkt 8).
     Das Referral von 10 % (E-83 Punkt 9) ist im Preis eingerechnet, aber es gibt keinen Weg, es auszuzahlen
-  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation und Preis des Mac Mini: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers; Referral: Entscheid des Auftraggebers, worauf, an wen und wie lange, dann Paket
+  - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers; Referral: Entscheid des Auftraggebers, worauf, an wen und wie lange, dann Paket
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt

@@ -1758,6 +1758,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     Session, work, test, browser, subagent and pool VMs and CI runs for GitHub are treated identically.
     The price is 0.072 USD per package and hour held, calculated so that one device and its electricity for a year equal the income of a year at 25 % utilisation after a 10 % referral; overbooking is not ordered yet.
     The referral has no payment path yet; on what, to whom and for how long it is paid is open.
+    A dedicated Mac (a whole Mac mini) costs per hour exactly what a VM of 12 packages costs (12 × 0.072 = 0.864 USD), derived from the package price, never a second number.
   - Status: teils
   - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md); the price list of 2026-12-14 is not in force and billing is not switched on (a separate order of the owner)
 

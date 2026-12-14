@@ -23,6 +23,7 @@ The public page, the same day: „bitte auch die agent.dfx.swiss page so ergänz
 On the sentence „Das Verkaufsargument ist Parallelität, nicht der Preis.
 Auf einem Laptop laufen eine Handvoll Agenten, auf der Plattform Dutzende gleichzeitig und rund um die Uhr, vom Handy aus steuerbar und für das Team sichtbar.
 Wer so arbeiten will, hat lokal keine Alternative.“ the owner wrote: „das hast du korrekt erkannt! wichtig: stell sicher dass agent.dfx.swiss auf der website exakt das als vorteil verkauft und präsentiert“; and: „das können wir im marketing nutzen! bereits ab 0.065 USD pro Stunde nutzbar, im sekundentakt abgerechnet“ (D14).
+On the Mac mini: „ein macMini kostet gleich viel wie das 12 Kern CPU VM“ (D11).
 On the calculator: „wir sollten auf der webiste auch einen kleinen rechner haben wo man auswählen kann wieviel ram ein agent braucht und dann kann man sich ausrechnen was es kostet welche anzahl von ki agenten autonom laufen zu lassen. wichtig: wir vermarkten vor allem autonome agenten die man in hoher stückzahl laufen lassen kann“ (D14).
 On what the page sells (verbatim in [E-83](../KONZEPT.md#e-83)): AI agents in the cloud that can use a whole Mac mini, rented as a Mac mini, or request an Ubuntu VM, so they work autonomously with the environment they need and scale beyond local hardware (D14):
 „Es geht hier darum, Agenten einfach laufen lassen zu können in hoher Zahl mit hoher Zuverlässigkeit, die alles besitzen, was sie brauchen, um arbeiten zu können.“
@@ -130,7 +131,9 @@ Reason: a CI run is treated like every other VM („CI Läufe für Github wird a
 
 ### D11 - Price per package and hour
 
-The price list format gets `runtime` = `{"per_package_hour": 0.072, "per_hour": {"mac": 1.44}}`.
+The price list format gets `runtime` = `{"per_package_hour": 0.072, "mac_packages": 12}`.
+The dedicated Mac ([ADR-325](325-dedicated-mac.md)), a whole Mac mini, costs per hour exactly what a VM of 12 packages costs: `mac_packages` × `per_package_hour` = 12 × 0.072 = 0.864 USD.
+Its price is derived from the package price and is never a second number in the list; the former 1.44 USD per hour is gone.
 A charge is packages × hours × `per_package_hour`, with packages = `cpus` of the VM.
 Price lists with prices per size name stay valid for stored history.
 The new list is `docs/platform/billing/price-list-2026-12-14.json`; it is not in force, and billing is not switched on.
@@ -148,7 +151,7 @@ Origin of 0.072 USD, the owner's rule: the purchase of one device plus its elect
 This replaces the earlier 0.065 USD (the same calculation without the referral).
 The referral itself is not built: no payment path exists, and on what the 10 % are paid, to whom and for how long the owner has not decided.
 
-Reason: the owner's order quoted in the context; the dedicated Mac ([ADR-325](325-dedicated-mac.md)) is no Lima VM and keeps the 1.44 USD per hour of the former `default` for billing only; its price is not decided (D14).
+Reason: the owner's orders quoted in the context, and for the Mac „ein macMini kostet gleich viel wie das 12 Kern CPU VM“; deriving the Mac price from the package price keeps the two from ever drifting apart when the package price changes.
 
 ### D12 - No feature switch
 
@@ -186,7 +189,7 @@ What it must present (rule E-83 point 8):
 - the granularity of billing as it is really built.
 
 So the page advertises a price while billing is still off and no price list is in force; switching billing on stays a separate decision of the owner.
-The price of the whole Mac mini is not decided by the owner: the list of 2026-12-14 keeps the 1.44 USD per hour of the former `default` for billing only, and neither the route nor the page shows a Mac price unless the owner decides one.
+The route and the page also show the price of the whole Mac mini, 12 packages per hour (D11).
 This replaces the earlier versions of this decision (first no price on the page, then the page inside this pull request).
 Reason: the owner's orders to show the 12 offers, to sell parallelism and autonomous agents in high numbers, to use the entry price per hour in marketing (now 0.072 USD, D11) and to offer a calculator;
 one catalogue and one price list keep the route, the page, the refusal sentence of D2, what a device creates and what is charged from ever differing, and the separate page pull request keeps this one to the sizes.
@@ -219,7 +222,6 @@ The guest tools change with the runner, because the guest is part of the runner'
 ## What stays open
 
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
-- The price of renting a whole Mac mini: a decision of the owner (D14).
 - The 10 % referral (D11): no payment path exists; on what it is paid, to whom and for how long is a decision of the owner; not built in this task.
 - The public page itself: a separate pull request (D14).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
