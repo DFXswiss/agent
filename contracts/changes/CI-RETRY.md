@@ -17,8 +17,9 @@ device's desired state").
   values of 0-3600; the last value for every later run) and `reasons` (the closed codes after which a check that ended
   `error` runs again, 1-32 codes `^[a-z][a-z0-9_]{0,39}$`).
 - The hub sends it to every device (`agent_hub.capacity.ci_retry.policy`, provided by `agent_hub.capacity`): 3 runs,
-  60 s and then 300 s, the reasons listed above. The end of a check's own command - `failed` (its exit code) or
-  `timed_out` (its own time limit) - is no `error` and never runs again by itself; nor does `passed` or `cancelled`.
+  60 s and then 300 s, the reasons listed above.
+  The end of a check's own command - `failed` (its exit code) or `timed_out` (its own time limit) - is no `error` and
+  never runs again by itself; nor does `passed` or `cancelled`.
 - An older hub sends no `ci_retry`: the device repeats nothing, as before (no default of the device).
 
 ## The runner's CI area (local socket, not a contract of the hub)
