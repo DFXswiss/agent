@@ -8,7 +8,8 @@
 // requests are shown there only, rule E-61, ADR-642), and what the task has consumed at one glance as a link to the
 // tab "Consumption" (`ConsumptionGlance`, ADR-477); the total of the charges is the link to the tab "Costs"; and
 // the task's model, changed by the task's owner (a writer of an open task) with the picker of the form "New task"
-// (`TaskModel`, ADR-641; the model the main session runs on is shown once, in the head of the conversation); how
+// (`TaskModel`, ADR-641; the model the main session runs on is shown once, in the head of the conversation); for a
+// task whose monitor exists, the monitor block with pause and resume for writers (`TaskMonitor`, ADR-940 P4); how
 // the task is handled, changed by a writer of an open task (`TaskHandling`, ADR-1012); last the milestones the task
 // belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on).
 // Readers see everything read-only. It is the first tab and the default: the plain link
@@ -42,6 +43,7 @@ import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/tasks';
 import { TaskHandling } from './TaskHandling';
 import { TaskModel } from './TaskModel';
+import { TaskMonitor } from './TaskMonitor';
 import '../../../core/i18n/lazy/tickets';
 
 /** Refusals that mean the user may not read the charges: the total is left out, not reported as a failure. */
@@ -275,6 +277,7 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       <Summary row={row} directory={directory} />
       <TaskFields row={row} writer={writer} directory={directory} />
       <TaskModel row={row} writer={writer && row.state !== 'closed'} />
+      <TaskMonitor row={row} writer={writer && row.state !== 'closed'} />
       {/* how the task is handled (ADR-1012; only while the hub has the feature on) */}
       <TaskHandling row={row} writer={writer && row.state !== 'closed'} />
       {/* the linked pull requests are the tab "Pull requests", their one place on the task page (rule E-61, ADR-642):

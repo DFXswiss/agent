@@ -177,6 +177,15 @@
         "missing",
         "none"
       ]
+    },
+    "change_class": {
+      "description": "ADR-695 addendum of 2026-12-14: the class of the head (markdown or tests) of a link only the classes of its repository make a candidate; absent for every other link",
+      "type": "string",
+      "enum": [
+        "markdown",
+        "tests",
+        "none"
+      ]
     }
   },
   "required": [

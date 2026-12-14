@@ -27,6 +27,7 @@ membership log (members and agent accounts, [ADR-071](071-agent-own-account.md))
 - The hub is zero-knowledge ([ADR-003](003-zero-knowledge-hub.md)): titles, workgroup and member names, pull-request
   addresses ([ADR-084](084-fix-conflicts-by-merge-commit.md)) are sealed; hub columns carry IDs, codes, numbers and
   times only ([ADR-046](046-hub-columns-against-the-visibility-list.md)).
+  Changed by rule E-83 (2026-12-14) for the core repositories: the hub keeps the addresses and state of their pull requests in the clear ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 - What exists and is reused: the task row with number, title (`task.meta`), state machine with transitions, owner and
   workgroup; `POST /v1/tasks`; `POST /v1/tasks/{task}/prompts`, which already creates a main session when the task
   has none or its last one ended; `POST /v1/tasks/{task}/close`; the task lists with cursor and the overview's merge of

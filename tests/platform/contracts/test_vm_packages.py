@@ -1,4 +1,4 @@
-"""The one catalogue of the VM packages `contracts/vm/packages.json` (rule E-83, ADR-1085 D2, D3, D14; the device
+"""The one catalogue of the VM packages `contracts/vm/packages.json` (rule E-84, ADR-1085 D2, D3, D14; the device
 classes of the owner decision of 2026-12-14): the bounds 1 to 12, per class the RAM and disk per core and whether it
 is sold, the code and sentence of `vm_size_invalid`; the same as the hub's copy (`agent_hub.vm_size`), as the contract
 types `vm_cpus` and `vm_class` and as the closed error lists."""

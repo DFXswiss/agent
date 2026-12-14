@@ -1,4 +1,4 @@
-"""The size of a VM of this runner: a number of packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (rule E-83,
+"""The size of a VM of this runner: a number of packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (rule E-84,
 ADR-1085).
 
 Every VM the runner starts - a workgroup (session) VM, a work VM, a test run VM, a browser VM, a login VM, a CI VM and

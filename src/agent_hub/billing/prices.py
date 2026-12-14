@@ -5,7 +5,7 @@ A price list is configuration (a JSON document the operator adds as a new versio
 - `parse(document)` checks a document and returns a `PriceList`; anything unexpected - an unknown key, a negative or
   oversized price, a currency other than USD, a missing `default` - is `PriceListInvalid` naming the place, so a typo
   never prices something at 0.
-- `runtime` has one of two forms. The package form (rule E-83, ADR-1085 D11) is
+- `runtime` has one of two forms. The package form (rule E-84, ADR-1085 D11) is
   `{"per_package_hour": p, "mac_packages": m}`: a Lima VM costs its packages (`agent_hub.vm_size.packages`: one
   package is 1 core, 2 GiB RAM and 15 GiB disk) times `p` per hour, and a dedicated Mac, a whole Mac mini, costs `m`
   packages per hour - its price is derived from `p`, never a second number; the optional `mac_minimum_hours` (0 when

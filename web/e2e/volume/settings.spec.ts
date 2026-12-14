@@ -17,7 +17,8 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   credentials: (page) => page.getByTestId('credentials.section'),
   github: (page) => page.getByTestId('github.state'),
   language: (page) => page.getByTestId('settings.language.select'),
-  // the theme of work management (WM-04): on in the local environment of the suite (`agent_hub/features.json`)
+  // the theme of work management (WM-04, behind the feature `work_management`, on in the test hub,
+  // scripts/hub_test_server.py)
   appearance: (page) => page.getByTestId('settings.appearance.theme'),
   mailboxes: (page) => page.getByTestId('mailboxes.add'),
   model: (page) => page.getByTestId('model.save'),

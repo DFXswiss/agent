@@ -244,7 +244,7 @@
 - two devices differ: the same workgroup gets VMs of different size and price on different devices; a changed setting drains running VMs.
 - verdict: moves
 - why: the hub sends the size with each VM order (it knows price list and demand); the device only reports what its hardware can hold.
-- since ADR-1085 (2026-12-14, rule E-83): the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`, 4 for every existing workgroup), and RAM and disk follow from the cores and the class of the device (`vm_class`, D15).
+- since ADR-1085 (2026-12-14, rule E-84): the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`, 4 for every existing workgroup), and RAM and disk follow from the cores and the class of the device (`vm_class`, D15).
   The device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image; `VM_CPUS` and `VM_MEMORY_MIB` are translated into it when they form a package, otherwise the runner refuses to start (`config_invalid`), and `VM_DISK_GIB` is retired and ignored.
   A VM of another size still takes no new session and is replaced or stopped once empty; a pool VM is taken only for a request of the same cores (D6).
 - adr538: none

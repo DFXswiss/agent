@@ -45,7 +45,7 @@ that fails one point is no candidate, whatever its score:
    would wait in that queue with every test run it asks for. When every device that passed the points above is
    strained, all of them stay eligible and the score orders them as before, so nothing waits that waited not before and
    devices that are alike keep their order. The targets of ADR-631 (`agent_hub.capacity.room.eligible`: a move, a
-   child, a handed run) judge without this point: their own room test (`agent_hub.capacity.room.has_room`) already
+   child) judge without this point: their own room test (`agent_hub.capacity.room.has_room`) already
    asks for the RAM the start needs, and this point must not take a strained device with that room from them.
 8. **no repeated start failures while another device has fewer** (rule E-78 point 6; `agent_hub.scheduler.health`): a
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no

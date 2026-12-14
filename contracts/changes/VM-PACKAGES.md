@@ -1,7 +1,7 @@
 # VM-PACKAGES – contract changes
 
 ADR-027 section 3.
-Rule E-83 and `docs/platform/adr/1085-vm-sizes-are-cpu-packages.md`: a Lima VM is sold only in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 packages per VM.
+Rule E-84 and `docs/platform/adr/1085-vm-sizes-are-cpu-packages.md`: a Lima VM is sold only in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 packages per VM.
 The number of cores is the only size input; the size names `standard`, `large` and `xlarge` are no input any more.
 Not additive for the inputs that named a size; additive everywhere else, and every stored record that names a size stays readable.
 

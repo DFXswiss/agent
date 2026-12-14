@@ -1,4 +1,4 @@
-"""The public VM offers: `GET /v1/public/vm-offers` (anon; rule E-83 point 8, ADR-1085 D14; 03-api.md section 4.1).
+"""The public VM offers: `GET /v1/public/vm-offers` (anon; rule E-84 point 8, ADR-1085 D14; 03-api.md section 4.1).
 
 Without sign-in the route answers what the public page shows; the hub computes every figure and the page computes
 none (rule E-58):

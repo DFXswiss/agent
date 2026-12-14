@@ -89,6 +89,28 @@
         }
       ],
       "description": "the colour of an epic's badge, only on an epic; only while the hub serves work management"
+    },
+    "estimate_seconds": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the original time estimate in seconds, null for none (ADR-906 section 9)"
+    },
+    "remaining_seconds": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/estimate_seconds"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the remaining time estimate in seconds, null for none (ADR-906 section 9)"
     }
   },
   "minProperties": 1,

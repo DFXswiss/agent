@@ -116,6 +116,12 @@ declared deviations, complete tests of every function the change adds or
 changes, real tests instead of fake tests, a self-contained pull request, and
 every bug found reported.
 A violation is a finding.
+The title and text of the pull request, as they stand on GitHub at the reviewed
+head, are part of the change: a title or text that breaks the repository's
+binding rule (`CONTRIBUTING.md`, "Pull request text" where it states one: the
+title prefix, the labeled summary, the sections `Production impact` and
+`Depends on`, or `Production impact: none — docs only` for a Markdown-only
+pull request) is a finding of both stages.
 The prompt of each lane
 contains this sentence as well:
 `Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent).`

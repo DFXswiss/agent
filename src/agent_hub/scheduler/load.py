@@ -408,11 +408,11 @@ def elsewhere(
     device short of room (ADR-631 section 1). A task chosen onto the source moves as well (rule E-78 point 6).
     `session`: the candidates take a session of the task, so only the devices that run its program count (`runtime_of`;
     without a candidate left `Inputs.runtime` names the feature of a task that needs one: no other device runs its
-    program, which the failover sweep reports); false for a test run or CI check handed off the device
-    (`agent_hub.handover.target`), which runs no agent program.
+    program, which the failover sweep reports); false for a placement that runs no agent program (the test runs and
+    CI checks once handed off the device; none is handed since the ADR-631 addendum of 2026-12-12).
     `model`: a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the
-    test runs and CI checks handed to another device (`agent_hub.handover.target`), which never run the task's
-    model."""
+    test runs and CI checks once handed to another device, which never ran the task's model (no run is handed since
+    the ADR-631 addendum of 2026-12-12)."""
     found = for_model(
         connection,
         inputs(

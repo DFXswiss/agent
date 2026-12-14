@@ -4,7 +4,7 @@ Status: Accepted (2026-11-24)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §1 (the duplicate join) - with the last steps of P7 the session's guest hands the runner a digest over the fields of the join, and the runner joins by that digest;
 §3 - with the last steps of P7 the central executor seals the logs of test runs, and the runner carries what the VM gives it sealed to the central executor's key; the parameters and results of `test.run` are sealed between the guests (§4a, D-538-3).
 Until then this decision holds as written.
-Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): `test.run` takes `cpus` (1 to 12) instead of `size`, required unless the command's declaration names it, capped by `WORKVM_MAX_CPUS`; there is no default size.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): `test.run` takes `cpus` (1 to 12) instead of `size`, required unless the command's declaration names it, capped by `WORKVM_MAX_CPUS`; there is no default size.
 
 - [KONZEPT](../KONZEPT.md): [Idee 27](../KONZEPT.md#k-idee-27), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)
 - Deviates from DESIGN.md: no
@@ -181,3 +181,35 @@ Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83)
   carry only the encrypted result.
 - Out of scope: stopping a single run by a person, a dependency cache across runs, browser VMs with live picture (KOR-44), restart of temporary VMs after
   a device failure (KOR-58), roles that use `test.run` (KOR-51).
+
+## Addendum (2026-12-12): the hub stores no full log
+
+Owner decision of 2026-12-12, binding, verbatim: "agent hub soll keine code kopieren speichern, das macht git".
+The complete output of a command often holds file contents (`cat`, `git diff`, compiler and test output), so a full log is a copy of code in the sense of that decision, also encrypted.
+Section 3 is withdrawn for new output; what the hub stored before stays (rule E-66: the hub deletes nothing).
+
+- **No log object any more.**
+  The runner seals and uploads no output: test runs, work VM jobs, jobs on a dedicated Mac and CI checks write no object of kind `log` (`agent_runner/contexts/logs.py` is gone).
+  A log an older runner sealed into its cache is never sent (`Checkpointer.upload` ends it `refused`, `upload_skipped code=log_not_kept`).
+  The hub takes no chunk of kind `log` (`400 request_invalid` at `/kind`), no chunk for a log upload that began before (`409 id_conflict`) and completes none (`400 request_invalid` at `/kind`); it prunes no log at a commit.
+- **The log reference keeps the metadata.**
+  A result's `log` is `{bytes, kept}` (`contracts/ops/objects.json#/$defs/log_ref`): `bytes` the full length of the output, `kept` where the complete output stays - `machine` for a work VM job or a job on a Mac (the output file of the job helper in that VM or on that Mac while it lives;
+  `workvm_output` with an offset reads it) or `nowhere` for a `test.run` and a CI check (their VM goes with them).
+  The exit code, the duration, the summary counts and the run's `tail` (its last 8192 characters, as before; a job keeps the head and tail of its event, `RUN_OUTPUT_LIMIT`) stay in the result.
+  `null` without output, as before.
+  The form `{object_id, bytes, stored_bytes, truncated}` names a log stored before 2026-12-12.
+- **Where the full log is.**
+  Not at the hub.
+  A work VM job: in its work VM while that VM lives.
+  A job on a Mac: on the Mac until it is released and erased.
+  A `test.run`: nowhere after the run - its VM is deleted at the end of the run, the host mirror of the output (`LOG_MAX_MIB`, the last part) lives only for the tail and goes with the run's scratch directory.
+  A CI check of the platform: nowhere after the check, for the same reason; GitHub gets no output either (as before).
+  A check of GitHub Actions keeps its log at GitHub, as before.
+- **What a person can no longer see.**
+  The complete output of a test run or a CI check that ended after the update: "Open log" of the chat card and of the CI page, the log viewer and its download, and `agent-platform test log` show "full log not kept by the hub" (with the size and where it is kept) instead of the output.
+  A person sees the counts and the size; the tail of a test run reaches only the session with the operation's answer.
+  The complete output of a work VM job is read in the session with `workvm_output` while its VM lives, no longer from the task page after the VM is gone.
+  Logs stored before stay readable as before.
+- `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing any more (the device
+  state still names `log_max_object_bytes` for older runners); `AGENT_RUNNER_LOG_MAX_MIB` bounds only the host mirror
+  of a run's output.

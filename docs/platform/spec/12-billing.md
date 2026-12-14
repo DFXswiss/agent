@@ -45,7 +45,7 @@ field says USD.
   `output_tokens` and have no own price.
   A model without entry uses `default`.
 - Runtime prices are USD per hour (≥ 0, at most 1000), in exactly one of two forms.
-- The package form (rule E-83, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D11): a Lima VM is 1 to 12 packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (`contracts/vm/packages.json`), every kind alike (session, work, test, browser, subagent and CI VMs); the disk has no price of its own.
+- The package form (rule E-84, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D11): a Lima VM is 1 to 12 packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (`contracts/vm/packages.json`), every kind alike (session, work, test, browser, subagent and CI VMs); the disk has no price of its own.
   `per_package_hour` is the price of one package hour of class M6, the only class sold (owner decision of 2026-12-14): a Lima VM of a device of class M5 (`hub.device.vm_class`, the operator's own workspace devices, for the time being with the ratio of M6, `interim` in `contracts/vm/packages.json`) is never charged, while its reserved capacity is still recorded for the USD equivalent.
   `mac_packages` the package hours one hour of a dedicated Mac (ADR-325, a whole Mac mini) costs, so its price is derived and never a second number (12 packages: what a VM of 12 packages costs).
   `mac_minimum_hours` (optional, 0 to 744, 0 when absent) the hours a dedicated Mac costs at least; the minimum charge is derived as well (24 h × 0.864 = 20.736 USD) and shown by the public offers (`03-api.md` §4.1).

@@ -2399,6 +2399,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gebaut sind P0 (Regel, Prüfung `hardware_only`, Runbooks) und P1 im Hub: das
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 <a id="e-63"></a>
 
@@ -2535,7 +2536,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `20261210092540_row_history`) für Lesungen, Warteschlangen, Verbindungen, Zugangsdaten, Agenten, Links, Einstellungen,
   Geräte, VMs und die übrigen Zeilen, die eine Person oder ein Gerät entfernt oder ersetzt; die Archive
   `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
-  Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
+  Rohmesswerte und Rollups, deren Fristjobs die Zeilen bis 2026-12-14 verschoben statt löschten (seither nur noch die Objekte von Checkpoints und Anhängen, Ergänzung unten): die Grenzen von
   [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7).
   Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
@@ -2543,13 +2544,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geheime Spalten werden nie kopiert.
   Die anonymen UI-Zähler (`ui_health_daily`) löscht kein Job mehr, und der Trigger `ui_health_daily_kept` macht ein Löschen der Vorversion wirkungslos; der Export
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
-  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
-  werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (bis 2026-12-14 auch `request_nonce_removed` und die übrigen fünf entfernten Archive: die Anfrage-Nonces
+  wurden bis dahin nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
   die Datenbank, am stärksten mit den Kontext-Archiven (Zahlen und Quellen in ADR-111 §7 und unter
   [Offene Abweichungen](#d-offen)).
+- **Ergänzt am 2026-12-14 – was nichts liest und nichts braucht, wird gelöscht:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14): „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
+  - **Anlass:** Die Backup-Platte der Produktion (200 GiB) fasste kein Backup mehr; der Auftraggeber entschied, sie nicht zu vergrössern, sondern zu löschen, was nicht gespeichert gehört.
+    Gemessen am 2026-12-14 um 10:05 UTC (nur lesend): Datenbank `agent_hub` 110 GB, davon `hub.context_chunk_removed` 45 GB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB und `hub.outbox_receipt_removed` 781 MB.
+  - **Geltungsbereich:** Zeilen, die nichts liest und nichts braucht.
+    Das sind die Archive `hub.<tabelle>_removed` der Chunks von Checkpoints, Protokollen und Anhängen, der Outbox-Quittungen, der Rohmesswerte, der Rollups und der Anfrage-Nonces.
+    Keine Schnittstelle und kein Leser liest sie (die Replay-Prüfung, die Prüfung auf erneutes Senden, die Diagramme und die Wiederherstellung eines Checkpoints lesen nur die Live-Tabellen); nur der Export einer Organisation kopierte sie.
+    Die Fristjobs dieser Tabellen löschen wieder, ohne Kopie, jeder mit seiner unveränderten Frist: ein Checkpoint je Aufgabe beim Commit seines Nachfolgers, abgeschlossene Aufgaben nach `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30 Tage), Uploads ohne Chunk nach 6 Stunden, Quittungen 1 Stunde unter der Position des Geräts, Rohmesswerte nach 7 Stunden, Rollups nach 90 Tagen, Nonces nach 600 Sekunden.
+    Diese Fristen sind die Regel, die die Tabellen nicht wieder wachsen lässt.
+  - **Bleibt unter E-66:** das Audit, das Plattform-Log, die Ereignisse (`hub.event`), `hub.row_history` und die Metadaten entfernter Checkpoints, Protokolle und Anhänge (`hub.context_object_removed`, `hub.attachment_object_removed`: was es gab, ohne Inhalt, klein).
+    Für alles andere gilt E-66 unverändert; eine weitere Löschung braucht einen eigenen Entscheid des Auftraggebers.
+  - **Umsetzung:** Migration `20261214104832_drop_unneeded_archives` entfernt die sechs Archive mit ihren Triggern und Triggerfunktionen; `src/agent_hub/storage/history.py` führt die sechs Live-Tabellen als ausgenommen mit der Klasse `deleted` und dem Grund je Tabelle ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
+    Vorarbeit: der Entwurf DFXswiss/agent#1016 (Aufgabe 01a2699c), der auf diesen Entscheid wartete.
+    Erwartet: die Datenbank von etwa 110 GB auf etwa 61 GB direkt nach dem Release (etwa 49 GB Archive entfernt), der `pg_dump` entsprechend kleiner.
 
 <a id="e-67"></a>
 
@@ -2586,8 +2601,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
   nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
   gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
-  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
-  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behielt seine eigene Grenze
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB), die seit dem Nachtrag zu ADR-080 vom 2026-12-12 nichts mehr begrenzt: der
+  Hub speichert kein Protokoll mehr.
 - **Geschärft am 2026-12-12 – der Hub speichert keine Kopien von Code, ohne Ausnahme:** Git (GitHub) hält den Code.
   Der
   Hub speichert keine Kopie von Code oder von Dateien eines Repositorys, in keiner Form, auch nicht verschlüsselt und
@@ -2615,10 +2631,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
     Arbeitsverzeichnis mehr, der Runner lässt jedes Mitglied `work/` aus dem Archiv eines älteren Gasts weg, bevor er
     etwas versiegelt; die fortgesetzte Session checkt ihre Branches mit `github.checkout` wieder aus.
-  - **Noch offen (widerspricht der Regel, wird entfernt, ist keine Erlaubnis):** Die Übergabe eines laufenden
-    `test.run` oder CI-Checks an ein anderes Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md)
-    §8) lädt noch eine versiegelte Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace`
-    hoch.
+  - **Entfernt (ADR-631, Nachtrag vom 2026-12-12):** Die Übergabe eines `test.run` oder CI-Checks an ein anderes
+    Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) §8) ist zurückgezogen; kein Gerät lädt mehr
+    eine Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace` hoch.
+    Früher gespeicherte Kopien bleiben (E-66), niemand liest sie.
+- **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
 
 <a id="e-68"></a>
 
@@ -3346,7 +3363,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Das gilt auch für die VM einer Session; eine einheitliche
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
-     **Geändert durch [E-83](#e-83)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
+     **Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.
      Der Kunde wählt nur die Anzahl Pakete zu 1 Kern und 2 GiB, 1 bis 12; jede Anforderung, auch die einer Session-VM und eines CI-Laufs, nennt die Kerne, und die VM hat genau diese Kerne, zweimal so viele GiB RAM und fünfzehnmal so viele GiB Festplatte.
   2. **Obergrenze.**
      Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
@@ -3355,18 +3372,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   3. **Mindesthardware.**
      Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
      jedes Gerät.
-     **Geändert durch [E-83](#e-83) Punkt 11** (2026-12-14): Die Geräteklasse M5 läuft nur auf den eigenen Geräten des Betreibers und wird keiner anderen Organisation angeboten; für die angebotenen VMs der Klasse M6 gilt dieser Punkt weiter.
+     **Geändert durch [E-84](#e-84) Punkt 11** (2026-12-14): Die Geräteklasse M5 läuft nur auf den eigenen Geräten des Betreibers und wird keiner anderen Organisation angeboten; für die angebotenen VMs der Klasse M6 gilt dieser Punkt weiter.
      Ihr Verhältnis von RAM zu Kernen ist offen; ein Verhältnis über 2 GiB je Kern ergäbe VMs, die nicht auf die Mindesthardware passen.
   4. **Hardware nicht wählbar.**
      Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
      der Kunde nicht.
      Zwei VMs können auf einem grossen Mac Studio oder auf zwei Mac Minis laufen; für den Kunden ist
      alles identisch.
-     **Geändert durch [E-83](#e-83) Punkt 11** (2026-12-14): Die Kapazität ist jetzt an eine Geräteklasse gebunden.
+     **Geändert durch [E-84](#e-84) Punkt 11** (2026-12-14): Die Kapazität ist jetzt an eine Geräteklasse gebunden.
      RAM und Festplatte je Kern hängen von der Klasse des Geräts ab, auf dem die Arbeit läuft; der Hub leitet die Klasse daraus ab, und kein Mitglied wählt sie.
   5. **Preis je Kern nach Generation.**
      Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
-     **Ergänzt durch [E-83](#e-83)** (2026-12-14): Ein Paket der Klasse M6 kostet 0,072 USD je Paket und Stunde, die Klasse M5 wird nicht verrechnet, ihr Verbrauch aber mit den Marktpreisen des Hubs in USD errechnet (Punkt 11); ein Preis je Generation innerhalb einer Klasse bleibt offen.
+     **Ergänzt durch [E-84](#e-84)** (2026-12-14): Ein Paket der Klasse M6 kostet 0,072 USD je Paket und Stunde, die Klasse M5 wird nicht verrechnet, ihr Verbrauch aber mit den Marktpreisen des Hubs in USD errechnet (Punkt 11); ein Preis je Generation innerhalb einer Klasse bleibt offen.
 - **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen.
   Wir dürfen keine
   VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen.
@@ -3398,8 +3415,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Hardware; das Zuweisen einer einzelnen Arbeit von Hand bleibt den Betreibern der Plattform ([E-78](#e-78) Punkt 6).
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46).
   Was „passt“ und was das Minimum meint: Auslegung [A25](#a-25).
-  **Geändert durch [E-83](#e-83)** (2026-12-14): Punkt 1 gilt in der Fassung der Pakete, Punkt 5 mit einem einheitlichen Paketpreis.
-- **Umsetzung:** teilweise – Punkt 1 in der Fassung von [E-83](#e-83), Punkt 2 (die grösste VM hat 12 Kerne und 24 GiB) und Punkt 4 gebaut mit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md).
+  **Geändert durch [E-84](#e-84)** (2026-12-14): Punkt 1 gilt in der Fassung der Pakete, Punkt 5 mit einem einheitlichen Paketpreis.
+- **Umsetzung:** teilweise – Punkt 1 in der Fassung von [E-84](#e-84), Punkt 2 (die grösste VM hat 12 Kerne und 24 GiB) und Punkt 4 gebaut mit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md).
   Was heute noch widerspricht (Punkt 3 und Punkt 5), steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-80"></a>
@@ -3579,7 +3596,35 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-83"></a>
 
-### E-83 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: genau 12 Grössen, jede Anforderung nennt die Kerne
+### E-83 – Der Hub kennt jederzeit den aktuellen Zustand jedes Pull Requests der Core-Repositories
+
+- **Datum:** 2026-12-14
+- **Regel:** Jedes Repository, das `docs/a38.md` unter „Core repositories“ führt, überwacht der Hub selbst, fortlaufend und ohne Handgriff.
+  Jede Änderung eines Pull Requests dieser Repositories (eröffnet, geschlossen, gemergt, neuer Commit, neuer Kommentar, CI, Review, alles) steht sofort in der Datenbank des Hubs, immer im aktuellsten Zustand.
+  Fragen wie „wie viele offene Pull Requests“ oder „welche haben einen Merge-Konflikt“ beantwortet der Hub innerhalb von 100 Millisekunden aus seiner Datenbank.
+  Alles läuft zentral auf dem Hub; kein Runner, kein zentraler Ausführungsdienst und kein anderes Gerät liest GitHub dafür.
+- **Wortlaut:** „Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
+  Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
+  Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
+  Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+  In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
+  Nicht ein veralteter Zustand, immer der aktuellste Zustand.
+  Und wenn ich frage, wie viele offene Pull Requests haben wir?
+  Haben die Pull Requests Merge Conflicts?
+  Ja oder nein?
+  Dann müssen alle diese Informationen innerhalb 100 Millisekunden von Agent Hub kommen.
+  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“
+  (Entscheid des Auftraggebers vom 2026-12-14, über den Agenten erteilt.)
+- **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
+  Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.
+  Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7 für die Core-Repositories; für jedes andere Repository bleibt alles versiegelt ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
+  Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
+- **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
+
+<a id="e-84"></a>
+
+### E-84 – VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM: genau 12 Grössen, jede Anforderung nennt die Kerne
 
 - **Datum:** 2026-12-14
 - **Regel:**
@@ -3624,12 +3669,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Das ersetzt die früheren Fassungen dieses Punkts.
   9. **10 % Referral im Preis.**
      Die Plattform zahlt 10 % Referral; der Paketpreis rechnet es ein, indem er durch 0,9 geteilt wird (Punkt 7).
-     Wie das Referral gezahlt wird, regelt Regel E-84, Pull Request #1104.
+     Wie das Referral gezahlt wird, regelt die Regel von Pull Request #1104.
   10. **Ein ganzer Mac Mini kostet so viel wie eine VM mit 12 Paketen.**
       Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)), ein ganzer Mac Mini, kostet je Stunde genau so viel wie eine VM mit 12 Paketen: 12 × 0,072 = 0,864 USD.
       Der Preis wird aus dem Paketpreis abgeleitet (Schlüssel `mac_packages: 12` der Preisliste), nie als zweite Zahl geführt.
       Er ersetzt die 1,44 USD pro Stunde, die die Preisliste vorher nur zur Abrechnung behielt, und die öffentliche Seite zeigt ihn.
-      Wie ein Mac Mini gebucht wird (für 24 Stunden), regelt Regel E-85, Pull Request #1106.
+      Wie ein Mac Mini gebucht wird (für 24 Stunden), regelt die Regel von Pull Request #1106.
   11. **Geräteklassen.**
       Das Verhältnis von RAM und Festplatte zu den Kernen gehört zu einer Geräteklasse; die Eingabe bleibt in jeder Klasse die Anzahl Kerne, 1 bis 12.
       Klasse M6: 1 Kern, 2 GiB RAM und 15 GiB Festplatte je Paket, 0,072 USD je Paket und Stunde, wie in den Punkten 1 bis 10.
@@ -3685,14 +3730,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zu den Einzelheiten der Umsetzung: „eigenständig arbeiten und selber entscheiden“
 - **Bezug:** **Ändert** [E-79](#e-79) Punkt 1: Der Kunde wählt Kerne und RAM nicht mehr unabhängig voneinander, sondern nur die Anzahl Pakete; die Punkte 2 bis 4 von E-79 bleiben, und die grösste Grösse erfüllt Punkt 2.
   Zu E-79 Punkt 5 (Preis je Kern nach Chip-Generation): Der Paketpreis ist vorerst für jede Generation gleich; ein Preis je Generation bleibt offen.
-  Mit Punkt 11 ändert E-83 auch E-79 Punkt 3 (die Klasse M5 läuft nur auf den eigenen Geräten des Betreibers, ihr Verhältnis ist offen) und Punkt 4 (die Kapazität ist an eine Geräteklasse gebunden).
+  Mit Punkt 11 ändert E-84 auch E-79 Punkt 3 (die Klasse M5 läuft nur auf den eigenen Geräten des Betreibers, ihr Verhältnis ist offen) und Punkt 4 (die Kapazität ist an eine Geräteklasse gebunden).
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46); hält [E-78](#e-78) (der Hub entscheidet die Grösse, das Gerät führt aus).
   Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)) ist keine Lima-VM und kein Paket; sein Preis folgt aus dem Paketpreis (Punkt 10).
 - **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: der Katalog `contracts/vm/packages.json`, die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen,
   die Kerne der Session-VM je Workgroup, die Preisliste vom 2026-12-14 (nicht in Kraft) und für Punkt 8 die öffentliche Route des Hubs `GET /api/public/vm-offers` mit den 12 Angeboten, ihren Preisen und dem Rechner.
   Die Seite selbst (Punkt 8) kommt mit einem eigenen Pull Request.
   Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), das Verhältnis der Klasse M5 (Entscheid des Auftraggebers; bis dahin der Zwischenwert von Punkt 11),
-  die Beschränkung der Geräte der Klasse M5 auf den Workspace des Betreibers (Punkt 11, eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu Regel E-84 (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  die Beschränkung der Geräte der Klasse M5 auf den Workspace des Betreibers (Punkt 11, eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zur Regel von Pull Request #1104; was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -3860,7 +3905,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   vorgelegt. (1) „Agent Hub“ heisst die zentrale Seite der Plattform: die Hub-Anwendung und der zentrale
   Ausführungsdienst von [E-62](#e-62).
   Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
-  die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet. (2) Ein Gerät
+  die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet.
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)). (2) Ein Gerät
   braucht einen Schlüssel, um sich beim Hub anzumelden.
   Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
   dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
@@ -3934,7 +3980,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - Die Zitate von [E-78](#e-78) und [E-79](#e-79) sind Auszüge aus gesprochenen Anweisungen; „lim-VM“ steht für „Lima-VM“, „Agent“ für agent.dfx.swiss.
   Jede Auslassung
   ist mit „[…]“ gekennzeichnet; ausgelassen sind unter anderem die Namen der Geräte.
-- Die Zitate von [E-83](#e-83) sind ungekürzte schriftliche Anweisungen, mit ihren Tippfehlern; „LIM VM“ steht für „Lima-VM“.
+- Die Zitate von [E-84](#e-84) sind ungekürzte schriftliche Anweisungen, mit ihren Tippfehlern; „LIM VM“ steht für „Lima-VM“.
   Die Zahlen der Herleitung des Preises (Punkt 7) stehen in der Schreibweise des Auftrags.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
   Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
@@ -4112,6 +4158,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
+    Seit dem Entscheid vom 2026-12-14 ([E-66](#e-66), Ergänzung) gibt es `outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed`, `request_nonce_removed` und die Archive der Chunks (`context_chunk_removed`, `attachment_chunk_removed`) nicht mehr; die Zahlen oben sind der Stand davor
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
@@ -4144,12 +4191,12 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts)
   - Schließt: CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
-- Regel / Stelle: [E-79](#e-79), [E-83](#e-83) Mindesthardware und Preis
+- Regel / Stelle: [E-79](#e-79), [E-84](#e-84) Mindesthardware und Preis
   - Gebauter Stand heute: Seit [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (Pull Request #1085) hat jede Lima-VM des Hubs eine der 12 Paketgrössen, jede Anforderung nennt die Kerne, die Session-VM hat die Kerne ihrer Workgroup (`session_vm_cpus`), und die CI dieses Repositorys bestellt höchstens 12 Kerne und 24 GiB.
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
-    Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-83 Punkt 5).
-    Die beiden Mac Studio der Klasse M5 bedienen heute auch andere Organisationen, obwohl die Klasse M5 nur dem Workspace des Betreibers gehört (E-83 Punkt 11).
-    Das Verhältnis der Klasse M5 ist offen; bis zum Entscheid gilt der Zwischenwert 2 GiB RAM und 15 GiB Festplatte je Kern (E-83 Punkt 11)
+    Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).
+    Die beiden Mac Studio der Klasse M5 bedienen heute auch andere Organisationen, obwohl die Klasse M5 nur dem Workspace des Betreibers gehört (E-84 Punkt 11).
+    Das Verhältnis der Klasse M5 ist offen; bis zum Entscheid gilt der Zwischenwert 2 GiB RAM und 15 GiB Festplatte je Kern (E-84 Punkt 11)
   - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation und Verhältnis der Klasse M5: Entscheid des Auftraggebers; Abrechnung: eigener Auftrag des Auftraggebers; Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16

@@ -45,7 +45,7 @@
 - two devices differ: two runner versions give a different machine, at a different cost, for the same size name.
 - verdict: moves
 - why: the hub owns the catalogue and sends concrete cpus, memory and disk (and the default) with every VM order; the device only clones with those figures.
-- since ADR-1085 (2026-12-14, rule E-83): there is no catalogue of names and no default; a size is N cores (1 to 12) with 2048·N MiB and 15·N GiB disk, every request names `cpus`, the browser VM and the login VM name 4 at their request site, and the old names are read only from history and old device files (`standard` 4, `large` 8, `xlarge` 12 cores).
+- since ADR-1085 (2026-12-14, rule E-84): there is no catalogue of names and no default; a size is N cores (1 to 12) with 2048·N MiB and 15·N GiB disk, every request names `cpus`, the browser VM and the login VM name 4 at their request site, and the old names are read only from history and old device files (`standard` 4, `large` 8, `xlarge` 12 cores).
   What stays: the rule N -> memory and disk is still compiled into the device.
 - adr538: none
 - risk: medium
@@ -60,7 +60,7 @@
 - two devices differ: a task placed on a `large` device cannot get the `xlarge` its script declares, while another device could give it; the session just fails.
 - verdict: moves
 - why: the cap becomes a device attribute the hub holds and uses for placement and for accepting the size; the device keeps only the physical refusal when its RAM cannot hold the VM (WV-10).
-- since ADR-1085 (2026-12-14, rule E-83): the setting is `WORKVM_MAX_CPUS`, a number of cores 1 to 12 (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; a size outside the 12 packages is refused with `vm_size_invalid`.
+- since ADR-1085 (2026-12-14, rule E-84): the setting is `WORKVM_MAX_CPUS`, a number of cores 1 to 12 (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; a size outside the 12 packages is refused with `vm_size_invalid`.
   The cap is still a device setting the hub does not know.
 - adr538: none
 - risk: high
@@ -76,7 +76,7 @@
 - two devices differ: two runner versions resolve the same command differently (different shell-parsing rules), so the same job gets another size, another cost or a refusal.
 - verdict: moves
 - why: ADR-538 section 4a moves the check into the session's guest, which hands the declared need as metadata; the size is then chosen against the hub's catalogue (WV-01), not the device's.
-- since ADR-1085 (2026-12-14, rule E-83): a declaration names `cpus=N` (memory, if named, exactly 2·N GiB); the larger of the declared and the requested cores counts and is recorded, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
+- since ADR-1085 (2026-12-14, rule E-84): a declaration names `cpus=N` (memory, if named, exactly 2·N GiB); the larger of the declared and the requested cores counts and is recorded, and a call with neither is refused with `vm_size_invalid` instead of running on `standard`.
 - adr538: P7
 - risk: medium
 
@@ -244,7 +244,7 @@
 - names: `agent_runner.workvm.manager:WorkVms.pool_pass`, `agent_runner.workvm.manager:WorkVms._from_pool`, `agent_runner.workvm.manager:POOL_HEALTH_TIMEOUT`, `agent_runner.workvm.manager:Settings.pool_size`, `agent_runner.config:Config.workvm_pool_size`
 - kind: schedule, estimate, threshold, fallback
 - decides: how many speculative standard VMs are kept booted, that none is started while a request waits or into the RAM of the last free standard VM, and that an unhealthy entry falls back to a cold clone.
-- since ADR-1085 (2026-12-14, rule E-83): a pool work VM has 4 cores (the former `standard`), and a request takes it only when it names 4 cores; any other request gets a fresh clone.
+- since ADR-1085 (2026-12-14, rule E-84): a pool work VM has 4 cores (the former `standard`), and a request takes it only when it names 4 cores; any other request gets a fresh clone.
 - inputs: `WORKVM_POOL_SIZE` (default 1), the local queue, RAM, disk.
 - hub knows today: `pool_ready` in the capacity report.
 - two devices differ: start times and free RAM differ per device setting.

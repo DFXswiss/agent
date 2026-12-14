@@ -8,7 +8,7 @@ the action record of §4 is text only - no picture after an action -, and §7 an
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a);
 §6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture.
 Until then this decision holds as written.
-Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): the browser VM is requested with 4 cores and 8 GiB, named at the request site, and billed by its cores, not as size `standard`.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): the browser VM is requested with 4 cores and 8 GiB, named at the request site, and billed by its cores, not as size `standard`.
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
 - Deviates from DESIGN.md: no

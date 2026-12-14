@@ -1035,7 +1035,7 @@
         },
         {
           "type": "object",
-          "description": "a size that is no number of packages 1 to 12, a size name or a missing size of a call that must obtain a VM (rule E-83, ADR-1085 D2 and D8)",
+          "description": "a size that is no number of packages 1 to 12, a size name or a missing size of a call that must obtain a VM (rule E-84, ADR-1085 D2 and D8)",
           "properties": {
             "code": {
               "type": "string",

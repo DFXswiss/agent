@@ -1,4 +1,4 @@
-"""E-78: runner devices are plain, interchangeable VM hosts (KONZEPT E-78, with E-62, E-76, E-79 and E-83).
+"""E-78: runner devices are plain, interchangeable VM hosts (KONZEPT E-78, with E-62, E-76, E-79 and E-84).
 
 The rule is the owner's and has no exceptions. This test keeps three things from changing unnoticed:
 
@@ -40,8 +40,8 @@ RULE_TEXTS = {
         "**Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern.",
         "### E-79 \N{EN DASH} Der Kunde bestellt CPU-Kerne und RAM",
         "Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.",
-        "**Geändert durch [E-83](#e-83)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.",
-        "### E-83 \N{EN DASH} VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM",
+        "**Geändert durch [E-84](#e-84)** (2026-12-14): Kerne und RAM sind nicht mehr unabhängig frei wählbar.",
+        "### E-84 \N{EN DASH} VM-Kapazität gibt es nur in Paketen zu 1 CPU-Kern und 2 GiB RAM",
         "**Ein Paket ist 1 CPU-Kern und 2 GiB RAM.**",
         "**Jede Anforderung nennt die Kerne.**",
         "**Alle Arten gleich.**",
@@ -100,7 +100,7 @@ DEVIATIONS = frozenset(
         "E-62 Telegram-Brücke des gehosteten Orchestrators",
         "E-76 Ein Gerät entscheidet nichts",
         "E-78 Runner-Geräte sind austauschbare VM-Hoster",
-        "E-79, E-83 Mindesthardware und Preis",
+        "E-79, E-84 Mindesthardware und Preis",
     }
 )
 LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")

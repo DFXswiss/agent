@@ -1,6 +1,6 @@
 """U-HUB-core (public offers): `GET /v1/public/vm-offers` without sign-in - the twelve offers of class M6 only, the
 Mac with its minimum, the estimate of the calculator and its refusals; the prices are those of the price list of
-2026-12-14 while no list of packages is in force, else those of the list in force (rule E-83 point 8, rule E-58,
+2026-12-14 while no list of packages is in force, else those of the list in force (rule E-84 point 8, rule E-58,
 ADR-1085 D11 and D14, owner decision of 2026-12-14 on the device classes)."""
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def test_the_prices_are_those_of_the_list_of_2026_12_14() -> None:
         offers.MAC_PACKAGES,
         offers.MAC_MINIMUM_HOURS,
     )
-    # the origin of the price (rule E-83): a Mac mini M6 and a year of electricity over the package-hours of a year at
+    # the origin of the price (rule E-84): a Mac mini M6 and a year of electricity over the package-hours of a year at
     # 25 % utilisation, after the 10 % referral, rounded up; the price recovers the cost
     cost = Decimal("1700.89")
     package_hours = 12 * 8760 // 4

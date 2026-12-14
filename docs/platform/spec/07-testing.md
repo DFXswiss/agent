@@ -414,8 +414,9 @@ and the agent tool.
 - ID: E2E-62
   - Name: Test runs as platform operations (KOR-43, ADR-080)
   - Topology: T1
-  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user opens the red run's log in the browser and downloads it; the task is closed
-  - Asserted outcomes: Operation results `failed` (exit code 1, log over 1 MiB, not truncated) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; `test.run` events and chat cards for both runs; the log viewer shows the last line and the download has exactly the logged bytes; the implicit start wrote `starting` before `created`;
+  - Steps (summary): Runner with work VMs in self mode (no fixed number of VMs, warm pool of two); the session runs one command in its work VM (implicit start), runs the tests with `test.run` (red, printing more than 1 MiB), fixes the code, runs them again (green) and opens a draft pull request; the user sees the red run's card; the task is closed
+  - Asserted outcomes: Operation results `failed` (exit code 1, a log reference over 1 MiB, kept nowhere) then `passed` (exit code 0), each in its own run VM deleted with `run_ended` right after its run; the hub holds no object of kind `log` or `workspace` of the task (ADR-080 and ADR-631, addenda of 2026-12-12); `test.run` events and chat cards for both runs;
+    the red card says "Full log not kept by the hub" without a viewer; the implicit start wrote `starting` before `created`;
     after closing the task the work VM is `deleted` with `task_closed`; run VM start times in the artefacts; no plaintext at the hub.
     Duplicates during a run, a restart in the middle of a run, the time limit, credit used up and the runtime charges of work and run VMs are covered by the runner's tests with real PostgreSQL
 - ID: E2E-63
@@ -452,7 +453,7 @@ and the agent tool.
     Second part: an org device that is the only device of its workgroup is killed while its session works and started again with its VMs; killed again during the next turn, its VMs deleted before it starts (a reboot)
   - Asserted outcomes: Before the deadline nothing moves and the prompt waits for the device; after it the lost session has `interrupted_at` and the audit `session.interrupted`, ends `stopped/device_failed`, its run `failed/device_failed`;
     the successor runs on B with `failover_of`, first transition `requested/device_failed`, the same Claude session (`--resume <id>`, recorded ID), the first turn and the failover notice with the cancelled run in the model request, the interrupted instruction first (the session repeats the run, it passes on B), then the waiting prompt; the task shows the failover line;
-    A back: no live session of the task on A, no transition or operation of the lost session after its end, the cancelled run unchanged at the hub, its log captured by A (`error/restart` with log, a complete log object of the lost session).
+    A back: no live session of the task on A, no transition or operation of the lost session after its end, the cancelled run unchanged at the hub, its record ended by A (`error/restart` with a log reference kept `nowhere`, no log object of the lost session at the hub, ADR-080 addendum of 2026-12-12).
     The interruption (kill to the successor's first `working`) is printed (`KOR58 interruption_ms=`).
     One device: the task is `scheduling/device_failed` (API), attention `blocked/device_failed`, the interrupted notice on the task, no move; after the restart the same session goes on (mark cleared, audit `session.interruption_ended`, the held answer arrives);
     after the reboot the lost session is `failed` (`device_shutdown`/`guest_unreachable`) and the successor on the same device (`failover_of`) continues the conversation with the interrupted instruction; plaintext scan clean
@@ -753,6 +754,7 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown; each visit prints a `PAGE-BUDGET …` line.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
@@ -972,11 +974,18 @@ starts only the jobs that decide something about it: `platform-static`, which th
 `platform-pr-check`, one job of seconds.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
-`scripts/affected_tests.py`, #621) selects all twenty-eight shards, the guest tests and the whole gate for an event that
-is no pull request; the shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured
-worker-seconds of `tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen,
-0.745 s per worker-second, within the 390 s a 9-minute job leaves after its setup), and `combine` checks that every
-module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces 100 %.
+`scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
+pull request.
+The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured worker-seconds of
+`tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen, 0.745 s per
+worker-second, within the 390 s a 9-minute job leaves after its setup).
+`plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
+shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
+the scripts.
+A test file that alone holds more than the limit runs in a shard of its own, and the log of `plan` names it to be split
+(ADR-552).
+`combine` checks that every module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces
+100 %.
 A manual run of `test`
 runs the four legacy shards, `timing` and `pytest` with `fail_under`.
 The selection of `plan` for a pull request (the
@@ -992,7 +1001,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch only (ADR-863)
-  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: twenty-eight shards of `tests/platform` (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
+  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
     the macOS code paths run on Linux with injected tools

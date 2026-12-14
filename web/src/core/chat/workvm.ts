@@ -83,7 +83,8 @@ export interface WorkvmRun extends CommandMeasures {
    * 2026-12-12, `body_workvm_run`). */
   readonly output?: string;
   readonly output_bytes: number;
-  /** The complete output as an encrypted log object when it was longer than `output` (optional, ADR-080 §3). */
+  /** The log reference when the output was longer than the event keeps (optional, ADR-080): its size and where it
+   * stays, or an encrypted log object the hub stored before 2026-12-12. */
   readonly log?: LogRef | null;
   /** The declared need, the size and the reason of an `exec` job (optional, ADR-390). */
   readonly resources?: WorkvmResources;

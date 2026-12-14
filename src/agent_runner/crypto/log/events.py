@@ -108,6 +108,7 @@ class KindRule:
 _ORG_ENTRY = {"wg": "empty", "task": "empty", "ref": "entry"}
 _WG_ENTRY = {"wg": "scope_id", "ref": "entry"}
 _WG_TASK = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "empty"}
+_WG_WORKLOG = {"wg": "scope_id", "task": "set", "session": "empty", "ref": "set"}
 _SESSION = {"wg": "scope_id", "task": "set", "session": "set"}
 _SESSION_INPUT = {"wg": "scope_id", "task": "set", "session": "set", "ref": "empty"}
 _LEVEL_RULES = {"task": "empty", "session": "empty", "ref": "empty"}
@@ -189,6 +190,8 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("task.fields", "wg", (USER,), WG_WRITE, _WG_TASK),
     # the name of the task's main agent (ADR-095 section 2): written by people only, with the right of the title
     KindRule("task.agent_name", "wg", (USER,), WG_WRITE, _WG_TASK),
+    # the note of a work log (ADR-906 section 9): ref = the log's ID, written by people with the right of the title
+    KindRule("task.worklog", "wg", (USER,), WG_WRITE, _WG_WORKLOG),
     KindRule("prompt", "wg", (USER,), WG_WRITE, _WG_TASK),
     # keys the starter types into a local session (ADR-308 section 6)
     KindRule("session.input", "wg", (USER,), WG_WRITE, _SESSION_INPUT),

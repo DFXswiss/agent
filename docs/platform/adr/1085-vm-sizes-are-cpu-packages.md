@@ -1,9 +1,9 @@
 # ADR-1085: VM sizes are CPU packages - 1 core and 2 GiB, 1 to 12, and every request names the cores
 
-Status: Accepted (2026-12-14; rule E-83 of the owner, the details decided by the coordinator of the task on the owner's order „eigenständig arbeiten und selber entscheiden“).
+Status: Accepted (2026-12-14; rule E-84 of the owner, the details decided by the coordinator of the task on the owner's order „eigenständig arbeiten und selber entscheiden“).
 Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, ADR-538 and ADR-820 where they state a VM size as a rule (section "Amended decisions").
 
-- [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-79](../KONZEPT.md#e-79), [E-78](../KONZEPT.md#e-78), [E-15](../KONZEPT.md#e-15), [Idee 46](../KONZEPT.md#k-idee-46), [A25](../KONZEPT.md#a-25)
+- [KONZEPT](../KONZEPT.md): [E-84](../KONZEPT.md#e-84), [E-79](../KONZEPT.md#e-79), [E-78](../KONZEPT.md#e-78), [E-15](../KONZEPT.md#e-15), [Idee 46](../KONZEPT.md#k-idee-46), [A25](../KONZEPT.md#a-25)
 - Deviates from DESIGN.md: no
 - Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked on a device of class M6.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
@@ -16,7 +16,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 
 ## Context
 
-The owner, 2026-12-14 ([E-83](../KONZEPT.md#e-83), quoted there in full): the money is earned by renting Lima VM capacity, the central hub is free of charge, RAM and CPU are coupled, the largest package sold is 12 cores and 24 GB, and „agent hub soll nur noch diese 12 Möglichkeiten anbieten […] auch alle LIM VM die Agent Hub vergibt“.
+The owner, 2026-12-14 ([E-84](../KONZEPT.md#e-84), quoted there in full): the money is earned by renting Lima VM capacity, the central hub is free of charge, RAM and CPU are coupled, the largest package sold is 12 cores and 24 GB, and „agent hub soll nur noch diese 12 Möglichkeiten anbieten […] auch alle LIM VM die Agent Hub vergibt“.
 „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“
 The price is 0.072 USD per package and hour, calculated as the owner ordered: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“, and „wir zahlen 10% Refferal“; asked how the price should deal with the 10 % leaving the revenue, the owner chose 0.072 USD (D11).
 Overbooking is explicitly not yet ordered.
@@ -27,7 +27,7 @@ Auf einem Laptop laufen eine Handvoll Agenten, auf der Plattform Dutzende gleich
 Wer so arbeiten will, hat lokal keine Alternative.“ the owner wrote: „das hast du korrekt erkannt! wichtig: stell sicher dass agent.dfx.swiss auf der website exakt das als vorteil verkauft und präsentiert“; and: „das können wir im marketing nutzen! bereits ab 0.065 USD pro Stunde nutzbar, im sekundentakt abgerechnet“ (D14).
 On the Mac mini: „ein macMini kostet gleich viel wie das 12 Kern CPU VM“ (D11).
 On the calculator: „wir sollten auf der webiste auch einen kleinen rechner haben wo man auswählen kann wieviel ram ein agent braucht und dann kann man sich ausrechnen was es kostet welche anzahl von ki agenten autonom laufen zu lassen. wichtig: wir vermarkten vor allem autonome agenten die man in hoher stückzahl laufen lassen kann“ (D14).
-On what the page sells (verbatim in [E-83](../KONZEPT.md#e-83)): AI agents in the cloud that can use a whole Mac mini, rented as a Mac mini, or request an Ubuntu VM, so they work autonomously with the environment they need and scale beyond local hardware (D14):
+On what the page sells (verbatim in [E-84](../KONZEPT.md#e-84)): AI agents in the cloud that can use a whole Mac mini, rented as a Mac mini, or request an Ubuntu VM, so they work autonomously with the environment they need and scale beyond local hardware (D14):
 „Es geht hier darum, Agenten einfach laufen lassen zu können in hoher Zahl mit hoher Zuverlässigkeit, die alles besitzen, was sie brauchen, um arbeiten zu können.“
 On device classes (D15): „ok, klarer Plan: wir machen verschiedene M Klassen.
 Bei M6 ist es wie bereits besprochen.
@@ -159,8 +159,8 @@ Origin of 0.072 USD, the owner's rule: the purchase of one device plus its elect
 - Check: 26'280 × 0.072 × 0.9 = USD 1'702.94.
 
 This replaces the earlier 0.065 USD (the same calculation without the referral).
-How the referral is paid is not part of this decision: it is rule E-84, pull request #1104.
-How a whole Mac mini is booked (for 24 hours) is rule E-85, pull request #1106; this decision sets only its price.
+How the referral is paid is not part of this decision: it is the rule of pull request #1104.
+How a whole Mac mini is booked (for 24 hours) is the rule of pull request #1106; this decision sets only its price.
 
 Reason: the owner's orders quoted in the context, and for the Mac „ein macMini kostet gleich viel wie das 12 Kern CPU VM“; deriving the Mac price from the package price keeps the two from ever drifting apart when the package price changes.
 
@@ -196,7 +196,7 @@ It answers the 12 offers with cores, RAM, disk and price per hour from the catal
 The hub computes that result, not the page ([E-58](../KONZEPT.md#e-58)).
 
 The public page agent.dfx.swiss is built in a separate pull request; it reads only that route.
-What it must present (rule E-83 point 8):
+What it must present (rule E-84 point 8):
 
 - above all autonomous AI agents that run in high numbers with high reliability, each with everything it needs: an Ubuntu VM on request, a whole Mac mini as a dedicated Mac ([ADR-325](325-dedicated-mac.md)), scalable beyond local hardware;
 - parallelism as the main advantage: many agents at once, around the clock, steerable from the phone and visible to the team;

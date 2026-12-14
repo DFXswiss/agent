@@ -144,28 +144,6 @@ def test_emit_writes_a_session_event(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert env.entered == ["begin", "commit"]
 
 
-def test_the_capturer_stores_the_output_as_a_log(monkeypatch: pytest.MonkeyPatch) -> None:
-    import agent_runner.contexts.env as contexts_env  # noqa: PLC0415
-    import agent_runner.contexts.logs as contexts_logs  # noqa: PLC0415
-
-    stored: list[tuple[str, int]] = []
-
-    async def store_log(env: Any, owner: Any, *, ref: str, total: int, pieces: Any) -> dict[str, Any]:
-        stored.append((ref, total))
-        return {"object_id": "x"}
-
-    found: dict[str, Any] = {"env": None}
-    monkeypatch.setattr(contexts_logs, "store_log", store_log)
-    monkeypatch.setattr(contexts_env, "contexts_for", lambda ctx: found["env"])
-    capture = service.Capturer(SimpleNamespace(config=SimpleNamespace(log_max_mib=1)))
-    identity = Identity("o", "w", "t", "s")
-    shell: Any = None
-    assert asyncio.run(capture(cast(Any, None), shell, identity, "j-00000000000a", 10)) is None
-    found["env"] = "env"
-    assert asyncio.run(capture(cast(Any, None), shell, identity, "j-00000000000a", 10)) == {"object_id": "x"}
-    assert stored == [("j-00000000000a", 10)]
-
-
 # -- executors ---------------------------------------------------------------------------------------------------
 
 

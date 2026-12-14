@@ -1,7 +1,7 @@
 # ADR-1010: Cost monitoring - who causes which costs, and of what kind
 
 Status: Accepted (2026-12-12, the owner's order of the same day)
-Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): for a price list priced per package, the rate of a VM hour is the VM's cores × `per_package_hour` and that of a dedicated Mac hour `mac_packages` (12) × `per_package_hour`; the rates per size name stay for stored history.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): for a price list priced per package, the rate of a VM hour is the VM's cores × `per_package_hour` and that of a dedicated Mac hour `mac_packages` (12) × `per_package_hour`; the rates per size name stay for stored history.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-70](../KONZEPT.md#e-70), [E-66](../KONZEPT.md#e-66), [E-50](../KONZEPT.md#e-50), [E-75](../KONZEPT.md#e-75)
 - Deviates from DESIGN.md: no

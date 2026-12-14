@@ -574,7 +574,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.3
   - Ref: [§7 b2](../KONZEPT.md#k-7-b2)
   - Requirement: … and historised.
-  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows kept in their archives ([E-66](../KONZEPT.md#e-66), ADR-111 §7); Prometheus retention as in the existing stack.
+  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows deleted without a copy since 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14; kept in archives from 2026-12-08 until then); Prometheus retention as in the existing stack.
   - Comp: HUB, MON
   - Spec: 02 §2.8
   - Tests: E2E-17
@@ -1115,7 +1115,7 @@ row adds `R-` rows with their tests and replaces the row here.
   - Ref: [Idee 27](../KONZEPT.md#k-idee-27)
   - Requirement: Temporary test VMs: every test run gets an isolated temporary Lima VM; results, logs and exit codes stored; VM removed even on failure.
   - Status: gebaut
-  - As built today: Operation `test.run`: a fresh VM per run, result with exit code and summary, the complete log kept encrypted outside the VM, the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
+  - As built today: Operation `test.run`: a fresh VM per run, result with exit code, summary and a log reference `{bytes, kept: "nowhere"}` (ADR-080 addendum), the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
   - Package: KOR-43
 - ID: K-28
   - Ref: [Idee 28](../KONZEPT.md#k-idee-28)
@@ -1643,7 +1643,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
-    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; a log keeps its own limit (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB)
+    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bounds nothing (no log stored, ADR-080 addendum)
 - ID: E-68
   - Ref: [E-68](../KONZEPT.md#e-68)
   - Rule (short): All development happens on agent.dfx.swiss: an org admin names the organization's skill source (a GitHub repository, a branch or commit and a manifest; optionally per workgroup), and every session - main session, subagent, a session started again - gets the complete set of the team's Claude Code skills pinned to a commit, read-only;
@@ -1730,7 +1730,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): A customer freely chooses exactly two things for every VM, the number of CPU cores and the RAM, and gets a VM with exactly these values; so does a CI run.
     No VM offered is larger than fits on an M6 Mac mini with 32 GB of RAM, which is also the minimum hardware of a device, so every VM offered fits every device; who needs more takes several VMs.
     The customer does not choose the device or the chip generation; a core of newer hardware costs more than one of older hardware.
-    Changed by [E-83](../KONZEPT.md#e-83) (2026-12-14): cores and RAM are no longer chosen independently, only the number of packages of 1 core and 2 GiB (1 to 12); the package price is the same on every chip generation for now.
+    Changed by [E-84](../KONZEPT.md#e-84) (2026-12-14): cores and RAM are no longer chosen independently, only the number of packages of 1 core and 2 GiB (1 to 12); the package price is the same on every chip generation for now.
   - Status: teils
   - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) (the 12 package sizes, the largest 12 cores and 24 GiB, no device choice); open: the check of a device's minimum hardware and a price by chip generation ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-80
@@ -1758,12 +1758,17 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
+  - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
+  - Status: offen
+  - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
+- ID: E-84
+  - Ref: [E-84](../KONZEPT.md#e-84)
   - Rule (short): Lima VM capacity is sold only in packages of 1 CPU core and 2 GiB RAM: a VM has N = 1 to 12 packages, exactly 12 sizes, the largest 12 cores and 24 GiB.
     Every package brings 15 GiB disk free of charge; the disk follows from the cores, is never chosen on its own, has no own price and is not overbooked on a device of class M6.
     Every request for a VM states the number of cores N, the only size input; RAM and everything else follow, and a request without cores, outside 1 to 12 or with RAM other than 2N GiB is refused without rounding, fallback or default.
     Session, work, test, browser, subagent and pool VMs and CI runs for GitHub are treated identically.
     The price is 0.072 USD per package and hour held, calculated so that one device and its electricity for a year equal the income of a year at 25 % utilisation after a 10 % referral; overbooking is not ordered yet.
-    How the referral is paid is rule E-84 (pull request #1104), and how a whole Mac mini is booked is rule E-85 (pull request #1106).
+    How the referral is paid is the rule of pull request #1104, and how a whole Mac mini is booked is the rule of pull request #1106.
     A dedicated Mac (a whole Mac mini) costs per hour exactly what a VM of 12 packages costs (12 × 0.072 = 0.864 USD), derived from the package price, never a second number.
     The ratio of RAM and disk belongs to a device class the hub keeps per device: class M6 (above) is the only class sold, offered and priced;
     class M5, the operator's own devices, has an open ratio (interim 2 GiB RAM and 15 GiB disk per core, no disk-sum check, so its devices hold no fewer VMs than before), is never charged and never offered to another organization; the hub derives the class from the device, no member names it.

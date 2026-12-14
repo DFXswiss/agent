@@ -300,6 +300,10 @@ Operation types and parameter examples:
   A pull request text may also show, after its summary and before `<details>`, the sections
   `## Production impact` and `## Depends on` (or `## Depends on / conflicts with`), in either order, each once and at
   most six sentences or lines; no other heading.
+  Where the repository's CONTRIBUTING.md requires them (its lines `Title:` and `Required sections:`), the title
+  starts with the first eight characters of the session ID and ` - `, and both sections are required - a pull request
+  that changes only Markdown files shows `Production impact: none — docs only` instead; `github.merge` and auto-merge
+  refuse a pull request whose title or text breaks that rule, also after an edit on GitHub.
   A text that breaks them is refused with `params_invalid` and a
   message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again.
   Put the

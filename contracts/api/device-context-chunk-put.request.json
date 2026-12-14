@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-context-chunk-put.request.json",
   "title": "PUT /v1/device/contexts/{object}/chunks/{index} request",
-  "description": "Body of PUT /v1/device/contexts/{object}/chunks/{index} (03-api.md section 6.1, ADR-072 section 5): one sealed chunk of a context checkpoint or a log of the session (nonce || AES-GCM, at most 2 MiB + 28 bytes).",
+  "description": "Body of PUT /v1/device/contexts/{object}/chunks/{index} (03-api.md section 6.1, ADR-072 section 5): one sealed chunk of a context checkpoint of the session (nonce || AES-GCM, at most 2 MiB + 28 bytes); the hub takes no log and no workspace copy (ADR-080, addendum of 2026-12-12; ADR-631, addendum of 2026-12-12).",
   "type": "object",
   "properties": {
     "session_id": {
@@ -17,11 +17,9 @@
     "kind": {
       "type": "string",
       "enum": [
-        "context",
-        "log",
-        "workspace"
+        "context"
       ],
-      "description": "kind of the object, read with its first chunk (absent: context); a log is the output of a test run or a work VM job (ADR-080 section 3); a workspace is the copy of the workspace a test.run is handed to another device with (ADR-631 section 8: sealed with the task's scope key like a checkpoint and committed with a context manifest; only to a hub that sends capacity_move)"
+      "description": "kind of the object (absent: context). Only a checkpoint: the hub stores no copy of code, also not encrypted (owner decision of 2026-12-12; ADR-080 and ADR-631, addenda) - the kinds log (the output of a test run or a work VM job) and workspace (the copy of a workspace a test.run was handed over with) are refused"
     },
     "size": {
       "type": "integer",

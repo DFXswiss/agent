@@ -1,4 +1,4 @@
-"""The VM packages of the hub (rule E-83, ADR-1085; 13-work-vm.md section 2).
+"""The VM packages of the hub (rule E-84, ADR-1085; 13-work-vm.md section 2).
 
 A Lima VM has `N` packages, `MIN_CPUS <= N <= MAX_CPUS`, so exactly twelve sizes exist per device class. The number of
 cores `N` is the only size input; RAM and disk follow from it and from the class of the device the VM runs on

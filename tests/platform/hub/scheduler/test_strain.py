@@ -235,8 +235,8 @@ def test_the_slots_of_pending_sessions_count_as_taken() -> None:
     assert decision.detail.endswith(f"not_eligible={MINI}:strained(slots)")
 
 
-def test_the_targets_of_a_move_or_a_handed_run_keep_a_strained_device_with_room() -> None:
-    """The targets of ADR-631 (a moved task, a handed test run or CI check, a child placed elsewhere) are judged
+def test_the_targets_of_a_move_or_a_child_keep_a_strained_device_with_room() -> None:
+    """The targets of ADR-631 (a moved task, a child placed elsewhere) are judged
     without the strain (`agent_hub.capacity.room.eligible`): their own room test decides, so a device that is not
     strained but lacks the RAM a start needs never takes away a strained device that has it (Review 1 of #910)."""
     tight = device(

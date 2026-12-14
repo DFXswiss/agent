@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/public-vm-offers.response.json",
   "title": "GET /v1/public/vm-offers response",
-  "description": "Body of GET /v1/public/vm-offers (anon; 03-api.md section 4.1, rule E-83 point 8, ADR-1085 D14, rule E-58: the hub computes every figure): the twelve offers of the class sold, M6, with cores, RAM, disk and price per hour, the dedicated Mac with its minimum, and with both query parameters the estimate of the calculator; class M5 never appears. The prices are those of the price list in force when it names per_package_hour (charged true), else those of the price list of 2026-12-14 (charged false, price_list_valid_from null).",
+  "description": "Body of GET /v1/public/vm-offers (anon; 03-api.md section 4.1, rule E-84 point 8, ADR-1085 D14, rule E-58: the hub computes every figure): the twelve offers of the class sold, M6, with cores, RAM, disk and price per hour, the dedicated Mac with its minimum, and with both query parameters the estimate of the calculator; class M5 never appears. The prices are those of the price list in force when it names per_package_hour (charged true), else those of the price list of 2026-12-14 (charged false, price_list_valid_from null).",
   "type": "object",
   "properties": {
     "vm_class": {

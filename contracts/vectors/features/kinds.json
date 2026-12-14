@@ -7,7 +7,8 @@
     "type.profile": "work_management",
     "topic.key": "work_management",
     "milestone.profile": "milestones",
-    "milestone.item": "milestones"
+    "milestone.item": "milestones",
+    "task.worklog": "work_management"
   },
   "resync": {
     "on": [
@@ -48,6 +49,7 @@
       "topic.key",
       "type.profile",
       "workflow.profile",
+      "task.worklog",
       "workvm.state"
     ],
     "off": [

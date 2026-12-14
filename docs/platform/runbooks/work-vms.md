@@ -193,11 +193,11 @@ for the disk the device can give work VMs (about 100 GiB each, stopped ones incl
   `task.queue_wait` names each request or why the task stays; with the gate off a session released before still ends and
   moves, and open release marks are still cleared): while a device is short - its capacity warning is on and a work start waits longer than 60 s there
   (`03-api.md` §4.6.2) -, the hub moves its tasks to a device with room (an idle one between turns, a turn that waits for its work
-  VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents and hands test runs
-  and CI checks there.
+  VM and did nothing outside the platform yet by a cut and a repeat there), places new subagents there;
+  test runs and CI checks stay on their device (ADR-631, addendum of 2026-12-12).
   On the short device this shows as sessions ending `stopped` with `device_short` and their work
   VMs deleted with `session_ended`, a waiting request ending `device_short` (log `runner.workvm withdrawn task_id=…
-  requests=… starts=…`), audit rows `task.moved` and `ci.handover`, and the note "Moved to … because … had no room" on
+  requests=… starts=…`), audit rows `task.moved`, and the note "Moved to … because … had no room" on
   the task page.
   That is by design, not a fault.
   A `workvm_start_wait` alert while another device has room means the
