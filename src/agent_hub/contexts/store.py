@@ -8,8 +8,8 @@ device under the same object ID is `409 id_conflict`. A chunk is stored once: th
 `replayed: true`, other bytes at a stored index (or any chunk after the commit) `409 id_conflict`. A sealed chunk is
 at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` (`413 size_exceeded`). Quotas
 (`413 quota_exceeded` with `detail.quota {scope, limit, used}`): the sealed bytes of one checkpoint stay within
-`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (those of one log within `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; the refusal names the
-limit that applied), those of every checkpoint of the organisation within
+`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (the only kind the hub takes since 2026-12-12; a log or a workspace copy is
+refused, ADR-080 and ADR-631, addenda), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
 requested, declared?}` (actor the device, result `denied`) in a transaction of its own, after the refused one was

@@ -334,12 +334,13 @@ class HubConfig:
     context_org_bytes: int = DEFAULT_CONTEXT_ORG_BYTES
     """`AGENT_HUB_CONTEXT_ORG_BYTES`: the sealed checkpoint bytes of all tasks of one organisation."""
     log_keep: int = DEFAULT_LOG_KEEP
-    """`AGENT_HUB_LOG_KEEP`: complete logs kept per task; older ones are deleted on a commit (ADR-080 section 3)."""
+    """`AGENT_HUB_LOG_KEEP`: bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12); still read
+    and checked so a deployment that sets it keeps starting."""
     log_org_bytes: int = DEFAULT_LOG_ORG_BYTES
-    """`AGENT_HUB_LOG_ORG_BYTES`: the sealed log bytes of all tasks of one organisation (apart from the checkpoints)."""
+    """`AGENT_HUB_LOG_ORG_BYTES`: bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12)."""
     log_max_object_bytes: int = DEFAULT_LOG_MAX_OBJECT_BYTES
-    """`AGENT_HUB_LOG_MAX_OBJECT_BYTES`: the sealed bytes of one log (ADR-080 section 3); a log is not held to the
-    limit of a checkpoint (`context_max_object_bytes`)."""
+    """`AGENT_HUB_LOG_MAX_OBJECT_BYTES`: bounds nothing since the hub stores no log (ADR-080, addendum of
+    2026-12-12); still named as `log_max_object_bytes` in the device state's `contexts` for older runners."""
     attachment_org_bytes: int = DEFAULT_ATTACHMENT_ORG_BYTES
     """`AGENT_HUB_ATTACHMENT_ORG_BYTES`: the sealed bytes of every attachment of prompts of one organisation (ADR-109
     section 3)."""

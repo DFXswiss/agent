@@ -461,7 +461,7 @@ main session failed and no retry is pending; `closed` only by user action.
   - Notes: `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set.
     Only complete objects are listed or downloaded.
     Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 1, `agent_hub.config.DEFAULT_CONTEXT_KEEP`; 3 before HOT-37 part 2;
-    each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08, a log `AGENT_HUB_LOG_MAX_OBJECT_BYTES`) they are deleted (moved to the archives, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
+    each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08; no log is stored since 2026-12-12, ADR-080 addendum of 2026-12-12) they are deleted (moved to the archives, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
     a checkpoint holds the transcript and a git reference (`git.json` v2: repository, branch, pushed and unpushed commit per repository directory) and no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; until then it held what git did not hold);
     the checkpoints and logs of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago leave the table by the job `storage.context_retention`; no bundle of `github.bundle` enters a checkpoint (ADR-111 addendum 2026-12-08, point C); uploads without a chunk for 6 h leave it by the job `contexts.expire`;
     since E-66 every such delete is a move into `context_object_removed` / `context_chunk_removed` (§2.10).
@@ -1157,7 +1157,7 @@ plus `removed_seq` bigint `GENERATED ALWAYS AS IDENTITY` PRIMARY KEY (the order 
 timestamptz NOT NULL default `now()`.
 The AFTER DELETE trigger `<table>_removed` on the live table runs the function
 `hub.<table>_removed()` and copies every deleted row - by a retention job (`storage.context_retention`, the bounds of
-`AGENT_HUB_CONTEXT_KEEP` / `AGENT_HUB_LOG_KEEP` at a commit, `contexts.expire`, `attachments.expire`,
+`AGENT_HUB_CONTEXT_KEEP` at a commit (`AGENT_HUB_LOG_KEEP` until 2026-12-12), `contexts.expire`, `attachments.expire`,
 `outbox.prune_receipts`, the rollup pass), by the previous hub code or by `ON DELETE CASCADE`.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of

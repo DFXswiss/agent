@@ -91,9 +91,9 @@
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
    status, connection_of?, dedupe_tag?, result|error}`; `result` is the stored form of `contentfree.result`, without
    file contents - the answer to the session keeps the whole result, owner decision of 2026-12-12; a duplicate on
-   another device and a run handed back from another device take the stored form; `connection_of`: for a type that
-   needs a personal connection, the task owner - the only person whose connection its checks and executor used or
-   could use, HOT-14, ADR-636; `dedupe_tag`: the tag of the operation's registration when it had a dedupe slot), then
+   another device takes the stored form (no run is handed to another device, ADR-631 addendum of 2026-12-12);
+   `connection_of`: for a type that needs a personal connection, the task owner - the only person whose connection
+   its checks and executor used or could use, HOT-14, ADR-636; `dedupe_tag`: the tag of the operation's registration when it had a dedupe slot), then
    the
    `operation_transition` (`succeeded`/`failed` with `result_event_id`), and the answer stored with the row; then `POST
    /v1/pending/{id}/answer`. A result that does not fit into an event (E8) ends `failed` `size_exceeded`. A result with

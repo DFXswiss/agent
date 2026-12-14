@@ -922,7 +922,7 @@ machine-id at first boot (cloud-init new instance-id).
   job's script and was replaced by a larger one, §2.1).
   Runs still `running` at teardown are recorded with
   state `lost`.
-  The teardown is shielded from cancellation and waits (at most 300 s) for the log captures of the VM.
+  The teardown is shielded from cancellation and waits (at most 300 s) for the memory timeline reports of the VM's ended jobs (JOB-TIMELINE); no log is captured any more (ADR-080, addendum of 2026-12-12).
   When Lima fails to delete, the row stays `deleting` (its slot is not given back) and the daemon task's sweep deletes
   it again every minute; the sweep also deletes own `wvm-` instances without a live row or pool entry; it is held while the volume of the slot
   homes is away (§6.1).

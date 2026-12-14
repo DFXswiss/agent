@@ -3,8 +3,9 @@ addendum 2026-12-12; extension point `<area>/device_state.py:SECTION`).
 
 `{"api": 2, "max_object_bytes", "log_max_object_bytes", "exclude"}`:
 
-- the hub's limits of one checkpoint and of one log (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`,
-  `AGENT_HUB_LOG_MAX_OBJECT_BYTES`). The section tells the runner that this hub accepts `size` in `PUT
+- the hub's limit of one checkpoint (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`); `log_max_object_bytes`
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`) stays in the section for older runners and bounds nothing, because the hub
+  stores no log since 2026-12-12 (ADR-080 addendum). The section tells the runner that this hub accepts `size` in `PUT
   /v1/device/contexts/{object}/chunks/{index}` and refuses an object declared above its limit at the first chunk, before
   anything of it is stored (`agent_hub.contexts.store.put_chunk`). A runner sends `size` only to a hub with this
   section: an older hub refuses the unknown field. No runner reads the two limits (`declares_size` reads only `api`;
