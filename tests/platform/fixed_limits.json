@@ -286,6 +286,7 @@
   "src/agent_hub/analysis/reads.py": {
    "LIST_MAX": "page",
    "MAX_DAYS": "page",
+   "MAX_DETAIL_KEYS": "answer",
    "MAX_POINTS": "page"
   },
   "src/agent_hub/analysis/request.py": {
@@ -2324,6 +2325,7 @@
    "/properties/sessions/maxItems": "answer"
   },
   "contracts/api/device-workgroup-audit.response.json": {
+   "/anyOf/0/properties/rows/items/properties/detail/maxProperties": "answer",
    "/anyOf/0/properties/rows/maxItems": "page",
    "/anyOf/1/properties/groups/maxItems": "page"
   },

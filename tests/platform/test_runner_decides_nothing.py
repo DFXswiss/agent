@@ -191,7 +191,7 @@ ALLOWED: dict[str, str] = {
     "metrics/textfile.py::_workvm_slots": "the work VM kinds of a metrics file in name order",
     "operations/cli.py::cmd_drain": "the operation types still running, listed in a CLI message",
     "profiles/session_request.py::harness_line": "the operation types of a rights profile in the harness text",
-    "queries/analysis_api.py::audit_row": "the token figures of an audit row's detail, its identifying keys first",
+    "queries/analysis_api.py::audit_row": "the token figures of an audit row's detail in key order",
     "queries/projection.py::_replay": "the whiteboard entries of a projection, newest first",
     "queries/tools/list_members.py::list_members": "the members of a workgroup: people first, then by name",
     "queries/tools/list_members.py::list_members.read": "the members of a workgroup: people first, then by name",

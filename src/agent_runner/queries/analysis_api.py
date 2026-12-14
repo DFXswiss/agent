@@ -16,10 +16,8 @@ and the hub's device routes `GET /v1/device/workgroups/{wg}/usage|audit|operatio
 - **No free text through the audit** (ADR-097 section 3). An audit row's `action` has at most `MAX_ACTION` characters
   and `MAX_ACTION_SEGMENTS` dotted segments, else the row (or group) is dropped. Its `detail` reaches the model only as
   flat tokens: keys `DETAIL_KEY_RE`, values integers, booleans, null or strings of `TOKEN_RE` (no `@`, so no
-  addresses; short, so no sentences); other entries are dropped and of the rest at most `MAX_DETAIL_KEYS` are kept:
-  first those of `FIRST_DETAIL_KEYS` (what the row is about), then the key the value of `reason` names when the detail
-  has it (the fact a waiting `pr.auto_merge` row waits for, ADR-695 section 10 point 6), then the others by key order.
-  A `target_id` outside `TARGET_ID_RE` becomes null.
+  addresses; short, so no sentences); other entries are dropped and of the rest the first `MAX_DETAIL_KEYS` by key
+  order are kept. A `target_id` outside `TARGET_ID_RE` becomes null.
 - **No silent cut.** Groups are `truncated` whenever the hub says so or any group was dropped or cut to `MAX_GROUPS`. A
   hub answering more rows than asked (or more points than the period has) breaks the contract and the read is
   `unavailable`: the hub's cursor marks its own last row, so keeping it after cutting the page would skip the cut rows,
@@ -77,9 +75,6 @@ ACTION_RE = re.compile(r"(?=.{1,64}$)[a-z_]+(\.[a-z_]+){0,3}")
 TARGET_KIND_RE = re.compile(r"[a-z_]{1,32}")
 TARGET_ID_RE = re.compile(r"[A-Za-z0-9_.:/@+=-]{1,128}")
 MAX_DETAIL_KEYS = 16
-FIRST_DETAIL_KEYS = ("event", "reason", "code", "attempt", "state")
-"""The detail keys that say what an audit row is about, kept before the others (module docstring); then the key that
-`reason` names, when it is one of the detail (`pr.auto_merge` event `waiting`: reason `guard`, its fact `guard`)."""
 DETAIL_KEY_RE = re.compile(r"[a-z_]{1,32}")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_.:/+=-]{0,64}")
 MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
@@ -340,11 +335,8 @@ def audit_row(value: object, org_id: str, wg_id: str) -> Json | None:
     if row is None or not isinstance(detail, Mapping):
         return None
     row["target_id"] = target if isinstance(target, str) and TARGET_ID_RE.fullmatch(target) else None
-    tokens = {key: item for key, item in detail.items() if DETAIL_KEY_RE.fullmatch(key) and _token(item)}
-    named = tokens.get("reason")
-    first = [key for key in dict.fromkeys((*FIRST_DETAIL_KEYS, named)) if isinstance(key, str) and key in tokens]
-    rest = sorted(key for key in tokens if key not in first)
-    row["detail"] = {key: tokens[key] for key in (first + rest)[:MAX_DETAIL_KEYS]}
+    tokens = sorted((key, item) for key, item in detail.items() if DETAIL_KEY_RE.fullmatch(key) and _token(item))
+    row["detail"] = dict(tokens[:MAX_DETAIL_KEYS])
     return row
 
 
