@@ -25,8 +25,9 @@ waits for the lock while holding a row another writer needs. A transaction of th
 its end (`sync.outbox.deferred`, HOT-40) and takes the lock last, after all its row locks (`sync.outbox.order_lock`).
 
 The transition carries the device time (`at`), the reason, and - once known - `model_access`, `model_id`, the agent
-version (the Claude Code version of the VM's golden image, ADR-021: `agent_kind` is always `claude-code`, the hub's
-default), `claude_session_id_present` and `vm_id` (ADR-075: the VM the session runs on, from `vm_ready` on - the VM
+version (the Claude Code version of the VM's golden image, ADR-021; the transition names no `agent_kind`, so the hub
+keeps its default `claude-code` - the program a session runs is the one its task is pinned to, `Desired.agent_program`,
+ADR-1027, also the second or the third), `claude_session_id_present` and `vm_id` (ADR-075: the VM the session runs on, from `vm_ready` on - the VM
 manager names it on the row when it chose the VM, so `vm_assigning` never carries one).
 """
 
