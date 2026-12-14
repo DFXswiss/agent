@@ -28,10 +28,11 @@ export type PullClass = (typeof CLASSES)[number];
 export type CiState = 'success' | 'failure' | 'pending' | 'none';
 
 /** How the hub found a pull request's responsible task (ADR-1035 section 6). */
-export type TaskVia = 'link_task' | 'last_pusher';
-const VIAS = new Set<unknown>(['link_task', 'last_pusher']);
+export type TaskVia = 'link_task' | 'last_worker';
+const VIAS = new Set<unknown>(['link_task', 'last_worker']);
 
-/** A pull request's responsible task: the task that created it, else the newest open task that pushed to it. */
+/** A pull request's responsible task, the task the conflict watch watches it for: the task of its link while open,
+ * else the open task that worked on it last (pushed, rebased, adopted, resolved, asked), else the link's closed task. */
 export interface RepoTask {
   readonly id: string;
   readonly number: number | null;

@@ -132,7 +132,7 @@ def test_the_overview_prints_every_repository_from_one_read(tool: Tool, hub: Hub
         "state": "working",
         "living": True,
         "last_activity_at": NOW,
-        "via": "last_pusher",
+        "via": "last_worker",
     }
     counts = dict.fromkeys(COUNTS, 1)
     repos(hub).state[backend] = {

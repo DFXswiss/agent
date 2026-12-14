@@ -199,13 +199,13 @@ describe('the repository overview', () => {
     expect(tasks[0]).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
   });
 
-  it("names the responsible task's state and last activity, and a task found by its last push", async () => {
+  it("names the responsible task's state and last activity, and a task that worked on it last", async () => {
     const t = await taskWorld();
     const row = { ...(await watchRow(t)), private: false, blocked: false, counts: COUNTS };
     const active = new Date(Date.now() - 300_000).toISOString();
     const pulls = [
       await pullItem(t, 1, {
-        task: { id: TASK, number: 4, state: 'idle', living: true, last_activity_at: active, via: 'last_pusher' },
+        task: { id: TASK, number: 4, state: 'idle', living: true, last_activity_at: active, via: 'last_worker' },
       }),
       await pullItem(t, 2, {
         task: { id: TASK, number: 5, state: 'paused_new', living: false, last_activity_at: active, via: 'link_task' },
@@ -219,10 +219,15 @@ describe('the repository overview', () => {
     }));
     mount(t, `/o/${t.org}/repos/${WATCH}`);
     const tasks = await screen.findAllByTestId('repos.pull.task');
-    expect(tasks.map((item) => item.textContent)).toEqual(['Task #4 (pushed last)', 'Task #5 (ended)', 'Task #6']);
+    expect(tasks.map((item) => item.textContent)).toEqual([
+      'Task #4 (worked on it last)',
+      'Task #5 (ended)',
+      'Task #6',
+    ]);
     const states = screen.getAllByTestId('repos.pull.task.state');
-    // a known state in words, one the page does not know yet as the hub sent it
-    expect(states.map((item) => item.textContent)).toEqual(['idle', 'paused_new', 'working']);
+    // a known state in words, one the page does not know yet as a catalog word, never as the hub's code
+    expect(states.map((item) => item.textContent)).toEqual(['idle', 'unknown state', 'working']);
+    expect(states[1]).not.toHaveTextContent('paused_new');
     // the last activity relative to now, only where the hub sent it
     const activity = screen.getAllByTestId('repos.pull.task.activity');
     expect(activity).toHaveLength(2);

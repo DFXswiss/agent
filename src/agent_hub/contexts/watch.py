@@ -229,6 +229,9 @@ def watched_for(link: str) -> str:
 
 
 _TASK = "COALESCE(i.task_id, l.task_id)"
+WATCHER, WATCHING_TASK = _WATCHER, _TASK
+"""`_WATCHER` and the watching task `_TASK` for the responsible task of the repository overview
+(`agent_hub.contexts.responsible`), so the overview names the task this watch watches a link for."""
 _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task

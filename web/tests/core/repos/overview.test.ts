@@ -77,7 +77,7 @@ const route = (t: TaskWorld) => `GET /v1/orgs/${t.org}/repo-overview`;
 describe('loadOverview', () => {
   it('reads the figures and opens names and pull requests', async () => {
     const t = await taskWorld();
-    const living = { id: TASK, number: 4, state: 'working', living: true, last_activity_at: AT, via: 'last_pusher' };
+    const living = { id: TASK, number: 4, state: 'working', living: true, last_activity_at: AT, via: 'last_worker' };
     const repo = {
       ...(await watchRow(t)),
       private: false,
@@ -126,7 +126,7 @@ describe('loadOverview', () => {
       head: 'feature/1',
       base: 'develop',
       url: 'https://github.com/Example-Org/Backend/pull/1',
-      task: { id: TASK, number: 4, state: 'working', living: true, lastActivityAt: AT, via: 'last_pusher' },
+      task: { id: TASK, number: 4, state: 'working', living: true, lastActivityAt: AT, via: 'last_worker' },
     });
     expect(first!.pulls![1]!.task!.number).toBeNull();
     // a hub that sends no last activity and no `via`: both null

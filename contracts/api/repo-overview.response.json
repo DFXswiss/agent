@@ -278,7 +278,7 @@
                               "type": "string",
                               "enum": [
                                 "link_task",
-                                "last_pusher"
+                                "last_worker"
                               ]
                             }
                           },

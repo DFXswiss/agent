@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.contexts import watch as watch_rules
 from agent_hub.contexts.responsible import responsible_many
 from agent_hub.repos import store
 from agent_hub.stream import publish
@@ -373,19 +374,21 @@ ACTIVE = "2026-12-13T08:00:00.000Z"
 
 
 def pusher(desk: Desk, index: int, *, role: str = "pushed", closed: bool = False, minutes: int = 0) -> str:
-    """A task whose session took part in the pull request of link tag `50 + index` in `role`, `minutes` after now (a
-    `pr_involvement` row as the device registers it), with its last activity at `ACTIVE`."""
+    """A task that took part in the pull request of link tag `50 + index` in `role`, `minutes` after now (a
+    `pr_involvement` row as the device registers it, or a person's for `asked`), with its last activity at `ACTIVE`."""
     task, session = desk.scene.start_session()
+    asked = role == "asked"
     with desk.hub.pool.connection() as connection, connection.transaction():
         connection.execute(
-            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
-            " VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s)",
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, user_id, role, sealed, at,"
+            " created_at) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s, %s)",
             (
                 new_id(),
                 desk.scene.wg,
                 tag(50 + index),
                 task,
-                session,
+                None if asked else session,
+                desk.scene.writer.id if asked else None,
                 role,
                 "A" * 378 + "Q",
                 desk.hub.clock() + timedelta(minutes=minutes),
@@ -401,14 +404,15 @@ def pusher(desk: Desk, index: int, *, role: str = "pushed", closed: bool = False
     return task
 
 
-def test_the_responsible_task_is_the_open_link_task_else_the_newest_open_pusher(desk: Desk) -> None:
-    """ADR-1035 section 6: the link's task while it is open; else the newest open task that pushed or rebased; else
-    the closed link's task; else none - each with its state, last activity and `via`."""
+def test_the_responsible_task_is_the_task_the_conflict_watch_watches_for(desk: Desk) -> None:
+    """ADR-1035 section 6 with the conflict watch's rule (ADR-608 amendment point 1): the link's task while it is open;
+    else the open task that took part in it last in a working role; else the closed link's task; without a link the
+    open task that took part last in a working role; else none - each with its state, last activity and `via`."""
     watch, device = added(desk), reader(desk)
     # 1: the open link's task wins over a newer pusher
     owner = linked(desk, 1)
     pusher(desk, 1, minutes=5)
-    # 2: the link's task is closed: the newest open pusher (a rebase), not an older one, a closed one or a commenter
+    # 2: the link's task is closed: the newest open worker (a rebase), not an older one, a closed one or a commenter
     linked(desk, 2, closed=True)
     pusher(desk, 2, minutes=1)
     rebased = pusher(desk, 2, role="rebased", minutes=2)
@@ -419,7 +423,15 @@ def test_the_responsible_task_is_the_open_link_task_else_the_newest_open_pusher(
     pusher(desk, 3, closed=True)
     # 4: no link, an open pusher; 5: nothing at all
     unlinked = pusher(desk, 4)
-    pulls = [pull(index, links=[{"epoch": 1, "tag": tag(50 + index)}]) for index in range(1, 6)]
+    # 6: a closed link: a task that adopted it and then one that resolved its conflicts, newer than the last pusher
+    linked(desk, 6, closed=True)
+    pusher(desk, 6, minutes=1)
+    pusher(desk, 6, role="adopted", minutes=2)
+    resolving = pusher(desk, 6, role="resolved_conflicts", minutes=3)
+    # 7: no link: a task a person asked to work on it, newer than the last pusher
+    pusher(desk, 7, minutes=1)
+    asked = pusher(desk, 7, role="asked", minutes=2)
+    pulls = [pull(index, links=[{"epoch": 1, "tag": tag(50 + index)}]) for index in range(1, 8)]
     assert report(desk, device, watch, snapshot=SNAPSHOT, pulls=pulls).status_code == 200
     found = overview(desk, watch=watch, pulls="1").json()["repos"][0]["pulls"]
     tasks = {item["tag"]: item["task"] for item in found}
@@ -430,7 +442,7 @@ def test_the_responsible_task_is_the_open_link_task_else_the_newest_open_pusher(
         "state": "working",
         "living": True,
         "last_activity_at": ACTIVE,
-        "via": "last_pusher",
+        "via": "last_worker",
     }
     assert (tasks[tag(3)]["id"], tasks[tag(3)]["via"], tasks[tag(3)]["state"], tasks[tag(3)]["living"]) == (
         ended,
@@ -438,8 +450,19 @@ def test_the_responsible_task_is_the_open_link_task_else_the_newest_open_pusher(
         "closed",
         False,
     )
-    assert (tasks[tag(4)]["id"], tasks[tag(4)]["via"]) == (unlinked, "last_pusher")
+    assert (tasks[tag(4)]["id"], tasks[tag(4)]["via"]) == (unlinked, "last_worker")
     assert tasks[tag(5)] is None
+    assert (tasks[tag(6)]["id"], tasks[tag(6)]["via"]) == (resolving, "last_worker")
+    assert (tasks[tag(7)]["id"], tasks[tag(7)]["via"]) == (asked, "last_worker")
+    # the conflict watch watches the closed links for the same tasks (`watch.watched_for`, `pr list`'s watching task)
+    with desk.hub.pool.connection() as connection:
+        for index, task in ((2, rebased), (6, resolving)):
+            row = connection.execute(
+                "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = 1 AND tag = %s"
+                f" AND {watch_rules.watched_for('pr_link')}",
+                (desk.scene.wg, tag(50 + index), task),
+            ).fetchone()
+            assert row is not None
     # the shared function directly: one answer per pull request in its order, every tag of a pull request looked at
     with desk.hub.pool.connection() as connection:
         answers = responsible_many(

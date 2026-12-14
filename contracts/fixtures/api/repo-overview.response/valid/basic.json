@@ -45,7 +45,7 @@
             "state": "working",
             "living": true,
             "last_activity_at": "2026-12-12T11:58:00.000Z",
-            "via": "last_pusher"
+            "via": "last_worker"
           }
         }
       ]

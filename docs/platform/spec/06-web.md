@@ -2741,8 +2741,10 @@ readable text per error code) - and the total row with the hub's totals, the one
 repeats them); at most ten rows, "Show all" leads to
 `/o/:org/repos/all`.
 A row opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to
-GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page) with the
+GitHub, author, head → base, class, CI, review, the age of the last change, the responsible task linking to its page) with the
 filters class, author and "without living task" and the switch to the release pull requests.
+The responsible task is the hub's (ADR-1035 section 6): the task of its link while open, else the open task that worked on it last, marked "worked on it last", else the closed task of its link, marked "ended".
+Beside it the line shows that task's state in words ("unknown state" for a state the page does not know) and its last activity as a relative time.
 The watched list is
 `/o/:org/repos/manage`, a full-list sub-page: every entry the user reads with its workgroup and the age or error of its
 newest read; an org admin adds a repository under a workgroup chosen there (the default workgroup first) and removes

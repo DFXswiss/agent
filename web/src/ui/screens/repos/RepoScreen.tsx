@@ -1,14 +1,17 @@
 // One watched repository's pull requests (ADR-1035 section 7): `/o/:org/repos/:watch` - the hub's figures of the
 // repository, its CI of develop / staging / main, and every open pull request with number, title, author, draft, head
 // and base branch, mergeable, CI, review, the time of its last change and its responsible task with that task's state
-// and last activity (ADR-1035 section 6: the task that created it, else its newest open pusher); filters by class
-// (ready, draft, conflict, red CI, superseded), author and "without living task"; the release pull requests only on
-// request (`?release=1`). Every pull request links to GitHub and every task to its page. Live without a reload (`useOverview`).
+// and last activity (ADR-1035 section 6: the task the conflict watch watches it for - the task of its link while open,
+// else the open task that worked on it last, marked, else the closed link's task); filters by class (ready, draft,
+// conflict, red CI, superseded), author and "without living task"; the release pull requests only on request
+// (`?release=1`). Every pull request links to GitHub and every task to its page. Live without a reload
+// (`useOverview`).
 import '../../../core/i18n/lazy/repos';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { CLASSES, filterPulls, type RepoPull } from '../../../core/repos/overview';
+import { TASK_STATES } from '../../../core/tasks/countdown';
 import { FullListPage } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -22,8 +25,8 @@ import { BlockedNote, Branches, CiLabel, repoPath, Status } from './parts';
 
 type Item = RepoPull & { readonly org: string };
 
-/** The task states the page names in words; another state the hub may send later is shown as it is. */
-const TASK_STATES = new Set(['scheduling', 'starting', 'working', 'idle', 'failed', 'closed']);
+/** Whether the page names `state` in words (`TASK_STATES`); another state the hub may send later is "unknown state". */
+const isTaskState = (state: string): boolean => (TASK_STATES as readonly string[]).includes(state);
 
 function PullLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
@@ -59,12 +62,12 @@ function PullLine({ item }: RowProps<Item>) {
               ? t('repos.pull.task.unnumbered')
               : t('repos.pull.task', { number: String(task.number) })}
             {!task.living && ` ${t('repos.pull.task.ended')}`}
-            {task.via === 'last_pusher' && ` ${t('repos.pull.task.via.last_pusher')}`}
+            {task.via === 'last_worker' && ` ${t('repos.pull.task.via.last_worker')}`}
           </Link>
         )}
         {task !== null && (
           <span data-testid="repos.pull.task.state" data-state={task.state}>
-            {TASK_STATES.has(task.state) ? t(`repos.pull.task.state.${task.state}`) : task.state}
+            {t(`repos.pull.task.state.${isTaskState(task.state) ? task.state : 'unknown'}`)}
           </span>
         )}
         {task?.lastActivityAt != null && (

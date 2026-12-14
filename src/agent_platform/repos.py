@@ -8,8 +8,9 @@
   requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class` (repeatable) only pull
   requests of these classes, `--author` only those of an author, `--no-task` only those without a living task (each
   filters what the hub sent, the figures stay the hub's). Each pull request's `task` is its responsible task as the
-  hub decides it (ADR-1035 section 6: the task that created it, else the newest open task that pushed to it, `via`),
-  with `task_state` and `task_last_activity_at` beside it; `--release` the release pull requests instead (head branch
+  hub decides it with the conflict watch's rule (ADR-1035 section 6: the task of its link while open, else the open
+  task that worked on it last, else the closed task of its link, not living; `via`), with `task_state` and
+  `task_last_activity_at` beside it; `--release` the release pull requests instead (head branch
   `develop` or `staging`, never counted); `--since <time>` what changed after that time instead
   (`GET ...?since=`: `opened`, `merged`, `closed`, `class` with `from` and `to`, `branch` for the CI of `develop`,
   `staging` or `main`), oldest first; the tool follows the hub's pages (`after`, at most `CHANGE_PAGES`) and says
