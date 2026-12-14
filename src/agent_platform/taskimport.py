@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import customfields, labels, tickets
+from agent_platform import customfields, labels, tickets, weblinks
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.community import RETRY_FALLBACK_S
@@ -775,7 +775,11 @@ def task_import(account: Account, wg: str, topic: str, path: str, options: Optio
         "dry_run": not options.apply,
         "applied": applied,
         "counts": counts,
-        "rows": [report(item, key) for item in planned],
+        # each row with the link of its task (`weblinks`; null for a row that names no task yet)
+        "rows": [
+            weblinks.beside(report(item, key), {weblinks.FIELD: weblinks.task_url(account, org, item.task_id)})
+            for item in planned
+        ],
     }
 
 

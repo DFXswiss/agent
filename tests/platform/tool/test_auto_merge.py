@@ -17,7 +17,7 @@ from agent_runner.crypto.ids import uuid7
 from .conftest import Tool
 from .fakes.pulls import device_link, index
 from .hubfake import HubFake, User
-from .seeding import default_wg, new_task
+from .seeding import default_wg, new_task, private_org
 
 MERGE = {
     "setting": "on",
@@ -174,6 +174,8 @@ def test_pr_auto_merge_sets_the_link(tool: Tool, hub: HubFake, account: User) ->
     conditions = {"github_approvals": 1, "checks": ["lint", "unit"], "quiet_minutes": 30}
     assert bodies(hub, "PUT", "/auto-merge")[-1] == {"setting": "on", "conditions": conditions}
     assert (done["task_id"], done["wg_id"], done["repo"], done["number"]) == (task, wg, "Octo/Repo", 5)
+    # the task's page (`agent_platform.weblinks`), from the organization of the link
+    assert done["url"] == f"{hub.origin}/o/{private_org(hub, account)}/t/{task}"
     assert done["auto_merge"]["conditions"] == conditions
     # the workgroup's switch is off: the hub has it not in effect, and the tool says so as the hub decided
     assert (done["auto_merge"]["effective"], done["auto_merge_line"]) == (
