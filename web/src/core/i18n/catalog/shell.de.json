@@ -59,5 +59,9 @@
   "page.account": "Konto und Sicherheit",
   "page.preferences": "Präferenzen",
   "page.connections": "Verbindungen",
-  "link.subscriptions": "Zu deinen KI-Abos"
+  "link.subscriptions": "Zu deinen KI-Abos",
+  "page.costs": "Kosten",
+  "page.devices": "Geräte",
+  "page.monitoring": "Monitoring",
+  "page.members": "Mitglieder"
 }

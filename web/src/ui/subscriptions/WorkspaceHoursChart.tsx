@@ -8,6 +8,7 @@
 // the hub's sum of the others ("n further people", `workspaceParts`); the tooltip and the data table name each part and the hub's total of the hour. Read when
 // shown (or with the page that shows it, `useTokenUse`), when the range or the organization changes and every `REFRESH_MS`; loading, failure with reload and the empty
 // state as the chart of the subscriptions shows them. The browser sums nothing.
+import '../../core/i18n/lazy/monitoring';
 import { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatCompact, formatNumber, localTimeZone } from '../../core/i18n';
