@@ -6,7 +6,8 @@ every table (`before`) and, per class of `agent_hub.storage.classes` (all, or th
 `{"class", "table", "rows", "bytes", "reason"}` - what the class would remove now. It runs as the hub's writer role
 (the configuration of the hub process), which may read every table. The classes are counted one by one: a row that two
 classes name (a duplicate chunk of a superseded checkpoint) counts in both, so the sum of the lines can exceed what
-an apply of both removes.
+an apply of both removes. A class that cannot run on this schema yet (`checkpoint-superseded` before the conversation
+column of pull request #1129) reports 0 rows and adds `"blocked"` with the reason, in the dry run and in an apply.
 
 **`--apply --class <name>`** (repeatable; never a default set: `--apply` without a class is refused) removes the named
 classes, in the order of `classes.CLASSES`, as the database owner (`AGENT_HUB_OWNER_DATABASE`, like `agent-hub
@@ -74,6 +75,8 @@ class Run:
     """A test seam inside each batch of an archive or history class (`classes.Batches.fault`)."""
     timings: dict[str, list[float]] = field(default_factory=dict)
     """Seconds each batch of a class held its table's lock."""
+    sizes: dict[str, list[int]] = field(default_factory=dict)
+    """Rows each batch of a class deleted (archive and history classes)."""
 
     def pause(self) -> None:
         if self.settings.pause_ms:
@@ -106,16 +109,18 @@ def dry_run(run: Run, names: tuple[str, ...] | None = None, *, kinds: bool = Fal
     found: dict[str, Pruned] = {}
     for item in chosen(names):
         with run.pool.connection() as connection:
+            blocked = item.blocked(connection)
             found[item.name] = item.found(connection, run.now)
-        run.emit(
-            {
-                "class": item.name,
-                "table": item.table,
-                "rows": found[item.name].events,
-                "bytes": found[item.name].bytes,
-                "reason": item.reason,
-            }
-        )
+        record: dict[str, Any] = {
+            "class": item.name,
+            "table": item.table,
+            "rows": found[item.name].events,
+            "bytes": found[item.name].bytes,
+            "reason": item.reason,
+        }
+        if blocked:
+            record["blocked"] = blocked
+        run.emit(record)
     return found
 
 
@@ -134,6 +139,9 @@ def apply(run: Run, names: tuple[str, ...], *, kinds: bool = False) -> tuple[dic
             fault=run.fault,
         )
         run.timings[item.name] = batches.timings
+        run.sizes[item.name] = batches.sizes
+        with run.pool.connection() as connection:
+            blocked = item.blocked(connection)
         started = time.monotonic()
         try:
             done[item.name] = item.remove(run.pool, run.now, batches)
@@ -143,14 +151,15 @@ def apply(run: Run, names: tuple[str, ...], *, kinds: bool = False) -> tuple[dic
             continue
         seconds = round(time.monotonic() - started, 3)
         removed = done[item.name]
-        run.emit(
-            {
-                "class": item.name,
-                "table": item.table,
-                "removed": removed.events,
-                "bytes": removed.bytes,
-                "seconds": seconds,
-            }
-        )
+        record: dict[str, Any] = {
+            "class": item.name,
+            "table": item.table,
+            "removed": removed.events,
+            "bytes": removed.bytes,
+            "seconds": seconds,
+        }
+        if blocked:
+            record["blocked"] = blocked
+        run.emit(record)
     _sizes(run, "after", kinds)
     return done, skipped

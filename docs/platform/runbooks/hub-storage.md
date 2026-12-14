@@ -57,7 +57,8 @@ On 2026-12-12, before the release, `hub.context_chunk` held 28 GB live
 (39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB.
 The checkpoints
 sealed before stay (rule E-66) until a newer one of their task moves them into the archive under section 1; nothing of
-this runbook deletes them.
+this runbook deletes them, also not in the archive (`checkpoint-superseded` takes only checkpoints created on or after
+2026-12-12, section 3).
 
 ## 2. Rollout
 
@@ -98,9 +99,19 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-cleanup --apply --class nonce-arc
 
 The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 
-- `checkpoint-superseded` (`context_chunk_removed`): the archived chunks of a complete context checkpoint whose
-  session has a newer complete context checkpoint, live or archived - the transcript is a prefix of its successor.
-  The object's row in `context_object_removed` stays.
+- `checkpoint-superseded` (`context_chunk_removed`): the archived chunks of a complete context checkpoint created on
+  or after 2026-12-12 (the UUIDv7 time of its ID) when a newer complete context checkpoint of the same task, session
+  and conversation exists, live or archived - its transcript is the earlier part of that conversation.
+  Both rows must
+  name their conversation (`conversation_id`, added by pull request #1129); until that column exists the class finds
+  0 rows and its line says why (`"blocked"`), and the archive rows written before #1129 carry no conversation, so the
+  class never takes them.
+  Never taken: a checkpoint sealed before 2026-12-12 (it holds the workspace, the file history and pictures that
+  every successor strips), one of another conversation (after `/clear` or a resume under a new ID) and one without a
+  known conversation.
+  What a taken checkpoint held besides the conversation goes with it: its own `context.json`, `git.json` (the
+  repositories' branch and commit at that time) and `todos/` files - the owner's decision (a) of #1129.
+  The object's row in `context_object_removed` stays; nothing is decrypted.
 - `checkpoint-duplicate` (`context_chunk_removed`): a second archived copy of a chunk (same object, index and SHA-256);
   the first copy moved stays.
 - `checkpoint-expired-upload` (`context_chunk_removed`): chunks of an object archived only as `uploading` - never
@@ -240,9 +251,14 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   MB per device and busy session and day; the jitter of the VM start queue (up to 115 MB per device and day) ended with
   the hub of task 01a2699c (`handlers_metrics.steady_entries`), and since E-67 a checkpoint is the conversation, at most
   32 MiB.
-  2 GiB is about five times the known steady growth, with room for the checkpoint archives, for which there is
-  no measured daily figure since the change.
-  Replace it by the measurement: the line `growth` of `storage-cleanup --measure` gives the rows and bytes each keep
+  Measured growth today: the archive of superseded checkpoints alone took about 6-14 GB a day since 2026-12-10 (a
+  sample of the audit's `session.context_saved` sizes; every commit moves the task's previous checkpoint, a full copy
+  of the conversation, into `context_chunk_removed`).
+  **The warning is therefore expected to fire until pull request #1129 is deployed**, which keeps the chunks of a
+  checkpoint superseded within the same conversation out of the archive.
+  2 GiB a day is the target after #1129: about five times the known steady growth above, with room for the
+  checkpoint archives that still move (closed tasks, other conversations).
+  After #1129 replace it by the measurement: the line `growth` of `storage-cleanup --measure` gives the rows and bytes each keep
   table took per day of the last 14 days; set the threshold (`agent-platform.yaml`, refId C) to about twice the
   measured daily sum.
 - When it fires: run `storage-cleanup --measure`, find the table of the `growth` line that took the day, then the cause

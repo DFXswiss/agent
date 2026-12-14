@@ -25,8 +25,12 @@ classes report the dry run that way too; their apply reports the sealed bytes th
 The classes, in the order a run takes them:
 
 - `checkpoint-superseded`: the archived chunks of a complete context checkpoint (`context_object_removed`, kind
-  `context`, state `complete`, no longer live) when a newer complete context checkpoint of the same session exists,
-  live or archived (object IDs are UUIDv7 chosen by the session's device, ADR-072). The object's row stays.
+  `context`, state `complete`, no longer live) created on or after `NO_WORKSPACE_SINCE` (the UUIDv7 time of its ID)
+  when a newer complete context checkpoint of the same task, session and conversation exists, live or archived (object
+  IDs are UUIDv7 chosen by the session's device, ADR-072). Both rows must name their conversation (`conversation_id`,
+  pull request #1129); without that column the class finds nothing and says why (`blocked`). A checkpoint sealed
+  before 2026-12-12, one of another conversation (after `/clear`, a resume under a new ID) and one without a known
+  conversation are never taken. The object's row stays. Nothing is decrypted: the hub holds no key.
 - `checkpoint-duplicate`: a second archived copy of a chunk - the same object, index and SHA-256 - keeping the first
   one moved (`removed_seq`).
 - `checkpoint-expired-upload`: the archived chunks of an object that was only ever archived as `uploading` (never
@@ -60,7 +64,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import psycopg
@@ -97,6 +101,8 @@ class Batches:
     pause: Callable[[], None] = lambda: None
     lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS
     fault: Callable[[str], None] = lambda _name: None
+    sizes: list[int] = field(default_factory=list)
+    """Rows each batch deleted."""
     timings: list[float] = field(default_factory=list)
     """Seconds each batch's transaction held the table's lock (from the ALTER TABLE to the commit)."""
 
@@ -172,6 +178,7 @@ def delete_batch(
             batches.fault(name)
             connection.execute(sql.SQL(ENABLE).format(hub_table, trigger))
         batches.timings.append(time.monotonic() - started)
+        batches.sizes.append(len(rows))
     finally:
         restore(connection, table)
     return rows
@@ -185,6 +192,10 @@ class Class:
     table: str
     reason: str
 
+    def blocked(self, connection: Connection) -> str | None:
+        """Why the class cannot run on this schema (it then finds and removes nothing), None when it can."""
+        return None
+
     def found(self, connection: Connection, now: datetime) -> Pruned:
         """What the class would remove now: rows and bytes (the dry run, read only)."""
         raise NotImplementedError
@@ -194,6 +205,20 @@ class Class:
         raise NotImplementedError
 
 
+def missing_columns(connection: Connection, columns: tuple[tuple[str, str], ...]) -> list[str]:
+    """`hub.<table>.<column>` of each `(table, column)` the schema does not have."""
+    missing = []
+    for table, column in columns:
+        row = connection.execute(
+            "SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = %s::regclass AND attname = %s AND attnum > 0"
+            " AND NOT attisdropped",
+            (f"hub.{table}", column),
+        ).fetchone()
+        if row is None:
+            missing.append(f"hub.{table}.{column}")
+    return missing
+
+
 @dataclass(frozen=True)
 class ArchiveClass(Class):
     """Rows of an archive `hub.<table>_removed` that match `where` (an SQL condition on the row `t`)."""
@@ -201,8 +226,19 @@ class ArchiveClass(Class):
     where: str = "true"
     max_batch: int = 100_000
     """At most this many rows per batch whatever `--batch` says (the chunk rows are 1-2 MB of TOAST each)."""
+    requires: tuple[tuple[str, str], ...] = ()
+    """`(table, column)` the condition reads that a migration of another pull request adds: without them the class
+    finds nothing and says why (`blocked`), whatever order the pull requests are merged in."""
+
+    def blocked(self, connection: Connection) -> str | None:
+        missing = missing_columns(connection, self.requires)
+        if not missing:
+            return None
+        return f"finds nothing: the schema has no {', '.join(missing)} yet (pull request #1129)"
 
     def found(self, connection: Connection, now: datetime) -> Pruned:
+        if self.blocked(connection):
+            return Pruned()
         query = sql.SQL("SELECT count(*), COALESCE(sum({}), 0) FROM {} t WHERE {}").format(
             size_of(connection, self.table, "t"), sql.Identifier("hub", self.table), sql.SQL(self.where)
         )
@@ -224,6 +260,9 @@ class ArchiveClass(Class):
             table, sql.SQL(self.where)
         )
         with pool.connection() as reader, pool.connection() as writer:
+            if self.blocked(writer):
+                writer.commit()
+                return total
             size = size_of(writer, self.table, "t")
             writer.commit()
             delete = sql.SQL("DELETE FROM {} t WHERE t.removed_seq = ANY(%(keys)s) RETURNING {}").format(table, size)
@@ -366,14 +405,33 @@ class EventClass(Class):
         return terminal.prune_all(pool, now, batches.batch, self.kind, pause=batches.pause)
 
 
+NO_WORKSPACE_SINCE = datetime(2026, 12, 12, tzinfo=UTC)
+"""From this day no checkpoint holds a workspace (`work/`, rule E-67, ADR-072 addendum 2026-12-12): an older one holds
+files every successor strips, so `checkpoint-superseded` never takes it."""
+
+
+def uuid7_floor(moment: datetime) -> str:
+    """The lowest UUID whose UUIDv7 time is `moment` (milliseconds): every UUIDv7 created at or after it compares
+    greater or equal (PostgreSQL compares UUIDs bytewise, the time is the first 48 bits)."""
+    digits = f"{int(moment.timestamp() * 1000):012x}"
+    return f"{digits[:8]}-{digits[8:]}-0000-0000-000000000000"
+
+
+CONVERSATION = (("context_object", "conversation_id"), ("context_object_removed", "conversation_id"))
+"""The columns pull request #1129 adds: the conversation a checkpoint holds. Without them `checkpoint-superseded` cannot
+tell a later checkpoint of the same conversation from one after `/clear` or a resume, and finds nothing."""
+_SUCCESSOR = (
+    " n.task_id = r.task_id AND n.session_id = r.session_id AND n.conversation_id = r.conversation_id"
+    " AND n.kind = 'context' AND n.state = 'complete' AND n.id > r.id"
+)
 SUPERSEDED = (
     "EXISTS (SELECT 1 FROM hub.context_object_removed r WHERE r.id = t.object_id AND r.kind = 'context'"
-    " AND r.state = 'complete' AND r.session_id IS NOT NULL"
+    " AND r.state = 'complete' AND r.task_id IS NOT NULL AND r.session_id IS NOT NULL"
+    " AND r.conversation_id IS NOT NULL"
+    f" AND r.id >= '{uuid7_floor(NO_WORKSPACE_SINCE)}'::uuid"
     " AND NOT EXISTS (SELECT 1 FROM hub.context_object o WHERE o.id = r.id)"
-    " AND (EXISTS (SELECT 1 FROM hub.context_object n WHERE n.session_id = r.session_id AND n.kind = 'context'"
-    " AND n.state = 'complete' AND n.id > r.id)"
-    " OR EXISTS (SELECT 1 FROM hub.context_object_removed n WHERE n.session_id = r.session_id AND n.kind = 'context'"
-    " AND n.state = 'complete' AND n.id > r.id)))"
+    f" AND (EXISTS (SELECT 1 FROM hub.context_object n WHERE{_SUCCESSOR})"
+    f" OR EXISTS (SELECT 1 FROM hub.context_object_removed n WHERE{_SUCCESSOR})))"
 )
 DUPLICATE = (
     "EXISTS (SELECT 1 FROM hub.context_chunk_removed d WHERE d.object_id = t.object_id"
@@ -400,10 +458,13 @@ CLASSES: tuple[Class, ...] = (
     ArchiveClass(
         "checkpoint-superseded",
         "context_chunk_removed",
-        "the transcript of a complete context checkpoint is a prefix of a newer complete checkpoint of the same"
-        " session; the object's row stays",
+        "the chunks of a complete context checkpoint created on or after 2026-12-12 when a newer complete checkpoint of"
+        " the same task, session and conversation exists: its transcript is a prefix of that one's; never a checkpoint"
+        " from before 2026-12-12 (it holds a workspace), of another conversation (/clear, a resume under a new id) or"
+        " without a known conversation; the object's row stays. Needs the conversation column of #1129",
         SUPERSEDED,
         CHUNK_BATCH,
+        requires=CONVERSATION,
     ),
     ArchiveClass(
         "checkpoint-duplicate",

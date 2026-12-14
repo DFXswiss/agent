@@ -13,7 +13,7 @@ import os
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -81,12 +81,37 @@ class Scene:
     # --- context archives -------------------------------------------------------------------------------------------
 
     def archived_object(
-        self, object_id: UUID, session: UUID | None, *, state: str = "complete", kind: str = "context"
+        self,
+        object_id: UUID,
+        session: UUID | None,
+        *,
+        state: str = "complete",
+        kind: str = "context",
+        task: UUID | None = None,
+        conversation: UUID | None = None,
     ) -> None:
+        """An archived object; `conversation` only on a schema with the column of #1129 (`with_conversations`)."""
+        columns = "id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size, kind"
+        values: tuple[Any, ...] = (object_id, ORG, WG, task or uuid4(), session, DEVICE, state, kind)
+        if conversation is not None:
+            columns += ", conversation_id"
+            values = (*values, conversation)
+        marks = ", ".join(["%s"] * 6 + ["%s", "1", "10", "%s"] + (["%s"] if conversation is not None else []))
+        self.owner.execute(f"INSERT INTO hub.context_object_removed ({columns}) VALUES ({marks})", values)
+
+    def live_checkpoint(self, object_id: UUID, session: UUID, conversation: UUID | None) -> None:
+        """A live complete checkpoint with this ID (a UUIDv7 of any time) and one chunk."""
+        task = self.store.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
         self.owner.execute(
-            "INSERT INTO hub.context_object_removed (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
-            " size, kind) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 10, %s)",
-            (object_id, ORG, WG, uuid4(), session, DEVICE, state, kind),
+            "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks, size,"
+            " epoch, digest, manifest_text, sig, created_at, updated_at, completed_at, kind, conversation_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'complete', 1, 5, 1, 'digest', '{}', %s, now(), now(), now(), 'context',"
+            " %s)",
+            (object_id, ORG, WG, task, session, DEVICE, bytes(64), conversation),
+        )
+        self.owner.execute(
+            "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, 0, %s, %s)",
+            (object_id, b"live!", hashlib.sha256(b"live!").digest()),
         )
 
     def archived_chunk(self, object_id: UUID, index: int = 0, content: bytes = b"chunk", *, name: str = "") -> int:
@@ -145,40 +170,73 @@ def build(store: Store, owner: psycopg.Connection[Any]) -> Scene:
     return scene
 
 
+AFTER = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
+"""A time after `classes.NO_WORKSPACE_SINCE`: checkpoints sealed without a workspace."""
+BEFORE = datetime(2026, 12, 11, 23, 59, tzinfo=UTC)
+CONVERSATION, OTHER_CONVERSATION = UUID(int=101), UUID(int=102)
+
+
+def with_conversations(owner: psycopg.Connection[Any]) -> None:
+    """The columns of pull request #1129 (`20261214102521_superseded_chunks_kept_out`), on a schema without them."""
+    for table in ("context_object", "context_object_removed"):
+        owner.execute(f"ALTER TABLE hub.{table} ADD COLUMN IF NOT EXISTS conversation_id uuid NULL")
+
+
 def checkpoints(scene: Scene) -> None:
     store, now = scene.store, scene.store.now()
-    # checkpoint-superseded: A and C archived, B live and newer, all of session S1 -> the chunks of A and C go
+    with_conversations(scene.owner)
+    # checkpoint-superseded: A and C archived, B live and newer, all of task T1, session S1 and one conversation, made
+    # after 2026-12-12 -> the chunks of A and C go
     s1 = store.session()
-    a, c = uuid7(now - timedelta(seconds=10)), uuid7(now - timedelta(seconds=5))
+    t1 = store.rows("SELECT task_id FROM hub.session WHERE id = %s", s1)[0][0]
+    a, c, b = (uuid7(AFTER + timedelta(seconds=n)) for n in (0, 10, 20))
     for found in (a, c):
-        scene.archived_object(found, s1)
+        scene.archived_object(found, s1, task=t1, conversation=CONVERSATION)
     scene.archived_chunk(a, 0, name="checkpoint-superseded")
     scene.archived_chunk(a, 1, b"other", name="checkpoint-superseded")
     scene.archived_chunk(c, 0, name="checkpoint-superseded")
-    store.checkpoint(s1)  # B, live
+    scene.live_checkpoint(b, s1, CONVERSATION)
+    # kept although B is newer: another conversation (after /clear or a resume under a new ID), sealed before
+    # 2026-12-12 (it holds a workspace), no conversation known, the same conversation in another session, another task
+    kept: list[tuple[datetime, UUID, UUID, UUID | None]] = [
+        (AFTER + timedelta(seconds=1), s1, t1, OTHER_CONVERSATION),  # another conversation
+        (BEFORE, s1, t1, CONVERSATION),  # sealed before 2026-12-12
+        (AFTER + timedelta(seconds=2), s1, t1, None),  # no conversation known
+        (AFTER + timedelta(seconds=3), store.session(), t1, CONVERSATION),  # the same conversation in another session
+        (AFTER + timedelta(seconds=4), s1, uuid4(), CONVERSATION),  # another task
+    ]
+    for moment, session, task, conversation in kept:
+        found = uuid7(moment)
+        scene.archived_object(found, session, task=task, conversation=conversation)
+        scene.archived_chunk(found)
     # kept: the newest archived checkpoint of S2, an older log of S2, a checkpoint whose newer one only uploads, one
     # whose newer complete checkpoint is another session's, and one whose newer complete checkpoint is still live under
     # the same ID as an archived copy
     s2, s3, s4, s5 = (UUID(int=index) for index in range(2, 6))
-    d, e = uuid7(now - timedelta(seconds=20)), uuid7(now - timedelta(seconds=30))
-    scene.archived_object(d, s2)
-    scene.archived_object(e, s2, kind="log")
+    d, e = uuid7(AFTER - timedelta(seconds=20)), uuid7(AFTER - timedelta(seconds=30))
+    t2 = uuid4()
+    scene.archived_object(d, s2, task=t2, conversation=CONVERSATION)
+    scene.archived_object(e, s2, kind="log", task=t2, conversation=CONVERSATION)
     scene.archived_chunk(d)
     scene.archived_chunk(e)
-    g, h = uuid7(now - timedelta(seconds=40)), uuid7(now - timedelta(seconds=35))
-    scene.archived_object(g, s3)
-    scene.archived_object(h, s3, state="uploading")
+    g, h = uuid7(AFTER - timedelta(seconds=40)), uuid7(AFTER - timedelta(seconds=35))
+    t3 = uuid4()
+    scene.archived_object(g, s3, task=t3, conversation=CONVERSATION)
+    scene.archived_object(h, s3, state="uploading", task=t3, conversation=CONVERSATION)
     scene.archived_chunk(g)
-    j, k = uuid7(now - timedelta(seconds=50)), uuid7(now - timedelta(seconds=45))
-    scene.archived_object(j, s4)
-    scene.archived_object(k, s5)
+    j, k = uuid7(AFTER - timedelta(seconds=50)), uuid7(AFTER - timedelta(seconds=45))
+    t4 = uuid4()
+    scene.archived_object(j, s4, task=t4, conversation=CONVERSATION)
+    scene.archived_object(k, s5, task=t4, conversation=CONVERSATION)
     scene.archived_chunk(j)
     scene.archived_chunk(k)
     # kept: an archived copy of a checkpoint that is live again (a newer live one of its session exists)
     s6 = store.session()
-    again = store.checkpoint(s6)
-    store.checkpoint(s6)
-    scene.archived_object(again, s6)
+    again, newest = uuid7(AFTER - timedelta(seconds=58)), uuid7(AFTER - timedelta(seconds=57))
+    scene.live_checkpoint(again, s6, CONVERSATION)
+    scene.live_checkpoint(newest, s6, CONVERSATION)
+    t6 = store.rows("SELECT task_id FROM hub.session WHERE id = %s", s6)[0][0]
+    scene.archived_object(again, s6, task=t6, conversation=CONVERSATION)
     scene.archived_chunk(again)
 
     # checkpoint-duplicate: object X (newest complete of its session): index 0 twice, index 2 three times (same bytes)
@@ -495,6 +553,58 @@ def test_apply_removes_only_the_named_classes_in_batches(
         assert pauses == [0.007] * 6
         with pytest.raises(ValueError, match="at least one"):
             cleanup.apply(run, ())
+
+
+def test_superseded_finds_nothing_without_the_conversation_column(
+    store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """Before pull request #1129 (or with its migration taken back) the archive names no conversation: the class finds
+    nothing, says why, and an apply removes nothing - whatever order the pull requests are merged in."""
+    name = "checkpoint-superseded"
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        for table in ("context_object", "context_object_removed"):
+            owner.execute(f"ALTER TABLE hub.{table} DROP COLUMN IF EXISTS conversation_id CASCADE")
+        scene = Scene(store, owner)
+        session = store.session()
+        task = store.rows("SELECT task_id FROM hub.session WHERE id = %s", session)[0][0]
+        older, newer = uuid7(AFTER), uuid7(AFTER + timedelta(seconds=10))
+        for found in (older, newer):
+            scene.archived_object(found, session, task=task)
+        scene.archived_chunk(older)
+        before = snapshot(owner)
+        out = io.StringIO()
+        assert cleanup.dry_run(run_of(store.hub.pool, store, out), (name,)) == {name: Pruned()}
+        line = records(out)[1]
+        assert line["rows"] == 0
+        assert "hub.context_object.conversation_id" in line["blocked"]
+        assert "#1129" in line["blocked"]
+        out = io.StringIO()
+        assert cleanup.apply(run_of(owner_pool, store, out), (name,)) == ({name: Pruned()}, 0)
+        assert records(out)[1]["blocked"] == line["blocked"]
+        assert snapshot(owner) == before
+        assert triggers_always(owner) == ALWAYS
+
+
+@pytest.mark.parametrize("name", ["checkpoint-duplicate", "checkpoint-expired-upload"])
+def test_a_chunk_class_deletes_at_most_its_cap_per_batch(
+    name: str, store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """`--batch` above `CHUNK_BATCH` still deletes at most `CHUNK_BATCH` chunk rows a batch (each up to 2 MB)."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        scene = Scene(store, owner)
+        found = uuid7(AFTER)
+        if name == "checkpoint-duplicate":
+            scene.archived_object(found, UUID(int=50))
+            scene.archived_chunk(found, 0, b"same")
+        else:
+            scene.archived_object(found, UUID(int=50), state="uploading")
+        for _ in range(45):
+            scene.archived_chunk(found, 0, b"same")
+        run = run_of(owner_pool, store, io.StringIO(), batch=1000)
+        done, _skipped = cleanup.apply(run, (name,))
+        assert done[name].events == 45  # the duplicates (the first copy stays), or every chunk of the upload
+        assert run.sizes[name] == [classes.CHUNK_BATCH, classes.CHUNK_BATCH, 5]
+        assert triggers_always(owner) == ALWAYS
 
 
 @pytest.mark.parametrize("name", ["nonce-archive", "checkpoint-duplicate", "history-capacity-measured"])
