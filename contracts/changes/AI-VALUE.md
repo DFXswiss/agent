@@ -1,0 +1,26 @@
+# AI-VALUE – AI value overview of an organization
+
+Additive contract changes (ADR-027 section 3) of [ADR-1164](../../docs/platform/adr/1164-ai-value-overview.md): two new routes behind the new feature switch `ai_value`, their read log and audit action, and two new append-only tables of the organization's settings (a hub migration of the ID series).
+
+An older client ignores the new field of `GET /v1/config`.
+An older hub sends no `ai_value`, which every client reads as "the AI value overview is off": the switch is the hub's (ADR-906 section 11), no client holds one of its own.
+
+## The switch
+
+- `api/config.response.json`: optional `features.ai_value` (boolean), from `src/agent_hub/features.json` (its line per environment is the switch's only place).
+- Fixtures: `valid/features-ai-value.json`, `invalid/features-ai-value-not-boolean.json`.
+- While it is off both routes answer like unknown paths (`404 not_found`).
+
+## The routes (03-api.md section 4.11b)
+
+- `GET /v1/orgs/{org}/costs/value` (`org:member`, read log `read.org.costs.value`): `api/org-costs-value.request.json` (the period parameters of `GET /v1/orgs/{org}/costs`, `tasks=all`, `people=all`, `tasks_sort`, `people_sort`, `models_sort`) and `api/org-costs-value.response.json`.
+- The answer carries both views at once: `api` and `subscription` (value, price per million tokens), `factor`, and per task, person, model and bucket both values; the client's view switch only chooses which it shows.
+- The orders are the hub's (`<key>_desc|asc` with the keys `api`, `subscription`, `tokens`, for tasks also `number`, for people also `tasks`; default `api_desc`); fixtures `org-costs-value.request/valid/sorted.json`, `invalid/tasks-sort-computed.json`, `invalid/models-sort-by-number.json`.
+- Caps are named as in COST-MON: `limits` (`tasks`, `people`, `models`, `subscriptions`), `tasks_more`, `people_more`, `models_count`, and the optional `tasks_truncated`, `people_truncated`, `models_truncated`, `subscriptions_truncated` (`true` only); fixture `org-costs-value.response/valid/truncated.json`.
+- `subscriptions` (each counted subscription with its tier and cost) is optional: the hub sends it only to an `org:admin`, who assigns the tiers, and leaves it out for every other member (fixture `valid/member-without-subscriptions.json`).
+- `tiers`, `unassigned` and `assumptions` name the subscription assumptions and every remaining assumption as codes (closed list in the schema), which the clients translate.
+- Prices per million tokens and `factor` are null when the span has no tokens or no subscription cost (fixture `valid/no-tokens.json`).
+- `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): `api/org-costs-value-settings-put.request.json` (`prices` per tier and `assignments` per subscription, at least one entry) and `api/org-costs-value-settings-put.response.json` (the settings after the write and the rows it added).
+- Errors are existing codes: `400 request_invalid` with the pointer of the parameter or entry (also a subscription the organization does not count, or a tier or subscription named twice), `404 not_found` for a caller who is no active member, an unknown or a malformed organization.
+- The write answers a caller who is no admin of a known organization `403 forbidden` (`agent_hub.orgs.rights.require` with `write`, as `PUT /v1/orgs/{org}/task-handling`).
+- Audit: `read.org.costs.value` (empty detail, `audit/read.org.costs.value.json`), `org.ai_value_settings` (the number of rows written and the tiers whose price changed, `audit/org.ai_value_settings.json`).

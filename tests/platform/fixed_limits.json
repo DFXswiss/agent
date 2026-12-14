@@ -3961,6 +3961,29 @@
   },
   "contracts/api/task-worklogs.response.json": {
    "/properties/worklogs/maxItems": "page"
+  },
+  "contracts/api/org-costs-value-settings-put.request.json": {
+   "/properties/assignments/maxItems": "answer",
+   "/properties/prices/items/properties/monthly_price_micro_usd/anyOf/0/maximum": "integer",
+   "/properties/prices/maxItems": "answer"
+  },
+  "contracts/api/org-costs-value-settings-put.response.json": {
+   "/properties/assignments/maxItems": "answer",
+   "/properties/prices/maxItems": "answer"
+  },
+  "contracts/api/org-costs-value.response.json": {
+   "/$defs/column/maxItems": "answer",
+   "/$defs/days/maximum": "integer",
+   "/$defs/share/maximum": "integer",
+   "/properties/api/properties/bases/maxItems": "answer",
+   "/properties/assumptions/maxItems": "answer",
+   "/properties/models/maxItems": "answer",
+   "/properties/people/maxItems": "page",
+   "/properties/series/properties/buckets/maxItems": "answer",
+   "/properties/subscriptions/maxItems": "page",
+   "/properties/tasks/maxItems": "page",
+   "/properties/tiers/items/properties/share/maximum": "integer",
+   "/properties/tiers/maxItems": "answer"
   }
  }
 }

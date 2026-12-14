@@ -190,6 +190,7 @@ The hub is operated as exactly one process
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
     Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
     `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
+    `ai_value` is the switch of the AI value overview of §4.11b (ADR-1164 §6).
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `POST /v1/invites/lookup`
@@ -2796,6 +2797,17 @@ CLI: `agent-platform costs overview
 `agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--models-sort] [--before]`; `--from`/`--to`
 take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with milliseconds); both end as
 `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
+
+**AI value overview** ([ADR-1164](../adr/1164-ai-value-overview.md); feature `ai_value`, contract change AI-VALUE).
+Both routes exist only while the hub has the feature `ai_value` on; off, their paths answer like unknown paths.
+
+- `GET /v1/orgs/{org}/costs/value` (`org:member`, read log `read.org.costs.value`): the tokens of the organization's tasks in the span valued twice, as the API value (the `value_micro_usd` of the span's `cost_hour` token rows, without work-VM compute) and as the subscription value (the subscription cost of the span x the task's tokens / all tokens of the span).
+  It takes the period parameters above, `tasks=all`, `people=all`, and the orders `tasks_sort` (`api`, `subscription`, `tokens`, `number`), `people_sort` (`api`, `subscription`, `tokens`, `tasks`) and `models_sort` (`api`, `subscription`, `tokens`), each `<key>_desc|asc`, default `api_desc`.
+- The answer (`contracts/api/org-costs-value.response.json`): the span as above, `totals` (tokens, tasks, people), `api` and `subscription` (value, price per million tokens, the subscription cost and the counted subscriptions), `factor`, `tiers` and `unassigned` (the subscription assumptions) and `subscriptions` (only for an `org:admin`).
+  It goes on with `series` (tokens and both values per bucket), `tasks`, `people` and `models` with both values, the caps (`limits`, `*_more`, `models_count`, `*_truncated`) and `assumptions` (codes the clients translate).
+- `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): the monthly price per subscription tier and the tier of each subscription the organization counts, appended with their history; the answer is the settings after the write.
+- Errors as above; the write answers a caller who is no admin of a known organization `403 forbidden`.
+  CLI: `agent-platform costs value --org <org> [period options] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` and `agent-platform costs value-settings --org <org> [--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...`; both end as `hub_refused` with `reason` `ai_value_off` while the hub has the feature off.
 
 ### 4.12 Community
 

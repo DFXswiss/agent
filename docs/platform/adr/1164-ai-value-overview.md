@@ -1,0 +1,183 @@
+# ADR-1164: AI value overview - the token consumption as subscription value and as API value
+
+Status: Proposed (2026-12-14)
+
+- [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-50](../KONZEPT.md#e-50)
+- Extends: [ADR-1010](1010-cost-monitoring.md) (cost monitoring)
+- Deviates from DESIGN.md: no
+- Summary: The cost monitoring of an organization gets a second answer, the AI value overview: the tokens of a period valued twice, as the API value (the list-price value the platform already records per hour) and as the subscription value (what the organization's subscriptions cost in the period, spread over every token of the period).
+  Nothing is charged; both are comparison values.
+  The hub computes every figure once (`GET /v1/orgs/{org}/costs/value`), the web client and the agent tool show it; the monthly price per subscription tier and the tier of each subscription are settings of the organization that an organization admin writes (`PUT /v1/orgs/{org}/costs/value/settings`), kept with their history.
+  The function is behind its own feature switch `ai_value`.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The cost monitoring of ADR-1010 shows the real costs (charges) and the computed costs (market-price equivalent) of an organization.
+It answers "what would the tokens cost at list prices", but not "what do they cost us on the subscriptions we pay for".
+An organization that runs its sessions mostly on flat-fee subscriptions wants both numbers side by side: the value of its consumption at API list prices, and the share of its subscription fees each task, person, model and day used.
+
+Four facts of the stored data decide the design:
+
+1. The tokens of every session are recorded per UTC hour with their list-price value in `hub.cost_hour` (source `tokens`, `quantity`, `value_micro_usd`, ADR-1010 section 4), at the time of the request, for every access kind.
+   Before `recorded_since` the hours are an even spread of each session's totals.
+2. The value of a token row is the `cost_micro_usd` of its `usage` items: the provider's reported cost (`provider`), else the model catalog's list price (`list_price`), or the same list price as a subscription equivalent (`subscription_equivalent`, `agent_runner.model.usage`).
+   It holds no work-VM compute: that is a separate source of `cost_hour`.
+3. A subscription is a `claude_subscription` record (`hub.credential`, ADR-090) with `created_at`; its plan (`subscription_type`, `rate_limit_tier`) is sealed inside the record's ciphertext (`contracts/credentials/claude_subscription.json`), so the hub cannot read it.
+   The plaintext the hub holds of a subscription:
+   - its owner, `is_primary` and `created_at` (`hub.credential`);
+   - the organizations and the pool its use names (`hub.subscription_use.orgs`, `pool`, `set_at`);
+   - the tokens it served per five-minute slot, person, organization and session (`hub.subscription_usage`);
+   - its account reference (`hub.subscription_account`) and its readings (`hub.subscription_sample`, `hub.subscription_quota`).
+4. A removed subscription record is deleted from `hub.credential` with its child rows (`ON DELETE CASCADE`); the triggers of `20261210092540_row_history` copy them into `hub.row_history`, which no API and no reader reads.
+   The hub therefore holds no readable end of a subscription.
+
+## Decision
+
+### 1. Two values of the same tokens
+
+- View: **API value** (`api`)
+  - What it is: the sum of `value_micro_usd` of the span's `cost_hour` token rows of the organization, exactly the computed token costs of ADR-1010 (`totals.computed.tokens_micro_usd` of `GET /v1/orgs/{org}/costs`)
+  - Excludes: every work-VM resource (`vcpu`, `memory`, `disk`, `mac`, `egress`) and the held time
+- View: **Subscription value** (`subscription`)
+  - What it is: the subscription cost of the span, spread over the span's tokens at one price per token
+  - Excludes: nothing is charged; the real charges of ADR-1010 are not part of either view
+
+The two views value the same tokens and are never added.
+The client's view switch only chooses which of the hub's figures it shows.
+
+### 2. The formulas
+
+All money is integer micro-USD; a token is input + output + cache read + cache write (the `quantity` of a token row).
+
+- `tokens` = sum of `quantity` of the organization's token rows whose hour starts in the span.
+- `api_value` = sum of `value_micro_usd` of the same rows.
+- `api_per_million` = `api_value * 10^6 / tokens`, rounded half-even to a micro-USD; null when `tokens` is 0.
+- For each counted subscription `s` (section 3) with tier `t(s)`: `active_ms(s)` = the length of `[max(from, s.created_at), min(to, at))`, 0 when empty.
+- `cost(s)` = sum over the parts of `active_ms(s)` in which a monthly price `p` of `t(s)` is in force of `p * part_ms / (30 * 86 400 000)`, rounded once per subscription, half-even.
+- `subscription_cost` = sum of `cost(s)` over the subscriptions that have a tier with a price.
+- `subscription_per_million` = `subscription_cost * 10^6 / tokens`, rounded half-even; null when `tokens` is 0.
+- The subscription value of a part `x` of the span (a task, a person, a model, a bucket) = `tokens(x) * subscription_cost / tokens`, rounded half-even per part; with `tokens` 0 every part is 0.
+  The value of the whole span is `subscription_cost` itself whenever `tokens` is above 0.
+- `factor` = `api_value / subscription_cost`, a number; null when `subscription_cost` or `tokens` is 0.
+  It is the same ratio as `api_per_million / subscription_per_million`, computed from the exact totals rather than from the rounded prices.
+
+The parts are rounded each on its own, so a list of parts may differ from the total by up to half a micro-USD per part; the answer names this (`rounding_per_part`).
+
+### 3. The subscription records
+
+**Which subscriptions an organization counts.**
+A live `claude_subscription` record counts for organization `o` in the span when
+
+- its use mirror names `o` (`subscription_use.orgs` holds `o`), or
+- it served a session of `o` in the span (a `subscription_usage` row with `org_id` `o` and a slot in the span).
+
+A subscription of the pool (`subscription_use.pool`) or a member's own primary record therefore counts only for the organizations it served in the span.
+The token files of platform devices (the operator's pool read per device, `hub.operator_sample`) are no records and are not counted (`pool_token_files_not_counted`).
+
+**The active time.**
+A counted subscription is active from its record's `created_at`, or the start of the span when it is older, to the end of the span, or the hub's clock when the span reaches into the future.
+The hub has no readable end (Context, fact 4): a record that still exists is taken as active until the end of the span, and a removed record is not counted at all, since its rows are no longer readable (`removed_subscriptions_not_counted`).
+A subscription that also served other organizations, or its owner's other work, counts with its whole cost in every organization that counts it (`shared_subscription_full_cost`).
+
+**The tier.**
+The hub cannot read a subscription's plan (Context, fact 3), so the tier of a subscription is a setting of the organization: an organization admin assigns each counted subscription to a tier (section 4).
+The newest assignment applies to the whole span (`tier_assigned_by_admin`).
+A counted subscription without a tier is listed as "without a tier", left out of the subscription cost and named (`subscriptions_without_tier`, `unassigned`).
+
+The tiers are a closed list of the subscription plans a session can run on: `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium`, `enterprise`.
+The clients translate the keys; the hub sends no plan name.
+
+### 4. The settings of the organization
+
+Two append-only tables (a new hub migration of the ID series, `python scripts/new_migration.py hub ai_value_settings`); the writer may select and insert, never update or delete (E-66), as `hub.market_price` keeps every price with its `valid_from`:
+
+- `hub.subscription_tier_price`: `id` (identity), `org_id`, `tier` (CHECK the closed list), `monthly_price_micro_usd` (bigint, null: no price from then on, ≥ 0 otherwise), `valid_from` (the hub's clock of the write), `set_by` (the admin's user ID).
+  The price of a tier at a time is the row of that tier with the latest `valid_from` at or before it; before the first row of a tier, its first row applies (`price_before_first_set`), so a price entered today also values the past days of a period.
+- `hub.subscription_tier_assignment`: `id` (identity), `org_id`, `credential_id` (no foreign key, so the assignment outlives its record), `tier` (the closed list, null: no tier), `set_at`, `set_by`.
+  The tier of a subscription is its newest row.
+
+`PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`) takes `prices` (per tier a monthly price or null) and `assignments` (per subscription a tier or null), at least one entry, each tier and each subscription at most once.
+An assignment names a subscription the organization counts in some span: a live `claude_subscription` record whose use mirror names the organization or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.
+A write that changes nothing (the same price or tier as the newest row) adds no row.
+The form of the body is checked first (`400 request_invalid`); a caller who is no admin of a known organization gets `403 forbidden`, an unknown or malformed organization `404 not_found` (`agent_hub.orgs.rights.require` with `write`), as `PUT /v1/orgs/{org}/task-handling`; the feature switched off answers like an unknown path.
+It answers the settings as they are after the write and is audited as `org.ai_value_settings` (the number of price and assignment rows written and the tiers whose price changed, no amount).
+
+### 5. The answer
+
+`GET /v1/orgs/{org}/costs/value`, right `org:member`, read-logged (`read.org.costs.value`), only while the feature `ai_value` is on; contract `contracts/api/org-costs-value.response.json`, change note `contracts/changes/AI-VALUE.md`.
+Every figure, share and order is the hub's, computed in SQL and in the hub from one snapshot (`REPEATABLE READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the database holds").
+
+It reuses the rules of ADR-1010 section 5 unchanged: the span and its parameters (`period`, `from`, `to`, `bucket`, `tz`; `agent_hub.costs.periods`), the half-open span widened to its hour, the buckets, `recorded_since`, the responsible person of section 3, `readable` and the refusals.
+Tokens are attributed to the hour they were requested, not to the task's creation day.
+
+- **Both views at once:** `api` and `subscription` each carry the value, the price per million tokens and, per row of every list, the row's value; `factor` compares them; `totals` holds what both share (tokens, tasks, people, models).
+- **A consumption:** a task, a person or a model counts when it has tokens above 0 or an API value above 0 in the span; held time or work-VM resources alone are none.
+- **The orders are the hub's:** `tasks_sort` and `people_sort` (`api`, `subscription`, `tokens`; tasks also `number`, people also `tasks`), `models_sort` (`api`, `subscription`, `tokens`; the unknown model always last), each `<key>_desc|asc`, default `api_desc`, ties by tokens and API value (descending), then the ID.
+  The subscription value is proportional to the tokens, so `subscription_*` and `tokens_*` give the same order; both exist so that a client sorts each view by its own key.
+- **Caps are named:** as ADR-1010 (`limits`, `tasks_more`, `people_more`, `models_count`, `tasks_truncated`, `people_truncated`, `models_truncated`); the totals are never cut.
+- **The subscription assumptions are shown:** `tiers` lists every tier with a counted subscription or a price in force in the span, in the order of the tier list.
+  Per tier: the number of subscriptions, their active days, the monthly price in force at the end of the span with its `valid_from` (null: without a price), how many other prices of the tier were in force in the span (`price_changes`), the cost and its share of `subscription_cost`.
+  `unassigned` holds the counted subscriptions without a tier.
+  A tier with subscriptions and no price is "without a price": left out of the cost, named (`tiers_without_price`).
+- **The subscriptions themselves** (`subscriptions`: ID, tier, record created, active days, cost, whether it is counted by its use mirror, by served sessions or both) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
+- **The remaining assumptions** are a sorted list of codes the clients translate (`assumptions`); the always-present ones describe the method, the conditional ones appear only when they apply to the span:
+  - always: `month_is_30_days`, `api_value_excludes_compute`, `subscription_value_spread_by_tokens`, `all_tokens_denominator`, `tier_assigned_by_admin`, `active_until_span_end`, `removed_subscriptions_not_counted`, `shared_subscription_full_cost`, `pool_token_files_not_counted`, `rounding_per_part`;
+  - when they apply: `no_tokens`, `no_subscriptions`, `tiers_without_price`, `subscriptions_without_tier`, `price_before_first_set`, `spread_before_recorded_since`, `api_value_provider_cost` (some token value is the provider's reported cost instead of a list price).
+- `api.bases` names the cost bases of the span's token values (`provider`, `list_price`, `subscription_equivalent`) as `rates.token_bases` of ADR-1010 does.
+
+**Who sees what.**
+Every active member sees every figure of the organization, as ADR-1010 section 5; a task of a workgroup the caller does not read is listed with `readable: false`.
+The hub sends user and subscription IDs, never names: the clients name people from the member list, and a subscription by its ID (`shared-` and the last eight characters, as ADR-703) or, for the caller's own records, by the name they can open.
+The monthly prices per tier are shown to every member: they are the assumptions the subscription value rests on.
+
+### 6. The feature switch
+
+`ai_value` in `src/agent_hub/features.json` (ADR-906 section 11), one line per environment.
+While it is off the hub is built without both routes (their paths answer like unknown paths), the web client leaves the AI value routes out of its router and hides their entry, and the agent tool's command asks `GET /v1/config` first and ends as `hub_refused` with `reason` `ai_value_off`.
+`GET /v1/config` publishes it as the optional `features.ai_value`.
+The route reads the tables of the cost monitoring but does not depend on the switch `cost_monitoring`, so either can be switched alone.
+The settings tables are not behind the switch in the database (the migration always runs); only the routes are.
+
+### 7. Web and agent tool
+
+- Web: an "AI value" view of the cost monitoring (`/o/:org/costs/value`, the full lists on their own sub-pages, calm pages E-70) with the view switch "API value" / "Subscription value".
+  It shows the headline figures of the chosen view, the comparison of both prices per million tokens and the factor, the course per bucket, the top tasks, people and models, the tiers with their prices and active days and the assumptions as translated sentences.
+  For an admin it also offers the editor of the prices and of the tier of each subscription.
+- Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer as it is; `agent-platform costs value-settings --org <org> [--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...` writes the settings.
+
+## Consequences
+
+- One more read over `cost_hour` (the same index `(org_id, hour)`) plus the subscription tables, bounded by the span of at most 92 days.
+- The subscription value moves when a price or a tier changes: it is computed at read time from the settings, nothing is stored per task.
+- A subscription removed today disappears from every earlier period, because its rows are no longer readable; the answer names this.
+- Contract change AI-VALUE: two new routes, the feature `ai_value` in `features` of `GET /v1/config`, the read log `read.org.costs.value` and the audit action `org.ai_value_settings`.
+
+## Open points
+
+Decisions of the owner; the hub, the page and the tool are built as described above until the owner decides.
+
+1. The tier is assigned by an admin because the plan is sealed in the record.
+   Alternative: the owner's client mirrors the plan in plaintext next to the use mirror (`subscription_use`), which weakens what is sealed today.
+2. The end of a subscription is not readable (Context, fact 4).
+   Alternative: record a plaintext end (`ended_at`) when a record is removed, so a removed subscription still counts for the time it was active.
+3. A subscription that serves several organizations counts with its whole cost in each.
+   Alternative: split its cost by each organization's share of the tokens it served in the span.
+4. Every token of the span is valued at the one subscription price, also the tokens of an API key or of the platform's model access.
+   Alternative: divide the subscription cost only by the tokens the subscriptions served (`subscription_usage`).
+
+## Alternatives considered
+
+- **A second, separate cost feature.**
+  It would repeat the span, the buckets, the responsible person and the read rules of ADR-1010; rejected, the overview extends it.
+- **Compute the subscription value in the client from the cost overview.**
+  Forbidden by CONTRIBUTING ("The frontend shows what the database holds") and E-58.
+- **Store the subscription value per task at recording time.**
+  A price or a tier entered later would not reach the past; the value is cheap to compute at read time from `cost_hour`.
+- **Take the price of a tier from a constant of the code.**
+  Plans and prices change and differ per organization; the owner asked for a setting an admin edits.
+
+## Deviation from DESIGN.md
+
+None.

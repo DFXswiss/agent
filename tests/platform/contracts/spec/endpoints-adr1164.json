@@ -1,0 +1,28 @@
+{
+  "description": "Endpoints added by ADR-1164 (AI value overview, 03-api.md section 4.11b): the tokens of an organization over a span as API value and subscription value, and the organization's monthly prices per subscription tier and tiers of its subscriptions; only while the feature ai_value is on.",
+  "rights": [
+    "org:member",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/value",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.11b"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/costs/value/settings",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.11b"
+    }
+  ]
+}

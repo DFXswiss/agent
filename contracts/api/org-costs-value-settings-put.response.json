@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-costs-value-settings-put.response.json",
+  "title": "PUT /v1/orgs/{org}/costs/value/settings response",
+  "description": "the settings of the AI value overview after the write (ADR-1164 section 4): the newest price of every tier that has one and the newest tier of every subscription that has an assignment row",
+  "type": "object",
+  "properties": {
+    "org_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "at": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "the hub clock of the write: the valid_from of the prices and the set_at of the assignments it added"
+    },
+    "written": {
+      "type": "object",
+      "description": "how many rows the write added (an entry equal to the newest stored value adds none)",
+      "properties": {
+        "prices": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "assignments": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "prices",
+        "assignments"
+      ],
+      "additionalProperties": false
+    },
+    "prices": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "properties": {
+          "tier": {
+            "$ref": "org-costs-value.response.json#/$defs/tier"
+          },
+          "monthly_price_micro_usd": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/count"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "valid_from": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "set_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "required": [
+          "tier",
+          "monthly_price_micro_usd",
+          "valid_from",
+          "set_by"
+        ],
+        "additionalProperties": false
+      },
+      "description": "in the order of the tier list"
+    },
+    "assignments": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "$ref": "org-costs-value.response.json#/$defs/tier"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "set_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        },
+        "required": [
+          "subscription_id",
+          "tier",
+          "set_at",
+          "set_by"
+        ],
+        "additionalProperties": false
+      },
+      "description": "ordered by the subscription ID"
+    }
+  },
+  "required": [
+    "org_id",
+    "at",
+    "written",
+    "prices",
+    "assignments"
+  ],
+  "additionalProperties": false
+}

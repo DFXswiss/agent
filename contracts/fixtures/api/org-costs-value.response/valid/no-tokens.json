@@ -1,0 +1,76 @@
+{
+  "org_id": "01930000-0000-7000-8000-000000000001",
+  "currency": "USD",
+  "at": "2026-12-14T12:00:00.000Z",
+  "period": "today",
+  "from": "2026-12-14T00:00:00.000Z",
+  "to": "2026-12-14T12:00:00.000Z",
+  "bucket": "hour",
+  "time_zone": "UTC",
+  "recorded_since": "2026-12-12T10:00:00.000Z",
+  "totals": {
+    "tokens": 0,
+    "spread_tokens": 0,
+    "tasks": 0,
+    "people": 0
+  },
+  "api": {
+    "value_micro_usd": 0,
+    "per_million_micro_usd": null,
+    "spread_micro_usd": 0,
+    "bases": []
+  },
+  "subscription": {
+    "value_micro_usd": 0,
+    "per_million_micro_usd": null,
+    "cost_micro_usd": 0,
+    "subscriptions": 0,
+    "priced_subscriptions": 0
+  },
+  "factor": null,
+  "tiers": [],
+  "unassigned": {
+    "subscriptions": 0,
+    "active_days": 0
+  },
+  "series": {
+    "buckets": [
+      "2026-12-14T00:00:00.000Z"
+    ],
+    "tokens": [
+      0
+    ],
+    "api": [
+      0
+    ],
+    "subscription": [
+      0
+    ]
+  },
+  "tasks": [],
+  "tasks_more": 0,
+  "people": [],
+  "people_more": 0,
+  "models": [],
+  "models_count": 0,
+  "limits": {
+    "tasks": 10,
+    "people": 10,
+    "models": 1000,
+    "subscriptions": 1000
+  },
+  "assumptions": [
+    "active_until_span_end",
+    "all_tokens_denominator",
+    "api_value_excludes_compute",
+    "month_is_30_days",
+    "no_subscriptions",
+    "no_tokens",
+    "pool_token_files_not_counted",
+    "removed_subscriptions_not_counted",
+    "rounding_per_part",
+    "shared_subscription_full_cost",
+    "subscription_value_spread_by_tokens",
+    "tier_assigned_by_admin"
+  ]
+}
