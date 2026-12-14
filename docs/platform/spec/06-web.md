@@ -1280,7 +1280,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
 - Live: stream frames `attention` update the entry and the tiles (batched, counters refetched at most once per
   second); works fully on a phone (single column, controls
   ≥ 44 px).
-- **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehoert auf die startseite.“).
+- **Start page of net free** ([ADR-1189](../adr/1189-start-page-net-free.md); the owner, 2026-12-14: „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“).
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` and nothing of the situation view above.
   The page shows, in this order, and nothing else:
   1. the heading "Home" and the link "Go to your AI subscriptions" (`home.netfree.subscriptions`) to `/subscriptions`;

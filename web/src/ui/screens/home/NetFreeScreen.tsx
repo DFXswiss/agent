@@ -1,6 +1,6 @@
 // The start page of net free (06-web.md section 4.0, ADR-1189; route `/o/:org` while the hub has `start_net_free` on,
 // `routes.tsx`), a calm landing page (rule E-70, ADR-796) with exactly what "My subscriptions" opens with about the
-// workspace's net free share, and nothing else (owner, 2026-12-14: "Netto frei (DFX Workspace) 8,1 % diese zahl gehoert
+// workspace's net free share, and nothing else (owner, 2026-12-14: "Netto frei (DFX Workspace) 8,1 % diese zahl gehört
 // auf die startseite. Netto frei im Verlauf als diagramm ebenfalls. das was heute auf der startseite ist kann weg"):
 //
 // - the heading "Home" and the link "Go to your AI subscriptions" to their one place (rule E-61);

@@ -15,7 +15,7 @@ It also amends [ADR-097](097-process-analysis.md) §6 ("Optimize processes" on t
 
 ## Context
 
-The owner ordered on 2026-12-14, looking at the page "My subscriptions" (`/subscriptions`): „Netto frei (DFX Workspace) 8,1 % diese zahl gehoert auf die startseite.“
+The owner ordered on 2026-12-14, looking at the page "My subscriptions" (`/subscriptions`): „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“
 And: „Netto frei im Verlauf als diagramm ebenfalls“ and „das was heute auf der startseite ist kann weg“.
 
 Until this change the start page `/o/:org` was the situation view of [06-web.md](../spec/06-web.md) §4.0: the summary of the open tasks by situation, "New task" with the composer, the first ten tasks of the chosen situation or the first ten people, the subscriptions that wait for a login under "Needs a decision" and the milestone line.
