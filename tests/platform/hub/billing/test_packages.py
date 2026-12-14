@@ -101,6 +101,13 @@ def _runtime(**runtime: Any) -> dict[str, Any]:
         (_runtime(per_package_hour=0.072, mac_packages=1.5), "runtime.mac_packages must be an integer from 1"),
         (_runtime(per_package_hour=0.072, mac_packages=True), "runtime.mac_packages must be an integer from 1"),
         (_runtime(per_package_hour=0.072, mac_packages=12, x=1), "runtime has the unknown key x"),
+        # the Mac's minimum hours: only with the package form, a whole number from 0 to 744
+        (_runtime(mac_minimum_hours=24, per_hour={"default": 1.44}), "both the package form"),
+        (_runtime(mac_minimum_hours=24), "runtime.per_package_hour is missing"),
+        (_runtime(per_package_hour=0.072, mac_packages=12, mac_minimum_hours=-1), "mac_minimum_hours must be an"),
+        (_runtime(per_package_hour=0.072, mac_packages=12, mac_minimum_hours=745), "mac_minimum_hours must be an"),
+        (_runtime(per_package_hour=0.072, mac_packages=12, mac_minimum_hours=1.5), "mac_minimum_hours must be an"),
+        (_runtime(per_package_hour=0.072, mac_packages=12, mac_minimum_hours=True), "mac_minimum_hours must be an"),
         (_runtime(per_hour={}), "runtime.per_hour.default is missing"),
         (_runtime(per_hour=[]), "runtime.per_hour must be an object"),
         (price_list(runtime=[]), "runtime must be an object"),
@@ -134,8 +141,12 @@ def test_the_list_of_2026_12_14_is_valid_and_names_no_start() -> None:
     cost = Decimal("1700.89") / (12 * 8760 * Decimal("0.25"))
     assert cost / Decimal("0.9") <= PRICE < cost / Decimal("0.9") + Decimal("0.001")
     # a whole Mac mini costs what a VM of 12 packages costs, derived, no hourly price of its own
-    assert (parsed.mac_packages, parsed.per_hour) == (12, {})
+    assert (parsed.mac_packages, parsed.per_hour, parsed.mac_minimum_hours) == (12, {}, 24)
     assert prices.runtime_charge(parsed, _held(None, kind="mac", size="mac"), HOUR_MS) == 864_000
+    # the Mac's minimum: 24 hours at 0.864 USD = 20.736 USD
+    assert prices.runtime_charge(parsed, _held(None, kind="mac", size="mac"), 24 * HOUR_MS) == 20_736_000
+    # the origin of the price: Mac mini CHF 1299 and 613.2 kWh at CHF 0.265, at 1.1638 USD per CHF
+    assert round((Decimal(1299) + Decimal("613.2") * Decimal("0.265")) * Decimal("1.1638"), 2) == Decimal("1700.89")
     # token prices and factors as in the list of 2026-11-24
     assert new["tokens"] == old["tokens"]
     assert prices.runtime_charge(parsed, _held(12), HOUR_MS) == 12 * PER

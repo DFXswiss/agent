@@ -34,7 +34,7 @@ field says USD.
     "models": {"deepseek/deepseek-v4.1-flash-1017": {"input": 0.15, "output": 0.6, "cache_read": 0.003, "cache_write": 0.15}},
     "default": {"input": 4.0, "output": 20.0, "cache_read": 0.2, "cache_write": 5.0}
   },
-  "runtime": {"per_package_hour": 0.072, "mac_packages": 12},
+  "runtime": {"per_package_hour": 0.072, "mac_packages": 12, "mac_minimum_hours": 24},
   "note": "free text"
 }
 ```
@@ -48,6 +48,8 @@ field says USD.
 - The package form (rule E-83, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D11): a Lima VM is 1 to 12 packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (`contracts/vm/packages.json`), every kind alike (session, work, test, browser, subagent and CI VMs); the disk has no price of its own.
   `per_package_hour` is the price of one package hour of class M6, the only class sold (owner decision of 2026-12-14): a Lima VM of a device of class M5 (`hub.device.vm_class`, the operator's own workspace devices with 6 GiB RAM and 25 GiB disk per core) is never charged, while its reserved capacity is still recorded for the USD equivalent.
   `mac_packages` the package hours one hour of a dedicated Mac (ADR-325, a whole Mac mini) costs, so its price is derived and never a second number (12 packages: what a VM of 12 packages costs).
+  `mac_minimum_hours` (optional, 0 to 744, 0 when absent) the hours a dedicated Mac costs at least; the minimum charge is derived as well (24 h × 0.864 = 20.736 USD) and shown by the public offers (`03-api.md` §4.1), while its booking at the end of a short Mac is not built yet.
+  `per_hour` (also `per_hour.mac`) belongs to the size form only, so a list of the package form that names it is refused.
   The packages of a VM are its cores; a VM of an older size with more RAM than twice its cores counts max(cores, ⌈memory_mib / 2048⌉), and an item of an older runner that names only its size counts the capacity that size had (`standard` 4, `large` 8, `xlarge` 16, a session VM 4).
 - The size form of the lists stored before (`per_hour` per size: `session` the workgroup VM, `standard`, `large`, `xlarge` the work VM sizes, `mac`, and `default` for an unknown size) stays valid and is charged as before.
   An item of a runner of the packages names no size; under the size form it takes the smallest old size with at least its cores (`standard` up to 4, `large` up to 8, `xlarge` up to 12).
@@ -55,7 +57,8 @@ field says USD.
 - Unknown keys are refused (`price_list_invalid`), so a typo never silently prices 0.
 - Token charge = round_half_even(Σ count_k × price_k × factor) micro-USD (USD per Mtok = micro-USD per token).
   Runtime charge = round_half_even(runtime_ms × hourly price / 3.6) micro-USD; under the package form the hourly price of a Lima VM is packages × `per_package_hour`, that of a dedicated Mac `mac_packages` × `per_package_hour`.
-- The list of the packages is `docs/platform/billing/price-list-2026-12-14.json`: 0.072 USD per package hour (one device plus a year of electricity over the package-hours of a year at 25 % utilisation, after the 10 % referral, ADR-1085 D11), a dedicated Mac at 12 packages (0.864 USD per hour), tokens and factors unchanged.
+- The list of the packages is `docs/platform/billing/price-list-2026-12-14.json`: 0.072 USD per package hour, a dedicated Mac at 12 packages (0.864 USD per hour) and at least 24 hours (20.736 USD), tokens and factors unchanged.
+  The price (ADR-1085 D11): a Mac mini M6 (CHF 1299 = USD 1511.78 at 1.1638) and a year of electricity (613.2 kWh at CHF 0.265 = CHF 162.50 = USD 189.12) cost USD 1700.89; over the 26280 package-hours of a year at 25 % utilisation that is 0.0647, divided by 0.9 for the 10 % referral 0.0719, rounded up to 0.072 (check: 26280 × 0.072 × 0.9 = 1702.94).
   It names no `valid_from`: no hub puts it in force, which stays a separate order.
 - Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.
   The real cost is the charge against the credit above (an M6 Lima VM: packages × `per_package_hour`; a dedicated Mac: `mac_packages` × `per_package_hour`; an M5 Lima VM and every org device: 0).

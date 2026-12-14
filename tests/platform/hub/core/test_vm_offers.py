@@ -1,10 +1,12 @@
 """U-HUB-core (public offers): `GET /v1/public/vm-offers` without sign-in - the twelve offers of class M6 only, the
-Mac, the estimate of the calculator and its refusals; the prices are those of the price list of 2026-12-14 (rule E-83
-point 8, ADR-1085 D11 and D14, owner decision of 2026-12-14 on the device classes)."""
+Mac with its minimum, the estimate of the calculator and its refusals; the prices are those of the price list of
+2026-12-14 while no list of packages is in force, else those of the list in force (rule E-83 point 8, rule E-58,
+ADR-1085 D11 and D14, owner decision of 2026-12-14 on the device classes)."""
 
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,7 @@ from typing import Any
 import pytest
 
 from agent_hub.billing import prices
+from agent_hub.crypto.encoding import format_time
 from agent_hub.offers import routes as offers
 from tests.platform.hub.conftest import HubHarness
 
@@ -22,64 +25,98 @@ def _get(hub: HubHarness, *, contract: bool = True, **query: str) -> Any:
     return hub.anon.get("/v1/public/vm-offers", params=query, extensions={"contract": contract})
 
 
+def _store(hub: HubHarness, version: int, document: dict[str, Any], valid_from: Any) -> None:
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.price_list (version, valid_from, document, created_at) VALUES (%s, %s, %s, %s)",
+            (version, valid_from, json.dumps(document), hub.clock()),
+        )
+
+
 def test_the_offers_are_the_twelve_sizes_of_class_m6_only(hub: HubHarness) -> None:
     response = _get(hub)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert (body["vm_class"], body["currency"], body["per_package_hour"]) == ("M6", "USD", 0.072)
+    assert (body["vm_class"], body["currency"], body["per_package_hour_usd"]) == ("M6", "USD", 0.072)
     assert body["offers"] == [
-        {"cpus": cpus, "memory_mib": 2048 * cpus, "disk_gib": 15 * cpus, "usd_per_hour": float(Decimal("0.072") * cpus)}
-        for cpus in range(1, 13)
+        {
+            "cores": cores,
+            "memory_gib": 2 * cores,
+            "disk_gib": 15 * cores,
+            "price_per_hour_usd": float(Decimal("0.072") * cores),
+        }
+        for cores in range(1, 13)
     ]
     # class M5 never appears: no 6 GiB per core
-    assert all(item["memory_mib"] == 2048 * item["cpus"] for item in body["offers"])
     assert "M5" not in json.dumps(body)
-    assert body["mac"] == {"packages": 12, "usd_per_hour": 0.864}
-    assert (body["billed_per"], body["billing_active"], "estimate" in body) == ("millisecond", False, False)
+    assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (0.864, 24, 20.736)
+    assert (body["vm_billing_granularity"], body["charged"], body["price_list_valid_from"]) == (
+        "millisecond",
+        False,
+        None,
+    )
+    assert "estimate" not in body
 
 
 def test_the_prices_are_those_of_the_list_of_2026_12_14() -> None:
     parsed = prices.parse(json.loads(PRICE_LIST.read_text(encoding="utf-8")))
-    assert (parsed.per_package_hour, parsed.mac_packages) == (offers.PER_PACKAGE_HOUR, offers.MAC_PACKAGES)
+    assert (parsed.per_package_hour, parsed.mac_packages, parsed.mac_minimum_hours) == (
+        offers.PER_PACKAGE_HOUR,
+        offers.MAC_PACKAGES,
+        offers.MAC_MINIMUM_HOURS,
+    )
+    # the origin of the price (rule E-83): a Mac mini M6 and a year of electricity over the package-hours of a year at
+    # 25 % utilisation, after the 10 % referral, rounded up; the price recovers the cost
+    cost = Decimal("1700.89")
+    package_hours = 12 * 8760 // 4
+    assert package_hours == 26_280
+    assert round(cost / package_hours, 4) == Decimal("0.0647")
+    assert round(cost / package_hours / Decimal("0.9"), 4) == Decimal("0.0719")
+    assert package_hours * offers.PER_PACKAGE_HOUR * Decimal("0.9") == Decimal("1702.944")
 
 
 @pytest.mark.parametrize(
-    ("query", "per_agent", "packages", "hourly"),
+    ("query", "per_agent", "total", "hourly"),
     [
         (("1", "1"), 1, 1, 0.072),
         (("2", "10"), 1, 10, 0.72),
+        (("3", "1"), 2, 2, 0.144),
         (("6", "20"), 3, 60, 4.32),
-        (("24", "100"), 12, 1200, 86.4),
+        (("24", "1000"), 12, 12000, 864.0),
     ],
 )
 def test_the_estimate_of_the_calculator(
-    hub: HubHarness, query: tuple[str, str], per_agent: int, packages: int, hourly: float
+    hub: HubHarness, query: tuple[str, str], per_agent: int, total: int, hourly: float
 ) -> None:
     memory, agents = query
-    estimate = _get(hub, agent_memory_gib=memory, agents=agents).json()["estimate"]
+    estimate = _get(hub, agent_ram_gib=memory, agents=agents).json()["estimate"]
     assert estimate == {
-        "agent_memory_gib": int(memory),
-        "agents": int(agents),
-        "cpus_per_agent": per_agent,
-        "packages": packages,
-        "usd_per_hour": hourly,
-        "usd_per_month": round(hourly * 730, 6),
+        "packages_per_agent": per_agent,
+        "cores": per_agent,
+        "memory_gib": 2 * per_agent,
+        "disk_gib": 15 * per_agent,
+        "packages_total": total,
+        "cost_per_hour_usd": hourly,
+        "cost_per_day_usd": round(hourly * 24, 6),
+        "cost_per_month_usd": round(hourly * 730, 6),
         "hours_per_month": 730,
     }
+    assert 2 * per_agent >= int(memory) > 2 * (per_agent - 1)  # the smallest N with 2N GiB >= the agent's RAM
 
 
 @pytest.mark.parametrize(
     ("query", "pointer"),
     [
-        ({"agent_memory_gib": "4"}, "/agents"),
-        ({"agents": "4"}, "/agent_memory_gib"),
-        ({"agent_memory_gib": "0", "agents": "1"}, "/agent_memory_gib"),
-        ({"agent_memory_gib": "25", "agents": "1"}, "/agent_memory_gib"),
-        ({"agent_memory_gib": "4", "agents": "10001"}, "/agents"),
-        ({"agent_memory_gib": "four", "agents": "1"}, "/agent_memory_gib"),
-        ({"agent_memory_gib": "4", "agents": "-1"}, "/agents"),
-        ({"agent_memory_gib": "4", "agents": "1234567"}, "/agents"),
-        ({"agent_memory_gib": "٤", "agents": "1"}, "/agent_memory_gib"),
+        ({"agent_ram_gib": "4"}, "/agents"),
+        ({"agents": "4"}, "/agent_ram_gib"),
+        ({"agent_ram_gib": "0", "agents": "1"}, "/agent_ram_gib"),
+        ({"agent_ram_gib": "25", "agents": "1"}, "/agent_ram_gib"),
+        ({"agent_ram_gib": "4", "agents": "0"}, "/agents"),
+        ({"agent_ram_gib": "4", "agents": "1001"}, "/agents"),
+        ({"agent_ram_gib": "four", "agents": "1"}, "/agent_ram_gib"),
+        ({"agent_ram_gib": "4", "agents": "-1"}, "/agents"),
+        ({"agent_ram_gib": "4", "agents": "1234567"}, "/agents"),
+        ({"agent_ram_gib": "٤", "agents": "1"}, "/agent_ram_gib"),
     ],
 )
 def test_a_broken_estimate_is_refused(hub: HubHarness, query: dict[str, str], pointer: str) -> None:
@@ -90,10 +127,18 @@ def test_a_broken_estimate_is_refused(hub: HubHarness, query: dict[str, str], po
     )
 
 
-def test_the_answer_says_whether_billing_is_active(hub: HubHarness) -> None:
-    with hub.pool.connection() as connection, connection.transaction():
-        connection.execute(
-            "INSERT INTO hub.price_list (version, valid_from, document, created_at) VALUES (1, %s, %s, %s)",
-            (hub.clock(), json.dumps(json.loads(PRICE_LIST.read_text(encoding="utf-8"))), hub.clock()),
-        )
-    assert _get(hub).json()["billing_active"] is True
+def test_charged_only_under_a_list_of_packages_in_force(hub: HubHarness) -> None:
+    document = json.loads(PRICE_LIST.read_text(encoding="utf-8"))
+    # a list of the size form in force charges VMs by size: the page still advertises the packages, not charged
+    sized = {**document, "runtime": {"per_hour": {"default": 0.5}}}
+    _store(hub, 1, sized, hub.clock() - timedelta(days=2))
+    assert (_get(hub).json()["charged"], _get(hub).json()["price_list_valid_from"]) == (False, None)
+    # a list of packages in force: its own figures, charged since its valid_from
+    since = hub.clock() - timedelta(days=1)
+    priced = {**document, "runtime": {"per_package_hour": 0.1, "mac_packages": 10, "mac_minimum_hours": 2}}
+    _store(hub, 2, priced, since)
+    body = _get(hub, agent_ram_gib="4", agents="2").json()
+    assert (body["charged"], body["price_list_valid_from"]) == (True, format_time(since))
+    assert (body["per_package_hour_usd"], body["offers"][11]["price_per_hour_usd"]) == (0.1, 1.2)
+    assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (1.0, 2, 2.0)
+    assert (body["estimate"]["packages_total"], body["estimate"]["cost_per_hour_usd"]) == (4, 0.4)

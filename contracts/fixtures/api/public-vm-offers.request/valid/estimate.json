@@ -1,4 +1,4 @@
 {
-  "agent_memory_gib": "6",
+  "agent_ram_gib": "6",
   "agents": "20"
 }

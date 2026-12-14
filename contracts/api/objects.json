@@ -3956,6 +3956,12 @@
               "maximum": 1000,
               "description": "the package hours one hour of a dedicated Mac costs (package form; the price of a whole Mac mini is derived, never a second number)"
             },
+            "mac_minimum_hours": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 744,
+              "description": "the hours a dedicated Mac costs at least (package form, optional, 0 when absent; the minimum charge is derived: mac_minimum_hours x mac_packages x per_package_hour)"
+            },
             "per_hour": {
               "type": "object",
               "description": "USD per VM hour per size (size form)",

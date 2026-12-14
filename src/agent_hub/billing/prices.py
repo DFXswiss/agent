@@ -8,8 +8,9 @@ A price list is configuration (a JSON document the operator adds as a new versio
 - `runtime` has one of two forms. The package form (rule E-83, ADR-1085 D11) is
   `{"per_package_hour": p, "mac_packages": m}`: a Lima VM costs its packages (`agent_hub.vm_size.packages`: one
   package is 1 core, 2 GiB RAM and 15 GiB disk) times `p` per hour, and a dedicated Mac, a whole Mac mini, costs `m`
-  packages per hour - its price is derived from `p`, never a second number. The size form of the lists stored before
-  (`{"per_hour": {<size>: price, ..., "default": price}}`) stays valid and is charged as before, by the size name. A
+  packages per hour - its price is derived from `p`, never a second number; the optional `mac_minimum_hours` (0 when
+  absent) names the hours a Mac costs at least, whose charge is derived the same way. The size form of the lists
+  stored before (`{"per_hour": {<size>: price, ..., "default": price}}`) stays valid and is charged as before, by the size name. A
   list with both forms (a key of the one next to `per_hour`) or with neither is invalid.
 - `in_force(connection, at)` is the version with the greatest `valid_from` at or before `at` (ties: the highest
   version), None before the first version: then nothing is charged and nothing is blocked.
@@ -51,8 +52,13 @@ SIZES = ("session", "standard", "large", "xlarge", "mac")
 MAC = "mac"
 PACKAGE_KEYS = ("per_package_hour", "mac_packages")
 """The keys of `runtime` of the package form, both required."""
+MAC_MINIMUM_HOURS = "mac_minimum_hours"
+"""The optional key of the package form: the hours a dedicated Mac costs at least (0 when absent)."""
 MAX_MAC_PACKAGES = 1000
 """The most package hours a list may set for one hour of a dedicated Mac (an integer bound of the format)."""
+MAX_MAC_MINIMUM_HOURS = 744
+"""The most hours a list may set as the minimum of a dedicated Mac: a month of 31 days (an integer bound of the
+format)."""
 DEFAULT = "default"
 MAX_PRICE = Decimal(1000)
 MAX_FACTOR = Decimal(100)
@@ -91,6 +97,8 @@ class PriceList:
     """The price of one package hour (package form); None for a list of the size form."""
     mac_packages: int | None = None
     """The package hours one hour of a dedicated Mac costs (package form); None for a list of the size form."""
+    mac_minimum_hours: int = 0
+    """The hours a dedicated Mac costs at least (package form, `mac_minimum_hours`; 0 without a minimum)."""
 
     def tokens_for(self, model: str | None) -> TokenPrice:
         """The purchase prices of the model; the `default` entry for a model without its own."""
@@ -233,6 +241,7 @@ def parse(document: object) -> PriceList:
         document=json.loads(json.dumps(top)),
         per_package_hour=runtime.per_package_hour,
         mac_packages=runtime.mac_packages,
+        mac_minimum_hours=runtime.mac_minimum_hours,
     )
 
 
@@ -241,12 +250,19 @@ class _Runtime:
     per_hour: dict[str, Decimal]
     per_package_hour: Decimal | None
     mac_packages: int | None
+    mac_minimum_hours: int = 0
+
+
+def _whole(value: object, where: str, low: int, high: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        raise PriceListInvalid(f"{where} must be an integer from {low} to {high}")
+    return value
 
 
 def _runtime(value: object) -> _Runtime:
     """The prices of `runtime`, of exactly one of its two forms (module docstring)."""
-    runtime = _object(value, "runtime", frozenset({"per_hour", *PACKAGE_KEYS}))
-    package = [key for key in PACKAGE_KEYS if key in runtime]
+    runtime = _object(value, "runtime", frozenset({"per_hour", *PACKAGE_KEYS, MAC_MINIMUM_HOURS}))
+    package = [key for key in (*PACKAGE_KEYS, MAC_MINIMUM_HOURS) if key in runtime]
     if package and "per_hour" in runtime:
         raise PriceListInvalid("runtime has both the package form and the size form")
     if not package and "per_hour" not in runtime:
@@ -255,10 +271,10 @@ def _runtime(value: object) -> _Runtime:
         missing = [key for key in PACKAGE_KEYS if key not in runtime]
         if missing:
             raise PriceListInvalid(f"runtime.{missing[0]} is missing")
-        found = runtime["mac_packages"]
-        if isinstance(found, bool) or not isinstance(found, int) or not 1 <= found <= MAX_MAC_PACKAGES:
-            raise PriceListInvalid(f"runtime.mac_packages must be an integer from 1 to {MAX_MAC_PACKAGES}")
-        return _Runtime({}, _amount(runtime["per_package_hour"], "runtime.per_package_hour", MAX_PRICE), found)
+        found = _whole(runtime["mac_packages"], "runtime.mac_packages", 1, MAX_MAC_PACKAGES)
+        minimum = _whole(runtime.get(MAC_MINIMUM_HOURS, 0), "runtime.mac_minimum_hours", 0, MAX_MAC_MINIMUM_HOURS)
+        price = _amount(runtime["per_package_hour"], "runtime.per_package_hour", MAX_PRICE)
+        return _Runtime({}, price, found, minimum)
     hours_in = _object(runtime["per_hour"], "runtime.per_hour", frozenset((*SIZES, DEFAULT)))
     if DEFAULT not in hours_in:
         raise PriceListInvalid("runtime.per_hour.default is missing")

@@ -337,6 +337,7 @@
   },
   "src/agent_hub/billing/prices.py": {
    "MAX_FACTOR": "integer",
+   "MAX_MAC_MINIMUM_HOURS": "integer",
    "MAX_MAC_PACKAGES": "integer",
    "MAX_MODELS": "answer",
    "MAX_NOTE": "size",
@@ -2635,6 +2636,7 @@
    "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
    "/$defs/pr_involvement_task/properties/sessions/maxItems": "answer",
    "/$defs/pr_link_auto_merge/properties/refusals/maximum": "retry",
+   "/$defs/price_list_body/properties/runtime/properties/mac_minimum_hours/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/mac_packages/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/default/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/large/anyOf/0/maximum": "integer",
@@ -3987,12 +3989,12 @@
    "/properties/trees/items/properties/files/maxProperties": "answer"
   },
   "contracts/api/public-vm-offers.response.json": {
-   "/properties/estimate/properties/agent_memory_gib/maximum": "integer",
-   "/properties/estimate/properties/agents/maximum": "integer",
-   "/properties/estimate/properties/packages/maximum": "integer",
-   "/properties/mac/properties/packages/maximum": "integer",
+   "/properties/estimate/properties/disk_gib/maximum": "integer",
+   "/properties/estimate/properties/memory_gib/maximum": "integer",
+   "/properties/estimate/properties/packages_total/maximum": "integer",
+   "/properties/mac_minimum_hours/maximum": "integer",
    "/properties/offers/items/properties/disk_gib/maximum": "integer",
-   "/properties/offers/items/properties/memory_mib/maximum": "integer",
+   "/properties/offers/items/properties/memory_gib/maximum": "integer",
    "/properties/offers/maxItems": "answer"
   },
   "contracts/audit/wg.placement.json": {

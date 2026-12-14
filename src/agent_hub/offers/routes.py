@@ -1,31 +1,36 @@
 """The public VM offers: `GET /v1/public/vm-offers` (anon; rule E-83 point 8, ADR-1085 D14; 03-api.md section 4.1).
 
-Without sign-in the route answers what the public page shows and computes nothing of its own (rule E-58):
+Without sign-in the route answers what the public page shows; the hub computes every figure and the page computes
+none (rule E-58):
 
 - `offers`: the twelve sizes of the class sold, M6 (`agent_hub.vm_size.catalogue`), each with its cores, RAM, disk and
-  price per hour - its packages times `PER_PACKAGE_HOUR`; class M5, the operator's own workspace devices, is never
+  price per hour - its packages times the package price; class M5, the operator's own workspace devices, is never
   offered (owner decision of 2026-12-14);
-- `mac`: a dedicated Mac, a whole Mac mini, at `MAC_PACKAGES` packages per hour;
-- `estimate`, only with both query parameters `agent_memory_gib` (the RAM one agent needs, 1 to 24) and `agents` (1 to
-  `AGENTS_MAX`): each agent in a VM of its own of the fewest packages whose RAM holds it, their packages and their cost
-  per hour and per month of `HOURS_PER_MONTH` hours; one parameter without the other, or a value outside its range, is
-  `400 request_invalid` with the pointer of the parameter.
-
-The prices are those of the price list `docs/platform/billing/price-list-2026-12-14.json` (ADR-1085 D11), kept here as
-`PER_PACKAGE_HOUR` and `MAC_PACKAGES` (the docs directory is not installed with the package; a test compares them):
-the page advertises them although billing is off and no price list is in force; `billing_active` says whether one is
-in force now. Runtime is billed per millisecond (`billed_per`, `agent_hub.billing.prices.runtime_charge`).
+- the package price, the hour of a dedicated Mac (`mac_packages` packages, derived), its minimum hours and the
+  minimum charge (derived);
+- `charged`: whether a price list that names `per_package_hour` is in force now, with its `valid_from`; while none is
+  (billing is off) the figures are those of the price list `docs/platform/billing/price-list-2026-12-14.json`
+  (ADR-1085 D11), kept here as `PER_PACKAGE_HOUR`, `MAC_PACKAGES` and `MAC_MINIMUM_HOURS` (the docs directory is not
+  installed with the package; a test compares them);
+- `vm_billing_granularity`: a VM is charged by its held milliseconds (`agent_hub.billing.prices.runtime_charge`);
+- `estimate`, only with both query parameters `agent_ram_gib` (the RAM one agent needs, 1 to 24) and `agents` (1 to
+  `AGENTS_MAX`): each agent in a VM of its own of the fewest packages whose RAM holds it, that VM, the packages of all
+  and their cost per hour, day (24 h) and month (`HOURS_PER_MONTH` h) - a calculator, not a request; one parameter
+  without the other, or a value outside its range, is `400 request_invalid` with the pointer of the parameter.
 """
 
 from __future__ import annotations
 
 import asyncio
 import math
+from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 from agent_hub import vm_size
-from agent_hub.billing import credit
+from agent_hub.billing import prices
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
@@ -35,10 +40,28 @@ PER_PACKAGE_HOUR = Decimal("0.072")
 """USD per package of class M6 and hour of the price list of 2026-12-14."""
 MAC_PACKAGES = 12
 """The packages one hour of a dedicated Mac costs in that list."""
+MAC_MINIMUM_HOURS = 24
+"""The hours a dedicated Mac costs at least in that list."""
+HOURS_PER_DAY = 24
 HOURS_PER_MONTH = 730
 """The hours of an average month (8760 / 12) of the estimate."""
-AGENTS_MAX = 10_000
+AGENTS_MAX = 1000
 """The most agents an estimate takes (an integer bound of the calculator)."""
+GRANULARITY = "millisecond"
+"""The unit a VM is charged in: `runtime_ms` x hourly price / 3.6 micro-USD per item (`prices.runtime_charge`)."""
+
+
+@dataclass(frozen=True)
+class Terms:
+    """The package price, the Mac's packages and minimum hours, and since when they are charged (None: not charged)."""
+
+    per_package_hour: Decimal
+    mac_packages: int
+    mac_minimum_hours: int
+    valid_from: datetime | None
+
+
+ADVERTISED = Terms(PER_PACKAGE_HOUR, MAC_PACKAGES, MAC_MINIMUM_HOURS, None)
 
 
 def _usd(value: Decimal) -> float:
@@ -54,55 +77,77 @@ def _number(text: str | None, name: str, low: int, high: int) -> int | None:
     return int(text)
 
 
-def estimate(agent_memory_gib: int, agents: int) -> dict[str, Any]:
-    """The cost of `agents` agents of `agent_memory_gib` GiB each, every one in a VM of its own (module docstring)."""
+def terms(version: prices.Version | None) -> Terms:
+    """The terms of the list in force when it names the package price, else those the page advertises."""
+    if version is None:
+        return ADVERTISED
+    price, mac = version.prices.per_package_hour, version.prices.mac_packages
+    if price is None or mac is None:
+        return ADVERTISED
+    return Terms(price, mac, version.prices.mac_minimum_hours, version.valid_from)
+
+
+def estimate(terms_: Terms, agent_ram_gib: int, agents: int) -> dict[str, Any]:
+    """The cost of `agents` agents of `agent_ram_gib` GiB each, every one in a VM of its own (module docstring)."""
     per_gib = vm_size.CLASSES[vm_size.SOLD].memory_mib_per_core // 1024
-    per_agent = max(vm_size.MIN_CPUS, math.ceil(agent_memory_gib / per_gib))
-    packages = per_agent * agents
-    hourly = packages * PER_PACKAGE_HOUR
+    per_agent = max(vm_size.MIN_CPUS, math.ceil(agent_ram_gib / per_gib))
+    total = per_agent * agents
+    hourly = total * terms_.per_package_hour
     return {
-        "agent_memory_gib": agent_memory_gib,
-        "agents": agents,
-        "cpus_per_agent": per_agent,
-        "packages": packages,
-        "usd_per_hour": _usd(hourly),
-        "usd_per_month": _usd(hourly * HOURS_PER_MONTH),
+        "packages_per_agent": per_agent,
+        "cores": per_agent,
+        "memory_gib": vm_size.memory_mib(per_agent) // 1024,
+        "disk_gib": vm_size.disk_gib(per_agent),
+        "packages_total": total,
+        "cost_per_hour_usd": _usd(hourly),
+        "cost_per_day_usd": _usd(hourly * HOURS_PER_DAY),
+        "cost_per_month_usd": _usd(hourly * HOURS_PER_MONTH),
         "hours_per_month": HOURS_PER_MONTH,
     }
 
 
-def offers(active: bool, memory: int | None, agents: int | None) -> dict[str, Any]:
-    """The body of the route (module docstring); `active`: a price list is in force now."""
+def offers(terms_: Terms, memory: int | None, agents: int | None) -> dict[str, Any]:
+    """The body of the route (module docstring)."""
+    if (memory is None) != (agents is None):
+        missing = "agents" if agents is None else "agent_ram_gib"
+        raise HubError("request_invalid", detail={"pointers": [f"/{missing}"]})
+    price = terms_.per_package_hour
+    mac = terms_.mac_packages * price
     answer: dict[str, Any] = {
         "vm_class": vm_size.SOLD,
-        "currency": "USD",
-        "per_package_hour": _usd(PER_PACKAGE_HOUR),
-        "billed_per": "millisecond",
-        "billing_active": active,
+        "currency": prices.CURRENCY,
+        "per_package_hour_usd": _usd(price),
+        "vm_billing_granularity": GRANULARITY,
+        "charged": terms_.valid_from is not None,
+        "price_list_valid_from": None if terms_.valid_from is None else format_time(terms_.valid_from),
+        "mac_per_hour_usd": _usd(mac),
+        "mac_minimum_hours": terms_.mac_minimum_hours,
+        "mac_minimum_charge_usd": _usd(terms_.mac_minimum_hours * mac),
         "offers": [
-            {"cpus": cpus, "memory_mib": memory_mib, "disk_gib": disk, "usd_per_hour": _usd(cpus * PER_PACKAGE_HOUR)}
+            {
+                "cores": cpus,
+                "memory_gib": memory_mib // 1024,
+                "disk_gib": disk,
+                "price_per_hour_usd": _usd(cpus * price),
+            }
             for cpus, memory_mib, disk in vm_size.catalogue(vm_size.SOLD)
         ],
-        "mac": {"packages": MAC_PACKAGES, "usd_per_hour": _usd(MAC_PACKAGES * PER_PACKAGE_HOUR)},
     }
-    if (memory is None) != (agents is None):
-        missing = "agents" if agents is None else "agent_memory_gib"
-        raise HubError("request_invalid", detail={"pointers": [f"/{missing}"]})
     if memory is not None and agents is not None:
-        answer["estimate"] = estimate(memory, agents)
+        answer["estimate"] = estimate(terms_, memory, agents)
     return answer
 
 
 def _answer(context: HubContext, memory: int | None, agents: int | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
-        return offers(credit.active(connection, context.clock()), memory, agents)
+        return offers(terms(prices.in_force(connection, context.clock())), memory, agents)
 
 
 @router.get("/v1/public/vm-offers", auth="anon", right="anon")
 async def get_vm_offers(
-    context: Context, agent_memory_gib: str | None = None, agents: str | None = None
+    context: Context, agent_ram_gib: str | None = None, agents: str | None = None
 ) -> dict[str, Any]:
     max_memory = vm_size.memory_mib(vm_size.MAX_CPUS) // 1024
-    memory = _number(agent_memory_gib, "agent_memory_gib", 1, max_memory)
+    memory = _number(agent_ram_gib, "agent_ram_gib", 1, max_memory)
     count = _number(agents, "agents", 1, AGENTS_MAX)
     return await asyncio.to_thread(_answer, context, memory, count)

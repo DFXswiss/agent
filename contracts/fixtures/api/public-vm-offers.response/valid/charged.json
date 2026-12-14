@@ -1,0 +1,96 @@
+{
+  "vm_class": "M6",
+  "currency": "USD",
+  "per_package_hour_usd": 0.072,
+  "vm_billing_granularity": "millisecond",
+  "charged": true,
+  "price_list_valid_from": "2027-01-01T00:00:00.000Z",
+  "mac_per_hour_usd": 0.864,
+  "mac_minimum_hours": 24,
+  "mac_minimum_charge_usd": 20.736,
+  "offers": [
+    {
+      "cores": 1,
+      "memory_gib": 2,
+      "disk_gib": 15,
+      "price_per_hour_usd": 0.072
+    },
+    {
+      "cores": 2,
+      "memory_gib": 4,
+      "disk_gib": 30,
+      "price_per_hour_usd": 0.144
+    },
+    {
+      "cores": 3,
+      "memory_gib": 6,
+      "disk_gib": 45,
+      "price_per_hour_usd": 0.216
+    },
+    {
+      "cores": 4,
+      "memory_gib": 8,
+      "disk_gib": 60,
+      "price_per_hour_usd": 0.288
+    },
+    {
+      "cores": 5,
+      "memory_gib": 10,
+      "disk_gib": 75,
+      "price_per_hour_usd": 0.36
+    },
+    {
+      "cores": 6,
+      "memory_gib": 12,
+      "disk_gib": 90,
+      "price_per_hour_usd": 0.432
+    },
+    {
+      "cores": 7,
+      "memory_gib": 14,
+      "disk_gib": 105,
+      "price_per_hour_usd": 0.504
+    },
+    {
+      "cores": 8,
+      "memory_gib": 16,
+      "disk_gib": 120,
+      "price_per_hour_usd": 0.576
+    },
+    {
+      "cores": 9,
+      "memory_gib": 18,
+      "disk_gib": 135,
+      "price_per_hour_usd": 0.648
+    },
+    {
+      "cores": 10,
+      "memory_gib": 20,
+      "disk_gib": 150,
+      "price_per_hour_usd": 0.72
+    },
+    {
+      "cores": 11,
+      "memory_gib": 22,
+      "disk_gib": 165,
+      "price_per_hour_usd": 0.792
+    },
+    {
+      "cores": 12,
+      "memory_gib": 24,
+      "disk_gib": 180,
+      "price_per_hour_usd": 0.864
+    }
+  ],
+  "estimate": {
+    "packages_per_agent": 12,
+    "cores": 12,
+    "memory_gib": 24,
+    "disk_gib": 180,
+    "packages_total": 12000,
+    "cost_per_hour_usd": 864.0,
+    "cost_per_day_usd": 20736.0,
+    "cost_per_month_usd": 630720.0,
+    "hours_per_month": 730
+  }
+}
