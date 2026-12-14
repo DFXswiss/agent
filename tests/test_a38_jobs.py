@@ -14,6 +14,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 import pytest
@@ -2615,6 +2616,7 @@ def _adapter_process(repo: Path, base: str, head: str, config: dict[str, object]
     )
 
 
+@pytest.mark.timing
 def test_signal_terminates_active_child_and_grandchild_group(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     base, head = _repo(repo)
@@ -2658,6 +2660,303 @@ def test_signal_terminates_active_child_and_grandchild_group(tmp_path: Path) -> 
             process.kill()
         if stdout:
             shutil.rmtree(_artifacts_from(stdout), ignore_errors=True)
+
+
+def _runtime(tmp_path: Path) -> tuple[JobRuntime, Path]:
+    base, head = _repo(tmp_path / "repo")
+    runtime = JobRuntime(
+        adapter="commands",
+        common=CommonConfig(),
+        cwd=tmp_path / "repo",
+        lock_root=tmp_path / "locks",
+        environ=_env(base, head),
+    )
+    assert runtime.artifacts is not None
+    return runtime, runtime.artifacts
+
+
+def _kill_pending(runtime: JobRuntime) -> bool:
+    return runtime._signal_kill_pending
+
+
+def _cleanup_uncertain(runtime: JobRuntime) -> bool:
+    return runtime._group_cleanup_uncertain
+
+
+def _signal_inside_waitpid_lock(monkeypatch: pytest.MonkeyPatch, runtime: JobRuntime, ready: Path) -> list[bool]:
+    """Fire the SIGTERM handler once from inside Popen's non-blocking waitpid, where the main thread holds the lock.
+
+    That is where a real signal lands when it interrupts run_argv's wait for the step. Returns a list that records
+    whether the lock was held when the handler ran.
+    """
+    original = subprocess.Popen._try_wait  # type: ignore[attr-defined]
+    fired: list[bool] = []
+
+    def try_wait(self: subprocess.Popen[Any], wait_flags: int) -> tuple[int, int]:
+        if wait_flags == os.WNOHANG and not fired and ready.exists():
+            fired.append(self._waitpid_lock.locked())  # type: ignore[attr-defined]
+            runtime._on_signal(143)
+        result: tuple[int, int] = original(self, wait_flags)
+        return result
+
+    monkeypatch.setattr(subprocess.Popen, "_try_wait", try_wait)
+    return fired
+
+
+def _group_step(ready: Path, *, on_term: str = "") -> list[str]:
+    """A step that starts a grandchild in its group, writes both PIDs to ``ready`` and sleeps."""
+    return [
+        sys.executable,
+        "-c",
+        "import os, signal, subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        f"{on_term}\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "Path(sys.argv[1]).write_text(f'{os.getpid()}\\n{child.pid}\\n')\n"
+        "time.sleep(60)\n",
+        str(ready),
+    ]
+
+
+def test_signal_while_waitpid_lock_is_held_ends_the_group_without_spending_the_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    ready = tmp_path / "ready"
+    fired = _signal_inside_waitpid_lock(monkeypatch, runtime, ready)
+    try:
+        with pytest.raises(common.JobInterrupted) as raised:
+            runtime.run_argv(_group_step(ready), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout_s=30)
+        assert raised.value.status == 143
+        assert fired == [True]
+        step_pid, child_pid = [int(line) for line in ready.read_text().splitlines()]
+        # The handler only sent SIGTERM; run_argv reaped the leader once the lock was free. Waiting inside the
+        # handler could not reap it: the zombie leader kept the group alive until the whole cleanup budget was
+        # spent and the cleanup was recorded as uncertain.
+        assert not runtime._group_cleanup_uncertain
+        assert runtime._remaining_cleanup_s() > 0
+        with pytest.raises(ProcessLookupError):
+            os.killpg(step_pid, 0)
+        assert _wait_pid_gone(child_pid)
+        assert runtime._child is None
+        assert not _kill_pending(runtime)
+    finally:
+        _kill_fixture_group(ready)
+        runtime.cleanup(143)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_signal_during_cleanup_waits_for_the_step_outside_the_handler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    ready = tmp_path / "ready"
+    fired = _signal_inside_waitpid_lock(monkeypatch, runtime, ready)
+    # The step needs a second after SIGTERM, longer than one poll of run_argv, so run_argv's loop finishes the
+    # termination the handler only started.
+    on_term = "def _term(_s, _f):\n    time.sleep(1)\n    os._exit(143)\nsignal.signal(signal.SIGTERM, _term)"
+    runtime._cleaning = True
+    try:
+        completed = runtime.run_argv(
+            _group_step(ready, on_term=on_term),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout_s=30,
+        )
+        assert fired == [True]
+        assert runtime.interrupted
+        assert runtime.interrupt_status == 143
+        assert completed.returncode == 143
+        assert not runtime._group_cleanup_uncertain
+        assert not _kill_pending(runtime)
+        step_pid, child_pid = [int(line) for line in ready.read_text().splitlines()]
+        with pytest.raises(ProcessLookupError):
+            os.killpg(step_pid, 0)
+        assert _wait_pid_gone(child_pid)
+    finally:
+        _kill_fixture_group(ready)
+        runtime._cleaning = False
+        runtime.cleanup(143)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_signal_handler_without_a_step_only_interrupts(tmp_path: Path) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    try:
+        with pytest.raises(common.JobInterrupted):
+            runtime._on_signal(130)
+        assert runtime.interrupted
+        assert runtime.interrupt_status == 130
+        assert not _kill_pending(runtime)
+        assert not runtime._group_cleanup_uncertain
+    finally:
+        runtime.cleanup(130)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_signal_handler_tolerates_a_gone_group_and_records_an_unsignalable_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    gone = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    gone.wait()
+    try:
+        runtime._child_pgid = gone.pid
+        with pytest.raises(common.JobInterrupted):
+            runtime._on_signal(143)
+        assert _kill_pending(runtime)
+        assert not runtime._group_cleanup_uncertain
+
+        def refuse(_pgid: int, _sig: int) -> None:
+            raise PermissionError("synthetic")
+
+        monkeypatch.setattr(os, "killpg", refuse)
+        runtime._cleaning = True
+        runtime._on_signal(143)
+        assert _cleanup_uncertain(runtime)
+        assert "process-group cleanup uncertain during signal termination" in capsys.readouterr().err
+    finally:
+        monkeypatch.undo()
+        runtime._child_pgid = None
+        runtime._cleaning = False
+        runtime.cleanup(143)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_finish_signal_termination_waits_again_after_a_further_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    calls: list[int] = []
+
+    def kill_foreground() -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            runtime._signal_kill_pending = True
+            raise common.JobInterrupted(143)
+
+    monkeypatch.setattr(runtime, "_kill_foreground_within_deadline", kill_foreground)
+    try:
+        runtime._signal_kill_pending = True
+        runtime._finish_signal_termination()
+        assert calls == [1, 1]
+        assert not _kill_pending(runtime)
+    finally:
+        runtime.cleanup(143)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_run_argv_refuses_bad_argv_and_runs_nothing_after_the_cleanup_deadline(tmp_path: Path) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    try:
+        with pytest.raises(JobError, match="non-empty list of NUL-free strings"):
+            runtime.run_argv([sys.executable, ""])
+        runtime._cleanup_deadline = time.monotonic() - 1
+        late = runtime.run_argv([sys.executable, "-c", "raise SystemExit(0)"])
+        assert (late.returncode, late.stderr) == (124, "cleanup deadline exceeded")
+    finally:
+        runtime.cleanup(1)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_run_argv_check_raises_with_the_failure_detail(tmp_path: Path) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    try:
+        with pytest.raises(JobError, match=r"command failed \(3\): .*: boom"):
+            runtime.run_argv(
+                [sys.executable, "-c", "import sys; sys.stderr.write('boom'); raise SystemExit(3)"], check=True
+            )
+    finally:
+        runtime.cleanup(1)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_run_argv_cleans_the_group_when_the_leader_exits_with_its_pipes_held(tmp_path: Path) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    ready = tmp_path / "ready"
+    # The grandchild inherits the captured pipes, so communicate times out after the leader exited.
+    step = [
+        sys.executable,
+        "-c",
+        "import os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "Path(sys.argv[1]).write_text(f'{os.getpid()}\\n{child.pid}\\n')\n",
+        str(ready),
+    ]
+    try:
+        completed = runtime.run_argv(step, timeout_s=30)
+        assert completed.returncode == 0
+        assert not runtime._group_cleanup_uncertain
+        step_pid, child_pid = [int(line) for line in ready.read_text().splitlines()]
+        with pytest.raises(ProcessLookupError):
+            os.killpg(step_pid, 0)
+        assert _wait_pid_gone(child_pid)
+    finally:
+        _kill_fixture_group(ready)
+        runtime.cleanup(1)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_run_argv_turns_success_into_125_when_the_group_outlives_its_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    ready = tmp_path / "ready"
+    step = [
+        sys.executable,
+        "-c",
+        "import os, subprocess, sys\n"
+        "from pathlib import Path\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],"
+        " stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+        "Path(sys.argv[1]).write_text(f'{os.getpid()}\\n{child.pid}\\n')\n",
+        str(ready),
+    ]
+    stages: list[str] = []
+
+    def group_stays(_proc: Any, *, pgid: int | None, budget_s: float, stage: str) -> bool:
+        stages.append(stage)
+        return False
+
+    monkeypatch.setattr(runtime, "_terminate_owned_group", group_stays)
+    try:
+        completed = runtime.run_argv(step, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout_s=30)
+        assert completed.returncode == 125
+        # Without captured pipes the wait ends with the leader; only when the leader exits exactly as one poll
+        # times out does the leader-exit path, which turns success into 125 the same way, take over.
+        assert stages in (["command completion cleanup"], ["leader-exit cleanup"])
+    finally:
+        _kill_fixture_group(ready)
+        runtime.cleanup(1)
+        shutil.rmtree(artifacts, ignore_errors=True)
+
+
+def test_run_argv_clears_only_its_own_foreground_child(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime, artifacts = _runtime(tmp_path)
+    other: Any = mock.sentinel.other_child
+    original = subprocess.Popen._try_wait  # type: ignore[attr-defined]
+
+    def try_wait(self: subprocess.Popen[Any], wait_flags: int) -> tuple[int, int]:
+        runtime._child = other
+        result: tuple[int, int] = original(self, wait_flags)
+        return result
+
+    monkeypatch.setattr(subprocess.Popen, "_try_wait", try_wait)
+    try:
+        completed = runtime.run_argv(
+            [sys.executable, "-c", "import time; time.sleep(0.3)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout_s=30,
+        )
+        assert completed.returncode == 0
+        assert runtime._child is other
+    finally:
+        runtime._child = None
+        runtime._child_pgid = None
+        runtime.cleanup(1)
+        shutil.rmtree(artifacts, ignore_errors=True)
 
 
 def test_leader_exit_cleans_background_grandchild_before_success(tmp_path: Path) -> None:

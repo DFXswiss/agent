@@ -320,13 +320,16 @@ def request(vms: WorkVms, params: dict[str, Any]) -> PrecheckRequest:
 @pytest.mark.parametrize(
     ("params", "refused"),
     [
-        ({"kind": "unit", "command": "cd repos/example-org/public-app && npm test"}, message("example-org/public-app")),
         (
-            {"kind": "unit", "command": "npm test", "cwd": "/workspace/repos/example-org/public-app"},
+            {"cpus": 4, "kind": "unit", "command": "cd repos/example-org/public-app && npm test"},
             message("example-org/public-app"),
         ),
-        ({"kind": "unit", "command": "cd repos/example-org/private-api && npm test"}, None),
-        ({"kind": "lint", "command": "npm run lint"}, None),
+        (
+            {"cpus": 4, "kind": "unit", "command": "npm test", "cwd": "/workspace/repos/example-org/public-app"},
+            message("example-org/public-app"),
+        ),
+        ({"cpus": 4, "kind": "unit", "command": "cd repos/example-org/private-api && npm test"}, None),
+        ({"cpus": 4, "kind": "lint", "command": "npm run lint"}, None),
     ],
 )
 def test_a_test_run_of_a_public_repository_is_refused_by_its_precheck(
@@ -362,7 +365,7 @@ def test_an_a38_run_of_a_public_repository_is_refused_before_any_vm(world: World
                 None,
                 session(),
                 "workvm_exec",
-                {"command": "agent a38 run --repository Example-Org/Public-App --public", "sync": "none"},
+                {"cpus": 4, "command": "agent a38 run --repository Example-Org/Public-App --public", "sync": "none"},
             )
         return caught.value
 
@@ -385,7 +388,7 @@ def test_other_commands_and_private_a38_runs_go_on(world: World) -> None:
             "agent a38 run --repository example-org/private-api",
             "cd repos/example-org/public-app && npm run build",
         ):
-            result = await vms.call(None, session(), "workvm_exec", {"command": command, "sync": "none"})
+            result = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": command, "sync": "none"})
             found.append(result["exit_code"])
         return found
 

@@ -314,6 +314,25 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: watchdog-device }
 
+  # 2026-12-14: a restart for a new class of the device (reason vm_class, the hub named another class) is planned
+  # and raises no alert; a restart of another reason on the same device still does.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_self_check_failures_total{server="class-device",reason="threads"}'
+        values: '0x158'
+      - series: 'agent_runner_device_self_restarts_total{server="class-device",reason="threads"}'
+        values: '0x60 1x98'
+      - series: 'agent_runner_device_self_restarts_total{server="class-device",reason="vm_class"}'
+        values: '0x20 1x138'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: agent-runner-self-check-failed
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: agent-runner-self-check-failed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: class-device }
+
   # Agent start timeout (HOT-42): fires as soon as the counter rose, clears once the increase left the 15-minute window.
   - interval: 15s
     input_series:
@@ -648,6 +667,23 @@ tests:
         exp_alerts: []
       - eval_time: 30m
         alertname: agent-hub-database-per-task
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+
+  # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
+  # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_database_bytes{server="hub-host"}'
+        values: '0+600000x6100'
+      - series: 'agent_hub_database_bytes{server="healthy-hub"}'
+        values: '0+100000x6100'
+    alert_rule_test:
+      - eval_time: 1499m
+        alertname: agent-hub-database-growth
+        exp_alerts: []
+      - eval_time: 1500m
+        alertname: agent-hub-database-growth
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 

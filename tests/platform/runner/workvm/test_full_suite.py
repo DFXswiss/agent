@@ -207,9 +207,9 @@ def test_a_run_naming_two_bundled_repositories_needs_the_review_1_of_both(world:
 @pytest.mark.parametrize(
     ("params", "refused"),
     [
-        ({"kind": "unit", "command": RUN}, held()),
-        ({"kind": "custom", "command": "cd /root/pr && agent a38 job commands --config x"}, held()),
-        ({"kind": "unit", "command": "pytest tests/test_x.py"}, None),
+        ({"cpus": 4, "kind": "unit", "command": RUN}, held()),
+        ({"cpus": 4, "kind": "custom", "command": "cd /root/pr && agent a38 job commands --config x"}, held()),
+        ({"cpus": 4, "kind": "unit", "command": "pytest tests/test_x.py"}, None),
     ],
 )
 def test_a_test_run_of_a_full_suite_before_review_1_is_refused_by_its_precheck(
@@ -233,7 +233,7 @@ def test_a_test_run_of_a_full_suite_after_review_1_goes_on(world: World) -> None
     async def body(vms: WorkVms) -> None:
         await bundled(vms, REPO, HEAD)
         await reviewed(vms, REPO, HEAD)
-        await op_prechecks.run_check(request(vms, {"kind": "unit", "command": RUN}))
+        await op_prechecks.run_check(request(vms, {"cpus": 4, "kind": "unit", "command": RUN}))
 
     world.run(body)
 
@@ -246,16 +246,21 @@ def test_a_full_suite_in_the_work_vm_is_held_before_any_vm_until_review_1(world:
         await guest(vms)
         await bundled(vms, REPO, HEAD)
         with pytest.raises(CallFailed) as caught:
-            await vms.call(None, session(), "workvm_exec", {"command": RUN, "sync": "none"})
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": RUN, "sync": "none"})
         with pytest.raises(CallFailed) as job:  # one manifest job is held as well (no public check: not a report)
             await vms.call(
-                None, session(), "workvm_exec", {"command": f"agent a38 job x --repository {REPO}", "sync": "none"}
+                None,
+                session(),
+                "workvm_exec",
+                {"cpus": 4, "command": f"agent a38 job x --repository {REPO}", "sync": "none"},
             )
         assert (job.value.error, job.value.message) == ("params_invalid", held())
         assert world.started == []
-        targeted = await vms.call(None, session(), "workvm_exec", {"command": "pytest tests/test_x.py", "sync": "none"})
+        targeted = await vms.call(
+            None, session(), "workvm_exec", {"cpus": 4, "command": "pytest tests/test_x.py", "sync": "none"}
+        )
         await reviewed(vms, REPO, HEAD)
-        result = await vms.call(None, session(), "workvm_exec", {"command": RUN, "sync": "none"})
+        result = await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": RUN, "sync": "none"})
         return caught.value, targeted["exit_code"], result["exit_code"]
 
     failed, targeted, ran = world.run(body)

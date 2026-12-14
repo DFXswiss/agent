@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/orgs-create.request.json",
   "title": "POST /v1/orgs request",
-  "description": "Body of POST /v1/orgs (03-api.md section 4.3).",
+  "description": "Body of POST /v1/orgs (03-api.md section 4.3); session_vm_cpus is the size of the default workgroup's session VM in packages of 1 CPU core and 2 GiB RAM (13-work-vm.md section 2): missing, outside 1 to 12 or a size name is 400 vm_size_invalid.",
   "type": "object",
   "properties": {
     "genesis": {
@@ -26,12 +26,16 @@
     },
     "platform_invite_id": {
       "$ref": "../common.json#/$defs/invite_id"
+    },
+    "session_vm_cpus": {
+      "$ref": "../common.json#/$defs/vm_cpus"
     }
   },
   "required": [
     "genesis",
     "wraps",
-    "events"
+    "events",
+    "session_vm_cpus"
   ],
   "additionalProperties": false
 }

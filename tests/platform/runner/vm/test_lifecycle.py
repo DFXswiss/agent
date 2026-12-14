@@ -15,9 +15,10 @@ from typing import Any
 import pytest
 
 from agent_runner import admission as admission_module
+from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
-from agent_runner.vm import lifecycle, records
+from agent_runner.vm import capacity, lifecycle, records
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
@@ -392,6 +393,76 @@ def test_a_lasting_refusal_refuses_the_start_once_with_its_reason(harness: Harne
     placement = [fields for name, fields in harness.logs if name == "vm.placement"][-1]
     assert (placement["reason"], placement["code"], placement["detail"]) == ("refused", "capacity_exhausted", "disk")
     assert {r["id"]: r["golden_version"] for r in harness.vms() if r["state"] == "stopped"}[first.id] == GOLDEN
+
+
+def test_a_new_vm_whose_disk_the_device_cannot_promise_is_refused(harness: Harness) -> None:
+    """ADR-1085 D3: the disks of every VM that is not deleted - a stopped one keeps its disk - never add up to more than
+    the VM volume less `HOST_DISK_RESERVE_GIB`. A clone that would pass it is refused `disk` with its numbers; with the
+    room for it the same start goes through."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    stop_vm_of(harness)  # a stopped VM of another workgroup: no RAM, but its disk
+    disk = vm_size.disk_gib(SETTINGS.cpus)
+
+    async def body(manager: VmManager) -> Any:
+        short_disk(manager, 0)  # the free host disk is no matter here: `sleep` records the waits
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 2 * disk - 1
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_B)
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 2 * disk
+        row = await manager.ensure_vm(ORG, WG_B)
+        return caught.value, row, await records.disk_promised(manager.env.db), manager.pool.disk_reserved
+
+    error, row, promised, reserved = harness.run(body)
+    assert (error.code, error.name) == ("capacity_exhausted", "disk")
+    refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+    assert {"wg_id": WG_B, "reason": "disk", "disk_room_gib": disk - 1, "need_gib": disk} in refused
+    assert row.state == "running"
+    assert (promised, reserved) == (2 * disk, 0)  # the rows hold the disks; nothing stays reserved
+
+
+def test_a_device_of_a_class_that_is_not_sold_keeps_its_disk_behaviour(harness: Harness) -> None:
+    """Owner rule of 2026-12-14: only the sold class (M6) never overbooks the disk. A device of class M5 (the operator's
+    own) refuses no clone for the disk sum and needs only the former 20 GiB of free disk, so it holds as many VMs at
+    once as before the packages."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0, vm_class="M5")
+    stop_vm_of(harness)
+
+    async def body(manager: VmManager) -> Any:
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 1  # an M6 device would refuse
+        manager.env.disk_free_mib = lambda: capacity.LEGACY_VM_DISK_GIB * 1024  # the former need, not 60 GiB
+        return await manager.ensure_vm(ORG, WG_B), await manager.pool.disk_room_gib()
+
+    row, room = harness.run(body)
+    assert row.state == "running"
+    assert room is None
+    assert not [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+
+
+def test_a_workgroup_vm_from_before_the_packages_counts_with_its_former_disk(harness: Harness) -> None:
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    stop_vm_of(harness)
+    harness.sql("UPDATE runner.vm SET disk_gib = NULL")  # a row written before the column
+
+    async def body(manager: VmManager) -> int:
+        return await records.disk_promised(manager.env.db)
+
+    assert harness.run(body) == capacity.LEGACY_VM_DISK_GIB
+
+
+def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
+    """A warm VM's disk is promised like any other: the refill starts no clone the disk room cannot hold."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=2)
+
+    async def body(manager: VmManager) -> tuple[int, int]:
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + manager.env.settings.disk_gib
+        added = await manager.refill()
+        return added, len(await records.live(manager.env.db, "pool"))
+
+    assert harness.run(body) == (1, 1)
 
 
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
@@ -1260,6 +1331,31 @@ def test_refill_counts_reserved_slots(harness: Harness) -> None:
         return await manager.refill()
 
     assert harness.run(body) == 0
+
+
+def test_a_workgroup_vm_is_admitted_with_the_ram_of_its_own_size(harness: Harness) -> None:
+    """Review 1 of 817a5f5 (ADR-1085 D5): the admission of a workgroup VM, the room it asks back and its refusal count
+    the RAM of the placed size (`VmSettings.memory_of`), never the warm pool's: room for one VM of the pool's 4 cores
+    (8 GiB) is no room for one of 12 cores (24 GiB); a refusal names the need of 12 cores, and nothing stays
+    reserved."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    harness.physical_mib = 32768 + 8400  # room for one VM of 8 GiB
+
+    async def body(manager: VmManager) -> Any:
+        small = (4, manager.env.settings.memory_of(4))
+        large = (12, manager.env.settings.memory_of(12))
+        fits = await manager._free_slot(WG_A, small)
+        short = await manager._free_slot(WG_A, large)
+        with pytest.raises(RunnerError) as refused:
+            await manager._give_room(short or lifecycle.SHORT, WG_A, large, evict=False)
+        return fits, short, refused.value.name, manager.reserved, manager.reserved_mib, large
+
+    fits, short, reason, reserved, reserved_mib, large = harness.run(body)
+    assert (fits, short, reason, reserved, reserved_mib) == (None, lifecycle.SHORT, "memory", 0, 0)
+    assert large == (12, 24576)
+    [logged] = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+    assert logged["need_mib"] == capacity.vm_footprint_mib(24576)
 
 
 def test_tokens_never_appear_in_logs_or_events(harness: Harness) -> None:

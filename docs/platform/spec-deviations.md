@@ -776,11 +776,11 @@ ADRs exist in both repositories and are cited by number only.
 - §: §10.2 (gateway)
   - As built: No credential → `guest.error credential_missing` and the request is held up to 22 s for a new provisioning (report repeated every 10.5 s, ≤ 4 waiting per session), then 503 (KOR-09); provider errors → 502; more open model requests than half the handlers (measured on the VM, HOT-42;
     a request is open from the check until its answer ended, also while the rest of a platform answer the session stopped reading is read on) → 529 `overloaded_error`; bodies with OpenRouter routing fields → 400; `count_tokens` writes no `usage`;
-    hop-by-hop, `cookie`, `proxy-*` and `expect` headers are stripped too and `Accept-Encoding: identity` is sent (agent: `src/agent_guest/gateway.py:88,272,328,337`).
+    hop-by-hop, `cookie`, `proxy-*` and `expect` headers are stripped too and `Accept-Encoding: identity` is sent (agent: `src/agent_guest/gateway.py:118,636,797,799`, `src/agent_guest/gateway_credentials.py:73`).
   - Source: agent: decisions/GST-04.md #3; agent: decisions/GST-04.md #10; agent: decisions/GST-04.md #11; agent: decisions/GST-04.md #12; agent: decisions/GST-04.md #13; agent: decisions/GST-04.md #14; agent: decisions/GST-04.md #15; agent: decisions/GST-04.md #24; agent: decisions/GST-04.md #25; agent: decisions/KOR-09.md
   - Handling: as built
 - §: §10.2 (query parameters)
-  - As built: Only the query parameter `beta` is forwarded upstream; all others are dropped (agent: `src/agent_guest/gateway.py:90,351`).
+  - As built: Only the query parameter `beta` is forwarded upstream; all others are dropped (agent: `src/agent_guest/gateway.py:138,791`).
   - Source: agent: decisions/ATS-02.md #10
   - Handling: as built
 - §: §10.6 (`quota_unavailable`)

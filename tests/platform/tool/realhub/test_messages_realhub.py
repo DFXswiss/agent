@@ -59,7 +59,7 @@ def test_a_stranger_cannot_write_into_the_org(real: RealHub) -> None:
     ada, bob, _carol, org = three_members(real)
     dave = person(real, "Dave")
     pair(real, dave)
-    run_ok(dave.tool, "org", "create", "--name", "Other", "--display-name", "Dave")
+    run_ok(dave.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Other", "--display-name", "Dave")
     code, refused = dave.tool.run("message", "send", "--org", org, "--to", bob.id, "--text", "spam")
     assert code == 1
     assert refused["error"] in ("hub_refused", "not_found")
@@ -278,7 +278,9 @@ def test_a_conversation_answered_with_a_message_of_another_shared_org_carries_no
 ) -> None:
     ada, bob, _carol, org = three_members(real)
     # Ada and Bob share a second organization; the message there is genuine, signed and sealed for both of them
-    other = str(run_ok(ada.tool, "org", "create", "--name", "Beta", "--display-name", "Ada")["org_id"])
+    other = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Beta", "--display-name", "Ada")["org_id"]
+    )
     invited = run_ok(ada.tool, "org", "invite", "--org", other)
     run_ok(bob.tool, "org", "join", "--display-name", "Bob", stdin=invited["invite_link"])
     run_ok(ada.tool, "message", "send", "--org", other, "--to", bob.id, "--text", "in Beta")
