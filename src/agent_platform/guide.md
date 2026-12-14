@@ -2158,9 +2158,9 @@ connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
-The last three come with the hub's `need` (`cause`, `blocker`) and `since`; a subscription the provider refuses (cause
-`provider_refused`) is `login_needed` since the block.
-There is no `not_readable` any more: a token the provider refuses to read is `login_needed` as well.
+`login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`); a
+subscription the provider refuses (cause `provider_refused`) is `login_needed` since the block.
+A token the provider refuses to read is `login_needed` as well, since the refusal; no status is `not_readable`.
 The primary one gets no `next`: log it in with `claude login`.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
