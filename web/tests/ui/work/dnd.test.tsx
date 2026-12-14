@@ -27,16 +27,19 @@ function Board({
   home,
   onMove,
   hidden = [],
+  place,
 }: {
   readonly home: Record<string, string>;
   readonly onMove: (item: string, to: string) => Promise<void>;
   readonly hidden?: readonly string[];
+  readonly place?: string;
 }) {
   const drag: DragDrop = useDragDrop({
     targets: TARGETS,
     targetName: (target) => NAMES[target]!,
     itemName: (item) => `Task ${item}`,
     onMove,
+    ...(place === undefined ? {} : { place }),
   });
   return (
     <div>
@@ -365,6 +368,99 @@ describe('the menu "Move to …"', () => {
     fireEvent.click(button);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
     await waitFor(() => expect(onMove).toHaveBeenCalledWith('a', 'inProgress'));
+  });
+});
+
+describe('a move the place keeps while it is not shown (option `place`)', () => {
+  function answered() {
+    const answer: { accept: () => void; refuse: (error: unknown) => void } = {
+      accept: () => undefined,
+      refuse: () => undefined,
+    };
+    const onMove = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          answer.accept = resolve;
+          answer.refuse = reject;
+        }),
+    );
+    return { answer, onMove };
+  }
+  const CONDITION = new HubError('conflict', 409, { reason: 'condition', conditions: ['assignee_required'] });
+
+  /** Drops item `a` on "Begun" by keyboard. */
+  function dropOnBegun() {
+    const handle = screen.getByTestId('handle.a');
+    handle.focus();
+    fireEvent.keyDown(handle, { key: ' ' });
+    fireEvent.keyDown(handle, { key: 'ArrowDown' });
+    fireEvent.keyDown(handle, { key: 'Enter' });
+  }
+
+  it('shows a refusal that arrived after the person left, back at the old place, until it is dismissed', async () => {
+    const t = await workWorld();
+    const { answer, onMove } = answered();
+    const view = mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+    dropOnBegun();
+    expect(t.store.getState().work.moves.list).toMatchObject({ phase: 'pending', item: 'a', to: 'inProgress' });
+    view.unmount();
+    await act(async () => answer.refuse(CONDITION));
+    expect(t.store.getState().work.moves.list).toMatchObject({ phase: 'refused', reason: 'condition' });
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+    expect(screen.getByTestId('work.dnd.refused')).toHaveTextContent('Task a was not moved to Begun');
+    expect(within(screen.getByTestId('zone.todo')).getByTestId('item.a')).toBeInTheDocument();
+    expect(live()).toBe('Task a was not moved to Begun: it first needs a person.');
+    fireEvent.click(screen.getByTestId('work.dnd.refused.dismiss'));
+    expect(t.store.getState().work.moves).toEqual({});
+  });
+
+  it('keeps nothing once the hub accepted while the person was away', async () => {
+    const t = await workWorld();
+    const { answer, onMove } = answered();
+    const view = mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+    dropOnBegun();
+    view.unmount();
+    await act(async () => answer.accept());
+    expect(t.store.getState().work.moves).toEqual({});
+    mountWork(t, <Board home={{ a: 'inProgress' }} onMove={onMove} place="list" />);
+    expect(screen.queryByTestId('work.dnd.refused')).toBeNull();
+    expect(screen.queryByTestId('pending.a')).toBeNull();
+  });
+
+  it("shows a move that still waits when the place is shown again, and follows the hub's answer then", async () => {
+    for (const [settle, refused] of [
+      [(answer: { refuse: (error: unknown) => void }) => answer.refuse(CONDITION), true],
+      [(answer: { accept: () => void }) => answer.accept(), false],
+    ] as const) {
+      const t = await workWorld();
+      const { answer, onMove } = answered();
+      const view = mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+      dropOnBegun();
+      view.unmount();
+      const again = mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+      // at its drop place with the mark, and nothing else can be lifted meanwhile
+      expect(within(screen.getByTestId('zone.inProgress')).getByTestId('pending.a')).toBeInTheDocument();
+      await act(async () => settle(answer as never));
+      if (refused) {
+        expect(screen.getByTestId('work.dnd.refused')).toHaveAttribute('data-reason', 'condition');
+        expect(live()).toBe('Task a was not moved to Begun: it first needs a person.');
+      } else {
+        expect(screen.queryByTestId('pending.a')).toBeNull();
+        expect(screen.queryByTestId('work.dnd.refused')).toBeNull();
+      }
+      again.unmount();
+    }
+  });
+
+  it('writes no answer into the store of a later sign-in', async () => {
+    const t = await workWorld();
+    const { answer, onMove } = answered();
+    const view = mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+    dropOnBegun();
+    view.unmount();
+    act(() => t.store.reset());
+    await act(async () => answer.refuse(CONDITION));
+    expect(t.store.getState().work.moves).toEqual({});
   });
 });
 

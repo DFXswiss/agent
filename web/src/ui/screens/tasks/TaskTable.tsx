@@ -114,10 +114,13 @@ function GroupedRows({
   group,
   items,
   more,
+  place,
 }: {
   readonly group: GroupProps;
   readonly items: readonly TaskItemData[];
   readonly more: ReactNode;
+  /** The list's name for the move it keeps while it is not shown (`useDragDrop`). */
+  readonly place: string;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -130,15 +133,21 @@ function GroupedRows({
   // work management on and grouped by status: a row moves between the status groups by drag and drop or "Move to …"
   // (ADR-906 section 10; WM-06), the write of its status through the fields route
   const movable = useWorkOn() && group.by === STATUS_GROUP;
-  // a row moves only while it is shown, so its item is at hand
+  // a row moves only while it is shown, so its item is at hand; a move kept from before names a row the list may no
+  // longer hold (`place`): the store's row then, else the words for a title not read yet
   const rowOf = (task: string) => rows.find((row) => row.task_id === task)!;
   const drag = useDragDrop({
     targets: STATUSES,
     targetName: group.name,
-    itemName: (task) => taskWords(app.store.getState(), rowOf(task), t('tasks.title.loading')),
+    itemName: (task) => {
+      const state = app.store.getState();
+      const row = rows.find((item) => item.task_id === task) ?? state.tasks.tasks[task];
+      return row === undefined ? t('tasks.title.loading') : taskWords(state, row, t('tasks.title.loading'));
+    },
     onMove: async (task, to) => {
       await putFields(app.tasks, rowOf(task), { status: to as TaskStatus });
     },
+    place,
   });
   const homeOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
   // a row grouped by status is in one group: on its way it is shown at its drop place (`placeOf`)
@@ -192,6 +201,16 @@ function GroupedRows({
               person={group.people?.counts.get(key) ?? null}
               shown={openRows(home.map((item) => item.row))}
             />
+            {/* a collapsed group hides its rows: a row waiting there is named below the header with its mark */}
+            {collapsed && drag.state.phase === 'pending' && drag.state.to === key && (
+              <p
+                className="flex flex-wrap items-center gap-2 px-3 text-sm text-theme-text-muted"
+                data-testid="tasks.group.pending"
+              >
+                <PendingMark testId="tasks.group.pending.mark" />
+                {drag.options.itemName(drag.state.item)}
+              </p>
+            )}
             {lifted && members.length === 0 && (
               <p className="rounded border border-dashed border-theme-border-strong px-3 py-3 text-sm text-theme-text-muted">
                 {t('work.dnd.target', { target: group.name(key) })}
@@ -441,6 +460,7 @@ export function TaskTable({
         />
       ) : group !== null ? (
         <GroupedRows
+          place={`tasks ${org} ${listId} ${wgsKey}`}
           group={group}
           items={items}
           more={

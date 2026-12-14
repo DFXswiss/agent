@@ -2,7 +2,7 @@
 // the shared drag and drop - a row moves to another status by keyboard or "Move to …", waits at its drop place with
 // the pending mark while the fields route answers (no count changes meanwhile), stands at the hub's place afterwards,
 // and back at its old one with the refusal in words; while the switch is off the groups are as before.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
@@ -82,6 +82,45 @@ describe('the status groups of the task list', () => {
     await act(async () =>
       answer(new HubError('conflict', 409, { reason: 'condition', conditions: ['assignee_required'] })),
     );
+    await waitFor(() => expect(screen.getByTestId('tasks.move.refused')).toHaveAttribute('data-reason', 'condition'));
+    expect(rowIn('todo', A)).not.toBeNull();
+    expect(screen.getByTestId('tasks.move.refused')).toHaveTextContent('it first needs a person');
+  });
+
+  it('name a row waiting in a collapsed group below its header', async () => {
+    const t = await workWorld();
+    serve(t);
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    fireEvent.click(within(section('inProgress')).getByTestId('tasks.group.header'));
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    expect(within(section('inProgress')).queryByTestId('tasks.group.pending')).toBeNull();
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    const waiting = await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(waiting).toHaveTextContent(/^Waiting for confirmation#1 /);
+    expect(within(waiting).getByTestId('tasks.group.pending.mark')).toBeInTheDocument();
+    // the other groups say nothing of it
+    expect(within(section('todo')).queryByTestId('tasks.group.pending')).toBeNull();
+  });
+
+  it('show a refusal that arrived while the list was not shown when it is shown again', async () => {
+    const t = await workWorld();
+    serve(t);
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((_, reject) => (answer = reject)));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Completed' }));
+    await waitFor(() => expect(rowIn('completed', A)).not.toBeNull());
+    // the person leaves the list; the hub refuses meanwhile
+    cleanup();
+    await act(async () =>
+      answer(new HubError('conflict', 409, { reason: 'condition', conditions: ['assignee_required'] })),
+    );
+    await mount(t);
     await waitFor(() => expect(screen.getByTestId('tasks.move.refused')).toHaveAttribute('data-reason', 'condition'));
     expect(rowIn('todo', A)).not.toBeNull();
     expect(screen.getByTestId('tasks.move.refused')).toHaveTextContent('it first needs a person');

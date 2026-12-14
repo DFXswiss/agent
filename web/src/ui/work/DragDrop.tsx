@@ -29,8 +29,10 @@ import {
   useRef,
   useState,
 } from 'react';
-import { type DragState, dragReducer, IDLE, refusalOf, stepTarget } from '../../core/work/dnd';
+import { keepMove } from '../../core/store/slices/work';
+import { type DragAction, type DragState, dragReducer, IDLE, refusalOf, stepTarget } from '../../core/work/dnd';
 import { useI18n } from '../i18n';
+import { useAppEnvOrNull } from '../shell/context';
 import '../../core/i18n/lazy/work';
 
 /** The attribute that marks a drop target and names it. */
@@ -45,6 +47,12 @@ export interface DragDropOptions {
   readonly itemName: (item: string) => string;
   /** The page's write of the move; it resolves once the store holds the hub's answer, and throws the hub's refusal. */
   readonly onMove: (item: string, to: string) => Promise<void>;
+  /**
+   * The place's name in the store (the organization and the list): a move that waits or that the hub refused is kept
+   * there while the place is not shown, and the place shows it again when it is shown again - also a refusal that
+   * arrived meanwhile. Without it (or outside the app) the move lives as long as the place.
+   */
+  readonly place?: string;
 }
 
 export interface DragDrop {
@@ -72,9 +80,46 @@ const focusLost = (): boolean => document.activeElement === null || document.act
 /** The state and the move of one place (module comment). */
 export function useDragDrop(options: DragDropOptions): DragDrop {
   const { t } = useI18n();
-  const [state, dispatch] = useReducer(dragReducer, IDLE);
-  const [message, setMessage] = useState('');
   const { itemName, targetName, onMove } = options;
+  // The kept move (option `place`): the place starts from it, keeps every waiting or refused move in the store, and
+  // follows the hub's answer to a move it waited for before it was shown again.
+  const env = useAppEnvOrNull();
+  const store = options.place === undefined || env === null ? null : env.app.store;
+  const place = options.place ?? '';
+  const [state, dispatch] = useReducer(dragReducer, undefined, () =>
+    store === null ? IDLE : (store.getState().work.moves[place] ?? IDLE),
+  );
+  const [message, setMessage] = useState(() =>
+    state.phase === 'refused'
+      ? refusalText(t, state.reason, state.conditions, itemName(state.item), targetName(state.to))
+      : '',
+  );
+  const latest = useRef(state);
+  useEffect(() => {
+    latest.current = state;
+    if (store !== null) keepMove(store, place, state);
+  }, [store, place, state]);
+  // the hub answered a move this place waited for before it was shown again: it follows the kept move
+  const said = useRef({ t, itemName, targetName });
+  useEffect(() => {
+    said.current = { t, itemName, targetName };
+  });
+  useEffect(() => {
+    if (store === null) return undefined;
+    return store.subscribe(() => {
+      const now = store.getState().work.moves[place];
+      const current = latest.current;
+      if (current.phase !== 'pending' || now === current) return;
+      if (now === undefined) dispatch({ type: 'accepted' });
+      else if (now.phase === 'refused') {
+        const words = said.current;
+        dispatch({ type: 'refused', reason: now.reason, conditions: now.conditions });
+        setMessage(
+          refusalText(words.t, now.reason, now.conditions, words.itemName(now.item), words.targetName(now.to)),
+        );
+      }
+    });
+  }, [store, place]);
   // The focus rule: a move keeps the keyboard where it was. A dropped item is shown at another place (and a refused one
   // back at its old place), so its control is mounted anew and the focus would fall to the page's body; the control
   // the move came from - the handle, or "Move to …" for a move from the menu - takes it again at its new place, once
@@ -111,13 +156,23 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
 
   const send = (item: string, to: string) => {
     setMessage(t('work.dnd.pending', { task: itemName(item), target: targetName(to) }));
+    // the hub's answer reaches the kept move also after the place was left - never a store of a later sign-in
+    const generation = store?.generation;
+    const settle = (action: DragAction) => {
+      const now = store?.getState().work.moves[place];
+      if (store !== null && store.generation === generation && now?.phase === 'pending' && now.item === item) {
+        keepMove(store, place, dragReducer(now, action));
+      }
+    };
     onMove(item, to).then(
       () => {
+        settle({ type: 'accepted' });
         dispatch({ type: 'accepted' });
         setMessage(t('work.dnd.accepted', { task: itemName(item), target: targetName(to) }));
       },
       (error: unknown) => {
         const refusal = refusalOf(error);
+        settle({ type: 'refused', ...refusal });
         dispatch({ type: 'refused', ...refusal });
         setMessage(refusalText(t, refusal.reason, refusal.conditions, itemName(item), targetName(to)));
       },
