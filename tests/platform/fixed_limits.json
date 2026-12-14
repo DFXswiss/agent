@@ -830,7 +830,9 @@
   "src/agent_runner/ci/area.py": {
    "NUMBER_MAX": "integer",
    "BUILD_MAX_BYTES": "setting",
-   "image_max": "setting"
+   "image_max": "setting",
+   "ATTEMPTS_MAX": "retry",
+   "BACKOFF_MAX_S": "time"
   },
   "src/agent_runner/ci/definition.py": {
    "COMMAND_MAX": "size",

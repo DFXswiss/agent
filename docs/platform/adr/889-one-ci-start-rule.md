@@ -266,8 +266,9 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    has a run on the head is not started twice (push a new commit to run it again) - except one whose run ended
    `error`, a fault of the platform (amendment of #1061, contracts/changes/CI-RETRY.md): a new command that names it
    replaces that run by a new one, never a run that ended `failure` or `success`, and a handled command starts
-   nothing again. Such a check also runs again by itself when the hub's retry schedule (`ci_retry` of the device
-   state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the schedule says.
+   nothing again. A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
+   the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
+   schedule says; a heavy check never does (ADR-902: heavy suites start only by hand), only by a new command.
    A light check the command names runs
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is

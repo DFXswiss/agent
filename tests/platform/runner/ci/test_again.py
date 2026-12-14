@@ -12,8 +12,8 @@ from typing import Any
 import pytest
 
 from agent_hub.handover import ci_retry
-from agent_runner.ci.area import NOT_READY, schedule_of
-from agent_runner.ci.controller import Controller
+from agent_runner.ci.area import BACKOFF_MAX_S, NOT_READY, schedule_of
+from agent_runner.ci.controller import UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
 from agent_runner.ci.github import Commands, Order
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import Repository
@@ -225,21 +225,46 @@ def test_an_error_end_waits_until_the_runner_knows_the_hubs_schedule(
     late.fail["result"] = [LinkRefused("not_found")]
     link.finish("ck-000000000002")
     clock[0] += 10.0
-    _tick(control, poll=False)  # not ready: the end is kept, nothing is posted for it
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    _tick(control, poll=False)  # not ready: the end is kept, its status says so (never a false "running")
+    kept = ("pending", "ended (runner_restarted), waiting for the retry schedule")
+    assert _statuses(github, "agent/unit")[-1] == kept
     assert any(line == "ci.check_unjudged number=7 check=unit" for line in logs)
     clock[0] += 10.0
     _tick(control, poll=False)  # still not ready
-    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    assert _statuses(github, "agent/unit")[-1] == kept
     clock[0] += 10.0
     _tick(control, poll=False)  # the runner has its device state: the end is judged by what the hub sent
     assert _statuses(github, "agent/unit")[-1] == last
     assert len([body for body in late.ops("result") if body["check_id"] == "ck-000000000001"]) == 1
 
 
+def test_a_kept_error_end_is_judged_without_a_schedule_after_its_limit(tmp_path: Path) -> None:
+    """Review 1 round 2 of #1061: a runner that never gets its device state does not keep a check open for good;
+    after `UNJUDGED_KEEP_S` the kept end is judged as without a schedule and ends `error`."""
+    control, link, github, clock, logs = _scene(tmp_path)
+    _started(control, link, github, clock)
+    late = LateLink(SCHEDULE, late=1_000)
+    late.results, late.next_check = link.results, link.next_check
+    control.link = late
+    late.fail["result"] = [LinkRefused("not_found")]
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1][0] == "pending"
+    clock[0] += UNJUDGED_KEEP_S - 20.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1][0] == "pending"  # not yet
+    clock[0] += 20.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (runner_restarted)")
+    assert any(line == "ci.check_unjudged_ended number=7 check=unit" for line in logs)
+    assert len(late.ops("check")) == 2  # never run again without the hub's schedule
+
+
 def test_a_restart_of_the_controller_keeps_the_hubs_wait(tmp_path: Path) -> None:
     """Review 1 of #1061: the backoff is kept in the ledger on the wall clock, so a controller that restarts during the
-    wait does not start the check at once; it starts once the rest of the wait has passed."""
+    wait does not start the check at once; it starts once the rest of the wait has passed. Round 2: the restarted
+    controller shows the same "retry N/M after REASON"."""
     control, link, github, clock, _logs = _scene(tmp_path)
     wall = [1_000_000.0]
     control.wall = lambda: wall[0]
@@ -256,6 +281,7 @@ def test_a_restart_of_the_controller_keeps_the_hubs_wait(tmp_path: Path) -> None
     wall[0] += 20.0
     _tick(restarted)
     assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []  # 40 s are left
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
     wall[0] += 30.0
     clock2[0] += 30.0
     _tick(restarted, poll=False)
@@ -266,6 +292,60 @@ def test_a_restart_of_the_controller_keeps_the_hubs_wait(tmp_path: Path) -> None
     assert [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"] == [
         f"{REPO}#7@{SHA}/{VERSION}/unit#1"
     ]
+
+
+def test_a_wall_clock_set_back_never_makes_the_kept_wait_longer_than_the_contract(tmp_path: Path) -> None:
+    """Review 1 round 2 of #1061: the wall clock was set back a day while the controller restarted: the kept wait would
+    be a day; it is capped at the contract's largest backoff (`BACKOFF_MAX_S`)."""
+    control, link, github, clock, _logs = _scene(tmp_path)
+    wall = [1_000_000.0]
+    control.wall = lambda: wall[0]
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    restarted, link2, _github2, clock2, _logs2 = _scene(tmp_path)
+    restarted.wall = lambda: wall[0]
+    link2.next_check = 10
+    clock2[0] = 5.0
+    wall[0] -= 86_400.0
+    _tick(restarted)
+    clock2[0] += BACKOFF_MAX_S - 10.0
+    _tick(restarted, poll=False)
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []
+    clock2[0] += 20.0
+    _tick(restarted, poll=False)
+    assert len([body for body in link2.ops("check") if body["check"]["name"] == "unit"]) == 1
+
+
+@pytest.mark.parametrize("until", [-1.0, float("inf"), float("nan"), True, "soon"])
+def test_a_kept_wait_that_is_no_time_is_refused(until: object) -> None:
+    entry = Orphan(REPO, 7, SHA, VERSION, (("unit", None),)).entry()
+    assert orphan_of({**entry, "waits": {"unit": 60.0}}) is not None
+    assert orphan_of({**entry, "waits": {"unit": until}}) is None
+    assert orphan_of({**entry, "again": {"unit": ["vm_lost", 3]}}) is not None
+    for again in (["vm_lost", 0], ["Vm Lost", 3], ["vm_lost"], "vm_lost", ["vm_lost", True]):
+        assert orphan_of({**entry, "again": {"unit": again}}) is None
+
+
+def test_a_heavy_check_runs_again_only_by_a_persons_command(tmp_path: Path) -> None:
+    """Review 1 round 2 of #1061 (ADR-902: heavy suites only by hand): with the hub's schedule a heavy check that ended
+    `vm_lost` does not run again by itself - not even after its wait - only a new command runs it again."""
+    control, link, github, clock, orders = _ordered(tmp_path)
+    schedule_link = ScheduleLink(SCHEDULE)
+    schedule_link.results, schedule_link.next_check = link.results, link.next_check
+    control.link = schedule_link
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    for _ in range(3):
+        clock[0] += 400.0
+        _tick(control)
+    assert schedule_link.ops("check") == []
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (vm_lost)")
+    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    _tick(control)
+    assert [body["key"] for body in schedule_link.ops("check")] == [f"{REPO}#7@{SHA}/{HEAVY_VERSION}/unit#1"]
 
 
 # -- a person's new command for a check that ended `error` -------------------------------------------------------

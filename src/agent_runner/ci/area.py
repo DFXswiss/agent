@@ -356,6 +356,13 @@ def _digest_image(handle: BinaryIO) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
+ATTEMPTS_MAX = 10
+"""The contract's largest `attempts` of `ci_retry` (`contracts/api/device-state.response.json`)."""
+BACKOFF_MAX_S = 3600
+"""The contract's largest value of `backoff_s` of `ci_retry`: no wait the hub can send is longer, so a wait the
+controller's ledger keeps is never waited longer either (`Controller._resume`)."""
+
+
 def _count(value: object, low: int, high: int) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
@@ -369,10 +376,10 @@ def schedule_of(value: object) -> dict[str, Any] | None:
     runs, waits, reasons = value.get("attempts"), value.get("backoff_s"), value.get("reasons")
     if (
         value.get("api") != 1
-        or not _count(runs, 1, 10)
+        or not _count(runs, 1, ATTEMPTS_MAX)
         or not isinstance(waits, list)
-        or not 1 <= len(waits) <= 9
-        or not all(_count(wait, 0, 3600) for wait in waits)
+        or not 1 <= len(waits) <= ATTEMPTS_MAX - 1
+        or not all(_count(wait, 0, BACKOFF_MAX_S) for wait in waits)
         or not isinstance(reasons, list)
         or not 1 <= len(reasons) <= 32
         or not all(isinstance(reason, str) and REASON.fullmatch(reason) for reason in reasons)

@@ -729,9 +729,19 @@ number=<n> check=<name>`). A check that ended `failure` or `success` is never ru
 
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
 device state (`ci_retry`: 3 runs, 60 s and then 300 s, the closed reasons such as `workvm_unavailable`, `vm_lost`,
-`upstream_error`); the controller carries it out. Such a check's status reads `pending` "retry 2/3 after vm_lost"
+`upstream_error`); the controller carries it out for light checks only - a heavy check that ended `error` runs again
+only by a new command (ADR-902). Such a check's status reads `pending` "retry 2/3 after vm_lost"
 (log `ci.check_again number=<n> check=<name> run=<k> reason=<reason> wait_s=<s>`), and after the last run `error`
-"... after 3 attempts". Without the hub's field (an older hub or runner) nothing runs again by itself.
+"... after 3 attempts"; a restart of the controller keeps the count, the rest of the wait (at most 3600 s) and the
+status. Without the hub's field (an older hub or runner) nothing runs again by itself.
+
+**`ci.check_unjudged number=<n> check=<name>`**: a light check ended `error` while the runner had no device state yet
+(right after its start, `retry` answered `not_ready`), so whether the hub runs it again is not known. The end is kept:
+the status reads `pending` "ended (vm_lost), waiting for the retry schedule" (the reason of the end in the brackets).
+Once the runner has its device state the end is judged by the hub's schedule; after 300 s without one
+(`UNJUDGED_KEEP_S`, log `ci.check_unjudged_ended number=<n> check=<name>`) it is judged as without a schedule and ends
+`error` - a runner that has no device state that long is not reaching the hub (check its log and the hub), and a new
+command runs the check again.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

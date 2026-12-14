@@ -131,7 +131,9 @@
       "TIMEOUT_SECONDS": "transport"
     },
     "agent_runner.ci.area": {
+      "ATTEMPTS_MAX": "format",
       "Area.retry": "transport",
+      "BACKOFF_MAX_S": "format",
       "IMAGE_COPY_TIMEOUT": "transport",
       "schedule_of": "format"
     },
@@ -140,7 +142,8 @@
     },
     "agent_runner.ci.controller": {
       "ARCHIVE_KEEP_S": "bound",
-      "Controller._ask_retry": "transport"
+      "Controller._ask_retry": "transport",
+      "UNJUDGED_KEEP_S": "transport"
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"

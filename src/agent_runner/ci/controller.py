@@ -139,10 +139,10 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
 - **again** (contracts/changes/CI-RETRY.md): the hub decides whether a check that ended `error` runs again and sends
   its schedule in the device state (`ci_retry`: the closed reasons of an infrastructure fault, the number of runs and
-  the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A check that ended `error` with a
-  listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
+  the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A light check that ended `error` with
+  a listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
   status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
-  names the attempts. `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and
+  names the attempts. A heavy check never runs again by itself (ADR-902), only by a new command (step 2a). `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and
   `cancelled` never run again by themselves, and without the hub's schedule nothing does.
 
 **An outdated head keeps nothing** (owner rule of 2026-12-10: only the current head of a pull request is checked): a
@@ -243,6 +243,7 @@ import asyncio
 import contextlib
 import importlib.metadata
 import json
+import math
 import os
 import re
 import secrets
@@ -260,12 +261,15 @@ from cryptography.hazmat.primitives import hashes, hmac
 
 from agent_runner.ci import aggregate
 from agent_runner.ci.area import (
+    ATTEMPTS_MAX,
+    BACKOFF_MAX_S,
     CANCEL_REASONS,
     CHECK_ID,
     DEFERRED,
     IMAGE_FILE,
     IMAGE_MISSING,
     NOT_READY,
+    REASON,
     SHA,
     TIME,
     Owner,
@@ -297,6 +301,10 @@ TICK_S = 10.0
 ARCHIVE_KEEP_S = 6 * 3600.0
 ENDING_KEEP_S = 900.0
 """How long the last reports of a head that ended are asked again (the runner keeps a check's log for up to 300 s)."""
+UNJUDGED_KEEP_S = 300.0
+"""How long an `error` end is kept while the runner has no device state after its start (`Run.unjudged`): the runner
+fetches its first device state within seconds of its start; one that has none after this long is not coming back with
+it soon, so the end is judged as without a schedule (it ends `error`; a person's command runs it again)."""
 METRICS_FILE = "agent_ci.prom"
 UNKNOWN_COMMIT = "unknown"
 """The commit of `ci.started` and `agent_ci_build_info` when the program environment named none (`running_commit`)."""
@@ -452,6 +460,11 @@ class Run:
     """An `error` end that came while the hub's schedule was not known yet (the runner had no device state after its
     start, `retry` answered `not_ready`): the run stays open and is judged once the schedule, or its definite absence,
     is known (`_again`, Review 1 of #1061)."""
+    unjudged_since: float | None = None
+    """When the end was kept (the controller's clock): after `UNJUDGED_KEEP_S` it is judged as without a schedule."""
+    again: tuple[str, int] | None = None
+    """The reason of the end after which the hub's schedule queued the check again, and the schedule's `attempts`: its
+    status "retry N/M after REASON" (`again_status`); the ledger keeps it, so a restart shows the same status."""
 
     @property
     def suffix(self) -> str:
@@ -663,6 +676,9 @@ class Orphan:
     waits: tuple[tuple[str, float], ...] = ()
     """Until when (wall clock, Unix seconds) each check the schedule queued again waits (`Run.not_before_wall`), so a
     restart keeps the hub's backoff."""
+    again: tuple[tuple[str, str, int], ...] = ()
+    """Each check the schedule queued again with the reason of its end and the schedule's `attempts` (`Run.again`), so a
+    restart shows the same "retry N/M after REASON"."""
 
     @property
     def live(self) -> bool:
@@ -684,6 +700,7 @@ class Orphan:
             "queued_at": self.queued_at,
             **({"tries": dict(self.tries)} if self.tries else {}),  # only a head the schedule queued again
             **({"waits": dict(self.waits)} if self.waits else {}),
+            **({"again": {name: [reason, of] for name, reason, of in self.again}} if self.again else {}),
         }
 
 
@@ -706,15 +723,35 @@ def _attempts_of(value: object) -> tuple[tuple[str, int], ...] | None:
 
 
 def _waits_of(value: object) -> tuple[tuple[str, float], ...] | None:
-    """The `waits` of a ledger entry (check name -> Unix seconds), None when it does not fit."""
+    """The `waits` of a ledger entry (check name -> Unix seconds, finite and not negative), None when it does not
+    fit."""
     if not isinstance(value, dict):
         return None
     pairs: list[tuple[str, float]] = []
     for name, until in value.items():
         if NAME.fullmatch(name) is None or not isinstance(until, int | float) or isinstance(until, bool):
             return None
+        if not math.isfinite(until) or until < 0:
+            return None
         pairs.append((name, float(until)))
     return tuple(pairs)
+
+
+def _again_of(value: object) -> tuple[tuple[str, str, int], ...] | None:
+    """The `again` of a ledger entry (check name -> [reason, attempts]), None when it does not fit."""
+    if not isinstance(value, dict):
+        return None
+    found: list[tuple[str, str, int]] = []
+    for name, pair in value.items():
+        if NAME.fullmatch(name) is None or not isinstance(pair, list) or len(pair) != 2:
+            return None
+        reason, of = pair
+        if not isinstance(reason, str) or REASON.fullmatch(reason) is None:
+            return None
+        if not isinstance(of, int) or isinstance(of, bool) or not 1 <= of <= ATTEMPTS_MAX:
+            return None
+        found.append((name, reason, of))
+    return tuple(found)
 
 
 def orphan_of(value: object) -> Orphan | None:
@@ -728,8 +765,9 @@ def orphan_of(value: object) -> Orphan | None:
     attempts = _attempts_of(value.get("attempts", {}))
     tries = _attempts_of(value.get("tries", {}))  # absent in a ledger of an older start
     waits = _waits_of(value.get("waits", {}))
+    again = _again_of(value.get("again", {}))
     queued_at = value.get("queued_at", "")
-    if own is None or ordered is None or attempts is None or tries is None or waits is None:
+    if own is None or ordered is None or attempts is None or tries is None or waits is None or again is None:
         return None
     if not isinstance(queued_at, str) or not (queued_at == "" or TIME.fullmatch(queued_at)):
         return None
@@ -753,7 +791,9 @@ def orphan_of(value: object) -> Orphan | None:
         if NAME.fullmatch(name) is None or not known:
             return None
         pairs.append((name, check_id))
-    return Orphan(repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at, tries, waits)
+    return Orphan(
+        repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at, tries, waits, again
+    )
 
 
 Command = tuple[str, int, str, tuple[str, ...]]
@@ -962,6 +1002,12 @@ def _image_of(value: object) -> tuple[str, int, str] | None:
     if not isinstance(digest, str) or IMAGE_SHA.fullmatch(digest) is None:
         return None
     return name, size, digest
+
+
+def again_status(run: Run) -> tuple[str, str]:
+    """The status of a check the hub's schedule queued again (`Run.again`): `pending` "retry N/M after REASON"."""
+    reason, attempts = run.again or ("unknown", run.tries + 1)
+    return "pending", f"retry {run.tries + 1}/{attempts} after {reason}"
 
 
 def describe(state: str, reason: str | None, duration_ms: int, summary: object) -> str:
@@ -1302,6 +1348,11 @@ class Controller:
                 for run in runs
                 if run.not_before_wall is not None and run.state == "queued"
             ),
+            tuple(
+                (run.check.name, run.again[0], run.again[1])
+                for run in runs
+                if run.again is not None and run.state == "queued"
+            ),
         ).entry()
 
     def _save_ledger(self) -> None:
@@ -1396,14 +1447,20 @@ class Controller:
             if check.name in names and check.name not in known
         )
         tries, waits = dict(orphan.tries), dict(orphan.waits)
+        again = {name: (reason, of) for name, reason, of in orphan.again}
         for run in head.runs:
             run.attempt = max(run.attempt, attempts.get(run.check.name, 0))
             run.tries = max(run.tries, tries.get(run.check.name, 0))
             until = waits.get(run.check.name)
             if until is not None and run.state == "queued" and run.not_before is None:
-                # the hub's backoff from before the restart, on the wall clock: the rest of it is still waited
-                run.not_before_wall = until
-                run.not_before = self.clock() + max(0.0, until - self.wall())
+                # the hub's backoff from before the restart, on the wall clock: the rest of it is still waited, at
+                # most the contract's largest backoff (a wall clock set back, or a ledger value no schedule gave)
+                rest = min(max(0.0, until - self.wall()), float(BACKOFF_MAX_S))
+                run.not_before_wall = self.wall() + rest
+                run.not_before = self.clock() + rest
+            if run.check.name in again and run.state == "queued" and run.again is None:
+                run.again = again[run.check.name]
+                run.want = again_status(run)  # the same "retry N/M after REASON" as before the restart
         for run in head.runs:
             check_id = started.get(run.check.name)
             if run.state == "queued" and check_id is not None:
@@ -1756,7 +1813,7 @@ class Controller:
             run.state, run.reason = "cancelled", "stopped"
             await self._audit_end(head, run, duration_ms=None, workvm_id=None)
             run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
-            run.unjudged = None  # a kept end of the stopped attempt is gone with it
+            run.unjudged = run.unjudged_since = None  # a kept end of the stopped attempt is gone with it
             run.audited = False  # the next attempt is audited when it ends
             run.queued_at = self.clock()
             run.attempt += 1
@@ -1911,6 +1968,7 @@ class Controller:
         comment like every check; a person's command is what starts it, never the controller by itself."""
         run.attempt += 1
         run.tries, run.not_before, run.not_before_wall, run.unjudged = 0, None, None, None
+        run.unjudged_since, run.again = None, None
         run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
         run.audited = False
         run.queued_at = self.clock()
@@ -2020,9 +2078,15 @@ class Controller:
         deferred = False
         for run in head.runs:
             if run.unjudged is not None:
-                if self.schedule_known:  # the hub's schedule (or its definite absence) is known now: judge the end
-                    answer, run.unjudged = run.unjudged, None
-                    await self._ended(head, run, answer)
+                since = self.clock() if run.unjudged_since is None else run.unjudged_since
+                late = self.clock() - since >= UNJUDGED_KEEP_S
+                if self.schedule_known or late:
+                    # the hub's schedule (or its definite absence) is known now, or the end was kept long enough:
+                    # judge it (late: as without a schedule - it ends `error`, a person's command runs it again)
+                    if late and not self.schedule_known:
+                        self.log(f"ci.check_unjudged_ended number={head.number} check={run.check.name}")
+                    answer, run.unjudged, run.unjudged_since = run.unjudged, None, None
+                    await self._ended(head, run, answer, judge=True)
                 continue
             if head.held(run):
                 run.want = ("pending", HELD)
@@ -2118,6 +2182,7 @@ class Controller:
             return True
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
         run.not_before = run.not_before_wall = None
+        run.again = None
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
@@ -2137,13 +2202,18 @@ class Controller:
         if answer.get("state") in FINAL:
             await self._ended(head, run, answer)
 
-    async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
-        if answer.get("state") == "error" and not self.schedule_known:
-            # the runner has no device state yet (after its start): whether the hub runs this check again is not
-            # known, so the end is kept, not judged - its run stays open and is judged on a later tick
+    async def _ended(self, head: Head, run: Run, answer: Mapping[str, Any], *, judge: bool = False) -> None:
+        if answer.get("state") == "error" and not self.schedule_known and not run.check.heavy and not judge:
+            # the runner has no device state yet (after its start): whether the hub runs this (light) check again is
+            # not known, so the end is kept, not judged - its run stays open, its status says so, and it is judged on
+            # a later tick, at the latest after `UNJUDGED_KEEP_S` as without a schedule (a heavy check never runs
+            # again by itself, ADR-902, so its end is judged at once)
             if run.unjudged is None:
                 self.log(f"ci.check_unjudged number={head.number} check={run.check.name}")
+                run.unjudged_since = self.clock()
             run.unjudged = dict(answer)
+            reason = answer.get("reason") if isinstance(answer.get("reason"), str) else "unknown"
+            run.want = ("pending", f"ended ({reason}), waiting for the retry schedule")
             return
         state = str(answer.get("state"))
         reason = answer.get("reason") if isinstance(answer.get("reason"), str) else None
@@ -2172,11 +2242,14 @@ class Controller:
         from now (the last value for every later retry), its status `pending` "retry <n>/<attempts> after <reason>";
         once it ran `attempts` times its `error` names them. A check that failed, timed out, passed or was cancelled,
         an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
-        they ended. The device decides none of this: the hub sent the reasons, the bound and the waits (KONZEPT E-76,
-        ADR-820 section 4)."""
+        they ended. Only a light check runs again by itself: a heavy check starts only by a person's hand (ADR-902,
+        ADR-863), so after an `error` it runs again only by a new command (`_order_again`). The device decides none of
+        this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820 section 4)."""
         schedule = self.schedule
         if run.state != "error" or schedule is None or run.reason not in schedule["reasons"]:
             return
+        if run.check.heavy:
+            return  # ADR-902: a heavy suite starts only by a person's hand, also again (`_order_again`)
         if run.tries + 1 >= schedule["attempts"]:
             if run.tries and run.want is not None:
                 state, description = run.want
@@ -2192,7 +2265,8 @@ class Controller:
         run.queued_at = self.clock()
         run.not_before = self.clock() + wait
         run.not_before_wall = self.wall() + wait  # the ledger keeps it: a restart waits out the rest (`_resume`)
-        run.want = ("pending", f"retry {run.tries + 1}/{schedule['attempts']} after {reason}")
+        run.again = (str(reason), int(schedule["attempts"]))  # the ledger keeps it: a restart shows the same status
+        run.want = again_status(run)
         self.log(
             f"ci.check_again number={head.number} check={run.check.name} run={run.tries + 1} reason={reason}"
             f" wait_s={wait}"
