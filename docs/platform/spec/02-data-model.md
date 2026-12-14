@@ -1193,7 +1193,8 @@ The AFTER DELETE trigger `<table>_removed` on the live table runs the function
 removed object was a complete checkpoint of an open task that a newer complete checkpoint of the same session still
 live after the removing statement supersedes - `hub.context_chunk_removed()` then archives none of its chunks (they
 are a prefix of the successor's); true for every other removal; NULL for rows archived before the migration (all
-chunks archived). The index `context_object_removed_object` (`id`) serves the chunk trigger's lookup.
+chunks archived).
+The index `context_object_removed_object` (`id`) serves the chunk trigger's lookup.
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).

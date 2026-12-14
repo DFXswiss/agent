@@ -130,7 +130,7 @@ def test_every_archive_twins_its_live_table(owner: Connection) -> None:
         live = _columns(owner, table)
         archive = _columns(owner, f"{table}_removed")
         assert archive[:2] == [("removed_seq", "bigint", True), ("removed_at", "timestamp with time zone", True)]
-        # the archived checkpoint rows say whether their chunks were archived (20261214102521_superseded_chunks_kept_out)
+        # an archived checkpoint row says whether its chunks were archived (20261214102521_superseded_chunks_kept_out)
         extra = [("chunks_kept", "boolean", False)] if table == "context_object" else []
         assert archive[2:] == [(name, kind, False) for name, kind, _ in live] + extra, table
         kind, arguments, _ = _triggers(owner, f"{table}_removed")[(table, f"{table}_removed")]
