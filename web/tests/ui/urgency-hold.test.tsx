@@ -298,11 +298,13 @@ describe('the card of a held task', () => {
     );
     expect(screen.getByTestId('attention.urgency')).toHaveTextContent(
       "The task continues by itself once the organization's free subscription quota is back at the threshold of its " +
-        'urgency. Raising its urgency on the task lifts the pause.',
+        'urgency. A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and ' +
+        '“Urgent” always does.',
     );
     expect(DE.t('attention.urgency.hint')).toBe(
       'Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer ' +
-        'Dringlichkeit erreicht. Eine höhere Dringlichkeit in der Aufgabe hebt die Pause auf.',
+        'Dringlichkeit erreicht. Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das ' +
+        'Kontingent ihre Schwelle erreicht, „Dringend“ immer.',
     );
   });
 });

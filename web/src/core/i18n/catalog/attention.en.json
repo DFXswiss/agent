@@ -124,7 +124,7 @@
   "assign.hint": "The administrators of the organization have been asked to assign a computer to this workgroup.",
   "model": "Connect your Claude subscription",
   "credit.hint": "Credit has been requested from DFX. The task goes on once it is set.",
-  "urgency.hint": "The task continues by itself once the organization's free subscription quota is back at the threshold of its urgency. Raising its urgency on the task lifts the pause.",
+  "urgency.hint": "The task continues by itself once the organization's free subscription quota is back at the threshold of its urgency. A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and “Urgent” always does.",
   "continue": "Continue",
   "retry": "Try again",
   "sent": "Sent. The agent continues.",

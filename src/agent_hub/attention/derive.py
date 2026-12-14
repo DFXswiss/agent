@@ -229,7 +229,8 @@ QUOTA_WAIT: Outcome = (BLOCKED, "quota_wait")
 """No agent works while the main session waits for model quota: never "In progress" (2026-12-01)."""
 URGENCY_HOLD: Outcome = (BLOCKED, "urgency_hold")
 """Rule 2a a (ADR-1148 section 7): the urgency rule holds the main session while the free subscription quota of its
-organization is below the threshold of the task's urgency; it continues by itself or when the urgency is raised."""
+organization is below the threshold of the task's urgency; it continues by itself, at once with a higher urgency whose
+threshold the figure reaches, and always with `urgent`."""
 CREDIT_EMPTY: Outcome = (NEEDS_DECISION, "credit_empty")
 """Rule 2a a: a held task whose organization's credit is used up shows the credit first (ADR-081 section 4 point 6)."""
 GITHUB_WAIT: Outcome = (WORKING, "github_wait")

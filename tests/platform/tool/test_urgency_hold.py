@@ -218,9 +218,10 @@ def test_the_window_says_the_situation_in_words() -> None:
         "attention": {"task_id": task, "category": "blocked", "reason": "urgency_hold"},
     }
     assert window.situation(answer) == (
-        "The session is paused by its task's urgency while its organization's free subscription quota is below the"
-        " threshold; it goes on by itself when the quota is back, or at once when a person raises the urgency"
-        f" (agent-platform task edit --task {task} --urgency urgent)."
+        "The session is paused by its task's urgency while its organization's free subscription quota is low; it"
+        " goes on by itself once the quota is at the threshold of its urgency or above; a higher urgency lifts the"
+        " pause at once when the quota reaches its threshold, and urgent always does (agent-platform task edit"
+        f" --task {task} --urgency urgent)."
     )
 
 

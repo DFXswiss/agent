@@ -133,7 +133,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    `agent-platform subscriptions summary` gives per organization that holds a task, named by its ID and in the hub's order, how many tasks are held, the figure of each variant and the thresholds.
    The attention texts name the reason.
    The tool computes nothing and prints nothing of a field the hub does not name.
-5. A person lifts the hold of one task by raising its urgency (§3 point 3); `urgent` always lifts it.
+5. A person lifts the hold of one task by raising its urgency to one whose threshold the figure reaches (§3 point 3); `urgent` always lifts it.
+   Every text that names the raise says so with its condition: the task's line, the hint of the attention record (`attention.urgency.hint`) and the agent tool's sentences.
 6. While the switch `urgency_quota_pause` is off (`src/agent_hub/features.json`), the hub holds nothing and names nothing new: `urgency_hold` and `urgency_holds` are absent from the answers, the attention record does not read a hold, and the textfile has no line of the rule.
 
 ### 8. Audit, log and monitoring

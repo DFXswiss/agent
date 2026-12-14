@@ -13,8 +13,8 @@
 //   without an answer the task continues by itself on the own subscription at its release;
 // - `device_failed` offers nothing: the task continues on another computer by itself (rule E-78 point 6);
 // - `session_failed`, `guest_error`, `device_unreachable`, `no_capacity`: "Try again" (the newest prompt again);
-// - `urgency_hold` (ADR-1148, next step `urgency`): that it continues by itself and that raising its urgency on the
-//   task lifts the pause.
+// - `urgency_hold` (ADR-1148, next step `urgency`): that it continues by itself and that a higher urgency on the task
+//   lifts the pause at once when the quota reaches its threshold, and `urgent` always does.
 //
 // Prompts go through the chat's send code (the sealed prompt is kept for a retry after a lost answer). The entry
 // leaves its group when the hub's live frame says so.
