@@ -7,7 +7,8 @@
     "type.profile": "work_management",
     "topic.key": "work_management",
     "milestone.profile": "milestones",
-    "milestone.item": "milestones"
+    "milestone.item": "milestones",
+    "pr.fix_instruction": "auto_fix_conflicts"
   },
   "resync": {
     "on": [
@@ -24,6 +25,7 @@
       "operation.result",
       "org.profile",
       "platform.read",
+      "pr.fix_instruction",
       "prompt",
       "rules.org",
       "rules.workgroup",

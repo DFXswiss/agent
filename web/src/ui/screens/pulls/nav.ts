@@ -1,5 +1,6 @@
 // Navigation entry of the "Pull requests" view (KOR-48): a page of the category "Tasks" (ADR-642), after the task
-// overview; the view of a workgroup (`/o/:org/w/:wg/pulls`) is the same page.
+// overview; the view of a workgroup (`/o/:org/w/:wg/pulls`) is the same page, and so are the sub-pages of their full
+// lists (ADR-796).
 import type { NavEntry } from '../../nav';
 
 export const nav: NavEntry[] = [
@@ -9,6 +10,6 @@ export const nav: NavEntry[] = [
     to: '/o/:org/pulls',
     labelKey: 'pullnav.nav',
     category: 'work',
-    also: ['/o/:org/w/:wg/pulls'],
+    also: ['/o/:org/w/:wg/pulls', '/o/:org/pulls/all', '/o/:org/w/:wg/pulls/all'],
   },
 ];

@@ -24,8 +24,9 @@ made here:
   Withheld tools (ADR-320 section 3): a tool that the rights profile of the
   session's current start withholds (``profiles.disallowed_tools``: the work VM, browser and debug tools without their
   type or right (``browser.input`` for the browser tools that act in a page, ADR-912), ``WebSearch`` of the profile
-  ``analysis``, ``NotebookEdit`` of ``orchestrator``, ``Write``/``Edit``/``NotebookEdit`` of ``task_orchestrator``,
-  ADR-1012 section 2) is
+  ``analysis``, ``NotebookEdit`` of ``orchestrator``, ``Write``/``Edit``/``NotebookEdit`` of a profile whose
+  ``withheld_tools`` names a file tool that writes, which the hub sends for the orchestrator session, ADR-1012 section
+  2, rule E-76) is
   denied by rule 2 (``tool_forbidden``) before every other rule, not only left out of the offer; ``Write``/``Edit`` of
   the hosted orchestrator (``profiles.hosted``) keep their own sentence (rule 5).
 * op ``hook.post_tool_use {session_id, body}`` - journals ``session.tool`` for ``Write``/``Edit`` (05 section 5.5);

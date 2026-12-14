@@ -472,6 +472,7 @@ Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/pulls`, `/o/:o
 
 ### `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
 
+- **Converted:** both routes are landing pages that meet the criteria and are off the allow-list; their full lists are the sub-pages `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all` in the sub-page shell ([spec/06-web.md §5.6](spec/06-web.md#56-pull-requests-and-fix-conflicts-kor-48-adr-084)).
 - **Defects (measured, both alike):** 15 screens and 123 buttons; the list begins at 754 px, below the form "link a
   pull request"; a select field lists every task of the workgroup with raw first lines of prompts as titles; each
   pull request stacks state, conflict, several lines of migration findings, verdict, account and buttons; the
@@ -692,7 +693,7 @@ packages change one file:
   - Waits for: #796
   - Parallel with: the other page packages
 - Package: WP-6
-  - Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/pulls`, `/o/:org/w/:wg/pulls`, `/o/:org/whiteboard`, `/o/:org/w/:wg/whiteboard`, `/support`, `/support/:org/:wg`, `/support/:org/:wg/:task`
+  - Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/whiteboard`, `/o/:org/w/:wg/whiteboard`, `/support`, `/support/:org/:wg`, `/support/:org/:wg/:task` (the pull-request pages are converted, last row)
   - Waits for: #796
   - Parallel with: the other page packages
 - Package: WP-7
@@ -709,6 +710,10 @@ packages change one file:
   - Parallel with: –
 - Package: converted (WP-1)
   - Routes: `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` and their sub-pages `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`
+  - Waits for: –
+  - Parallel with: –
+- Package: converted (WP-6, the pull requests)
+  - Routes: `/o/:org/pulls`, `/o/:org/w/:wg/pulls` and their sub-pages `/o/:org/pulls/all`, `/o/:org/w/:wg/pulls/all`
   - Waits for: –
   - Parallel with: –
 
