@@ -17,11 +17,15 @@ from agent_platform.errors import CODES, PlatformError
 CATALOGUE: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[3] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
-LOW, HIGH = int(CATALOGUE["cores_min"]), int(CATALOGUE["cores_max"])
-SIZES = range(LOW, HIGH + 1)
-MIB = int(CATALOGUE["memory_mib_per_core"])
+LOW, HIGH = min(CATALOGUE["sizes"]), max(CATALOGUE["sizes"])
+SIZES = tuple(int(cpus) for cpus in CATALOGUE["sizes"])
+NOT_OFFERED = tuple(cpus for cpus in range(LOW, HIGH + 1) if cpus not in SIZES)
+"""The cores within the bounds that are no size on offer (owner decision of 2026-12-14: 3 among them)."""
+# the figures the tool shows and checks are those of the class sold to every organization (`sold` true)
+[SOLD] = [found for found in CATALOGUE["classes"].values() if found["sold"]]
+MIB = int(SOLD["memory_mib_per_core"])
 GIB = MIB // 1024
-DISK = int(CATALOGUE["disk_gib_per_core"])
+DISK = int(SOLD["disk_gib_per_core"])
 SENTENCE = str(CATALOGUE["message"])
 
 
@@ -41,8 +45,20 @@ def test_the_tool_is_the_catalogue() -> None:
     expected = (MIB, DISK, CATALOGUE["error_code"])
     assert expected == (vmsize.MIB_PER_CPU, vmsize.DISK_GIB_PER_CPU, vmsize.CODE)
     assert vmsize.SENTENCE == SENTENCE
-    assert tuple(SIZES) == vmsize.ALLOWED
+    assert SIZES == vmsize.SIZES == vmsize.ALLOWED
     assert vmsize.CODE in CODES
+
+
+def test_the_owners_cases_three_is_refused_and_twelve_taken() -> None:
+    assert 3 in NOT_OFFERED
+    assert 12 in SIZES
+    assert vmsize.cpus_of(12) == 12
+    assert refusal(3)["reason"] == "cores not offered: 3"
+
+
+@pytest.mark.parametrize("cpus", NOT_OFFERED)
+def test_cores_within_the_bounds_that_are_not_on_offer(cpus: int) -> None:
+    assert refusal(cpus)["reason"] == f"cores not offered: {cpus}"
 
 
 @pytest.mark.parametrize("cpus", SIZES)
@@ -74,13 +90,13 @@ def test_a_disk_that_is_not_the_disk_per_core(cpus: int, disk: object) -> None:
     [
         (None, "cores missing"),
         ("", "cores missing"),
-        (LOW - 1, f"cores out of range: {LOW - 1}"),
-        (HIGH + 1, f"cores out of range: {HIGH + 1}"),
-        (str(HIGH + 1), f"cores out of range: {HIGH + 1}"),
-        (-4, "cores out of range: -4"),
-        (True, "cores out of range: true"),
-        (float(LOW), f"cores out of range: {float(LOW)}"),
-        ("four", "cores out of range: four"),
+        (LOW - 1, f"cores not offered: {LOW - 1}"),
+        (HIGH + 1, f"cores not offered: {HIGH + 1}"),
+        (str(HIGH + 1), f"cores not offered: {HIGH + 1}"),
+        (-4, "cores not offered: -4"),
+        (True, "cores not offered: true"),
+        (float(LOW), f"cores not offered: {float(LOW)}"),
+        ("four", "cores not offered: four"),
         ("standard", "size names are gone: standard"),
         ("Large", "size names are gone: Large"),
         ("xlarge", "size names are gone: xlarge"),

@@ -1,13 +1,13 @@
 """The size of a VM in the requests of a session: packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (owner rules of
 2026-12-14).
 
-A VM is N packages, N = 1 to 12: N CPU cores, 2*N GiB RAM and 15*N GiB disk. The only size input is the integer
-``cpus``; the size names ``standard``, ``large`` and ``xlarge`` are gone from every input. The guest checks what it
-can see before it forwards a call, so the session gets the one error ``vm_size_invalid`` with the fixed sentence
-``SENTENCE`` and one short reason at once:
+A VM is N packages, N one of the sizes on offer (``SIZES``): N CPU cores with the RAM and disk of its device class.
+The only size input is the integer ``cpus``; the size names ``standard``, ``large`` and ``xlarge`` are gone from every
+input. The guest checks what it can see before it forwards a call, so the session gets the one error
+``vm_size_invalid`` with the fixed sentence ``SENTENCE`` and one short reason at once:
 
 - ``size`` named at all: ``size names are gone: <name>``;
-- ``cpus`` that is no integer from 1 to 12 (a boolean is no integer): ``cores out of range: <v>``.
+- ``cpus`` that is no size on offer (a boolean is no integer): ``cores not offered: <v>``.
 
 A missing ``cpus`` is not refused here: the runner reads the resource declaration of the command's script, which the
 guest does not see, and refuses an implicit start without both (``cores missing``). The checked calls are the
@@ -21,23 +21,18 @@ import json
 from collections.abc import Mapping
 
 # The values of the package catalogue `contracts/vm/packages.json` (the single source), kept equal to it by
-# `tests/platform/guest/mcp_tools/test_vmsize.py`; the sentence is derived from them, no size is typed by hand.
+# `tests/platform/guest/mcp_tools/test_vmsize.py` (the vector pattern of `contracts/tasks/agent-name.json`).
 CODE = "vm_size_invalid"
 MIN_CPUS = 1
 MAX_CPUS = 12
+SIZES = frozenset({1, 2, 4, 8, 12})
+"""The sizes on offer in cores (``sizes`` of the catalogue, owner decision of 2026-12-14): only these are taken."""
 MIB_PER_CPU = 2048
-
-
-def _sentence() -> str:
-    pairs = [f"{cpus}/{MIB_PER_CPU // 1024 * cpus}" for cpus in range(MIN_CPUS, MAX_CPUS + 1)]
-    return (
-        f"A VM size is the number of CPU cores, {MIN_CPUS} to {MAX_CPUS}; RAM is twice the cores in GiB: "
-        f"{', '.join(pairs[:-1])} or {pairs[-1]} (cores/GiB)."
-    )
-
-
-SENTENCE = _sentence()
-"""The fixed sentence of ``vm_size_invalid`` (``message`` of the catalogue)."""
+SENTENCE = (
+    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 "
+    "cores get all the VM memory of the device."
+)
+"""The fixed sentence of ``vm_size_invalid``: ``message`` of the catalogue, word for word."""
 SIZED_OPERATIONS = frozenset({"workvm.request", "test.run"})
 SIZED_TOOLS = frozenset({"workvm_exec", "workvm_browse"})
 MAX_VALUE_CHARS = 40
@@ -56,7 +51,7 @@ def shown(value: object) -> str:
 
 
 def valid_cpus(value: object) -> bool:
-    return type(value) is int and MIN_CPUS <= value <= MAX_CPUS
+    return type(value) is int and value in SIZES
 
 
 def reason(arguments: Mapping[str, object]) -> str | None:
@@ -64,7 +59,7 @@ def reason(arguments: Mapping[str, object]) -> str | None:
     if "size" in arguments:
         return f"size names are gone: {shown(arguments['size'])}"
     if "cpus" in arguments and not valid_cpus(arguments["cpus"]):
-        return f"cores out of range: {shown(arguments['cpus'])}"
+        return f"cores not offered: {shown(arguments['cpus'])}"
     return None
 
 

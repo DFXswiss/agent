@@ -9,7 +9,7 @@ JSON-RPC 2.0 over HTTP POST with JSON responses (no SSE, no MCP session IDs):
 * ``tools/call`` - arguments checked against the tool's input schema with the guest validator (integers never accept
   booleans, every argument object is closed); a mismatch is the tool error ``params_invalid``; an unknown tool is the
   JSON-RPC error ``-32602``. Before that, a ``workvm_exec`` or ``workvm_browse`` that names a size name or a ``cpus``
-  outside 1 to 12 is the tool error ``vm_size_invalid`` (``agent_guest.vmsize``), journaled like a refusal
+  that is no size on offer is the tool error ``vm_size_invalid`` (``agent_guest.vmsize``), journaled like a refusal
 * ``ping`` - ``{}``; the lists of what the server does not offer answer empty (HOT-09: every method a client may ask
   while it connects gets an answer): ``resources/list`` ``{resources:[]}``, ``resources/templates/list``
   ``{resourceTemplates:[]}``, ``prompts/list`` ``{prompts:[]}``, ``logging/setLevel`` ``{}``; every other method

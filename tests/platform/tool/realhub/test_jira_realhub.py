@@ -25,8 +25,10 @@ from .support import Person, RealHub, pair, person, run_ok
 def _setup(real: RealHub) -> tuple[Person, str, str, str]:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     topic = str(run_ok(ada.tool, "topic", "create", "--org", org, "--name", "Security")["topic_id"])
     return ada, org, wg, topic
 
@@ -142,7 +144,7 @@ def test_custom_fields_and_labels(real: RealHub) -> None:
     run_ok(ada.tool, "label", "create", "--org", org, "--name", "ops")
     run_ok(ada.tool, "label", "edit", "--org", org, "--label", "ops", "--archive")
     # a second workgroup without tasks of the topic: the uniqueness check reads it and finds none
-    run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Elsewhere")
+    run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Elsewhere")
 
     first = run_ok(
         ada.tool,
@@ -333,7 +335,7 @@ def test_saved_views(real: RealHub) -> None:
         )
     elsewhere = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Elsewhere")["task_id"])
     # Bob reads only the first workgroup: his uniqueness check skips the second one
-    hidden = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Hidden")["wg_id"])
+    hidden = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Hidden")["wg_id"])
     unseen = run_ok(
         ada.tool, "task", "capture", "--wg", hidden, "--title", "Hidden", "--topic", topic, "--field", "ID=SEC-900"
     )
@@ -751,7 +753,9 @@ def _import_more(ada: Person, place: tuple[str, str, str], task: str, tmp_path: 
     assert [(row["action"], row["changes"]) for row in again["rows"]] == [("update", ["title"])]
     assert run_ok(ada.tool, "task", "show", "--task", task)["title"] == "Remove all old tokens"
     # a key held by a task of another workgroup
-    elsewhere = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Elsewhere")["wg_id"])
+    elsewhere = str(
+        run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Elsewhere")["wg_id"]
+    )
     run_ok(ada.tool, "task", "capture", "--wg", elsewhere, "--title", "Far", "--topic", topic, "--field", "ID=SEC-777")
     far = tmp_path / "far.json"
     far.write_text(json.dumps([{"ID": "sec-777", "title": "Near"}]))

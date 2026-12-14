@@ -7,12 +7,12 @@ local_error?}`` (pending call of kind
 
 * local check (05 §12 step 1): a ``type`` that is not in ``ops/INDEX.json`` is ``unknown_type``; ``params`` that do not
   match ``ops/<type>.params.json`` (closed objects, integers never booleans) are ``params_invalid`` with the JSON
-  pointers below ``/params``; a ``workvm.request`` or ``test.run`` that names a size name or a ``cpus`` outside 1 to
-  12 is ``vm_size_invalid`` first (``agent_guest.vmsize``: the fixed sentence and one reason). Such a request is
-  still forwarded with ``local_check:"rejected"`` and the error as ``local_error`` (binding for the runner: it
-  records the operation at the hub as rejected and never executes it, contract change GST-07), and the tool returns
-  ``{operation_id, status:"rejected", error}`` at once; any other request carries ``local_check:"passed"`` (a hint:
-  the runner repeats the formal checks)
+  pointers below ``/params``; a ``workvm.request`` or ``test.run`` that names a size name or a ``cpus`` that is no
+  size on offer is ``vm_size_invalid`` first (``agent_guest.vmsize``: the fixed sentence and one reason). Such a
+  request is still forwarded with ``local_check:"rejected"`` and the error as ``local_error`` (binding for the
+  runner: it records the operation at the hub as rejected and never executes it, contract change GST-07), and the
+  tool returns ``{operation_id, status:"rejected", error}`` at once; any other request carries
+  ``local_check:"passed"`` (a hint: the runner repeats the formal checks)
 * otherwise the tool waits up to ``WAIT_SECONDS`` (20 s, 03 §12) for the runner's answer to the pending call (sent when
   the operation is final, 05 §12 step 7) and returns it; no answer in time is ``{operation_id, status:"pending"}``
   (the runner pings ``operation.finished`` later; ``get_operation`` reads the result). ``mail.find`` waits for a mail

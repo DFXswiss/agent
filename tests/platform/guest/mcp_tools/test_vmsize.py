@@ -27,18 +27,23 @@ Runner = Callable[..., FakeRunner]
 CATALOGUE: dict[str, Any] = json.loads(
     (Path(__file__).resolve().parents[4] / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8")
 )
-LOW, HIGH = int(CATALOGUE["cores_min"]), int(CATALOGUE["cores_max"])
+LOW, HIGH = min(CATALOGUE["sizes"]), max(CATALOGUE["sizes"])
+SIZES = tuple(int(cpus) for cpus in CATALOGUE["sizes"])
+NOT_OFFERED = tuple(cpus for cpus in range(LOW, HIGH + 1) if cpus not in SIZES)
 SENTENCE = str(CATALOGUE["message"])
 TEST_RUN = {"kind": "unit", "command": "pytest tests/test_x.py"}
 REQUEST = {"command": "bash scripts/ci.sh"}
 REFUSED: list[tuple[dict[str, Any], str]] = [
-    ({"cpus": LOW - 1}, f"cores out of range: {LOW - 1}"),
-    ({"cpus": HIGH + 1}, f"cores out of range: {HIGH + 1}"),
-    ({"cpus": -1}, "cores out of range: -1"),
-    ({"cpus": True}, "cores out of range: true"),
-    ({"cpus": 4.5}, "cores out of range: 4.5"),
-    ({"cpus": "4"}, "cores out of range: 4"),
-    ({"cpus": None}, "cores out of range: null"),
+    ({"cpus": LOW - 1}, f"cores not offered: {LOW - 1}"),
+    ({"cpus": HIGH + 1}, f"cores not offered: {HIGH + 1}"),
+    # owner decision of 2026-12-14: only the listed sizes are on offer, 3 cores is none of them
+    ({"cpus": 3}, "cores not offered: 3"),
+    *(({"cpus": cpus}, f"cores not offered: {cpus}") for cpus in NOT_OFFERED),
+    ({"cpus": -1}, "cores not offered: -1"),
+    ({"cpus": True}, "cores not offered: true"),
+    ({"cpus": 4.5}, "cores not offered: 4.5"),
+    ({"cpus": "4"}, "cores not offered: 4"),
+    ({"cpus": None}, "cores not offered: null"),
     ({"size": "standard"}, "size names are gone: standard"),
     ({"size": "large"}, "size names are gone: large"),
     ({"size": "xlarge"}, "size names are gone: xlarge"),
@@ -54,13 +59,17 @@ def tool_json(result: dict[str, Any]) -> Any:
 
 def test_the_guest_is_the_catalogue() -> None:
     assert (vmsize.MIN_CPUS, vmsize.MAX_CPUS) == (LOW, HIGH)
-    expected = (CATALOGUE["memory_mib_per_core"], CATALOGUE["error_code"])
+    [sold] = [found for found in CATALOGUE["classes"].values() if found["sold"]]
+    expected = (sold["memory_mib_per_core"], CATALOGUE["error_code"])
     assert expected == (vmsize.MIB_PER_CPU, vmsize.CODE)
     assert vmsize.SENTENCE == SENTENCE
     assert vmsize.message("cores missing") == f"{SENTENCE} cores missing"
+    assert set(SIZES) == vmsize.SIZES
+    assert 3 in NOT_OFFERED
+    assert 12 in SIZES
 
 
-@pytest.mark.parametrize("cpus", range(LOW, HIGH + 1))
+@pytest.mark.parametrize("cpus", SIZES)
 def test_every_size_of_the_catalogue_is_accepted(cpus: int) -> None:
     assert vmsize.valid_cpus(cpus)
     assert vmsize.reason({"cpus": cpus}) is None

@@ -163,7 +163,7 @@ def test_install_puts_the_program_on_the_desktop(tool: Tool, hub: HubFake, accou
     path.write_text("changed", encoding="utf-8")
     assert window.window_install(account_, mac.make(), None, wg)["done"] == ["icon"]
     # with several organizations the question names this program, not local sessions
-    assert tool.run("org", "create", "--name", "Acme")[0] == 0
+    assert tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[0] == 0
     asked = Mac(tmp_path, answers=["1"])
     chosen = window.window_install(signed_in(tool), asked.make(), None, None)
     assert "Which one are new tasks of the DFX Cloud Task program for?" in asked.text()

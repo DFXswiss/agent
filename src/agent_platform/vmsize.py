@@ -1,8 +1,9 @@
 """The size of a VM: packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (owner rules of 2026-12-14; twin of
 `web/src/core/vmsize.ts`).
 
-A VM is N packages, N = 1 to 12: N CPU cores, 2*N GiB RAM (`memory_mib` 2048*N) and N*`DISK_GIB_PER_CPU` GiB disk;
-RAM and disk come free with the cores („der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“), the
+A VM is N packages, N one of the sizes on offer (`SIZES`, from the catalogue): N CPU cores, 2*N GiB RAM
+(`memory_mib` 2048*N; a VM of 12 cores gets all the VM memory of its device) and N*`DISK_GIB_PER_CPU` GiB disk; RAM
+and disk come free with the cores („der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“), the
 price is per package and hour. The only size input is the number of cores (the workgroup's `session_vm_cpus`); a RAM
 or disk given as well must be exactly what the cores give. There is no rounding, no fallback and no default for a
 request: anything else is `vm_size_invalid`, whose message is the fixed `SENTENCE` and one short reason.
@@ -20,29 +21,24 @@ from typing import Any
 
 from agent_platform.errors import PlatformError
 
-# The package catalogue is `contracts/vm/packages.json` (the single source); these constants are its values, kept
-# equal to it by `tests/platform/tool/test_vmsize.py` (the vector pattern of `contracts/tasks/agent-name.json`), so the
-# installed tool needs no contract file. The sizes and the sentence are derived from them, never typed by hand.
+# The package catalogue is `contracts/vm/packages.json` (the single source); these constants are its values (the
+# figures of the class sold, M6), kept equal to it by `tests/platform/tool/test_vmsize.py` (the vector pattern of
+# `contracts/tasks/agent-name.json`), so the installed tool needs no contract file.
 CODE = "vm_size_invalid"
 MIN_CPUS = 1
 MAX_CPUS = 12
-ALLOWED = tuple(range(MIN_CPUS, MAX_CPUS + 1))
+SIZES = (1, 2, 4, 8, 12)
+"""The sizes on offer in cores (`sizes` of the catalogue, owner decision of 2026-12-14): only these are taken."""
+ALLOWED = SIZES
 MIB_PER_CPU = 2048
 GIB_PER_CPU = MIB_PER_CPU // 1024
 DISK_GIB_PER_CPU = 15
 """The disk of one package in GiB (owner decision of 2026-12-14)."""
-
-
-def _sentence() -> str:
-    pairs = [f"{cpus}/{GIB_PER_CPU * cpus}" for cpus in ALLOWED]
-    return (
-        f"A VM size is the number of CPU cores, {MIN_CPUS} to {MAX_CPUS}; RAM is twice the cores in GiB: "
-        f"{', '.join(pairs[:-1])} or {pairs[-1]} (cores/GiB)."
-    )
-
-
-SENTENCE = _sentence()
-"""The fixed sentence of `vm_size_invalid` (`message` of the catalogue)."""
+SENTENCE = (
+    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8 or 8/16 (cores/GiB), and 12 "
+    "cores get all the VM memory of the device."
+)
+"""The fixed sentence of `vm_size_invalid`: `message` of the catalogue, word for word."""
 OLD_SIZES: Mapping[str, int] = {"standard": 4, "large": 8, "xlarge": 12}
 """The size names of the records written before the packages, with their number of cores (history only)."""
 SESSION_DEFAULT = 4
@@ -80,14 +76,14 @@ def _integer(text: object) -> int | None:
 
 def cpus_of(value: object) -> int:
     """The cores of an input (an integer or its text): `vm_size_invalid` for none (`cores missing`), an old size name
-    (`size names are gone`) or anything but an integer from 1 to 12 (`cores out of range`)."""
+    (`size names are gone`) or anything but one of the `SIZES` (`cores not offered`)."""
     if value is None or (isinstance(value, str) and not value.strip()):
         raise refused("cores missing")
     if isinstance(value, str) and value.strip().lower() in (*OLD_SIZES, "session"):
         raise refused(f"size names are gone: {shown(value.strip())}")
     cpus = _integer(value)
-    if cpus is None or not MIN_CPUS <= cpus <= MAX_CPUS:
-        raise refused(f"cores out of range: {shown(value)}")
+    if cpus is None or cpus not in SIZES:
+        raise refused(f"cores not offered: {shown(value)}")
     return cpus
 
 

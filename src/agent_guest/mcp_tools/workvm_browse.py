@@ -18,7 +18,7 @@ TOOL = _forward.workvm_tool(
     "(default) returns the final URL, HTTP status, title and visible text; screenshot saves a full page PNG into "
     "your workspace at path (default .workvm/screenshots/<job_id>.png), view it with Read; click clicks selector, "
     "fill types text into selector, both then read the page. wait_ms waits after loading. Obtains a work VM "
-    "automatically if you have none, of cpus cores (1 to 12; 2 GiB RAM and 15 GiB disk per core; without cpus such "
+    "automatically if you have none, of cpus cores (1, 2, 4, 8 or 12; RAM and disk follow; without cpus such "
     "a start is refused with vm_size_invalid); while it is still starting the answer is state starting: call again "
     "in a minute or follow the start with workvm_status. For complex flows (logins, several steps, assertions) write a "
     "Playwright script and run it with workvm_exec. This browser is neither recorded nor watched by the user and is "
