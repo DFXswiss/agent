@@ -350,11 +350,15 @@ agent-platform subscriptions summary            # add --fable for what is left f
 
 and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
 hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, the
-subscriptions that do not recover without an action, by name - "not recovering without an action (left out of the
-preview): 2 refused by the provider (a new login: Team, seat-b), 1 not usable without a known end (Review)", as data
-`not_recovering`: per reason `reason`, `count` and `subscriptions`, each with `id`, `name` and, for an own further
-subscription that verifies and that the provider refused, `next` with the command that logs it in again - and every
-subscription with its own figure; `subscriptions history --preview` names them the same way in `held`).
+subscriptions that do not recover without an action - "not recovering without an action (left out of the preview):
+3 refused by the provider (a new login), 1 not usable without a known end", as data `not_recovering` - and every
+subscription with its own figure).
+Where the hub names the subscriptions behind a reason, the line names them in brackets, for example "2 refused by the
+provider (a new login: Team, seat-b), 1 not usable without a known end (Review)".
+In `not_recovering` such a reason has `subscriptions` beside `reason` and `count`, each with `id` and `name`.
+An own further subscription there that verifies and that the provider refused also has `next`, the command that logs
+it in again.
+`subscriptions history --preview` names them the same way in `held`.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
@@ -2158,12 +2162,15 @@ connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself) or `unverifiable`.
-`login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`); a
-subscription the provider refuses (cause `provider_refused`) is `login_needed` since the block.
+`login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
+A subscription the provider refuses (cause `provider_refused`) is `login_needed` since the block.
 A subscription whose quota the provider refuses to show is `login_needed` as well (cause `unreadable`, `since` that
-reading) unless the measuring device names a more specific need; no status is `not_readable`.
-For the primary one no status gives a login command as `next`: log it in with `claude login` (a `duplicate` one gets
-as `next` the command that removes it).
+reading), unless the measuring device names a more specific need or the provider refuses the subscription
+(`provider_refused`).
+An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
+No status is `not_readable`.
+For the primary one no status gives a login command as `next`: log it in with `claude login`.
+A primary one marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
