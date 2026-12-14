@@ -37,7 +37,9 @@ The one text of the platform that invites a merge without need was the harness's
 - `merge`: walking the head's first-parent line back to the reviewed head (at most 20 commits), every commit is either a merge whose second parent is in the base commit and that changed no file the branch had not changed before it, or a commit that changes only `.md` files.
   "Changed no file the branch had not changed" is checked as: the files the merge differs in from its second parent are a subset of the files the branch changed from its merge base with that parent.
   The only content of its own such a merge may carry is the resolution of a file both sides changed, which the reduced review reads.
-- `full`: everything else, and every fact that cannot be read or may be cut (a compare list of 300 files, a missing commit): fail closed.
+- `full`: everything else, and every fact that cannot be read or may be cut (a compare list of 300 files on the head's own line, a missing commit): fail closed.
+
+The list of all files changed since the reviewed head also holds everything a merge brought from the base and may be cut at 300 files; then the Markdown test is skipped and the walk decides, whose compares are bounded by the pull request's own files.
 
 The classifier is one function with two readers: the GitHub REST API (the guard, the approval gate of agent.dfx.swiss) and a local clone (the start text).
 The auto-merge classes of `.github/auto-merge.json` (ADR-695 addendum of 2026-12-14) classify a whole pull request for a merge without a person and their Markdown class covers four directories only; a head is classified with the A38 Markdown rule (`readme_only.is_markdown_path`, every `.md`), which `docs/a38.md` already used for a later head.
@@ -46,6 +48,8 @@ The auto-merge classes of `.github/auto-merge.json` (ADR-695 addendum of 2026-12
 
 - A first-run comment (Review 1) still names exactly the head for a `merge` head: it is the reduced review, and it is also the comment that starts the light checks of the head (ADR-902), so nothing changes for the CI gate.
 - A second-run comment (Review 2) of an earlier head covers a `merge` head when the selected first run names exactly that head and the classifier says `merge` for the earlier head; otherwise the earlier Review 2 stays stale, as before.
+  The earlier head is the newest head an author's second run names that the current head contains and that is no commit of the base; a merge of the base leaves it before the base the gate judges against, so it is found among the second runs, not among the heads after that base.
+  The guard reads at most five second-run heads, newest first, and classifies only that one.
   A blocking Review 2 of the earlier head keeps blocking.
 - A `markdown` head keeps both comments of the earlier head, as before; its CI still needs a Review 1 comment that names it, and that comment is the one reduced pass.
 - Every other head needs both full runs, as before.
@@ -68,4 +72,4 @@ The description of `github.merge_base` in the harness now says to merge the base
 - A merge-only head costs one review pass instead of two full runs, and the merge's effect on the pull request's files is still reviewed: the 9 findings of the measurement on such heads stay reachable.
 - A session that reviews a `full` head with the reduced text gets no Review 2 carried over: the guard reports the earlier Review 2 as stale, as before.
 - Measurement after the merge: count per later reviewed head the class (`agent a38 review-scope` on the two heads), the review comments posted for it (one Review 1, or a Review 1 and a Review 2) and their findings; the share of full passes on `merge` and `markdown` heads should fall towards zero, and the findings on them should not fall below those of the measurement above.
-- Not covered: a merge of the base that GitHub's compare lists cut (300 files of the pull request's own diff) stays a full review; auto-merge still waits for a Review 2 of the head itself.
+- Not covered: a pull request whose own diff reaches GitHub's compare cap of 300 files stays a full review; auto-merge still waits for a Review 2 of the head itself.

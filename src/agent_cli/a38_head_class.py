@@ -63,14 +63,16 @@ def classify(reader: Reader, *, reviewed: str, head: str, base: str) -> str:
     relation, changed = reader.compare(reviewed, head)
     if relation == SAME_COMMIT:
         return SAME
-    if relation != AHEAD or changed is None:
+    if relation != AHEAD:
         return FULL
-    if _markdown(changed):
+    if changed is not None and _markdown(changed):
         return MARKDOWN
-    current = head
+    # The list since the reviewed head also holds everything a merge brought from the base and may be cut; each step
+    # below reads only the head's own line, bounded by the pull request's own files.
+    current, merged = head, False
     for _ in range(MAX_STEPS):
         if current == reviewed:
-            return MERGE
+            return MERGE if merged else MARKDOWN
         parents = reader.parents(current)
         if parents is None or len(parents) not in (1, 2):
             return FULL
@@ -80,6 +82,7 @@ def classify(reader: Reader, *, reviewed: str, head: str, base: str) -> str:
                 return FULL
         elif not _clean_merge(reader, current, parents[0], parents[1], base):
             return FULL
+        merged = merged or len(parents) == 2
         current = parents[0]
     return FULL
 
@@ -128,6 +131,8 @@ class GitHubReader:
     def compare(self, earlier: str, later: str) -> tuple[str, list[str] | None]:
         if _SHA.fullmatch(earlier) is None or _SHA.fullmatch(later) is None:
             return OTHER, None
+        if earlier == later:
+            return SAME_COMMIT, []
         data = self._get(f"compare/{earlier}...{later}")
         if data is None:
             return OTHER, None
@@ -166,10 +171,12 @@ class GitReader:
         ):
             return SAME_COMMIT, []
         ancestor = _git(self.repo, "merge-base", "--is-ancestor", earlier, later).returncode == 0
-        done = _git(self.repo, "diff", "--name-only", "--no-renames", f"{earlier}...{later}")
+        done = _git(
+            self.repo, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", f"{earlier}...{later}"
+        )
         if done.returncode != 0:
             return OTHER, None
-        return (AHEAD if ancestor else OTHER), done.stdout.split()
+        return (AHEAD if ancestor else OTHER), [path for path in done.stdout.split("\0") if path]
 
 
 # --- the reviewer's start text -------------------------------------------------------------------------------------

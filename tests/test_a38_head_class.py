@@ -84,6 +84,20 @@ def test_a_clean_merge_of_the_base_is_merge() -> None:
     assert classify(_merge_reader(), reviewed=D, head=H, base=BASE) == MERGE
 
 
+def test_a_cut_list_since_the_reviewed_head_still_walks_the_line() -> None:
+    """A merge of a busy base lists more than 300 files since the reviewed head; the walk reads only the own line."""
+    assert classify(_merge_reader(**{f"{D}_{H}": (AHEAD, None)}), reviewed=D, head=H, base=BASE) == MERGE
+    markdown_line = FakeReader(
+        {H: (C1,), C1: (D,)},
+        {(D, H): (AHEAD, None), (C1, H): (AHEAD, ["docs/a.md"]), (D, C1): (AHEAD, ["docs/b.md"])},
+    )
+    assert classify(markdown_line, reviewed=D, head=H, base=BASE) == MARKDOWN
+
+
+def test_github_reader_same_commit_needs_no_request() -> None:
+    assert GitHubReader(Api({}), "o/r").compare(H, H) == (SAME_COMMIT, [])
+
+
 def test_a_merge_that_changes_a_file_the_branch_never_touched_is_full() -> None:
     reader = _merge_reader(**{f"{P2}_{H}": (AHEAD, ["src/app.py", "src/other.py"])})
     assert classify(reader, reviewed=D, head=H, base=BASE) == FULL
@@ -304,7 +318,7 @@ def test_git_reader_failed_diff_is_unreadable(history: dict, monkeypatch: pytest
     real = a38_head_class._git
 
     def broken(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
-        if args[0] == "diff":
+        if "diff" in args:
             return subprocess.CompletedProcess(args, 1, "", "boom")
         return real(repo, *args)
 
@@ -334,6 +348,14 @@ def test_scope_of_a_markdown_head(history: dict) -> None:
     assert (scope.head_class, scope.files) == (MARKDOWN, ["docs/a.md"])
     assert "only Markdown changed" in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
     assert "Text." in diff_of(repo, scope)
+
+
+def test_git_reader_keeps_paths_with_spaces_and_non_ascii_letters(history: dict) -> None:
+    """The same paths GitHub lists: a space and a non-ASCII letter stay one `.md` path each."""
+    repo = history["repo"]
+    head = _commit(repo, {"docs/a b.md": "Text.\n", "docs/ä.md": "Text.\n"}, "Docs.")
+    assert sorted(GitReader(repo).compare(history["merged"], head)[1]) == ["docs/a b.md", "docs/ä.md"]
+    assert classify(GitReader(repo), reviewed=history["merged"], head=head, base=history["base"]) == MARKDOWN
 
 
 def test_scope_of_a_full_head_keeps_the_full_review(history: dict) -> None:

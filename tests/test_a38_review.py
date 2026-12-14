@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -2512,106 +2515,239 @@ def test_markdown_relaxation_reports_both_record_heads() -> None:
     }
 
 
-MERGED = "2" * 40
-"""The base commit a merge-only head took in (ADR-1193)."""
+class _GitApi(_GateApi):
+    """The GitHub reads of the guard answered from a real local repository (ADR-1193): commits with their committer
+    time and parents, and three-dot compares with GitHub's status, `behind_by` and file list."""
 
+    def __init__(self, repo: Path) -> None:
+        super().__init__({})
+        self.repo = repo
 
-class _MergeApi(_GateApi):
-    """A head that is a merge of ``MERGED`` (in the base) into the reviewed head ``OTHER``."""
-
-    def __init__(self, compares: dict[str, object], parents: object = None) -> None:
-        super().__init__(
-            {BASE: "2026-07-01T00:00:00Z", OTHER: "2026-08-01T00:00:00Z", HEAD: "2026-09-01T00:00:00Z"},
-            compares,
-        )
-        self.parents = [{"sha": OTHER}, {"sha": MERGED}] if parents is None else parents
+    def _git(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=False)
 
     def request(self, method: str, path: str, **kwargs: object) -> tuple[int, dict, dict]:
-        status, data, headers = super().request(method, path, **kwargs)
-        if path == f"/repos/o/r/commits/{HEAD}":
-            data = {**data, "parents": self.parents}
-        return status, data, headers
+        if "/commits/" in path:
+            done = self._git("show", "-s", "--format=%cI %P", path.rsplit("/", 1)[-1])
+            if done.returncode != 0:
+                return 404, {}, {}
+            date, *parents = done.stdout.split()
+            return 200, {"commit": {"committer": {"date": date}}, "parents": [{"sha": p} for p in parents]}, {}
+        if "/compare/" in path:
+            self.compare_calls.append(path)
+            earlier, later = path.rsplit("/", 1)[-1].split("...")
+            if any(self._git("cat-file", "-e", f"{sha}^{{commit}}").returncode for sha in (earlier, later)):
+                return 404, {}, {}
+            ahead = int(self._git("rev-list", "--count", f"{earlier}..{later}").stdout)
+            behind = int(self._git("rev-list", "--count", f"{later}..{earlier}").stdout)
+            status = (
+                "identical" if not (ahead or behind) else "ahead" if not behind else "behind" if not ahead else "diverged"
+            )
+            names = self._git("diff", "--name-only", f"{earlier}...{later}").stdout.split()
+            files = [{"status": "modified", "filename": name} for name in names]
+            return 200, {"status": status, "ahead_by": ahead, "behind_by": behind, "files": files}, {}
+        return super().request(method, path, **kwargs)
 
 
-def _merge_api(**overrides: object) -> _MergeApi:
-    compares: dict[str, object] = {
-        f"/repos/o/r/compare/{OTHER}...{HEAD}": _ahead(_markdown_files("src/app.py", "src/lib.py")),
-        f"/repos/o/r/compare/{BASE}...{OTHER}": _ahead(),
-        f"/repos/o/r/compare/{MERGED}...{BASE}": _ahead(),
-        f"/repos/o/r/compare/{MERGED}...{HEAD}": _ahead(_markdown_files("src/app.py")),
-        f"/repos/o/r/compare/{MERGED}...{OTHER}": (
-            200,
-            {"status": "diverged", "ahead_by": 1, "behind_by": 1, "files": _markdown_files("src/app.py")},
-            {},
-        ),
-    }
-    compares.update({f"/repos/o/r/compare/{key}": value for key, value in overrides.items()})
-    return _MergeApi(compares)
+def _git_run(repo: Path, *args: str, date: str = "2026-07-01T00:00:00Z") -> str:
+    env = {**os.environ, "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True, env=env)
+    return done.stdout.strip()
 
 
-def _reduced_first_run() -> dict:
-    """The reduced review: one defect-free first run that names exactly the merge-only head."""
-    return _comment(_body(_pass_payload(lanes=_run("a"))), cid=9, user=10, created="2026-09-02T00:00:00Z")
+def _git_commit(repo: Path, files: dict[str, str], date: str) -> str:
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    _git_run(repo, "add", "-A")
+    _git_run(repo, "commit", "-q", "-m", "Change.", date=date)
+    return _git_run(repo, "rev-parse", "HEAD")
 
 
-def test_merge_only_head_keeps_the_second_run_after_a_reduced_review() -> None:
-    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
+@pytest.fixture
+def merge_history(tmp_path: Path) -> dict[str, object]:
+    """develop B0 -> feature A (reviewed) and develop D; head M merges D into A, as a session's merge does."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git_run(repo, "init", "-q", "-b", "develop")
+    _git_run(repo, "config", "user.email", "t@example.invalid")
+    _git_run(repo, "config", "user.name", "t")
+    app = "# a\n# b\n# c\nfrom .lib import f\n"
+    start = _git_commit(repo, {"src/app.py": app, "src/lib.py": "X = 1\n", "src/far.py": "Y = 1\n"}, "2026-07-01T00:00:00Z")
+    _git_run(repo, "checkout", "-q", "-b", "feature")
+    reviewed = _git_commit(repo, {"src/app.py": app + "V = f()\n"}, "2026-08-01T00:00:00Z")
+    _git_run(repo, "checkout", "-q", "develop")
+    develop = _git_commit(
+        repo, {"src/lib.py": "X = 2\n", "src/far.py": "Y = 2\n", "src/app.py": app.replace("# a", "# A")}, "2026-08-15T00:00:00Z"
+    )
+    _git_run(repo, "checkout", "-q", "feature")
+    _git_run(repo, "merge", "-q", "--no-edit", "develop", date="2026-09-01T00:00:00Z")
+    head = _git_run(repo, "rev-parse", "HEAD")
+    return {"repo": repo, "start": start, "reviewed": reviewed, "develop": develop, "head": head}
+
+
+def _git_gate(api: _GateApi, comments: list[dict], *, head: str, base: str, record: dict | None = None) -> tuple[bool, list[str]]:
+    return evaluate_review_gate(
+        api, repo="o/r", number=1, head=head, base_sha=base, author_id=10, comments=comments, markdown_only=False, record=record
+    )
+
+
+def _run_on(head: str, *, second: bool = False, blocks: bool = False, cid: int, created: str) -> dict:
+    if second:
+        payload = _v2_second(blocks_merge=blocks, defects=1 if blocks else 0)
+        payload["head"] = head
+        return _second_run_comment(payload, cid=cid, created=created)
+    return _comment(_body(_pass_payload(head=head, lanes=_run("a"))), cid=cid, user=10, created=created)
+
+
+def _merge_comments(history: dict, *, blocks: bool = False, reduced: bool = True) -> list[dict]:
+    comments = [
+        _run_on(history["reviewed"], cid=1, created="2026-08-02T00:00:00Z"),
+        _run_on(history["reviewed"], second=True, blocks=blocks, cid=2, created="2026-08-03T00:00:00Z"),
+    ]
+    if reduced:
+        comments.append(_run_on(history["head"], cid=3, created="2026-09-02T00:00:00Z"))
+    return comments
+
+
+def test_merge_only_head_keeps_the_second_run_after_a_reduced_review(merge_history: dict) -> None:
+    """The reviewed head lies before the base the gate judges against (the merge base of tip and head)."""
     record: dict = {}
-    ok, reasons = _gate(_merge_api(), [_ancestor_first_run(), second, _reduced_first_run()], record=record)
+    api = _GitApi(merge_history["repo"])
+    ok, reasons = _git_gate(
+        api, _merge_comments(merge_history), head=merge_history["head"], base=merge_history["develop"], record=record
+    )
     assert ok is True, reasons
-    assert record["first_head"] == HEAD
-    assert record["second_head"] == OTHER
+    assert record["first_head"] == merge_history["head"]
+    assert record["second_head"] == merge_history["reviewed"]
 
 
-def test_merge_only_head_still_needs_its_own_first_run() -> None:
-    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
-    ok, reasons = _gate(_merge_api(), [_ancestor_first_run(), second])
+def test_merge_only_head_without_its_own_first_run_is_not_reviewed(merge_history: dict) -> None:
+    api = _GitApi(merge_history["repo"])
+    comments = _merge_comments(merge_history, reduced=False)
+    ok, reasons = _git_gate(api, comments, head=merge_history["head"], base=merge_history["develop"])
     assert ok is False
-    assert reasons == [f"review head {OTHER[:12]} is not the current head {HEAD[:12]}"]
+    assert reasons == [wrong_head_reason(merge_history["reviewed"], merge_history["head"])]
 
 
-def test_a_blocking_second_run_of_the_reviewed_head_still_blocks_the_merge_only_head() -> None:
-    payload = _v2_second(blocks_merge=True, defects=1)
-    payload["head"] = OTHER
-    second = _second_run_comment(payload, cid=8, created="2026-08-03T00:00:00Z")
-    ok, reasons = _gate(_merge_api(), [_ancestor_first_run(), second, _reduced_first_run()])
+def test_a_blocking_second_run_of_the_reviewed_head_still_blocks_the_merge_only_head(merge_history: dict) -> None:
+    api = _GitApi(merge_history["repo"])
+    comments = _merge_comments(merge_history, blocks=True)
+    ok, reasons = _git_gate(api, comments, head=merge_history["head"], base=merge_history["develop"])
     assert ok is False
     assert reasons == [BLOCKING_REVIEW_REASON]
 
 
-@pytest.mark.parametrize(
-    "overrides",
-    [
-        {f"{MERGED}...{HEAD}": _ahead(_markdown_files("src/app.py", "src/other.py"))},
-        {f"{MERGED}...{BASE}": (404, {}, {})},
-        {f"{MERGED}...{HEAD}": (500, {}, {})},
-    ],
-    ids=["own-change-in-the-merge", "merged-parent-not-in-base", "unreadable"],
-)
-def test_a_head_that_is_not_merge_only_keeps_the_full_second_run(overrides: dict) -> None:
-    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
-    ok, reasons = _gate(_merge_api(**overrides), [_ancestor_first_run(), second, _reduced_first_run()])
+def test_a_merge_with_an_own_change_keeps_the_full_second_run(merge_history: dict) -> None:
+    repo = merge_history["repo"]
+    _git_run(repo, "reset", "-q", "--hard", merge_history["reviewed"])
+    _git_run(repo, "merge", "-q", "--no-commit", "develop")
+    (repo / "src/far.py").write_text("Y = 3\n", encoding="utf-8")
+    _git_run(repo, "commit", "-q", "-a", "-m", "Merge with an edit.", date="2026-09-01T00:00:00Z")
+    head = _git_run(repo, "rev-parse", "HEAD")
+    comments = [*_merge_comments(merge_history, reduced=False), _run_on(head, cid=3, created="2026-09-02T00:00:00Z")]
+    ok, reasons = _git_gate(_GitApi(repo), comments, head=head, base=merge_history["develop"])
     assert ok is False
-    assert reasons == [f"review head {OTHER[:12]} is not the current head {HEAD[:12]}"]
+    assert reasons == [SECOND_REVIEW_MISSING]
 
 
-def test_a_merge_only_head_whose_reviewed_commit_time_is_unreadable_is_not_carried() -> None:
-    api = _merge_api()
-    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
+def test_an_own_code_commit_after_the_reviewed_head_keeps_the_full_second_run(merge_history: dict) -> None:
+    repo = merge_history["repo"]
+    _git_run(repo, "reset", "-q", "--hard", merge_history["reviewed"])
+    head = _git_commit(repo, {"src/app.py": "W = 1\n"}, "2026-09-01T00:00:00Z")
+    comments = [*_merge_comments(merge_history, reduced=False), _run_on(head, cid=3, created="2026-09-02T00:00:00Z")]
+    ok, reasons = _git_gate(_GitApi(repo), comments, head=head, base=merge_history["start"])
+    assert ok is False
+    assert reasons == [f"review head {merge_history['reviewed'][:12]} is not the current head {head[:12]}"]
+
+
+def test_a_second_run_on_a_commit_of_the_base_is_not_carried(merge_history: dict) -> None:
+    comments = [
+        _run_on(merge_history["develop"], second=True, cid=2, created="2026-08-16T00:00:00Z"),
+        _run_on(merge_history["head"], cid=3, created="2026-09-02T00:00:00Z"),
+    ]
+    api = _GitApi(merge_history["repo"])
+    ok, reasons = _git_gate(api, comments, head=merge_history["head"], base=merge_history["develop"])
+    assert ok is False
+    assert reasons == [SECOND_REVIEW_MISSING]
+
+
+def test_a_merge_only_head_whose_reviewed_commit_time_is_unreadable_is_not_carried(merge_history: dict) -> None:
     from agent_cli import a38_review
 
-    calls: list[str] = []
+    reviewed = merge_history["reviewed"]
     real = a38_review._head_committed_at
 
     def flaky(api_: object, repo: str, sha: str) -> str | None:
-        calls.append(sha)
-        return None if sha == OTHER and calls.count(OTHER) > 1 else real(api_, repo, sha)
+        return None if sha == reviewed else real(api_, repo, sha)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(a38_review, "_head_committed_at", flaky)
-        ok, reasons = _gate(api, [_ancestor_first_run(), second, _reduced_first_run()])
+        ok, reasons = _git_gate(
+            _GitApi(merge_history["repo"]),
+            _merge_comments(merge_history),
+            head=merge_history["head"],
+            base=merge_history["develop"],
+        )
     assert ok is False
-    assert reasons == [f"review head {OTHER[:12]} is not the current head {HEAD[:12]}"]
+    assert reasons == [SECOND_REVIEW_MISSING]
+
+
+def test_the_reduced_review_reads_a_bounded_number_of_second_runs(merge_history: dict) -> None:
+    """Newer second runs of heads the head does not contain are skipped, at most CARRY_CANDIDATES of them."""
+    from agent_cli.a38_review import CARRY_CANDIDATES
+
+    unrelated = [
+        _run_on(f"{n:040x}", second=True, cid=10 + n, created=f"2026-09-0{3 + n % 5}T00:00:00Z")
+        for n in range(1, CARRY_CANDIDATES + 1)
+    ]
+    api = _GitApi(merge_history["repo"])
+    comments = [*_merge_comments(merge_history), *unrelated]
+    ok, reasons = _git_gate(api, comments, head=merge_history["head"], base=merge_history["develop"])
+    assert ok is False
+    assert reasons == [SECOND_REVIEW_MISSING]
+    within = [*_merge_comments(merge_history), *unrelated[1:]]
+    ok, reasons = _git_gate(_GitApi(merge_history["repo"]), within, head=merge_history["head"], base=merge_history["develop"])
+    assert ok is True, reasons
+
+
+def test_a_second_run_of_the_head_itself_needs_no_carry(merge_history: dict) -> None:
+    comments = [
+        *_merge_comments(merge_history),
+        _run_on(merge_history["head"], second=True, cid=4, created="2026-09-03T00:00:00Z"),
+    ]
+    api = _GitApi(merge_history["repo"])
+    ok, reasons = _git_gate(api, comments, head=merge_history["head"], base=merge_history["develop"])
+    assert ok is True, reasons
+    assert f"/repos/o/r/compare/{merge_history['reviewed']}...{merge_history['develop']}" not in api.compare_calls
+
+
+def test_a_markdown_head_keeps_both_runs_without_a_classification(merge_history: dict) -> None:
+    repo = merge_history["repo"]
+    _git_run(repo, "reset", "-q", "--hard", merge_history["reviewed"])
+    head = _git_commit(repo, {"docs/a.md": "Text.\n"}, "2026-09-01T00:00:00Z")
+    comments = [*_merge_comments(merge_history, reduced=False), _run_on(head, cid=3, created="2026-09-02T00:00:00Z")]
+    api = _GitApi(repo)
+    ok, reasons = _git_gate(api, comments, head=head, base=merge_history["start"])
+    assert ok is True, reasons
+    assert f"/repos/o/r/compare/{merge_history['reviewed']}...{merge_history['start']}" not in api.compare_calls
+
+
+def test_second_run_heads_are_the_authors_newest_first() -> None:
+    from agent_cli.a38_review import _second_run_heads
+
+    second_other = _run_on(OTHER, second=True, cid=2, created="2026-08-03T00:00:00Z")
+    second_head = _run_on(HEAD, second=True, cid=3, created="2026-08-04T00:00:00Z")
+    again = _run_on(OTHER, second=True, cid=4, created="2026-08-02T00:00:00Z")
+    foreign = {**_run_on(BASE, second=True, cid=5, created="2026-08-05T00:00:00Z"), "user": {"id": 11}}
+    first = _run_on(BASE, cid=6, created="2026-08-06T00:00:00Z")
+    undated = {**_run_on(BASE, second=True, cid=7, created="2026-08-07T00:00:00Z"), "created_at": ""}
+    mixed = {**second_other, "body": second_other["body"] + f"\n{LOCAL_CI_BEGIN}\n{LOCAL_CI_END}\n"}
+    plain = {**second_other, "body": "no review here"}
+    odd_id = {**_run_on(ANCIENT, second=True, cid=8, created="2026-08-01T00:00:00Z"), "id": "x"}
+    comments = [second_other, second_head, again, foreign, first, undated, mixed, plain, odd_id, "not a comment"]
+    assert _second_run_heads(comments, author_id=10, guard_user_id=99) == [HEAD, OTHER, ANCIENT]
+    assert _second_run_heads(comments, author_id=10, guard_user_id=10) == []
 
 
 def test_first_on_head_at_is_the_oldest_counted_first_run_that_names_the_head() -> None:
