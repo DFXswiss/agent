@@ -587,6 +587,54 @@ def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) 
     ]
 
 
+def test_a_refusal_of_the_current_version_blocks_after_reach_only(keys: Keys) -> None:
+    """The boundary of `REACH` (180 s): a refusal of the current version just inside it after the record's write
+    blocks nothing, one just after it blocks that version."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 120)
+    keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", _now(keys), record)
+    written = _now(keys)
+    # `_observe` takes one second: the refusal 179 s after the write
+    _wait(keys, (written + timedelta(seconds=178) - _now(keys)).total_seconds())
+    assert _observe(keys, session, "401", record_version=2) == ("ok", None)
+    assert (_now(keys) - written, _effects(keys, session)) == (timedelta(seconds=179), ["none"])
+    _wait(keys, 1)
+    assert _observe(keys, session, "401", record_version=2) == ("ok", None)
+    assert (_now(keys) - written, _effects(keys, session)) == (timedelta(seconds=181), ["none", "blocked"])
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("2",)]
+
+
+def test_a_renewal_committed_while_a_refusal_is_judged_never_gets_the_block(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1213: the outbox handler reads at READ COMMITTED without a lock of the record, so a renewal can
+    commit after the hub judged a refusal of version 1 and before it writes the block. The block carries the version
+    the refusal names (1), which the committed version 2 ends at once - never the version at the time of the write of
+    the block (2), which would block the renewed record (the original defect). The renewal commits right after the
+    last read of the judgment, the time guard (a renewal committed before it makes the refusal nothing)."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 600)
+    guard = limits._renewed_since
+
+    def renewed_meanwhile(connection: Any, key: str, since: datetime) -> bool:
+        found = guard(connection, key, since)
+        if key == record:
+            keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", _now(keys), record)
+        return found
+
+    monkeypatch.setattr(limits, "_renewed_since", renewed_meanwhile)
+    assert _observe(keys, session, "401", record_version=1) == ("ok", None)
+    assert _effects(keys, session) == ["blocked"]
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("1",)]
+    assert _state(keys, record) is None
+
+
 def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     first, second = _further(keys, writer, 20), _further(keys, writer, 25)

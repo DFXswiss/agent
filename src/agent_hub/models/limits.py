@@ -117,9 +117,10 @@ GRACE = timedelta(seconds=60)
 REACH = timedelta(seconds=180)
 """How long after the hub's write of a renewed record a refusal that names its new version is still taken for a
 request that carried the former token: a runner names the version its gateway held when the guest journaled the
-answer, and a request sent just before the gateway got the new version is answered after it; a device other than the
-renewing one gets the new version up to 138 s after the write (measured on production, 2026-12-11 to 2026-12-14), so
-the window covers that with a margin."""
+answer, and a request sent just before the gateway got the new version is answered after it. The latest refusal of the
+former token on a device other than the renewing one was measured 138 s after the write (production, 2026-12-11 to
+2026-12-14); 180 s is a margin over that, not a bound. The cost: a freshly written record whose token is really dead
+is not blocked by its refusals for up to this long."""
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
 REFUSED_MODEL_TIME = timedelta(hours=6)
