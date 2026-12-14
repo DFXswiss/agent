@@ -1564,7 +1564,7 @@
             "profile",
             "restore"
           ],
-          "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off; subagents, profile or restore for a session the further programs do not run yet, ADR-1027 section 13), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
+          "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off; subagents, profile or restore for a session the third program does not run yet, ADR-1027 section 13; the first and the second program run them all), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
         }
       },
       "required": [

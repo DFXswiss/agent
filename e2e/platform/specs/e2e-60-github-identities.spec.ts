@@ -638,6 +638,8 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
     await navigate(page, taskPath);
     await page.getByTestId('task.tabs.pulls').click();
     await expect(page.getByTestId('task.identity')).toHaveAttribute('data-company', 'true', { timeout: 60_000 });
+    // who opened it stands in the row's details (calm pages WP-6)
+    await page.getByTestId('pulls.item').getByTestId('pulls.details.toggle').click({ timeout: 60_000 });
     await expect(page.getByTestId('pulls.opened-by')).toContainText(BOT, { timeout: 90_000 });
     expect(repo.comments.map((comment) => [comment.number, comment.body, comment.user])).toEqual([
       [2, 'Ready for review kz53-comment-main-w2q9', BOT],

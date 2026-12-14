@@ -1,22 +1,26 @@
 """The rights profile of a session in the guest (ADR-094 section 3; ``sessions-create`` ``profile``).
 
 The runner sends the session's effective profile ``{name, operations, reads}`` with ``POST /v1/sessions`` (null or
-absent: no profile, every right). The guest is the third of three checks (hub, runner, guest) and never the only one:
+absent: no profile, every right), with the change ``ADR-1012-tools`` also what the hub decided the guest applies beyond
+the types (``contracts/common.json#/$defs/device_agent_profile``, rule E-76): ``withheld_tools``, the agent's own tools
+it neither offers nor allows, and ``brief``, the brief it gives a main session (``harness``). The guest applies them
+without knowing the profile's name (the hub sends them for the main session of a task handled by an orchestrator
+session, ADR-1012 section 2). The guest is the third of three checks (hub, runner, guest) and never the only one:
 
 * ``disallowed_tools(profile)``: the tools the agent is not offered at all (``--disallowedTools``): the work VM tools
   without ``workvm.request``, the browser tools without ``browser.open`` and those that act in a page also without the
-  right ``browser.input`` (ADR-912) among the allowed entries, and the model's own ``WebSearch`` for the profile
-  ``analysis`` (ADR-097 section 2: it holds metadata of several workgroups and needs no outside source); for the
-  profile ``orchestrator`` (ADR-320 section 3, ADR-912) also every file tool that writes, ``AskUserQuestion`` and every
-  platform tool without a type of its own but its reads of tasks and its lookups (``ORCHESTRATOR_TOOLS``) - it works
-  through the tools of its MCP server ``orchestrator`` and looks things up read only with what the hub's profile
-  allows (the PreToolUse policy denies ``Write`` and ``Edit`` of such a session with its own sentence,
-  ``writes_files``); for the profile ``task_orchestrator`` (ADR-1012 section 2, the main session of a task handled by
-  an orchestrator session) only the file tools that write (``FILE_WRITE_TOOLS``): it keeps every platform tool its
-  profile allows, the file reads and ``AskUserQuestion``, and writes no file in its workspace (``writes_files``). The
-  PreToolUse hook denies every tool listed here, not only the file-writing ones (``control_routes/hooks.py``; ``Write``
-  and ``Edit`` of ``task_orchestrator`` by rule 2 like every withheld tool, those of the hosted orchestrator with its
-  own sentence, ``hosted``);
+  right ``browser.input`` (ADR-912) among the allowed entries, the model's own ``WebSearch`` for the profile
+  ``analysis`` (ADR-097 section 2: it holds metadata of several workgroups and needs no outside source), and every file
+  tool that writes when ``withheld_tools`` names one (``withheld``, ``writes_files``; the contract allows only those
+  three); for the profile ``orchestrator`` (ADR-320 section 3, ADR-912) also every file
+  tool that writes, ``AskUserQuestion`` and every platform tool without a type of its own but its reads of tasks and
+  its lookups (``ORCHESTRATOR_TOOLS``) - it works through the tools of its MCP server ``orchestrator`` and looks things
+  up read only with what the hub's profile allows (the PreToolUse policy denies ``Write`` and ``Edit`` of such a
+  session with its own sentence, ``writes_files``). A profile that withholds a file tool that writes writes no file in
+  its workspace at all, so every file tool that writes is withheld with it. The PreToolUse hook
+  denies every tool listed here, not only the file-writing ones (``control_routes/hooks.py``; a tool of
+  ``withheld_tools`` by rule 2 like every withheld tool, ``Write`` and ``Edit`` of the hosted orchestrator with its own
+  sentence, ``hosted``);
 * ``refusal(profile, op_type)``: the local error of an operation the profile does not allow (``rights_denied``); the
   control process marks such a request ``local_check: "rejected"`` when it records it (``control_routes/pending.py``),
   so the runner registers it as rejected and never executes it.
@@ -58,16 +62,11 @@ ORCHESTRATOR = "orchestrator"
 """The profile of the hosted orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): it captures tasks and
 manages other sessions through the tools of its MCP server ``orchestrator`` and does no work itself; since ADR-912 (the
 owner's decision of 2026-12-10) it may look up code and web pages itself, read only."""
-TASK_ORCHESTRATOR = "task_orchestrator"
-"""The profile the hub computes for the main session of a task whose handling is ``orchestrator`` (ADR-1012 section 2):
-it coordinates subagents, reviews and merges with the ordinary platform tools and writes no code itself."""
-NO_FILE_WRITES = frozenset({ORCHESTRATOR, TASK_ORCHESTRATOR})
-"""The profiles whose sessions write no file in their workspace (``writes_files``)."""
 NO_WEB_SEARCH = frozenset({"analysis"})
 """Profiles whose sessions are not offered the model's own web search (ADR-097 section 2). The orchestrator keeps it
 since ADR-912 (where its model access offers it)."""
 FILE_WRITE_TOOLS = ("Edit", "NotebookEdit", "Write")
-"""Claude Code's tools that write files: never offered to a session with a profile of ``NO_FILE_WRITES``."""
+"""Claude Code's tools that write files: never offered to a session that writes no file (``writes_files``)."""
 ORCHESTRATOR_WITHHELD = ("AskUserQuestion", "Edit", "NotebookEdit", "Write")
 """Claude Code's own tools the orchestrator is not offered: no file is written, and a question to the user is asked in
 its own chat, never as the operation ``human.question`` (ADR-320 section 3). ``Read``, ``Glob`` and ``Grep`` stay: it
@@ -93,9 +92,17 @@ def hosted(profile: Mapping[str, Any] | None) -> bool:
     return profile is not None and profile.get("name") == ORCHESTRATOR
 
 
+def withheld(profile: Mapping[str, Any] | None) -> frozenset[str]:
+    """The tools the hub withholds from the session (``withheld_tools``; none without a profile or the field)."""
+    if profile is None:
+        return frozenset()
+    return frozenset(str(item) for item in profile.get("withheld_tools", ()))
+
+
 def writes_files(profile: Mapping[str, Any] | None) -> bool:
-    """Whether the session may write files in its workspace (every profile but those of ``NO_FILE_WRITES``)."""
-    return profile is None or profile.get("name") not in NO_FILE_WRITES
+    """Whether the session may write files in its workspace: not the hosted orchestrator, and no profile that withholds
+    a file tool that writes (``withheld_tools``)."""
+    return profile is None or not (hosted(profile) or withheld(profile) & set(FILE_WRITE_TOOLS))
 
 
 def operations(profile: Mapping[str, Any] | None) -> frozenset[str] | None:

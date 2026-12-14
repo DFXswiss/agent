@@ -128,7 +128,8 @@
               },
               "detail": {
                 "type": "object",
-                "description": "metadata only; per-action schemas: contracts/audit/ (CTR-02)",
+                "description": "metadata only; per-action schemas: contracts/audit/ (CTR-02); at most 16 entries the hub chose: event, reason, code, attempt and state first, then the key the value of reason names when the detail has it, then the others by key order (ADR-097 section 3)",
+                "maxProperties": 16,
                 "additionalProperties": {
                   "anyOf": [
                     {

@@ -44,10 +44,11 @@ registration runs in one transaction:
      `task_orchestrator` (only the creation of a hosted orchestrator gives the one, to its task, ADR-320 section 3,
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
-   - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected`
-     (`label_forbidden`) when its registration names no `label_ci` (fail closed: the hub never sees the parameters)
-     or when its facts say the labels would add `ci` while the target does not carry it and no defect-free Review 1
-     names the pull request's current head - before anything is forwarded to a device;
+   - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
+     `params_invalid` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
+     code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
+     target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
+     forwarded to a device;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -80,7 +81,8 @@ registration runs in one transaction:
    which it then runs on -, ADR-1012 section 4)
    and answers its ID, and when the registration named a `child_profile`, or the requesting session is an
    orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
-   effective profile (`child_profile`, null for every right); `child_elsewhere: true` when the hub placed
+   effective profile (`child_profile`, null for every right, in the device's form, `profiles.device_state.device_json`);
+   `child_elsewhere: true` when the hub placed
    the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
@@ -126,7 +128,7 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
@@ -153,7 +155,7 @@ from agent_hub.outbox.bodies import OperationErrorCode, Time
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
-from agent_hub.profiles.device_state import for_device
+from agent_hub.profiles.device_state import device_json
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -306,11 +308,13 @@ def _answer(
     with_profile: bool = False,
     with_access: bool = False,
     lookups: bool = False,
+    tools: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
-    (`profiles.device_state.for_device`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4 - a runner
-    stores this answer and starts the child with it before the next desired state), `child_access` (the child's access
+    (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
+    `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
+    before the next desired state), `child_access` (the child's access
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
@@ -333,7 +337,7 @@ def _answer(
             body["child_elsewhere"] = True
         if with_profile:
             found = profiles.effective(connection, child)
-            body["child_profile"] = None if found is None else for_device(found, lookups).as_json()
+            body["child_profile"] = None if found is None else device_json(found, lookups=lookups, tools=tools)
         if with_access:
             body["child_access"] = access.orders(connection, [child]).get(str(child))
             # the model that order was decided for: the child starts on it, required where the hub says so
@@ -448,6 +452,7 @@ def _replay(
         with_profile=_with_profile(connection, request),
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
+        tools=announced(connection, row[11], PROFILE_TOOLS),
     )
     captured = requests.request_task(connection, operation)
     if captured is not None:
@@ -530,15 +535,13 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden`,
-    None when both pass."""
+    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden` or
+    `params_invalid` (`labels.refusal`), None when both pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    if labels.refused(request.type, request.label_ci):
-        return labels.CODE
-    return None
+    return labels.refusal(request.type, request.label_ci)
 
 
 def _refusal(
@@ -665,8 +668,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
-        # ADR-1027 section 13 (detail `subagents`): a further program runs no subagent yet - refused before any device
-        # is asked, never a child that would fail at its guest
+        # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
+        # is asked, never a child that would fail at its guest; the first and the second program run them (the
+        # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
+        # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
     if held is None or request.child_model is None:
         return None
@@ -954,6 +959,7 @@ def register(
         with_profile=_with_profile(connection, request),
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
+        tools=announced(connection, device, PROFILE_TOOLS),
     )
     _announce_executor(outcome, executor)
     if copy is not None:

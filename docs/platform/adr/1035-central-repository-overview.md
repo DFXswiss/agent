@@ -7,7 +7,7 @@ Status: Accepted (2026-12-12)
 - Summary: An organization keeps a list of watched repositories at the hub.
   The central executor keeps the state of every listed repository current - one GraphQL read per changed pull request on GitHub's webhook events, a full read of each repository as the bounded fallback - and reports it to the hub: per open pull request its class and states in the clear beside an opaque tag, its number, title, author and branches sealed under the workgroup key.
   The hub counts, totals and keeps every change append-only; `GET /v1/orgs/{org}/repo-overview` answers the page `/o/:org/repos` (live without reload) and `agent-platform repo overview` in one read without a GitHub token on the client.
-  Behind the feature switch `repo_overview` (dev on, stg and prd off).
+  Behind the feature switch `repo_overview` (`src/agent_hub/features.json`).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -227,7 +227,7 @@ GitHub token and answers within one second for the eight repositories (the hub's
 
 ### 9. The feature switch
 
-`repo_overview` in `src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off.
+`repo_overview` in `src/agent_hub/features.json`, one line per environment.
 While it is off the routes
 of sections 1, 2, 4 and 8 do not exist (`404`), the page and its navigation entry are not shown, the CLI says so, and
 the executor's job asks nothing (its assignment answers `404`).
