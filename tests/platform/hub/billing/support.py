@@ -54,8 +54,8 @@ def price_list(**changes: Any) -> Json:
 
 def package_list(**changes: Any) -> Json:
     """`price_list` of the package form (VM packages, 12-billing.md section 2): 0.072 USD per package hour, a
-    dedicated Mac 12 packages per hour."""
-    return price_list(runtime={"per_package_hour": 0.072, "mac_packages": 12}, **changes)
+    dedicated Mac 12 packages per hour; a `runtime` of `changes` replaces that one (a list with `mac_minimum_hours`)."""
+    return price_list(**{"runtime": {"per_package_hour": 0.072, "mac_packages": 12}, **changes})
 
 
 def _catalog_prices() -> dict[str, Json]:

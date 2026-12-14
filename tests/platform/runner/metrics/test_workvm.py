@@ -74,8 +74,8 @@ def test_entries_of_the_live_work_vms(world: World, monkeypatch: pytest.MonkeyPa
         assert await entries(context, None, START, lines.append) == ()  # type: ignore[arg-type]
         install(context, vms)
         assert await entries(context, None, START, lines.append) == ()  # type: ignore[arg-type]
-        task_vm = await vms.request(session(), {})
-        own = await vms.request(session(CHILD), {"scope": "session", "size": "large"})
+        task_vm = await vms.request(session(), {"cpus": 4})
+        own = await vms.request(session(CHILD), {"scope": "session", "cpus": 8})
         reached.append((await records.get(vms.deps.db, task_vm["workvm_id"])).lima_name)  # type: ignore[union-attr]
         later = START + timedelta(minutes=2)
         found = await entries(context, None, later, lines.append)  # type: ignore[arg-type]
@@ -141,7 +141,7 @@ def test_a_hanging_listing_does_not_hold_up_the_round(world: World, monkeypatch:
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         context = SimpleNamespace()
         install(context, vms)
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         vms.deps.lima_for = lambda slot: Hanging()  # type: ignore[assignment,return-value]
         return await entries(context, None, START, lines.append)  # type: ignore[arg-type]
 
@@ -191,7 +191,7 @@ def test_a_starting_work_vm_has_no_cpu_probe(world: World, monkeypatch: pytest.M
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         context = SimpleNamespace()
         install(context, vms)
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         await records.update(vms.deps.db, (await records.live(vms.deps.db))[0].id, state="starting")
         return await entries(context, None, START, lambda _: None)  # type: ignore[arg-type]
 
@@ -213,7 +213,7 @@ def test_a_stopped_work_vm_is_an_entry_with_its_sizes_only(world: World, monkeyp
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         context = SimpleNamespace()
         install(context, vms)
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         vm = (await records.live(vms.deps.db))[0]
         async with vms.deps.db.connection() as conn:
             await conn.execute(
@@ -232,7 +232,7 @@ def test_a_deleted_work_vm_is_no_entry(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         context = SimpleNamespace()
         install(context, vms)
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         vm = (await records.live(vms.deps.db))[0]
         await vms.delete(vm, reason="released")
         return await entries(context, None, START, lambda _: None)  # type: ignore[arg-type]
@@ -302,8 +302,8 @@ def test_entries_judge_the_memory_inside_running_work_vms(world: World, monkeypa
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         context = SimpleNamespace()
         install(context, vms)
-        running = await vms.request(session(), {})
-        stopped = await vms.request(session(CHILD), {"scope": "session"})
+        running = await vms.request(session(), {"cpus": 4})
+        stopped = await vms.request(session(CHILD), {"scope": "session", "cpus": 4})
         async with vms.deps.db.connection() as conn:
             await conn.execute(
                 "UPDATE runner.workvm SET state = 'stopped', stopped_at = %s WHERE id = %s",

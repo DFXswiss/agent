@@ -3082,7 +3082,6 @@
    "/properties/memory_mib/maximum": "integer"
   },
   "contracts/audit/ci.job.json": {
-   "/properties/cpus/maximum": "integer",
    "/properties/duration_ms/anyOf/0/maximum": "integer"
   },
   "contracts/audit/community.delete.json": {
