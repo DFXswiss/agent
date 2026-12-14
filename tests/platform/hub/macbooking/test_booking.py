@@ -21,7 +21,7 @@ from agent_hub.features import MAC_BOOKING, Switches
 from agent_hub.macbooking import device_state, registration, store
 from agent_hub.operations import jobs
 from agent_hub.scheduler import load
-from tests.platform.hub.billing.support import Bill, package_list, price_list
+from tests.platform.hub.billing.support import Bill, price_list
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -193,7 +193,7 @@ def test_a_booked_mac_is_never_charged_a_second_minimum_by_the_package_list(bill
     (`agent_hub.billing.outbox.mac_minimum`) is asked, so the Mac's hours are never charged twice."""
     scene(bill, prices=False)
     runtime = {"per_package_hour": {"M6": 0.072}, "mac_packages": 12, "mac_minimum_hours": 24}
-    bill.add_prices(package_list(runtime=runtime))
+    bill.add_prices(price_list(runtime=runtime))
     _task, session = bill.meter.session()
     operation, _answer = ask(ops, session, 1800)
     ops.finish(operation)
