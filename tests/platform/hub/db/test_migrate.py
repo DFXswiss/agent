@@ -460,6 +460,20 @@ def test_the_lock_of_the_migrations_outside_a_transaction(migrated_db: HubDataba
     assert _index(migrated_db, "principal_created_outside") is not None
 
 
+def test_a_recorded_only_file_outside_a_transaction_is_recorded_without_running(
+    migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`RECORDED_ONLY` holds in the phase outside a transaction as in the transaction: the file's row is written with
+    its version, name and checksum, and none of its statements runs."""
+    directory = _copy_migrations(tmp_path / "m")
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + BROKEN)
+    outside = next(item for item in load_migrations(directory) if item.version == ID)
+    monkeypatch.setattr(migrate, "RECORDED_ONLY", ((outside.stem, outside.checksum, "0001_hub"),))
+    assert run_migrate(migrated_db.migrate_env(), directory=directory) == (f"applied {COUNT + 1}", 0)
+    assert _versions(migrated_db)[-1] == (ID, "outside", outside.checksum)
+    assert _index(migrated_db, "principal_created_outside") is None  # its statements never ran (nor the broken one)
+
+
 def test_a_file_outside_a_transaction_another_run_applied_meanwhile_is_not_run_again(
     migrated_db: HubDatabase, tmp_path: Path
 ) -> None:

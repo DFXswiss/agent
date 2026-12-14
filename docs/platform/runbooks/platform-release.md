@@ -70,7 +70,7 @@ production the operator decides the next attempt, and every attempt needs the tw
   - Step: stop the running hub (exactly one hub process per database)
   - Red means: the old hub keeps running: start nothing new
 - #: 5
-  - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files in one transaction
+  - Step: `agent-hub migrate` from the new image: `applied <n>` or `unchanged <n>`; all pending files except those with the header `-- transaction: none` in one transaction
     Then, after its commit, each pending file whose header holds `-- transaction: none` outside a transaction, statement by statement (an index built concurrently, which blocks no writer of its table; under the advisory lock `OUTSIDE_LOCK`, `objid = 742180105`, each statement with the 60 s lock timeout).
     Migration `20261214164819_routing_indexes` builds four indexes this way, two of hub.audit and two of hub.session_transition.
     In the measurement of its pull request (12 million audit rows, 10 GB; 5.4 million transitions, 402 MB; cold) they took 6.4 s, 6.4 s, 1.7 s and 0.8 s, and the whole file 10.5 s; each build of hub.audit reads the table about twice.

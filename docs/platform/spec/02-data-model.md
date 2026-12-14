@@ -1613,13 +1613,15 @@ notices: {<session>: text}}`), not in a table of its own.
 - Item: Tool
   - Hub: `agent-hub migrate` (owner DSN; refuses superuser and the writer role; `SET ROLE NONE`, `search_path = pg_catalog, pg_temp`; advisory lock `742180100`, 60 s lock timeout)
     A file whose header holds `-- transaction: none` (an index built concurrently) runs after the transaction of the others, statement by statement, under advisory lock `742180105`, taken by asking again every 0.1 s for at most the lock timeout, and stays pending until its last statement ran; it must be safe to run again (`agent_hub.db.migrate`).
-    The header is exactly `-- transaction: none` in the header block; a line that starts like it in any other case, spacing or place is refused (rule `transaction_header`).
-    Such a file only builds or drops indexes concurrently, so the loader takes an allow-list and refuses everything else (rule `outside`, at load and in `scripts/check_migrations.py`, never at a release).
+    The header is exactly `-- transaction: none` in the header block, read in the lines PostgreSQL sees (a line ends at `\n` or `\r` only; only spaces and tabs are stripped); a line of any file that holds `-- transaction:` in any other case, spacing or place is refused (rule `transaction_header`).
+    Such a file only builds or drops indexes concurrently, so the loader takes an allow-list and refuses everything else (rule `outside`, at load, in `scripts/check_migrations.py` and in `scripts/new_migration.py`, never at a release).
+    The whole file, comment lines included, holds only `\n`, the tab and printable ASCII (0x20 to 0x7E): no `\r`, no other control character and nothing outside ASCII, so no line ends otherwise than at `\n`.
     Allowed are blank lines and whole-line `--` comments between statements, and statements that begin with `CREATE INDEX CONCURRENTLY`, `CREATE UNIQUE INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY`.
-    A statement holds only ASCII letters and digits, `_`, whitespace, `. , ( ) = < > ! + - * / : [ ]` and simple strings `'...'` of ASCII letters and digits, `_`, `.`, `-` and spaces whose opening quote follows no letter, digit or `_`; it holds no `--` and no `/*`, its parentheses balance, and its only `;` is the last non-blank character of its last line.
+    A statement holds only ASCII letters and digits, `_`, spaces, tabs, line breaks, `. , ( ) = < > ! + - * / : [ ]` and simple strings `'...'` of ASCII letters and digits, `_`, `.`, `-` and spaces whose opening quote follows no letter, digit or `_`; it holds no `--` and no `/*`, its parentheses balance, and its only `;` is the last non-blank character of its last line.
     A file that passes is split exactly as PostgreSQL splits it, as `agent_hub.db.migration_files` argues.
     A migration inside a transaction must not require one outside a transaction, which runs after it in the same run (rule `requires_outside`).
-    Only the hub's series takes such files; the runner's store runs every file inside a transaction and refuses the header (rule `transaction`).
+    Only the hub's series takes such files; the runner's store runs every file inside a transaction and refuses the header (rule `transaction`, the series in `migration_files.OUTSIDE_SERIES`).
+    A migration of `RECORDED_ONLY` (ADR-111 addendum 2026-12-14) is recorded without running its text, inside and outside a transaction alike.
   - Runner: applied by `agent-runner` at start under advisory lock `742180200`
   - Guest: applied by `agent-guest` at start
 - Item: Version table

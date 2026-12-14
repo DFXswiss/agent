@@ -213,6 +213,66 @@ def test_a_near_miss_of_the_header_is_refused(mf: ModuleType, tmp_path: Path, te
     assert _refused(mf, directory) == (mf.RULE_TRANSACTION_HEADER, f"{ID}_x.sql")
 
 
+SEPARATORS = ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+"""Where `str.splitlines()` breaks a line but a PostgreSQL `--` comment does not end (`\r` ends it, and is refused)."""
+UNICODE_SPACES = [
+    "\xa0",
+    "\u1680",
+    *(chr(code) for code in range(0x2000, 0x200B)),
+    "\u202f",
+    "\u205f",
+    "\u3000",
+    "\ufeff",
+]
+
+
+@pytest.mark.parametrize("separator", SEPARATORS, ids=[f"U+{ord(item):04X}" for item in SEPARATORS])
+def test_a_statement_hidden_behind_a_line_separator_in_a_comment_is_refused(
+    mf: ModuleType, tmp_path: Path, separator: str
+) -> None:
+    """The review's input: PostgreSQL reads one comment line, `str.splitlines()` would have read a DROP after it."""
+    text = f"-- transaction: none\n-- an innocent note{separator}DROP INDEX CONCURRENTLY IF EXISTS keep;\n"
+    with pytest.raises(ValueError, match="character outside the allow-list"):
+        mf.split_statements(text)
+    directory = _write(tmp_path / "m", {"0001_a.sql": "SELECT 1;", f"{ID}_x.sql": text})
+    assert _refused(mf, directory) == (mf.RULE_OUTSIDE, f"{ID}_x.sql")
+
+
+def test_every_character_outside_the_allowed_set_is_refused(mf: ModuleType) -> None:
+    r"""Every code point from U+0000 to U+00FF, the Unicode line and paragraph separators and the Unicode spaces, in a
+    comment line and in a statement: refused unless it is `\n`, the tab or printable ASCII; in a comment line those
+    are taken."""
+    statement = "CREATE INDEX CONCURRENTLY a ON b (c{});"
+    for char in [*(chr(code) for code in range(0x100)), "\u2028", "\u2029", *UNICODE_SPACES]:
+        if char == "\n":
+            continue
+        comment = f"-- transaction: none\n-- a note {char} here\nCREATE INDEX CONCURRENTLY a ON b (c);\n"
+        inside = f"-- transaction: none\n{statement.format(char)}\n"
+        if char in mf.FILE_CHARS:
+            assert len(mf.split_statements(comment)) == 1, repr(char)
+            continue
+        for text in (comment, inside):
+            with pytest.raises(ValueError, match="character outside the allow-list"):
+                mf.split_statements(text)
+    assert set(mf.FILE_CHARS) == {"\n", "\t", *(chr(code) for code in range(0x20, 0x7F))}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("-- note\u2028-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="U+2028"),
+        pytest.param("\f-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="form feed"),
+        pytest.param("\xa0-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n", id="no-break space"),
+    ],
+)
+def test_the_header_is_read_in_the_lines_postgresql_sees(mf: ModuleType, text: str) -> None:
+    """A header after a Unicode separator or before a character PostgreSQL or Python strip differently is no header and
+    is refused as a near miss, never silently taken as a migration inside a transaction."""
+    assert not mf.outside_transaction(text)
+    with pytest.raises(ValueError, match="near-miss header"):
+        mf.check_outside_header(text)
+
+
 ROUTING_INDEXES = REPO_ROOT / "src" / "agent_hub" / "db" / "migrations" / "20261214164819_routing_indexes.sql"
 
 
@@ -269,7 +329,7 @@ def test_the_statements_of_a_migration_outside_a_transaction(mf: ModuleType) -> 
         pytest.param("CREATE INDEX CONCURRENTLY a ON t ((x);", id="open parenthesis"),
         pytest.param("CREATE INDEX CONCURRENTLY a ON t x) (;", id="closed parenthesis first"),
         pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 1 % 2;", id="other character"),
-        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = 'ä';", id="letter outside ASCII"),
+        pytest.param("CREATE INDEX CONCURRENTLY a ON t (x) WHERE y = '\xe4';", id="letter outside ASCII"),
         pytest.param("CREATE INDEX CONCURRENTLY a ON t (x)", id="no semicolon"),
     ],
 )

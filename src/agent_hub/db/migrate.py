@@ -337,9 +337,7 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
                 # also bounds how long an index build waits for older transactions
                 connection.execute("SELECT pg_catalog.set_config('lock_timeout', %s, false)", (f"{lock_timeout_ms}ms",))
                 for migration in outside:
-                    for part in statements(migration):
-                        connection.execute(compose(part, owner.database, writer))
-                    _record(connection, migration)
+                    _apply_outside(connection, migration, skipped, owner.database, writer)
             # a run that found only such files pending, which another run applied meanwhile, changed nothing
             return (f"applied {len(migrations)}" if changed or outside else f"unchanged {len(migrations)}"), 0
     except Exception as error:
@@ -347,6 +345,17 @@ def _run(owner: ConnectionString, writer: str, migrations: list[Migration], lock
         if isinstance(error, psycopg.errors.LockNotAvailable):
             return _failed(STEP_LOCK)
         return _failed(step)
+
+
+def _apply_outside(
+    connection: psycopg.Connection[Any], migration: Migration, skipped: frozenset[int], database: str, writer: str
+) -> None:
+    """Run a migration outside a transaction statement by statement and record it; one of `RECORDED_ONLY`
+    (`skipped`) is recorded without running, as inside the transaction."""
+    if migration.version not in skipped:
+        for part in statements(migration):
+            connection.execute(compose(part, database, writer))
+    _record(connection, migration)
 
 
 def _take_outside_lock(connection: psycopg.Connection[Any], lock_timeout_ms: int) -> None:

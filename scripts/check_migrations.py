@@ -31,12 +31,9 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agent_runner.github.migration_numbers import SERIES_PATH, SeriesError, parse_series
-from agent_runner.store.migration_files import MigrationFileError, load
+from agent_runner.store.migration_files import OUTSIDE_SERIES, MigrationFileError, load
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-OUTSIDE_SERIES = frozenset({"hub"})
-"""The series whose run applies migrations outside a transaction (`agent_hub.db.migrate`); the runner's store
-(`agent_runner.store.migrate`) runs every file inside one."""
 
 
 def problems(root: Path) -> tuple[int, list[str]]:

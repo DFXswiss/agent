@@ -1,4 +1,4 @@
-"""The migration files of one series: names, versions, checksums and requirements (ADR-504 sections 1 and 3).
+r"""The migration files of one series: names, versions, checksums and requirements (ADR-504 sections 1 and 3).
 
 The hub (`agent_hub.db.migrate`), the runner (`agent_runner.store.migrate`) and `scripts/new_migration.py` read their
 series with this module. The runner must not import the hub (00-overview.md section 5), so
@@ -18,22 +18,29 @@ line that starts like a requirement but is not exactly one stem is refused.
 
 The header line `-- transaction: none` (exactly so) marks a migration that runs outside a transaction block, one
 statement at a time (`outside_transaction`, `split_statements`), after the transaction of every other pending file of
-the run; only the hub's migration run applies such files (`agent_hub.db.migrate`, `load(..., outside=True)`). A line
-that starts like that header (`-- transaction:` in any case and spacing) but is not exactly it, or is not in the
-header block, is refused (rule `transaction_header`), so no file meant to run outside a transaction runs inside one.
+the run; only the hub's migration run applies such files (`agent_hub.db.migrate`, `load(..., outside=True)`). The
+header is read as PostgreSQL reads the file: lines end at `\n` or `\r` only (where a `--` comment ends, `_lines`),
+and only spaces and tabs are stripped. A line of any file that holds `-- transaction:` (in any case, with spaces or
+tabs) but is not exactly the header, or is not in the header block, is refused (rule `transaction_header`), so no
+file meant to run outside a transaction runs inside one.
 
-Such a file exists only to build or drop indexes concurrently, so `split_statements` takes an allow-list and refuses
-everything else (rule `outside`): blank lines and whole-line comments (a line whose first non-blank characters are
-`--`) between statements, and statements that begin with `CREATE INDEX CONCURRENTLY`, `CREATE UNIQUE INDEX
-CONCURRENTLY` or `DROP INDEX CONCURRENTLY` (any case and spacing), hold only letters and digits of ASCII, `_`,
-whitespace, `. , ( ) = < > ! + - * / : [ ]` and simple strings, never `--` or `/*`, have balanced parentheses and end
-with a `;` as the last non-blank character of a line. A simple string is `'...'` of letters and digits of ASCII, `_`,
-`.`, `-` and spaces (no quote inside, so no doubled quote), and its opening quote follows no letter, digit or `_`
-(so no `E'...'` or other prefixed form). A file that passes is split exactly as PostgreSQL splits it: it holds no
-comment that could hide a `;` or start inside a statement (every `--` begins a whole line between statements, no
-`/*` exists), no quoted form other than the simple string (no `"`, `$`, backslash or prefix can open another), and a
-simple string holds no `;` and no quote; so every `;` is a token of its own outside any string, and the only one of a
-statement is its last character, at parenthesis depth 0, where PostgreSQL ends the statement too.
+Such a file exists only to build or drop indexes concurrently, so it takes an allow-list and refuses everything else
+(rule `outside`). The whole file, comment lines included, holds only `\n`, the tab and the printable characters of
+ASCII (0x20 to 0x7E): no `\r` (so no line ends otherwise than PostgreSQL's comments end), no other control character
+(no `\f` or `\v`, which PostgreSQL's lexer takes as whitespace) and nothing outside ASCII (no Unicode line or paragraph
+separator, no other space). Lines are split at `\n` only and stripped of spaces and tabs only. The file holds blank
+lines and whole-line comments (a line whose first non-blank characters are `--`) between statements, and statements
+that begin with `CREATE INDEX CONCURRENTLY`, `CREATE UNIQUE INDEX CONCURRENTLY` or `DROP INDEX CONCURRENTLY` (any
+case, spaces, tabs and line breaks between the words), hold only letters and digits of ASCII, `_`, spaces, tabs, line
+breaks, `. , ( ) = < > ! + - * / : [ ]` and simple strings, never `--` or `/*`, have balanced parentheses and end with
+a `;` as the last non-blank character of a line. A simple string is `'...'` of letters and digits of ASCII, `_`, `.`,
+`-` and spaces (no quote inside, so no doubled quote), and its opening quote follows no letter, digit or `_` (so no
+`E'...'` or other prefixed form). A file that passes is split exactly as PostgreSQL splits it: its only line end is
+`\n`, which ends a `--` comment for PostgreSQL as for `split_statements`; it holds no comment that could hide a `;` or
+start inside a statement (every `--` begins a whole line between statements, no `/*` exists), no quoted form other
+than the simple string (no `"`, `$`, backslash or prefix can open another), and a simple string holds no `;` and no
+quote; so every `;` is a token of its own outside any string, and the only one of a statement is its last character,
+at parenthesis depth 0, where PostgreSQL ends the statement too.
 
 A migration inside a transaction must not require one outside a transaction (`-- requires:`): the hub applies the
 latter after the transaction of the former, whatever their versions.
@@ -68,12 +75,18 @@ REQUIRES_RE = re.compile(r"--[ \t]*requires:[ \t]*(?P<stem>\S+)[ \t]*")
 REQUIRES_START_RE = re.compile(r"--[ \t]*requires[ \t]*:", re.IGNORECASE)
 OUTSIDE_HEADER = "-- transaction: none"
 """The header line of a migration outside a transaction, exactly (after stripping the line)."""
-OUTSIDE_START_RE = re.compile(r"--\s*transaction\s*:", re.IGNORECASE)
-"""A line that starts like that header: it must be exactly the header, in the header block."""
-OUTSIDE_FORM_RE = re.compile(r"(CREATE\s+(UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\s", re.IGNORECASE)
+OUTSIDE_START_RE = re.compile(r"--[ \t]*transaction[ \t]*:", re.IGNORECASE)
+"""A line that holds something like that header: it must be exactly the header, in the header block."""
+OUTSIDE_FORM_RE = re.compile(
+    r"(CREATE[ \t\n]+(UNIQUE[ \t\n]+)?INDEX|DROP[ \t\n]+INDEX)[ \t\n]+CONCURRENTLY[ \t\n]", re.IGNORECASE | re.ASCII
+)
 """The forms a statement outside a transaction may begin with."""
+BLANK = " \t"
+"""What a line of a migration is stripped of: spaces and tabs, nothing else (never `str.strip()`)."""
+FILE_CHARS = frozenset("\n\t" + "".join(chr(code) for code in range(0x20, 0x7F)))
+r"""The characters of a whole migration outside a transaction: `\n`, the tab and printable ASCII."""
 _LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
-STATEMENT_CHARS = frozenset(_LETTERS + " \t\r\n.,()=<>!+-*/:[]'")
+STATEMENT_CHARS = frozenset(_LETTERS + " \t\n.,()=<>!+-*/:[]'")
 """The characters of a statement outside a transaction (the quote opens a simple string)."""
 STRING_CHARS = frozenset(_LETTERS + ".- ")
 """The characters inside a simple string."""
@@ -87,6 +100,10 @@ RULE_OUTSIDE = "outside"
 RULE_TRANSACTION = "transaction"
 RULE_REQUIRES_OUTSIDE = "requires_outside"
 RULE_TRANSACTION_HEADER = "transaction_header"
+OUTSIDE_SERIES = frozenset({"hub"})
+"""The series whose run applies migrations outside a transaction (`agent_hub.db.migrate`); the runner's store
+(`agent_runner.store.migrate`) runs every file inside one. `scripts/check_migrations.py` and `scripts/new_migration.py`
+check a series with `outside=<series> in OUTSIDE_SERIES`."""
 
 
 class MigrationFileError(Exception):
@@ -174,10 +191,16 @@ def requirements(text: str) -> tuple[str, ...]:
     return tuple(found)
 
 
+def _lines(text: str) -> list[str]:
+    r"""The lines of a migration as PostgreSQL ends a `--` comment: at `\n` or `\r`, and nowhere else (never
+    `str.splitlines()`, which also breaks at `\f`, `\v`, `\x1c` to `\x1e`, U+0085, U+2028 and U+2029); each stripped
+    of spaces and tabs only."""
+    return [line.strip(BLANK) for line in re.split("[\r\n]", text)]
+
+
 def outside_transaction(text: str) -> bool:
     """The header of the migration - its leading lines that are comments or empty - holds `-- transaction: none`."""
-    for raw in text.splitlines():
-        line = raw.strip()
+    for line in _lines(text):
         if line and not line.startswith("--"):
             return False
         if line == OUTSIDE_HEADER:
@@ -186,14 +209,20 @@ def outside_transaction(text: str) -> bool:
 
 
 def check_outside_header(text: str) -> None:
-    """ValueError for a line that starts like the header `-- transaction: none` (`OUTSIDE_START_RE`) but is not
-    exactly it, or not in the header block (module docstring)."""
+    """ValueError for a line that holds something like the header `-- transaction: none` (`OUTSIDE_START_RE`) but is
+    not exactly it, or not in the header block (module docstring)."""
     header = True
-    for raw in text.splitlines():
-        line = raw.strip()
+    for line in _lines(text):
         header = header and (not line or line.startswith("--"))
-        if OUTSIDE_START_RE.match(line) is not None and not (header and line == OUTSIDE_HEADER):
+        if OUTSIDE_START_RE.search(line) is not None and not (header and line == OUTSIDE_HEADER):
             raise ValueError("near-miss header")
+
+
+def check_outside_chars(text: str) -> None:
+    r"""ValueError for a character of a migration outside a transaction other than `\n`, the tab and printable ASCII
+    (`FILE_CHARS`, module docstring), anywhere in the file, comment lines included."""
+    if not set(text) <= FILE_CHARS:
+        raise ValueError("character outside the allow-list of the file")
 
 
 def check_statement(statement: str) -> None:
@@ -226,19 +255,21 @@ def check_statement(statement: str) -> None:
 
 
 def split_statements(text: str) -> list[str]:
-    """The statements of a migration outside a transaction, without the comments and blank lines between them: a
+    r"""The statements of a migration outside a transaction, without the comments and blank lines between them: a
     statement ends with the line whose last non-blank character is `;`. ValueError for every text outside the
-    allow-list (module docstring, `check_statement`): a comment or blank line is taken only between statements, and
-    a statement without its `;` at the end of the text is refused."""
+    allow-list (module docstring, `check_outside_chars`, `check_statement`): a comment or blank line is taken only
+    between statements, and a statement without its `;` at the end of the text is refused. Lines end at `\n` only,
+    the only line end the file may hold."""
+    check_outside_chars(text)
     found: list[str] = []
     lines: list[str] = []
-    for raw in text.splitlines():
-        line = raw.strip()
+    for raw in text.split("\n"):
+        line = raw.strip(BLANK)
         if not lines and (not line or line.startswith("--")):
             continue
         lines.append(raw)
         if line.endswith(";"):
-            statement = "\n".join(lines).strip()
+            statement = "\n".join(lines).strip(BLANK + "\n")
             check_statement(statement)
             found.append(statement)
             lines = []
@@ -306,13 +337,19 @@ def check_series(files: Iterable[MigrationFile]) -> list[MigrationFile]:
     return ordered
 
 
+def check_outside_series(files: Iterable[MigrationFile], *, outside: bool) -> None:
+    """MigrationFileError (rule `transaction`, every such file named) for a migration outside a transaction in a series
+    whose run does not apply such files (`outside` False; `OUTSIDE_SERIES` names the series whose run does)."""
+    marked = tuple(item.stem for item in files if outside_transaction(item.text))
+    if marked and not outside:
+        raise MigrationFileError(RULE_TRANSACTION, marked[0], marked)
+
+
 def load(directory: Directory, *, outside: bool = False) -> list[MigrationFile]:
     """Every `*.sql` file of the directory, in version order; other files are ignored. `outside`: the series' runner
     applies migrations outside a transaction (the hub's); without it a file with that header is refused (rule
     `transaction`, every such file named)."""
     entries = sorted((entry for entry in directory.iterdir() if entry.name.endswith(".sql")), key=lambda e: e.name)
     files = check_series(read_file(entry.name, entry.read_bytes()) for entry in entries)
-    marked = tuple(item.stem for item in files if outside_transaction(item.text))
-    if marked and not outside:
-        raise MigrationFileError(RULE_TRANSACTION, marked[0], marked)
+    check_outside_series(files, outside=outside)
     return files
