@@ -413,8 +413,8 @@ The exhaustive list is [04 §7](spec/04-crypto.md#7-what-the-hub-sees-in-plainte
 For keys it means: the
 hub stores public keys, the two logs, wraps and signatures, the sealed bundle slots and the agent's sealed handover;
 it never holds or derives a scope key, a private key, a PRF output, a code or a credential value (enforced by the
-zero-knowledge canary scan, KM-36); its own operator settings aside, the one credential it holds is its read login
-at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)), and for a
+zero-knowledge canary scan, KM-36); its own operator settings aside, the credentials it holds are its read login
+at the log store of the production logs ([ADR-775](adr/775-production-logs-through-the-hub.md)) and the private key of its read-only GitHub App ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](KONZEPT.md#e-83)), and for a
 `loki.query` it sees the query text and relays the result in memory only.
 It sees the metadata of rights and key distribution (who is entitled to which
 epoch, who wrapped for whom, when a rotation happened) and the counters of [A4](KONZEPT.md#a-4).
@@ -646,7 +646,8 @@ test of a rule that only one component enforces, as `path::test name`.
   - Enforced by: all
   - Evidence: `log-wraps.json#cred_org_admin_for_device`; `log-wraps.json#cred_org_device_for_device`; `log-wraps.json#cred_org_admin_is_no_recipient`; `log-wraps.json#cred_org_member_is_no_wrapper`; `log-wraps.json#cred_org_removed_admin_is_no_wrapper`
 - Rule: KM-36
-  - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials and, ADR-775, its read login at the log store); a full flow leaves no canary in its database or logs.
+  - Statement: The hub never holds a scope key, private key, PRF output, code or credential value (its own operator settings aside: the database credentials, ADR-775 its read login at the log store and ADR-1137 the private key of its read-only GitHub App); a full flow leaves no canary in its database or logs.
+    The exception of [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (rule [E-83](KONZEPT.md#e-83)): the App's key lies in the hub's service environment, its installation tokens in the hub's memory only.
   - Enforced by: hub
   - Evidence: test:`e2e/platform/specs/e2e-09-zero-knowledge.spec.ts::the hub sees no confidential content over the full flows`; test:`tests/platform/hub/requests/test_devices_and_zero_knowledge.py::test_canaries_never_reach_hub_storage`
 - Rule: KM-37
@@ -1299,6 +1300,7 @@ bearing on keys).
 - Concept: [E-78](KONZEPT.md#e-78)
   - Bearing on the key model: Runner devices are plain, interchangeable VM hosts: all private keys and the key management lie centrally, with those that open content at the central executor, and the hub application stays blind ([A25](KONZEPT.md#a-25)); a device holds only the key it signs in with.
     Target of [ADR-538](adr/538-a-runner-is-only-hardware.md) P5 to P7; what devices hold until then is an open deviation ([E-62](KONZEPT.md#e-62)).
+    Changed by [E-83](KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is no longer blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   - Status: none
   - Section: –
 - Concept: [E-79](KONZEPT.md#e-79)
@@ -1322,6 +1324,11 @@ bearing on keys).
   - Bearing on the key model: Whoever creates a task chooses how it is handled - to-do only, one session or an orchestrator session - and the models of the roles are a setting of the organization ([ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)): metadata the hub stores in clear.
     The orchestrator session's restriction is a rights profile, no key.
     No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-83](KONZEPT.md#e-83)
+  - Bearing on the key model: The hub reads the pull requests of the core repositories itself ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the private key of a read-only GitHub App lies in the hub's service environment, its installation tokens in the hub's memory only, never in the database, the repository or a device.
+    The hub is a new holder of a GitHub credential, read-only and for the installed repositories only; no workgroup key, no person's key and no platform key is involved, and the state of those pull requests is stored in the clear.
   - Status: none
   - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
