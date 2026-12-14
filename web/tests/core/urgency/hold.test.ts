@@ -54,6 +54,8 @@ describe('the holds of "My subscriptions"', () => {
         servedHolds({
           orgs: [
             { org_id: 'o1', held: 2 },
+            { org_id: 'o7', held: 1 },
+            // the hub names only organizations that hold a task: one with none is left out, as the agent tool does
             { org_id: 'o2', held: 0 },
             { org_id: '', held: 1 },
             { org_id: 'o3', held: -1 },
@@ -67,7 +69,7 @@ describe('the holds of "My subscriptions"', () => {
       thresholds: { low: 10, normal: 6, high: 3 },
       orgs: [
         { orgId: 'o1', held: 2 },
-        { orgId: 'o2', held: 0 },
+        { orgId: 'o7', held: 1 },
       ],
     });
     expect(urgencyHolds(servedHolds({ orgs: [] }))?.orgs).toEqual([]);

@@ -75,7 +75,7 @@
               },
               "held": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 1
               },
               "general": {
                 "$ref": "#/$defs/percent_or_null"

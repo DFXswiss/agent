@@ -3144,6 +3144,9 @@
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
   },
+  "contracts/audit/session.urgency_held.json": {
+   "/properties/threshold/maximum": "integer"
+  },
   "contracts/common.json": {
    "/$defs/agent_gen/maximum": "integer",
    "/$defs/agent_profile/properties/operations/maxItems": "answer",

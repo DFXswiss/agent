@@ -39,7 +39,7 @@ Producer: the hub; consumers: the web client and the agent tool.
 - `api/task-get.response/valid/urgency-hold.json`, `valid/urgency-hold-no-figure.json`, `valid/urgency-hold-null.json`.
 - `api/task-get.response/invalid/urgency-hold-urgent.json`, `urgency-hold-variant-unknown.json`, `urgency-hold-threshold-above-100.json`, `urgency-hold-missing-figure.json`, `urgency-hold-figure-without-time.json`, `urgency-hold-extra-field.json`, `next-action-unknown.json`.
 - `api/subscriptions-summary.response/valid/urgency-holds.json`, `valid/urgency-holds-no-org.json`.
-- `api/subscriptions-summary.response/invalid/urgency-holds-held-negative.json`, `urgency-holds-held-fraction.json`, `urgency-holds-missing-thresholds.json`, `urgency-holds-threshold-urgent.json`, `urgency-holds-figure-above-100.json`, `urgency-holds-org-without-fable.json`.
+- `api/subscriptions-summary.response/invalid/urgency-holds-held-negative.json`, `urgency-holds-held-zero.json` (`held` is at least 1: an organization that holds no task is left out), `urgency-holds-held-fraction.json`, `urgency-holds-missing-thresholds.json`, `urgency-holds-threshold-urgent.json`, `urgency-holds-figure-above-100.json`, `urgency-holds-org-without-fable.json`.
 
 No new endpoint, so `api/INDEX.json` does not change.
 No guest or MCP contract changes: the guest version stays.

@@ -92,13 +92,14 @@ export function urgencyHold(value: unknown): UrgencyHold | null {
 }
 
 /** The holds of "My subscriptions" (`urgency_holds`), null when the hub names none or malformed thresholds; a malformed
- *  organization is left out. */
+ *  organization is left out, and so is one that holds no task (the hub names only those that hold one, as the agent
+ *  tool reads them). */
 export function urgencyHolds(value: unknown): UrgencyHolds | null {
   if (!isRecord(value) || !isRecord(value.thresholds) || !Array.isArray(value.orgs)) return null;
   const { low, normal, high } = value.thresholds;
   if (!isPercent(low) || !isPercent(normal) || !isPercent(high)) return null;
   const orgs = value.orgs.flatMap((item): OrgHolds[] =>
-    isRecord(item) && isText(item.org_id) && Number.isInteger(item.held) && (item.held as number) >= 0
+    isRecord(item) && isText(item.org_id) && Number.isInteger(item.held) && (item.held as number) >= 1
       ? [{ orgId: item.org_id, held: item.held as number }]
       : [],
   );
