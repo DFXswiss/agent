@@ -656,7 +656,7 @@ agent-platform board list --org <org_id> --topic <topic_id>           # the boar
 agent-platform board show --org <org_id> --board <board_id>           # columns, statuses, limits, quick filters
 agent-platform board view --org <org_id> --board default-<topic_id>   # columns, counts, WIP marks, cards by rank
 agent-platform board view --org <org_id> --board <board_id> --column <column_id>   # every card of one column
-agent-platform board save --org <org_id> --topic <topic_id> --name Team --columns '[{"name":"To do","statuses":["todo"]},{"name":"Done","statuses":["completed"]}]'
+agent-platform board save --org <org_id> --topic <topic_id> --name Team --columns '[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]'
 agent-platform board save --org <org_id> --board <board_id> --swimlane assignee   # admins; a column left out is archived
 agent-platform board archive --org <org_id> --board <board_id>        # the topic keeps its other boards
 agent-platform board unarchive --org <org_id> --board <board_id>

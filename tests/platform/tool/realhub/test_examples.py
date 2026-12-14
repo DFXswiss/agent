@@ -52,6 +52,8 @@ EXCEPTIONS = {
     "mailbox signin": "opens the user's browser for the sign-in at the mail provider and waits for its answer "
     "(test_mailsignin)",
     "workflow save": "reads the admin's workflow file of this computer (test_workflows_realhub)",
+    "board save": "its `--columns` is a JSON list, whose brackets this suite reads as an optional part of the example "
+    "(test_boards_realhub: a board saved with its columns, changed and archived)",
     "task move": "names a status of a workflow of its own, which no topic of the prepared account uses: under the "
     "built-in default workflow every status name is unknown (test_workflows_realhub)",
     "host on": "serves the laptop bridge until it is switched off (test_hostbridge_realhub)",

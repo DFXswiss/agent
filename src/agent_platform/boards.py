@@ -9,8 +9,9 @@ and has no profile: its columns are named by their statuses.
 - **`board list`** answers the boards of a topic with their names (`names_locked`: the newest profile cannot be opened
   here); **`board show`** one board with its columns, statuses, limits and quick filters.
 - **`board save`** creates a board of a topic (`--topic`, `--name`, `--columns`) or changes one (`--board`): `--columns`
-  is a JSON list of `{name, statuses, wip_max}` in the board's order - a status is named by its category code (`todo`,
-  `inProgress`, `completed`) for the default status of a category, else by its ID; an entry with `column_id` keeps a
+  is a JSON list of `{name, statuses, wip_max}` in the board's order - `statuses` a list or a text separated by commas;
+  a status is named by its category code (`todo`, `inProgress`, `completed`) for the default status of a category,
+  else by its ID; an entry with `column_id` keeps a
   stored column, a stored column the list leaves out is archived. `--mode`, `--swimlane`, `--quick-filters` (a JSON
   list of `{name, query, pinned}`, at most 10, each query at most 2000 characters) complete it (admins).
 - **`board archive`**, **`board unarchive`** (admins).
@@ -162,7 +163,8 @@ def board_show(account: Account, org: str, board: str) -> dict[str, Any]:
 
 
 def _columns(text: str) -> list[dict[str, Any]]:
-    """The entries of `--columns`: a JSON list of `{column_id?, name, statuses, wip_max?}`."""
+    """The entries of `--columns`: a JSON list of `{column_id?, name, statuses, wip_max?}`; `statuses` is a list of
+    status keys or one text of keys separated by commas (`"todo,inProgress"`)."""
     try:
         found = json.loads(text)
     except ValueError:
@@ -174,6 +176,8 @@ def _columns(text: str) -> list[dict[str, Any]]:
         if not isinstance(entry, dict) or not set(entry) <= keys or not _is_name(entry.get("name")):
             raise invalid("columns_invalid")
         statuses = entry.get("statuses", [])
+        if isinstance(statuses, str):
+            statuses = entry["statuses"] = [status.strip() for status in statuses.split(",") if status.strip()]
         if not isinstance(statuses, list) or not all(isinstance(status, str) for status in statuses):
             raise invalid("columns_invalid")
     return found
@@ -452,7 +456,7 @@ def register(tree: Tree) -> None:
         writes=True,
         example=(
             "agent-platform board save --org <org_id> --topic <topic_id> --name Team"
-            ' --columns \'[{"name":"To do","statuses":["todo"]},{"name":"Done","statuses":["completed"]}]\''
+            ' --columns \'[{"name":"To do","statuses":"todo,inProgress"},{"name":"Done","statuses":"completed"}]\''
         ),
         words="board anlegen ändern spalten wip limit create change columns swimlane",
         then="agent-platform board view --org <org_id> --board <board_id>",
@@ -461,7 +465,11 @@ def register(tree: Tree) -> None:
     sub.add_argument("--board", help="the board to change; without it a new one is created")
     sub.add_argument("--topic", help="the topic of a new board")
     sub.add_argument("--name", help="1-60 characters")
-    sub.add_argument("--columns", help='a JSON list of {"name", "statuses", "wip_max"} (with "column_id" to keep one)')
+    sub.add_argument(
+        "--columns",
+        help='a JSON list of {"name", "statuses", "wip_max"} (with "column_id" to keep one); statuses: a list, or one'
+        " text separated by commas",
+    )
     sub.add_argument("--mode", choices=MODES)
     sub.add_argument("--swimlane", choices=SWIMLANES)
     sub.add_argument("--quick-filters", dest="quick_filters", help='a JSON list of {"name", "query", "pinned"}')

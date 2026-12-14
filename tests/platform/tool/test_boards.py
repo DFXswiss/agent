@@ -104,12 +104,19 @@ def test_profiles_that_are_locked_unopened_or_out_of_form(monkeypatch: pytest.Mo
         '[{"name": "x", "colour": "red"}]',
         '[{"name": ""}]',
         "[3]",
-        '[{"name": "x", "statuses": "todo"}]',
+        '[{"name": "x", "statuses": 3}]',
         '[{"name": "x", "statuses": [1]}]',
     ],
 )
 def test_columns_out_of_form_are_refused(text: str) -> None:
     assert _refused(lambda: boards._columns(text)) == "columns_invalid"
+
+
+def test_the_statuses_of_a_column_as_a_list_or_one_text() -> None:
+    found = boards._columns(
+        '[{"name": "A", "statuses": "todo, inProgress,"}, {"name": "B", "statuses": ["completed"]}]'
+    )
+    assert [entry["statuses"] for entry in found] == [["todo", "inProgress"], ["completed"]]
 
 
 @pytest.mark.parametrize(

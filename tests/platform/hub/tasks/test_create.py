@@ -302,9 +302,11 @@ def test_a_concurrent_create_of_the_same_task_id_is_a_conflict(desk: Desk, monke
     real = load.decide
 
     def racing(*args: Any, **options: Any) -> Any:
+        # with its own rank: the request holds the organization's lock of its ranks already (`lock_create`, ADR-906
+        # section 3), which the trigger `task_rank_assign` of an insert without a rank would wait for
         desk.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " VALUES (%s, %s, %s, %s, 'scheduling', now(), now(), now())",
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, rank)"
+            " VALUES (%s, %s, %s, %s, 'scheduling', now(), now(), now(), 'zz')",
             task_id,
             desk.org,
             desk.wg,

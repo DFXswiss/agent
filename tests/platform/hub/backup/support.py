@@ -247,6 +247,7 @@ class Estate:
         repo_watch, repo_item = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
+        board, board_column = new_id(), new_id()
         milestone = new_id()
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
@@ -369,6 +370,21 @@ class Estate:
                 "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
                 " VALUES (%s, 1, %s, %s, %s, %s)",
                 (keyed_topic, self.task, org, now, now),
+            ),
+            # a board of a topic with a column and the status it shows (ADR-906 section 3)
+            (
+                "INSERT INTO hub.board (id, org_id, topic_id, mode, swimlane, position, created_by, created_at,"
+                " updated_by, updated_at) VALUES (%s, %s, %s, 'kanban', 'none', 0, %s, %s, %s, %s)",
+                (board, org, keyed_topic, writer.id, now, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.board_column (id, board_id, org_id, position, wip_max) VALUES (%s, %s, %s, 0, 5)",
+                (board_column, board, org),
+            ),
+            (
+                "INSERT INTO hub.board_column_status (id, board_id, column_id, org_id, category, added_at)"
+                " VALUES (%s, %s, %s, %s, 'todo', %s)",
+                (new_id(), board, board_column, org, now),
             ),
             (
                 # the writer's pin of the task (ADR-715)
