@@ -98,9 +98,11 @@ export interface SummaryState {
   readonly reload: () => void;
 }
 
-/** The other variant of one read cycle added to its shown one (SUB-VARIANT): both from the same cycle, never older. */
+/** The other variant of one read cycle added to its shown one (SUB-VARIANT): both from the same cycle, never older;
+ *  the subscriptions that ask their owner (`asking`, the same in both variants) are the shown read's. */
 const merged = (shown: Summary, other: Summary): Summary => ({
   at: shown.at,
+  asking: shown.asking,
   general: shown.general ?? other.general,
   fable: shown.fable ?? other.fable,
 });

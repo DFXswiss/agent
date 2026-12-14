@@ -25,7 +25,7 @@ the names in code; renaming requires an ADR.
    `hub.prune_terminal` (`SECURITY DEFINER`, which alone sets the transaction-local switch the trigger lets through),
    and the delete is accounted for in `event_pruned` in the same statement.
    Prepared the same way, run only by
-   `storage-cleanup --phase browser`: a row of kind `browser.action` through `hub.prune_browser`.
+   `storage-cleanup --apply --class browser-pictures` (the owner's apply; without `--apply` the command only counts): a row of kind `browser.action` through `hub.prune_browser`.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
 3. **Projections** (derived from the membership log, platform log and events) are updated in the same
@@ -105,7 +105,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     migration 0049), `placement_paused_at` timestamptz NULL, `placement_paused_by` uuid NULL, `placement_pause_reason` text NULL (a platform operator closed the device for new sessions: since when, which user with the platform role `operator`, and the operator's reason of 1-200 characters; all three set together or all three NULL;
     migration `0091_device_placement_pause`, ADR-075 addendum 11), `load_score` smallint NULL CHECK 0-100 and `load_measured_at` timestamptz NULL (the device's current load score and the hub's time of its measurement: a copy of the newest row of `device_load`, written with it in the heartbeat's transaction and never moved back to an older time;
     both NULL for a device that never reported a measurement, both set otherwise; migration `20261210092700_device_load`, ADR-819 §3), `retired_at` timestamptz NULL, `retired_by` uuid NULL, `retire_reason` text NULL (1-200 characters) (a platform operator retired the device for good: when, which user with the platform role `operator`, why;
-    all three set together and only with `state = removed`, or all three NULL; the trigger `device_retired_final` refuses every change of a retired row's three columns and of its state, and the projections of `device_certify` and `device_decertify` leave a retired device alone; migration `20261212091414_device_retirement` of the hub series, ADR-1006)
+    all three set together and only with `state = removed`, or all three NULL; the trigger `device_retired_final` refuses every change of a retired row's three columns and of its state, and the projections of `device_certify` and `device_decertify` leave a retired device alone; migration `20261212091414_device_retirement` of the hub series, ADR-1006),
+    `vm_class` text NULL (the stored class of the device, a class name of `contracts/vm/packages.json` checked by its form: derived once from the chip of its first hardware name, set by a platform operator, NULL for a device without a class; migrations `20261214092727_device_vm_class` and `20261214163000_device_class_from_chip`, ADR-1085 D15)
   - Notes: a retired device keeps its row (E-66): it is refused (`401 key_revoked`, the rule of `removed`), in no device list (`GET /v1/orgs/{org}/devices` keeps its row with `retired` while it is an active org member, for the clients' filter), failed at once for the device-failure sweep, and its ID never enrolls again (`409 id_conflict`).
     The scheduler reads the pause on every placement and counts a closed device as offline, and places a new session on the eligible device with the lowest `load_score` that is fresh - measured at most 30 s before the hub's clock (03-api.md §4.6.2).
     The load measurement of a heartbeat (`cpu_use_pct`, `memory_use_pct`) is never part of the stored `capacity`: `device_load` and the two columns hold it.
@@ -141,7 +142,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: (`org_id`,`principal_id`) PK, `kind` (`user`/`device`; an agent of the log never gets a row, ADR-082), `role` CHECK in (`admin`,`member`,`device`), `joined_seq`, `removed_seq` NULL, `consented` bool default true
   - Notes: `consented` false for a user that entered by `admit` (ADR-060): the org's devices are not eligible for its `CK`
 - Table: `wg` [P]
-  - Columns: `id` PK, `org_id`, `is_default` bool, `created_seq`, `archived_seq` NULL
+  - Columns: `id` PK, `org_id`, `is_default` bool, `created_seq`, `archived_seq` NULL, `session_vm_cpus` integer (1-16, default 4: the cores of the workgroup's session VM, a size of a class table; migration `20261214082227_session_vm_cpus`, ADR-1085 D5)
 - Table: `wg_access` [P]
   - Columns: (`wg_id`,`user_id`) PK, `access` CHECK in (`read`,`write`), `granted_seq`, `revoked_seq` NULL, `inherited` boolean (only with `read`; KOR-34)
   - Notes: the effective access: default wg rows created for every member; `inherited` rows give every admin `read` on every other workgroup (ADR-058); credential eligibility ignores inherited rows
@@ -196,7 +197,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: gapless device outbox (§5)
 
 Retention: events are kept for the lifetime of the organization, except `session.terminal`: none is kept (rule E-46,
-the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cleanup --phase terminal` (ADR-111 §2;
+the hub refuses the kind), the stored ones are deleted by `agent-hub storage-cleanup --apply --class terminal`, the owner's apply (ADR-111 §2;
 under E-66 a recorded exception until the owner decides between E-46 and E-66, §2.10).
 Size limits from `04-crypto.md` E8.
 
@@ -847,7 +848,8 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `core_repo` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `full_name` NULL (lower case, `owner/name`), `alias` NULL (at least one of both), `github_id` NULL, `private` NULL, `default_branch` NULL, `listed_at`, `unlisted_at` NULL, `read_at` NULL,
     `read_error` NULL (`alias_unmapped` exactly while `full_name` is NULL, `not_installed`, `forbidden`), `open_issues` NULL, `reader` (`ok`, `throttled`, `not_configured`; default `not_configured`),
-    `reader_reset_at` NULL (set exactly while `throttled`), `reconcile_seconds` NULL (60 or 300, set exactly while `ok`)
+    `reader_reset_at` NULL (set exactly while `throttled`), `reconcile_seconds` NULL (60 or 300, set exactly while `ok`),
+    `one_review_authors` text[] NULL (the logins of `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch, written by the reader; NULL while it has not read them; hub migration `20261214152049_core_repo_one_review`)
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
@@ -862,10 +864,14 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     `class` (`release`, `superseded`, `draft`, `conflict`, `red`, `merge_ready`, `waiting`), `counted`, `merge_ready`, `release`, `read_at`, `written_by` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
   - Keys: UNIQUE (`repo_id`, `number`), index (`repo_id`, `class`) WHERE `state` = `open`, index (`head_sha`)
   - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`).
+    Written `delivery` by the webhook route (`agent_hub.pulls.handoff`, ADR-1137 section 3) from a `pull_request` payload whose `updated_at` is not older than the stored one, and when a check or a push of a listed base changes its CI or merge state; `class`, `counted`, `merge_ready`, `release` and the `on_head` flags are computed again with every write (`agent_hub.pulls.derive`).
+    While `core_repo.one_review_authors` is NULL and the one-review waiver alone would decide `merge_ready`, a `delivery` write keeps the stored `merge_ready` and derives `class` without the waiver, `waiting` becoming `merge_ready` when the kept flag is true; every real class change is a `core_pull_change` row.
 - Table: `core_check` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head_sha`, `kind` (`check_suite`, `check_run`, `status`), `workflow` ('' without one), `name`, `status`, `conclusion` NULL, `github_id`, `started_at` NULL, `completed_at` NULL, `updated_at` NULL, `heavy`, `read_at`
   - Keys: UNIQUE (`repo_id`, `head_sha`, `kind`, `workflow`, `name`)
   - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+    The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow); the CI rollup of `core_pull` and `core_branch` counts the check runs and commit statuses of the head (`agent_hub.pulls.derive`).
+    A check suite is named by its app, so the webhook route keeps the suites of one app on one head (one per GitHub Actions workflow) in one row with `workflow` '', the newest suite winning; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
 - Table: `core_review` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `comment_id`, `run` (1, 2), `head_sha` NULL, `result` (`no_defect`, `defects`, `invalid`), `defects` NULL (none exactly for `invalid`, above 0 exactly for `defects`), `author`, `at`, `read_at`
   - Keys: UNIQUE (`repo_id`, `comment_id`), index (`repo_id`, `number`, `at`)
@@ -990,6 +996,11 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     The migration back-filled the existing session totals evenly over each session's lifetime (`spread` true).
     The same `usage` item also writes `token_usage` (ADR-896 §8), a different job: per five-minute slot and person by access kind, its slot clamped to the receive time only, its history before its migration only the subscription-served requests without value - so `cost_hour` keeps its own token rows (ADR-1010, Alternatives considered).
     Read by the cost monitoring (03-api.md §4.11b)
+- Table: `unheld_cost_hour`
+  - Columns: (`hour`,`device_id`,`bearer_kind`,`bearer_id`,`vm_id`,`resource`,`price_id`) PK; `hour` timestamptz (a whole UTC hour), `device_id` uuid, `bearer_kind` CHECK in (`workgroup`,`device`,`mac`), `bearer_id` text, `org_id` and `wg_id` uuid (set for a workgroup bearer), `vm_id` text, `vm_kind` CHECK in (`session`,`work`,`ci`,`mac`);
+    `vm_class` text NULL (the form of a class name; NULL for a device without a class), `resource` CHECK in (`held`,`vcpu`,`memory`,`disk`,`mac`), `price_id` bigint (≥ 0; 0: none in force), `quantity` bigint (≥ 0); writer: select, insert, update (no delete, E-66)
+  - Notes: the computed consumption of the VMs no session held - a workgroup's idle VM, a pool VM, a dedicated Mac between tasks - per UTC hour with the market price of its time (ADR-1085 D15, hub migration `20261214122510_unheld_cost_hour`, `agent_hub.consumption.unheld`).
+    `vm_class` is the device's stored class at the row's first item of the hour; no row is a charge
 - Table: `mac_booking`
   - Columns: `id` PK, `org_id`, `wg_id`, `device_id` uuid, `operation_id` uuid UNIQUE NULL (the `mac.request` that booked it), `booked_by` uuid NULL (the member who booked it; exactly one of the two),
     `state` CHECK in (`pending`,`active`,`ended`,`void`), `minimum_hours` int (24–10080), `created_at`, `started_at` NULL, `minimum_until`, `ends_at` (≥ `minimum_until`), `ended_at` NULL, `ended_by` uuid NULL, `minimum_charged` bool;

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-device-vm-class.request.json",
+  "title": "PUT /v1/platform/devices/{device}/vm-class request",
+  "description": "The class of the device, M6 (sold) or M5 (the operator's own workspace device; 03-api.md section 4.11, the catalogue vm/packages.json).",
+  "type": "object",
+  "properties": {
+    "vm_class": {
+      "$ref": "../common.json#/$defs/vm_class"
+    }
+  },
+  "required": [
+    "vm_class"
+  ],
+  "additionalProperties": false
+}

@@ -71,6 +71,7 @@
   "result.lost": "verloren",
   "size.value": "{size} ({cpus} Kerne, {memory})",
   "size.mac": "dedizierter Mac",
+  "size.package": "{cpus} × Paket ({cpus} Kerne, {memory})",
   "test-run.row": "Testlauf {testrun} · angefordert {requested} · gewartet {waiting} · gelaufen {run} · {result} · {size}",
   "job.row": "Job {job} auf {machine} · angefordert {requested} · gewartet {waiting} · gelaufen {run} · {result} · {size}",
   "breakdown": "Pro Session, Arbeits-VM, Testlauf und Job",

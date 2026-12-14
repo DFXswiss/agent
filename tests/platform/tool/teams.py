@@ -20,13 +20,13 @@ Ring = dict[tuple[str, str, int], bytes]
 
 
 def team(tool: Tool, name: str = "Acme") -> str:
-    code, document = tool.run("org", "create", "--name", name)
+    code, document = tool.run("org", "create", "--session-vm-cpus", "4", "--name", name)
     assert code == 0, document
     return str(document["org_id"])
 
 
 def wg_create(tool: Tool, org: str, name: str = "Research") -> str:
-    code, document = tool.run("wg", "create", "--org", org, "--name", name)
+    code, document = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", name)
     assert code == 0, document
     return str(document["wg_id"])
 

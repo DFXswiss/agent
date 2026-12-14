@@ -71,6 +71,7 @@
   "result.lost": "lost",
   "size.value": "{size} ({cpus} cores, {memory})",
   "size.mac": "dedicated Mac",
+  "size.package": "{cpus} × package ({cpus} cores, {memory})",
   "test-run.row": "Test run {testrun} · requested {requested} · waited {waiting} · ran {run} · {result} · {size}",
   "job.row": "Job {job} on {machine} · requested {requested} · waited {waiting} · ran {run} · {result} · {size}",
   "breakdown": "Per session, work VM, test run and job",

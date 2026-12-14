@@ -32,6 +32,7 @@ import { useNow } from '../countdown/useNow';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useTaskTitle } from './hooks';
+import { useKeyedText } from '../work/TaskName';
 import { ResponsibleAnswer } from './Responsible';
 
 type Status =
@@ -40,6 +41,8 @@ type Status =
 function TaskTitle({ org, task, own }: { readonly org: string; readonly task: string; readonly own: boolean }) {
   const { t } = useI18n();
   const title = useTaskTitle(task);
+  // work management on: the task's key before its title (ADR-906 section 2; WM-06)
+  const named = useKeyedText(task, title.status === 'verified' ? title.text : t('pulls.task.untitled'));
   if (own) {
     return (
       <span className="font-medium" data-testid="pulls.involved.own">
@@ -53,7 +56,7 @@ function TaskTitle({ org, task, own }: { readonly org: string; readonly task: st
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.involved.task-link"
     >
-      {title.status === 'verified' ? title.text : t('pulls.task.untitled')}
+      {named}
     </Link>
   );
 }

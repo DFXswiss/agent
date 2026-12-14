@@ -106,7 +106,8 @@ def test_the_sums_of_the_organization_are_the_sums_of_its_tasks(costs: Costs, wo
     assert totals["held_ms"] == sum(e["held_ms"] for e in equivalents.values()) == 3_600_000 + 1_800_000
     assert totals["tokens"] == sum(total["tokens"] for total in tasks.values())
     assert totals["computed"]["spread_micro_usd"] == 0
-    assert (totals["unpriced"], totals["tasks"], totals["people"]) == ([], 2, 2)
+    # the disk the items leave out follows from their cores (M6) and has no price in this scene
+    assert (totals["unpriced"], totals["tasks"], totals["people"]) == (["disk"], 2, 2)
     # real: the tasks' charges and the charge without a task, which is no person's
     charged = sum(total["charged_micro_usd"] for total in tasks.values())
     assert charged > 0
@@ -140,7 +141,7 @@ def test_the_split_per_person_type_and_model_adds_up(costs: Costs, world_of_cost
     )
     # per type: the same totals, the largest first, each with its share and quantity
     computed = {row["type"]: row for row in body["by_type"]["computed"]}
-    assert set(computed) == {"tokens", "vcpu", "memory"}
+    assert set(computed) == {"tokens", "vcpu", "memory", "disk"}
     assert [row["amount_micro_usd"] for row in body["by_type"]["computed"]] == sorted(
         (row["amount_micro_usd"] for row in body["by_type"]["computed"]), reverse=True
     )
@@ -211,7 +212,7 @@ def test_an_unpriced_resource_and_the_rest_of_the_answer(costs: Costs) -> None:
     _task, session = costs.session()
     costs.runtime(session, hour - timedelta(hours=1), hour - timedelta(minutes=30), cpus=1, memory_mib=1024)
     body = costs.overview()
-    assert body["totals"]["unpriced"] == ["memory", "vcpu"]
+    assert body["totals"]["unpriced"] == ["disk", "memory", "vcpu"]
     assert body["totals"]["computed_micro_usd"] == 0
     vcpu = next(row for row in body["by_type"]["computed"] if row["type"] == "vcpu")
     assert (vcpu["amount_micro_usd"], vcpu["quantity"], vcpu["unpriced_quantity"]) == (0, 0.5, 0.5)

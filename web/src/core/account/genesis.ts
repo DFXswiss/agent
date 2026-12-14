@@ -4,7 +4,8 @@
 // (the default workgroup is named like the org) and `member.profile` (the display name), all sealed with `OK_1` at `lh` 0 and sent in one
 // `POST /v1/orgs` with `platform_invite_id`. The user's `CK_1` exists since the registration and is not touched.
 // The request is idempotent: a retry sends the identical body (same IDs) and the hub answers `replayed`.
-// `prepareOrg` builds the same for a non-private organization created from the org switcher (WEB-06).
+// `prepareOrg` builds the same for a non-private organization created from the org switcher (WEB-06). Every request
+// names the default workgroup's `session_vm_cpus` (ADR-1085 D5).
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
@@ -16,7 +17,9 @@ import type { Locale } from '../i18n/locale';
 import { epochKey } from '../log/state';
 import { buildBatch, createOrgBody } from '../log/rotation';
 import type { VerifiedLog } from '../log/verify';
+import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { checkVmSize, SESSION_VM_CPUS_DEFAULT } from '../vmsize';
 
 /** Display names are 1–80 characters (code points) after trimming (06-web.md section 3.1.1). */
 export const DISPLAY_NAME_MAX = 80;
@@ -70,13 +73,23 @@ export interface OrgInput {
   readonly displayName: string;
   readonly orgName: string;
   readonly locale: Locale;
+  /** The cores of the default workgroup's session VM (`session_vm_cpus`, ADR-1085 D5): one of `VM_CPUS`, chosen in the
+   *  form (prefilled with `SESSION_VM_CPUS_DEFAULT`); anything else is refused `vm_size_invalid` before anything is
+   *  built. */
+  readonly sessionVmCpus: number;
   readonly now?: () => number;
 }
 
-/** Builds genesis, self-wraps and the three profile events of a new private organization. */
+/** Builds genesis, self-wraps and the three profile events of a new private organization. Its default workgroup's
+ * session VM has `SESSION_VM_CPUS_DEFAULT` cores: the registration asks no size (ADR-1085 D5 names the form of a new
+ * workgroup and organization; an admin changes it in the workgroup's settings). */
 export function preparePrivateOrg(input: PrivateOrgInput): Promise<PreparedOrg> {
   const { platformInviteId, ...rest } = input;
-  return prepareGenesis({ ...rest, orgName: privateName(input.displayName) }, true, platformInviteId);
+  return prepareGenesis(
+    { ...rest, orgName: privateName(input.displayName), sessionVmCpus: SESSION_VM_CPUS_DEFAULT },
+    true,
+    platformInviteId,
+  );
 }
 
 /** Builds genesis, self-wraps and the three profile events of a new non-private organization. */
@@ -87,6 +100,8 @@ export function prepareOrg(input: OrgInput): Promise<PreparedOrg> {
 async function prepareGenesis(input: OrgInput, isPrivate: boolean, platformInviteId?: string): Promise<PreparedOrg> {
   const name = displayName(input.displayName) ?? fail('header_invalid');
   const orgName = displayName(input.orgName) ?? fail('header_invalid');
+  const size = checkVmSize(input.sessionVmCpus);
+  if (!size.ok) throw new HubError(size.code, 400);
   const now = input.now ?? Date.now;
   const org = uuid7(now());
   const wg = uuid7(now());
@@ -123,7 +138,7 @@ async function prepareGenesis(input: OrgInput, isPrivate: boolean, platformInvit
     await profile('wg.profile', { name: orgName }, { wg }),
     await profile('member.profile', { display_name: name }, { ref: input.userId }),
   ];
-  const body = { ...createOrgBody(built, platformInviteId), events };
+  const body = { ...createOrgBody(built, platformInviteId), events, session_vm_cpus: size.cpus };
   return { org, defaultWg: wg, body, log: built.log, keys };
 }
 
