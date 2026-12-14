@@ -7,6 +7,7 @@ numbers in the items refer to c8fe593, except CT-08, CT-09 and GU-35, which refe
 refers to fc9d22e (#778 replaced the method it named), and the items of
 `additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request; the line numbers of every item in a module the pull request of the ADR-072 addendum of 2026-12-12 (a checkpoint holds no workspace) changed - `contexts/` of the runner and the guest, `taskwipe/wipe.py`, `github/checkout.py`, `guestlink/client.py`, `subagents/guest_features.py`,
 `control_routes/context.py` - refer to that pull request's head, here and in the additions files.
+For the modules this pull request (#1075) changes - `contexts/checkpoint.py`, `contexts/gitpart.py`, `contexts/gittree.py` and `github/commit.py` of the runner and `contexts.py` of the guest - the line numbers of every item refer to this pull request's head, here and in the detail files.
 The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
