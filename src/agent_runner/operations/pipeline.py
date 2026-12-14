@@ -515,7 +515,7 @@ class Pipeline:
             op = await self._moving(op)
         if op.state == "received":
             op = await self._register(op)
-        if op.state == "accepted" and _handed(op):
+        if op.state in ("accepted", "executing") and _handed(op):
             op = await self._withdrawn(op)
         elif op.state == "accepted" and self._accepted_age(op) >= ACCEPTED_EXPIRY_S:
             op = await self._expire(op, "timeout")
@@ -946,6 +946,7 @@ class Pipeline:
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
+                        mac_facts=register.hub_books_macs(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1080,6 +1081,10 @@ class Pipeline:
                 if decision.milestone is not None:  # ADR-1049 section 8: the hub's answer, the executor returns it
                     answered = {**(op.checked or {}), register.MILESTONE_ANSWER: decision.milestone}
                     await records.update(conn, op.id, checked=answered)
+                if decision.mac_booking is not None and op.type in register.MAC_TYPES:
+                    # ADR-1106: the hub's booking order, which the executor carries out
+                    ordered = {**(op.checked or {}), register.MAC_BOOKING: decision.mac_booking}
+                    await records.update(conn, op.id, checked=ordered)
                 if decision.child_session_id is not None and decision.child_profile_named:
                     await profile_state.remember_child(conn, decision.child_session_id, decision.child_profile)
                 if decision.child_session_id is not None and decision.child_elsewhere:
@@ -1317,7 +1322,8 @@ class Pipeline:
 
     async def _withdrawn(self, op: Operation) -> Operation:
         """An accepted `test.run` an older runner of this device handed to another device (`handed_to`) or took from
-        one (`handed_in`): it is never run or waited for any more, it ends `failed` (`upstream_error`, retryable) with
+        one (`handed_in`), also one such run found `executing` after the update: it is never run or waited for any
+        more, it ends `failed` (`upstream_error`, retryable) with
         `WITHDRAWN`. One this device handed away is its own session's: the event and the transition tell the hub. One it
         took belongs to a session of another device: no event and no transition of this device, and no session here
         waits for its answer (`process`)."""

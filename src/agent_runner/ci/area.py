@@ -18,6 +18,13 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
+| `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
+
+- **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
+  handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
+  None - also from an older hub; before the first device state after a start of the runner it refuses `not_ready`
+  (not known yet). The area decides nothing about it: the hub chose
+  the schedule, the controller carries it out, and without it repeats nothing.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -49,7 +56,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
-     along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
+     along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`). A
+     refusal ends the check `error` with the refusal's own code (`upstream_error`, `device_short`, `timeout`, ...; the
+     task volume's `volume_failed` instead of `workvm_unavailable`), so its status names the real fault;
   2. the head archive `<spool>/<archive>` (written by the controller, `.tar.gz` of GitHub's tarball) is unpacked into
      `/workspace` (`UNPACK_SCRIPT`, the top directory of GitHub's archive stripped);
   3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs), with the head it
@@ -82,7 +91,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   `other`. No command, no environment and no line of output goes into the event.
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
-  `error` and never repeats a check silently (decision D-14 is open).
+  `error` and never repeats a check silently (decision D-14, the takeover of running VMs, is open): it runs one again
+  only by the hub's schedule (**retry**), with a new key and a visible `pending` "retry <n>/<attempts>" status.
 - **browser** acts only for the open main session of a task that the workgroup's latest verified `settings.workgroup`
   names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
@@ -160,13 +170,13 @@ that ended asks for the first key again (post-merge Review 1 of #895): joining w
 RESULTS = frozenset({"ok", "denied", "failed"})
 DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
 """The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
-REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
 REPORT_KIND = "ci.check"
 NOT_READY = "not_ready"
-"""The answer to a final report of a check the area has not ended yet (it still keeps the log): ask again."""
+"""The answer to a final report of a check the area has not ended yet (summary and log reference not taken): ask
+again."""
 REPORT_STATES = frozenset({"held", "queued", "running", "superseded"}) | FINAL
 """The states of a `ci.check` event (`contracts/events/objects.json#/$defs/body_ci_check`)."""
 REPORT_FINAL = REPORT_STATES - {"held", "queued", "running"}
@@ -199,6 +209,10 @@ IMAGE_TOO_LARGE, IMAGE_MISSING = "image_too_large", "image_missing"
 IMAGE_FILE = re.compile(r"[0-9a-f]{24}\.tar")
 """The name of an image archive in `images` (`Area.build`)."""
 REASON = re.compile(r"[a-z_]{1,40}")
+SCHEDULE_REASON = re.compile(r"[a-z][a-z0-9_]{0,39}")
+"""A reason of the hub's retry schedule, exactly the contract's pattern (`ci_retry.reasons` of
+`contracts/api/device-state.response.json`): `schedule_of` refuses a schedule only for a reason the hub could not
+have sent, never for one it may send (a digit)."""
 TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The contracts' time (`crypto.encoding.format_time`)."""
 
@@ -299,6 +313,38 @@ def _digest_image(handle: BinaryIO) -> tuple[int, str]:
         digest.update(piece)
         size += len(piece)
     return size, digest.hexdigest()
+
+
+ATTEMPTS_MAX = 10
+"""The contract's largest `attempts` of `ci_retry` (`contracts/api/device-state.response.json`)."""
+BACKOFF_MAX_S = 3600
+"""The contract's largest value of `backoff_s` of `ci_retry`: no wait the hub can send is longer, so a wait the
+controller's ledger keeps is never waited longer either (`Controller._resume`)."""
+
+
+def _count(value: object, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def schedule_of(value: object) -> dict[str, Any] | None:
+    """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
+    bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
+    **retry**). It is passed on as it came: which reasons, how many runs and how long between them is the hub's."""
+    if not isinstance(value, Mapping):
+        return None
+    runs, waits, reasons = value.get("attempts"), value.get("backoff_s"), value.get("reasons")
+    if (
+        value.get("api") != 1
+        or not _count(runs, 1, ATTEMPTS_MAX)
+        or not isinstance(waits, list)
+        or not 1 <= len(waits) <= ATTEMPTS_MAX - 1
+        or not all(_count(wait, 0, BACKOFF_MAX_S) for wait in waits)
+        or not isinstance(reasons, list)
+        or not 1 <= len(reasons) <= 32
+        or not all(isinstance(reason, str) and SCHEDULE_REASON.fullmatch(reason) for reason in reasons)
+    ):
+        return None
+    return {"attempts": runs, "backoff_s": list(waits), "reasons": list(reasons)}
 
 
 HEAD_KEYS = ("repo", "number", "sha", "base_ref")
@@ -441,6 +487,7 @@ class Area:
             "app": self.app,
             "build": self.build,
             "budgets": self.github_budgets,
+            "retry": self.retry,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -508,6 +555,18 @@ class Area:
             raise LinkRefused("request_invalid")
         self.app_login = f"{slug}[bot]"
         return {}
+
+    async def retry(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**).
+        Before the first device state after a start of the runner (`desired` None) the answer is not known yet: the
+        refusal `not_ready`, so the controller judges no `error` end without the hub's schedule (Review 1 of #1061)."""
+        if self.env is None:
+            return {"retry": None}
+        desired = getattr(self.env, "desired", None)
+        if desired is None:
+            raise LinkRefused(NOT_READY)
+        found = desired.get("ci_retry") if isinstance(desired, Mapping) else None
+        return {"retry": schedule_of(found)}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -682,7 +741,10 @@ class Area:
             self._closed(found)
             return
         except OperationFailed as failed:
-            code = failed.code if failed.code in REFUSALS else "workvm_unavailable"
+            # the refusal's own code (`upstream_error` of a start that failed, `device_short`, the task volume's
+            # `volume_failed` behind `workvm_unavailable`), never one code for all of them: the commit status and the
+            # `ci.job` audit name the real fault (the `ci.check` event reports a code off its list as `other`)
+            code = failed.cause or failed.code
             found.end("error", reason=code)
             self._closed(found)
             self.log(f"runner.ci vm_refused check_id={found.check_id} code={code}")
@@ -997,7 +1059,7 @@ class Area:
             raise LinkRefused("request_invalid")  # a check of another task or name is never reported under this one
         final = state in REPORT_FINAL
         if final and found is not None and found.ended_at is None:
-            # the area still keeps the check's log and deletes its VM: the controller asks again on its next tick
+            # the area still takes the check's summary and deletes its VM: the controller asks again on its next tick
             raise LinkRefused(NOT_READY)
         ended = None
         if final:  # the area's own end when it has one, else now (a check that never ran, or ended at the controller)

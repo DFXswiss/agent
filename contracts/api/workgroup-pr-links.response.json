@@ -39,6 +39,40 @@
           }
         ]
       }
+    },
+    "counts": {
+      "type": "object",
+      "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only on the first page of a workgroup's open list (state=open, no task, no cursor) - over every link the hub keeps as open, not only the page's: open, conflict (kept watch state conflict), untold (past the bound of ADR-608), waiting (auto-merge waiting) and stale (older than 24 hours); absent from an older hub",
+      "properties": {
+        "open": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "conflict": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "untold": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "waiting": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stale": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "open",
+        "conflict",
+        "untold",
+        "waiting",
+        "stale"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

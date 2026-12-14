@@ -19,12 +19,12 @@ Amends:
 
 ## Context
 
-### The owner's decision (2026-12-14, verbatim)
+### The owner's decision (2026-12-14, verbatim except for one elision: `[…]` stands for an internal name the name scan refuses)
 
 > Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
 > Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
 > Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
-> Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+> Wenn sich an einem […] Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
 > In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
 > Nicht ein veralteter Zustand, immer der aktuellste Zustand.
 > Und wenn ich frage, wie viele offene Pull Requests haben wir?
@@ -105,7 +105,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 - `check_run`, `status`: written straight from the payload into `hub.core_check` (head SHA, name, status, conclusion, times), without a call to GitHub; the hub then recomputes the CI rollup of every pull request and listed branch whose head is that commit (an index on `head_sha`).
 - `check_suite`: its state is written the same way; on the action `completed` the pull requests with that head are read (the rollup's confirmation and the merge state).
 - A check event other than a completed check suite reads a pull request only when the rollup the hub recomputed changed (for example the first failure), and at most once per 30 seconds per pull request.
-- `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch is marked `mergeable_stale` and read in batches (GitHub computes the merge state again after a move of the base).
+- `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch gets `mergeable_current` false (its last known `mergeable` and `mergeable_for` stay) and is read in batches (GitHub computes the merge state again after a move of the base).
 - `push` to another branch: the pull requests with that head branch are read.
 - `issues`: the repository's count of open issues is read.
 

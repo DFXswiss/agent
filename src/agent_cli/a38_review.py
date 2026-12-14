@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
 
 from .a38_errors import is_guard_error, is_rate_limit_error
+from .a38_head_class import AHEAD, MERGE, SAME_COMMIT, UNREADABLE, GitHubReader, classify
 from .readme_only import github_file_paths, is_markdown_path, pull_is_markdown_only
 from . import object_ids
 
@@ -2192,6 +2193,87 @@ def first_review_on_head_at(
     return min(found)[1] if found else ""
 
 
+CARRY_CANDIDATES = 5
+"""Second-run heads the reduced review reads at most, newest first, to find the last reviewed head (ADR-1193)."""
+
+
+def _second_run_heads(
+    comments: Sequence[Mapping[str, Any]], *, author_id: int, guard_user_id: int
+) -> list[str]:
+    """Heads the author's second-run comments name, newest comment first, each once."""
+    found: list[tuple[datetime, int, str]] = []
+    for comment in comments:
+        user = comment.get("user") if isinstance(comment, Mapping) else None
+        if not isinstance(user, Mapping) or user.get("id") != author_id or author_id == guard_user_id:
+            continue
+        body = comment.get("body")
+        stamp = _comment_stamp(comment)
+        if not isinstance(body, str) or stamp is None or mixes_report_and_review(body):
+            continue
+        declared = _declared_sha(body) if looks_like_review(body) else None
+        if declared is None or _lane_ids_of(body) != set(RUNS[1]):
+            continue
+        cid = comment.get("id")
+        found.append((stamp, cid if _is_int(cid) else 0, declared))
+    found.sort(reverse=True)
+    heads: list[str] = []
+    for _stamp, _cid, declared in found:
+        if declared not in heads:
+            heads.append(declared)
+    return heads
+
+
+def _reduced_review_cover(
+    api: Any,
+    repo: str,
+    head: str,
+    first_comment: Mapping[str, Any] | None,
+    comments: Sequence[Mapping[str, Any]],
+    *,
+    author_id: int,
+    guard_user_id: int,
+    covered: Mapping[str, str],
+    stale: frozenset[str],
+    base_sha: str,
+) -> tuple[dict[str, str], frozenset[str]]:
+    """The heads a second run may name for ``head`` (ADR-1193, reduced review).
+
+    A second run of an earlier head still covers ``head`` when the selected
+    first run names exactly ``head`` (the reduced review of this head) and
+    ``head`` only merged the base branch since that earlier head
+    (``a38_head_class.classify`` is ``merge``). The earlier head is the newest
+    second-run head the head contains that is no commit of ``base_sha``; a
+    merge of the base leaves it before ``base_sha``, so it may be in neither
+    ``covered`` nor ``stale``. Only that one head is classified, and at most
+    ``CARRY_CANDIDATES`` second-run heads are read to find it. A head whose
+    facts cannot be read is not carried (fail closed).
+    """
+    carried = dict(covered)
+    body = first_comment.get("body") if first_comment is not None else None
+    if not isinstance(body, str) or _declared_sha(body) != head:
+        return carried, stale
+    reader = GitHubReader(api, repo)
+    heads = _second_run_heads(comments, author_id=author_id, guard_user_id=guard_user_id)
+    for reviewed in heads[:CARRY_CANDIDATES]:
+        if reviewed == head or reviewed in covered:
+            return carried, stale
+        contained = reader.compare(reviewed, head)[0]
+        if contained == UNREADABLE:
+            return carried, stale  # a failed read must not skip a newer review run
+        if contained != AHEAD:
+            continue
+        if reader.compare(reviewed, base_sha)[0] in (AHEAD, SAME_COMMIT, UNREADABLE):
+            return carried, stale
+        if classify(reader, reviewed=reviewed, head=head, base=base_sha) != MERGE:
+            return carried, stale
+        named_at = _head_committed_at(api, repo, reviewed)
+        if named_at is None:
+            return carried, stale
+        carried[reviewed] = named_at
+        return carried, frozenset(stale - {reviewed})
+    return carried, stale
+
+
 def evaluate_review_gate(
     api: Any,
     *,
@@ -2295,6 +2377,18 @@ def evaluate_review_gate(
         # that counts blocking defects still returns Ready to Draft,
         # including for that exception.
         if not selected:
+            second_covered, second_stale = _reduced_review_cover(
+                api,
+                repo,
+                head,
+                first_comment,
+                comments,
+                author_id=author_id,
+                guard_user_id=guard_id,
+                covered=covered,
+                stale=stale,
+                base_sha=base_sha,
+            )
             status, second_comment = _second_run_selection(
                 comments,
                 author_id=author_id,
@@ -2303,9 +2397,9 @@ def evaluate_review_gate(
                 head=head,
                 markdown_only=markdown_only,
                 rules_bound=rules_bound,
-                covered_at=covered,
+                covered_at=second_covered,
                 ancestry_unavailable=unread,
-                stale_heads=stale,
+                stale_heads=second_stale,
             )
             if record is not None and second_comment is not None:
                 _record_review_comment(record, "second", second_comment)

@@ -45,6 +45,7 @@ from agent_platform.eventio import open_all, pull
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import session_row, task_row
+from agent_platform.weblinks import task_url
 from agent_runner.crypto import runlog
 from agent_runner.crypto.encoding import b64u_decode, parse_time
 from agent_runner.crypto.errors import CryptoError
@@ -173,12 +174,17 @@ def _counts(found: Found) -> dict[str, Any]:
     return {"locked": found.locked, "invalid": found.invalid, "unverified": found.unverified}
 
 
+def _named(account: Account, found: Found) -> dict[str, Any]:
+    """`{task_id, url}` of the runs' task: its ID and the link of its page (`agent_platform.weblinks`)."""
+    return {"task_id": found.task, "url": task_url(account, find_org(account, found.wg), found.task)}
+
+
 def run_list(account: Account, session: str | None, task: str | None) -> dict[str, Any]:
     found = _read(account, session, task)
     pairs = list(found.items.values())
     ordered = sorted(enumerate(pairs), key=lambda pair: (-parse_time(pair[1][1]["started_at"]).timestamp(), -pair[0]))
     return {
-        "task_id": found.task,
+        **_named(account, found),
         "session_id": session,
         "runs": [_row(event, body, LIST_FIELDS) for _index, (event, body) in ordered],
         **_counts(found),
@@ -203,14 +209,14 @@ def run_show(account: Account, run: str, session: str | None, task: str | None) 
     if pair is None and jobs:
         memory = run_memory(account, run)
         if memory is not None and memory.get("task_id") == found.task and session in (None, memory.get("session_id")):
-            return {"task_id": found.task, "job": None, "memory": memory, **_counts(found)}
+            return {**_named(account, found), "job": None, "memory": memory, **_counts(found)}
     if pair is None:
         raise PlatformError("not_found", run_id=run)
     event, body = pair
     # every field the verified body holds: a run's `tail` only in an event written before 2026-12-12
     row = _row(event, body, tuple(body))
     memory = run_memory(account, run) if row["state"] != "running" else None
-    return {"task_id": found.task, "job" if jobs else "run": row, "memory": memory, **_counts(found)}
+    return {**_named(account, found), "job" if jobs else "run": row, "memory": memory, **_counts(found)}
 
 
 # --- the log ---
@@ -340,7 +346,7 @@ def run_log(
     found, log, full = _target(account, ident, session, task)
     described = _describe(ident, log, full)
     if output is not None:
-        return {**described, "task_id": found.task, **_write(account, log, output)}
+        return {**described, **_named(account, found), **_write(account, log, output)}
     if start > log.stored:
         raise PlatformError("invalid_argument", reason="offset", stored_bytes=log.stored)
     end = min(log.stored, start + size)
@@ -352,7 +358,7 @@ def run_log(
     )
     return {
         **described,
-        "task_id": found.task,
+        **_named(account, found),
         "offset": start,
         "end": end,
         "next_offset": end if end < log.stored else None,
@@ -461,7 +467,8 @@ def register(tree: Tree) -> None:
         group,
         "log",
         _log,
-        "the complete output of a test run or work VM job, decrypted: a window of it or the whole log into a file",
+        "the complete output of a test run or work VM job the hub stored before 2026-12-12, decrypted: a window of it "
+        "or the whole log into a file; a newer run or job names only the size and where its output stays",
         example="agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]",
         words="testprotokoll protokoll logdatei ausgabe herunterladen test log download output file",
     )

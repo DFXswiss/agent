@@ -155,7 +155,7 @@ from agent_runner.taskwipe import folders
 from agent_runner.vaultuse import ssh
 from agent_runner.vaultuse import vm as vault_vm
 from agent_runner.vm.capacity import vm_footprint_mib
-from agent_runner.vm.lima import Instance, Lima, LimaError
+from agent_runner.vm.lima import Instance, Lima, LimaError, blocking
 from agent_runner.workvm import (
     firewall,
     full_suite,
@@ -1378,7 +1378,7 @@ class WorkVms:
             await self.open_volume(vm, session.task_id)
         except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
             await self.delete(vm, reason="failed")
-            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED) from None
+            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED, cause="volume_failed") from None
         return vm
 
     async def open_volume(self, vm: WorkVm, task_id: str) -> None:
@@ -2008,9 +2008,9 @@ class WorkVms:
         lima = self.deps.lima_for(probe.slot)
         lap = time.monotonic()
         base = await self.deps.base_for(probe.slot, probe.image)
-        await asyncio.to_thread(lima.clone, base, probe.lima_name, sets=self._sets(size, probe.slot))
+        await blocking(lima.clone, base, probe.lima_name, sets=self._sets(size, probe.slot))
         lap = _lap(phases, "clone", lap)
-        await asyncio.to_thread(lima.start, probe.lima_name)
+        await blocking(lima.start, probe.lima_name)
         lap = _lap(phases, "boot", lap)
         await self._wait_ready(probe)
         _lap(phases, "ready", lap)
@@ -2176,7 +2176,7 @@ class WorkVms:
             self.deps.log(f"runner.workvm pool_slot_{kind} slot={entry.slot}")
             return
         try:
-            await asyncio.to_thread(self.deps.lima_for(entry.slot).delete, entry.lima_name)
+            await blocking(self.deps.lima_for(entry.slot).delete, entry.lima_name)
         except LimaError as error:
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {failure(error)}")
         except Exception as error:  # the sweep deletes the instance as an orphan later (HOT-59)
@@ -2434,7 +2434,7 @@ class WorkVms:
             return False
         else:
             try:
-                await asyncio.to_thread(self.deps.lima_for(vm.slot).delete, vm.lima_name)
+                await blocking(self.deps.lima_for(vm.slot).delete, vm.lima_name)
             except Exception as error:  # Lima's failure or any other: the sweep tries again (HOT-59)
                 cause = failure(error) if isinstance(error, LimaError) else self._unexpected(error)
                 self.deps.log(f"runner.workvm delete_failed workvm_id={vm.id} {cause}")
@@ -2740,7 +2740,7 @@ class WorkVms:
             await self._settle_runs(current, ended=Ended(vm.id, vm.task_id, "stopped", reason))
             await self.wait_captures(vm.id)
             try:
-                await asyncio.to_thread(self.deps.lima_for(vm.slot).stop, vm.lima_name)
+                await blocking(self.deps.lima_for(vm.slot).stop, vm.lima_name)
             except LimaError as error:
                 self.deps.log(f"runner.workvm stop_failed workvm_id={vm.id} {failure(error)}")
                 if await self._remove(current, reason="failed"):
@@ -2870,7 +2870,7 @@ class WorkVms:
             await self._stopped_again(vm, stop=False)  # it holds no lock: `_put_back` takes it itself
             raise
         try:
-            start = asyncio.ensure_future(asyncio.to_thread(self.deps.lima_for(vm.slot).start, vm.lima_name))
+            start = asyncio.ensure_future(blocking(self.deps.lima_for(vm.slot).start, vm.lima_name))
             try:
                 await asyncio.shield(start)  # a cancel leaves `limactl start` running: the put back waits for it
                 await self._wait_ready(vm)
@@ -2942,7 +2942,7 @@ class WorkVms:
         caller that holds the VM's lock (`_put_back`, `_start_cancelled`, `_keep_stopped`), which shields it."""
         if stop:
             with contextlib.suppress(LimaError):
-                await asyncio.to_thread(self.deps.lima_for(vm.slot).stop, vm.lima_name)
+                await blocking(self.deps.lima_for(vm.slot).stop, vm.lima_name)
         await records.update(self.deps.db, vm.id, expect=("starting",), state="stopped")
 
     async def _start_cancelled(self, vm: WorkVm, start: asyncio.Future[None]) -> None:
@@ -3116,7 +3116,7 @@ class WorkVms:
         refused: list[LimaError] = []
         for slot in sorted({vm.slot for vm in rows if not self._beyond(vm)}):  # no Lima beyond the slots (HOT-57)
             try:
-                instances = await asyncio.to_thread(self.deps.lima_for(slot).list)
+                instances = await blocking(self.deps.lima_for(slot).list)
             except LimaError as error:
                 self.deps.log(f"runner.workvm slot_check_failed slot={slot} {failure(error)}")
                 refused.append(error)
@@ -3159,6 +3159,8 @@ class WorkVms:
         volume, not when the volume was away since the listing began, and only when its slot listed again after that
         look lacks it too and the volume stayed in place during that second listing (`instance_gone`)."""
         if status is None and not await self.instance_gone("slot_pass", vm, evidence):
+            return False
+        if status is not None and vm.state == "starting" and not await self._still_starting(vm):
             return False
         if status is None or vm.state == "starting":
             cause = "instance_missing" if status is None else "start_interrupted"
@@ -3387,6 +3389,16 @@ class WorkVms:
         self.forget_places(task_id, *session_ids)
         return plain
 
+    async def _still_starting(self, vm: WorkVm) -> bool:
+        """The row the slot pass read `starting` before its listing (`slot_pass`) is still `starting` now and no start
+        of it is in flight here: only then was its start interrupted. Lima lists every slot in a thread, which takes
+        seconds on a busy device; a start that ended meanwhile left the queue (`_leave`) with the VM `running`, so the
+        snapshot alone would tear down a VM that just started - the `vm_lost` of a CI check whose job had begun, and the
+        failed volume of its sibling started in the same tick (2026-12-14, ci.job audit: both checks of one head ended
+        together 22 s after their start)."""
+        current = await records.get(self.deps.db, vm.id)
+        return current is not None and current.state == "starting" and not self._busy_here(current)
+
     def _busy_here(self, vm: WorkVm) -> bool:
         """This daemon works on the VM now: a start of it is in flight (`_start_in_flight`) or its lock is held."""
         return self._start_in_flight(vm) or self._lock(vm.id).locked()
@@ -3516,7 +3528,7 @@ class WorkVms:
     async def _statuses(self, slot: int) -> dict[str, str] | None:
         """Lima's status of every instance of the slot; None when Lima cannot list them now."""
         try:
-            instances = await asyncio.to_thread(self.deps.lima_for(slot).list)
+            instances = await blocking(self.deps.lima_for(slot).list)
         except LimaError as error:
             self.deps.log(f"runner.workvm list_failed slot={slot} {failure(error)}")
             return None
@@ -3564,7 +3576,7 @@ class WorkVms:
         """The slot's instances, or None (logged) when they cannot be listed, so one broken slot never stops the
         reconciliation or the sweep (and with it the daemon task, HOT-25); with Lima's own failure, if any."""
         try:
-            return await asyncio.to_thread(lima.list), None
+            return await blocking(lima.list), None
         except LimaError as error:
             self.deps.log(f"runner.workvm list_failed slot={slot} {failure(error)}")
             return None, error
@@ -3650,7 +3662,7 @@ class WorkVms:
     async def _delete_orphan(self, step: str, slot: int, lima: Lima, name: str, kind: str = "orphan") -> int:
         """Delete one instance of the slot (`kind`: `orphan`, or `base` of a retired image); 1 when it was deleted."""
         try:
-            if not await asyncio.to_thread(lima.delete, name):
+            if not await blocking(lima.delete, name):
                 return 0  # gone meanwhile: nothing was deleted here
         except LimaError as error:
             self.deps.log(f"runner.workvm {kind}_delete_failed slot={slot} {failure(error)}")

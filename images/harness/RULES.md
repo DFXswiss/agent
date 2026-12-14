@@ -127,8 +127,8 @@ starting services and containers are allowed there without asking.
    with `mcp__platform__workvm_output`, stop it with `mcp__platform__workvm_kill`, and see the VM and its jobs with
    `mcp__platform__workvm_status`.
 2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
-   of your workspace, and its state, summary, exit code and complete log are kept and visible to the user (the tail
-   of its output reaches only you).
+   of your workspace, and its state, summary, exit code and output size are kept and visible to the user (the tail
+   of its output reaches only you; the complete output goes with the run's VM).
    The command must
    install what it needs (`npm ci && npm test`, `pip install -e . && pytest`).
    When you changed files inside the
@@ -193,6 +193,17 @@ Release it with type
 `mac.release` when you are done; it also ends after an hour without use, at the end of its duration and with the task.
 It is then erased completely before another task gets it: bring what you need into your workspace, and keep what
 must survive in a repository (committed and pushed), in your answer or in the task.
+
+Where the platform books Macs per workgroup (the answer of `mac.request` names `scope` `workgroup`), the Mac is the
+workgroup's booking, not yours: it is booked for at least 24 hours (Apple's macOS licence allows no shorter lease) and
+charged for at least 24 hours to the organization, however briefly you use it.
+Your `mac.request` takes the workgroup's booked Mac for you at once, also from another agent of the workgroup, without
+a new booking; the other agent's running jobs end, and its files stay on the Mac, as yours stay for the next agent.
+`mac.release` gives it back to the workgroup; it neither ends the booking nor erases the Mac.
+The booking ends at its end time or when a member of the workgroup ends it after the 24 hours; only then is the Mac
+erased.
+A `mac.request` refused with `workvm_unavailable` while your workgroup holds a Mac means the Mac is steered by another
+device than your session's: tell the person.
 
 ## The platform browser
 
@@ -366,7 +377,8 @@ Operation types and parameter examples:
   workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cwd`, `timeout_seconds` up to
   86400, `size` and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
-  part of the output (`tail`) and the complete log for the user; the answer may be `pending` first:
+  part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
+  be `pending` first:
   `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
@@ -394,7 +406,9 @@ Operation types and parameter examples:
   identity's commits are signed; prefer such an identity.
   Never write co-author, sign-off or committer lines into a commit message yourself:
   `{"type": "github.list_identities", "params": {}}`
-- `github.merge_base` – bring a pull request up to date with its base: merges the base into the pull request's branch
+- `github.merge_base` – take the base into a pull request when GitHub reports a conflict, the platform names a
+  migration your branch must change, or the owner orders it (never only because the base moved; every merge is a new
+  head to review): merges the base into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose).
@@ -759,6 +773,16 @@ A new head needs a new Review 1 comment before its next full run.
   set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
   only when a person asks you to.
 - A pull request that changes only markdown files runs no suite at all.
+- A later head that only merged the base or only changed Markdown since the last reviewed head gets one reduced review,
+  not two full runs (`docs/a38.md` of DFXswiss/agent, "Reduced review of a later head").
+  In a clone of the head from `github.bundle` (with the base and the last reviewed head), run `agent a38 review-scope
+  --repo <clone> --reviewed <head of the last Review 2> --head <head> --base-sha <base> --pr <n> --prompt <file>`.
+  When it prints the class `merge` or `markdown`, start one review subagent with the text of that file as its prompt
+  and post its defect-free result as the Review 1 comment of the head; the earlier Review 2 stays valid, and the guard
+  decides that from the commits.
+  For the class `full`, run Review 1 and Review 2 in full as before.
+  With the working mode `auto_merge`, also run Review 2 in full on a `merge` head: auto-merge still asks for a
+  Review 2 that names the head itself.
 
 ## A task that changes a repository
 

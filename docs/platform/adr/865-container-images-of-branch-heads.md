@@ -162,8 +162,8 @@ No new build is set up until the CI controller and the publishing have left the 
   into the directory `images/` below the controller's base (owner the runner's account, group the controller's, 0770;
   the file 0640; `area.json` and the controller's configuration name it as `images`), reports the file's name in that
   directory, its size and SHA-256 to the controller, and deletes the VM (`ci_ended`) as for a check.
-  The output of the command is the encrypted log of the
-  fixed task, as for a check; no line goes to GitHub.
+  The output of the command goes with the VM, as for a check (ADR-080 addendum of 2026-12-12; the event names its size); no line goes to
+  GitHub.
 - A time limit (`build_timeout_seconds`, default 3600), the credit of the organization, a lost VM and a restart of the
   runner end a build exactly as they end a check (§18.1 step 5).
 
