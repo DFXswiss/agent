@@ -5,9 +5,10 @@ line and the comment when one is given (`answer_text`, the same text the web cli
 
 `task wait` blocks, reading the chat after a position as `task follow` does, until the task no longer works (`idle`,
 `closed`, `failed`, `waiting`) - an idle or waiting task with a prompt still in its queue still works, and so does one
-whose main session's output of the turn that just ended has not reached the hub yet (at most `ANSWER_GRACE_S`) - or its
-time is up, and answers once: state, reason, the last answer of a main session (never a subagent's), the pull request
-addresses the task's sessions and operations named, `timed_out`, `prompt_pending` and `next_after`.
+whose main session's final message of the turn that just ended has not reached the hub yet (at most
+`ANSWER_GRACE_S`) - or its time is up, and answers once: state, reason, the last answer of a main session (never a
+subagent's), the pull request addresses the task's sessions and operations named, `timed_out`, `prompt_pending` and
+`next_after`.
 
 Length (HOT-29): no command holds a whole chat. `task show` reads the newest `--limit` chat events (default
 `SHOW_DEFAULT`) from the end and names `next_before`, the `--before` of the older ones; `task wait` reads the chat page
@@ -142,7 +143,11 @@ WAITING_FOR_ANSWER = ("idle", "waiting")
 """Settled states in which a prompt in the task's queue still starts work (`task_wait`)."""
 ANSWER_GRACE_S = 300
 """`task wait`: how long a task that waits after a turn is waited for its main session's output of that turn, which can
-reach the hub after the session's state (`turn_answer`)."""
+reach the hub after the session's state (`turn_ended`)."""
+TURN_GOES_ON = ("tool_use", "pause_turn")
+"""`stop_reason`s of a `session.output` after which the model's turn goes on (the guest records the model's stop
+reason with each assistant message, `agent_guest.transcript`; a message without one counts as final, as an older guest
+writes it)."""
 ANSWER_MAX = 4000
 # HOT-29: the newest chat events `task show` reads without `--limit`; the outputs read per page for the answer
 SHOW_DEFAULT = 200
@@ -372,15 +377,22 @@ def _task_row(account: Account, task: str) -> dict[str, Any]:
     return cast(dict[str, Any], task_answer(account, task)["task"])
 
 
-def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
-    """The row of the task's main session (`main_session_id` among `sessions`), None without one."""
+def _main_item(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The entry `{session, usage, transitions}` of the task's main session (`main_session_id` among `sessions`), None
+    without one."""
     wanted = answer["task"].get("main_session_id")
     sessions = answer.get("sessions")
     for item in sessions if isinstance(sessions, list) else []:
         session = item.get("session") if isinstance(item, dict) else None
         if isinstance(session, dict) and wanted is not None and session.get("session_id") == wanted:
-            return session
+            return cast(dict[str, Any], item)
     return None
+
+
+def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The row of the task's main session (`_main_item`), None without one."""
+    item = _main_item(answer)
+    return None if item is None else cast(dict[str, Any], item["session"])
 
 
 def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
@@ -967,14 +979,20 @@ def _strings(value: object) -> list[str]:
     return []
 
 
-def task_outputs(account: Account, place: tuple[str, str, str]) -> Iterator[dict[str, Any]]:
-    """The opened and verified `session.output` events of the task `place` = (org, wg, task), newest first, read
-    from the end of the chat `OUTPUT_PAGE` at a time (HOT-29: the newest answer of a long task costs one request)."""
+def task_outputs(
+    account: Account, place: tuple[str, str, str], session: str | None = None
+) -> Iterator[dict[str, Any]]:
+    """The opened and verified `session.output` events of the task `place` = (org, wg, task) - of its session
+    `session` alone when given (the hub filters by it) -, newest first, read from the end of the chat `OUTPUT_PAGE` at
+    a time (HOT-29: the newest answer of a long task costs one request)."""
     org, wg, task = place
     ring = account.keys(org)
+    query = {"kinds": "session.output", "task": task}
+    if session is not None:
+        query["session"] = session
     before: int | None = None
     while True:
-        tail = newest_events(account, wg, {"kinds": "session.output", "task": task}, OUTPUT_PAGE, before)
+        tail = newest_events(account, wg, query, OUTPUT_PAGE, before)
         yield from reversed(_opened(account, place, tail.items, ring)[0])
         if tail.next_before is None:
             return
@@ -993,28 +1011,44 @@ def _pulls(account: Account, place: tuple[str, str, str], ring: KeyRing, items: 
     return max((scope_seq(item) for item in items), default=0)
 
 
-def turn_answer(account: Account, place: tuple[str, str, str], task: str) -> tuple[str | None, bool]:
-    """The text of the newest output with text of a main session (`depth` 0 among the sessions of `GET /v1/tasks/
-    {task}`) of the task `place` = (org, wg, task) - never a subagent's -, and whether that output belongs to the last
-    turn of the task's main session: it is not older than the session's newest `working` transition (true as well
-    without such a transition, and false without an output once there is one)."""
-    answer = task_answer(account, task)
-    items = [item for item in _objects(answer.get("sessions")) if isinstance(item.get("session"), dict)]
-    mains = {item["session"].get("session_id") for item in items if item["session"].get("depth") == 0}
-    outputs = task_outputs(account, place)
-    found = next((event for event in outputs if event["session"] in mains and _text(event) is not None), None)
-    current = answer["task"].get("main_session_id")
-    starts = [
-        _time(step.get("at"))
-        for item in items
-        if item["session"].get("session_id") == current
-        for step in _objects(item.get("transitions"))
-        if step.get("state") == "working"
-    ]
+def turn_ended(account: Account, place: tuple[str, str, str], answer: dict[str, Any]) -> bool:
+    """Whether the final message of the last turn of the task's main session (`_main_item` of `answer`, the task's
+    `GET /v1/tasks/{task}`) has reached the hub: an output with text, not older than the session's newest `working`
+    transition, whose `stop_reason` does not hand the turn on (`TURN_GOES_ON`). True without such a transition. Only
+    the main session's own outputs are read, from the newest back to the first one older than that transition, so a
+    poll usually costs one request, however many outputs subagents wrote after it."""
+    item = _main_item(answer)
+    steps = _objects(item.get("transitions")) if item is not None else []
+    starts = [_time(step.get("at")) for step in steps if step.get("state") == "working"]
     start = starts[-1] if starts else None
-    # both are times of the session's device in the one fixed form of `parse_time`, so they compare as text
-    fresh = start is None or (found is not None and found["ts"] >= start)
-    return (None if found is None else _text(found)), fresh
+    if item is None or start is None:
+        return True
+    for event in task_outputs(account, place, str(item["session"]["session_id"])):
+        # both are times of the session's device in the one fixed form of `parse_time`, so they compare as text
+        if event["ts"] < start:
+            return False
+        if _text(event) is not None and event["body"].get("stop_reason") not in TURN_GOES_ON:
+            return True
+    return False
+
+
+def main_answer(account: Account, place: tuple[str, str, str], answer: dict[str, Any]) -> str | None:
+    """The text of the newest output with text of a main session (`depth` 0 among the sessions of `answer`, the task's
+    `GET /v1/tasks/{task}`) - never a subagent's: of the current main session (`main_session_id`), else of the main
+    sessions before it, the newest first; each read from the end of its own outputs."""
+    current = answer["task"].get("main_session_id")
+    mains: list[str] = []
+    for item in reversed(_objects(answer.get("sessions"))):
+        session = item.get("session")
+        found = session.get("session_id") if isinstance(session, dict) and session.get("depth") == 0 else None
+        if isinstance(found, str):
+            mains.insert(0 if found == current else len(mains), found)
+    for session_id in mains:
+        texts = (value for event in task_outputs(account, place, session_id) if (value := _text(event)) is not None)
+        text = next(texts, None)
+        if text is not None:
+            return text
+    return None
 
 
 def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
@@ -1024,13 +1058,18 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     length of a task does not matter, HOT-29): `pull_requests` are the GitHub pull request addresses the task's
     sessions and operations created or mentioned (in order, each once; the prompts do not count), `next_after` the
     position for a later `task follow`. The answer is the text of the newest `session.output` of a main session (at
-    most `ANSWER_MAX` characters), read from the end of the chat (`turn_answer`): a subagent's output is never the
-    answer. `timed_out` is true when the time ran out while the task still worked.
+    most `ANSWER_MAX` characters), read from the end of the main sessions' own outputs (`main_answer`) with the task
+    row the wait read last: a subagent's output is never the answer. `timed_out` is true when the time ran out while
+    the task still worked.
 
-    A task that waits after a turn (`idle`, `waiting`) whose main session has no output since its newest `working`
-    transition has not settled either: that output can reach the hub after the session's state (2026-12-14: 2 minutes
-    37 seconds). The wait goes on for it at most `ANSWER_GRACE_S` seconds (and never past `timeout`); when that time
-    runs out first, `timed_out` is true, so the caller never takes the answer of an earlier turn for the last one.
+    A task that waits after a turn (`idle`, `waiting`) whose main session's final message of that turn has not reached
+    the hub has not settled either (`turn_ended`): the guest writes one output per assistant message, the last one
+    last, and it can reach the hub after the session's state (2026-12-14: 2 minutes 37 seconds); an earlier text of the
+    same turn, which hands the turn on to a tool, does not end the wait. The wait goes on for it at most
+    `ANSWER_GRACE_S` seconds (and never past `timeout`); when that time runs out first, `timed_out` is true, so the
+    caller never takes an earlier text for the last one. A poll costs about two requests while the task works and
+    about five while it is held (the chat after its position, the task row, the queue, the row again and the main
+    session's newest outputs).
 
     A task that waits (`idle`, `waiting`) while a prompt is still in its queue (`task_queue`: routed to a live main
     session and not delivered yet, also one whose withdrawal may still end too late) has not settled: its newest answer
@@ -1053,25 +1092,27 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     while True:
         for items in scope_pages(account, wg, query, after):
             after = max(after, _pulls(account, place, ring, items, pulls))
-        row = _task_row(account, task)
+        found = task_answer(account, task)
+        row = found["task"]
         pending = False
         if row.get("state") in WAITING_FOR_ANSWER:
             waiting = bool(queued(account, task)["prompts"])
             # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
             # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
-            row = _task_row(account, task)
+            found = task_answer(account, task)
+            row = found["task"]
             pending = waiting and row.get("state") in WAITING_FOR_ANSWER
         settled = row.get("state") in SETTLED and not pending
-        # the turn has ended, but its output of the main session has not reached the hub yet; each new hold starts the
-        # grace anew
-        held = settled and row.get("state") in WAITING_FOR_ANSWER and not turn_answer(account, place, task)[1]
+        # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
+        # starts the grace anew
+        held = settled and row.get("state") in WAITING_FOR_ANSWER and not turn_ended(account, place, found)
         grace = (time.monotonic() + ANSWER_GRACE_S if grace is None else grace) if held else None
         settled = settled and not held
         remaining = (deadline if grace is None else min(deadline, grace)) - time.monotonic()
         if settled or remaining <= 0:
             break
         time.sleep(min(FOLLOW_POLL_S, remaining))
-    answer = turn_answer(account, place, task)[0]
+    answer = main_answer(account, place, found)
     result: dict[str, Any] = {"task_id": task, "url": task_url(account, org, task), "state": row.get("state")}
     reason = row.get("state_reason")
     if isinstance(reason, str) and reason:

@@ -114,7 +114,8 @@ A mistyped command answers with its `usage` and `did_you_mean`; `search` with an
 code (`search no_device`) also gives that error's next step.
 
 The hub allows an agent 600 requests a minute, all commands of this computer together (a `task wait` alone reads
-about 60 a minute).
+about 60 a minute while the task works, and about 150 a minute for at most 300 s while it waits for the last message
+of a turn).
 The tool waits out a refusal for the rate (`429 rate_limited`, up to 30 s per request) and sends
 the request again; only after that does a command fail with `hub_error` `rate_limited`.
 `task create`, `task capture`,
@@ -431,7 +432,7 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 # one result: state, reason, answer (last output, 4000 chars), pull_requests, timed_out, prompt_pending, next_after;
 # an idle task with a prompt still in its queue is waited for; prompt_pending true: the answer is an older one;
 # the answer is a main session's output, never a subagent's; an idle task is waited for up to 300 s more until the
-# main session's output of its last turn reached the hub; timed_out true: the answer may be an older one
+# main session's final message of its last turn reached the hub; timed_out true: the answer may be an older one
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 

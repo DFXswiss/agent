@@ -290,8 +290,11 @@ def last_turn(hub: HubFake, task: str, started: str, ended: str) -> None:
     ]
 
 
-def output(text: str, turn: int) -> dict[str, object]:
-    return {"message_id": f"m{turn}", "role": "assistant", "text": text, "turn": turn}
+def output(text: str, turn: int, stop: str | None = None) -> dict[str, object]:
+    """A `session.output` body as the guest writes it (`stop`: the model's `stop_reason`, left out when None)."""
+    message = "".join(character for character in text if character.isalnum())[:16]
+    body: dict[str, object] = {"message_id": f"m{turn}-{message}", "role": "assistant", "text": text, "turn": turn}
+    return body if stop is None else {**body, "stop_reason": stop}
 
 
 def test_the_answer_is_the_main_sessions_output_never_a_subagents(
@@ -416,6 +419,83 @@ def test_a_task_that_ended_is_not_waited_for_the_output_of_its_turn(
     hub.tasks[task]["sessions"][0]["transitions"].append({"seq": 4, "state": "working", "at": "yesterday"})
     hub.tasks[task]["sessions"].append({"session": None})
     stamp[0] = "2026-12-14T15:20:00.000Z"
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
+
+
+def test_an_earlier_text_of_the_turn_does_not_end_the_wait(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1195: the guest writes one output per assistant message, the last one last; a text of the same
+    turn that hands the turn on to a tool (`stop_reason` `tool_use`) arrives first and is neither the end of the turn
+    nor its answer, and an output without text is neither."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    child = subagent(hub, task)
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:11:00.000Z"
+    write("session.output", output("I ask a reviewer first.", 2, "tool_use"))
+    write("session.output", {"message_id": "m2-empty", "role": "assistant", "turn": 2})
+    stamp[0] = "2026-12-14T15:15:00.000Z"
+    write("session.output", output(REVIEW, 1, "end_turn"), session=child)
+    hub.tasks[task]["task"]["state"] = "idle"
+
+    def arrives() -> None:
+        stamp[0] = "2026-12-14T15:16:00.000Z"
+        write("session.output", output(QUESTION, 2, "end_turn"))
+
+    clock = clocked(monkeypatch, [arrives])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == (QUESTION, False, 1)
+
+
+def test_a_held_poll_reads_only_the_main_sessions_newest_outputs(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1195: while the wait is held, each poll reads the task row twice (no third read) and the main
+    session's outputs only back to the first one older than its turn - one page here, however many outputs subagents
+    wrote after it (HOT-29); the answer at the end costs one page more."""
+    monkeypatch.setattr(tasks, "OUTPUT_PAGE", 1)
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    child = subagent(hub, task)
+    for number in range(3):
+        write("session.output", output(f"Earlier answer {number}", 1, "tool_use" if number < 2 else "end_turn"))
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:15:00.000Z"
+    for number in range(30):
+        write("session.output", output(f"Review note {number}", 1), session=child)
+    hub.tasks[task]["task"]["state"] = "idle"
+    wg = str(hub.tasks[task]["task"]["wg_id"])
+    before = len(hub.requests)
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "6")[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer 2", True, 3)
+    made = hub.requests[before:]
+    outputs = [r for r in made if r.path == f"/v1/scopes/{wg}/events" and r.query.get("kinds") == "session.output"]
+    polls = clock.sleeps + 1
+    assert len(outputs) == polls + 1
+    assert all(r.query.get("session") == hub.tasks[task]["task"]["main_session_id"] for r in outputs)
+    assert len([r for r in made if r.path == f"/v1/tasks/{task}"]) == 1 + 2 * polls
+
+
+def test_the_answer_of_a_continued_main_session(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A main session that continues an earlier one (a device failure) has no text yet: the answer is the earlier
+    main session's, never a subagent's."""
+    stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    child = subagent(hub, task)
+    write("session.output", output(REVIEW, 1), session=child)
+    continued = add_session(hub, task)
+    hub.tasks[task]["sessions"].append({"session": state_of(hub).rows[continued], "transitions": []})
+    hub.tasks[task]["task"] |= {"main_session_id": continued, "state": "closed"}
+    clock = clocked(monkeypatch, [])
+    assert tool.run("task", "wait", "--task", task)[1]["answer"] == "Earlier answer"
+    # a main session the answer does not list holds nothing; the answer still comes from the main sessions it lists
+    hub.tasks[task]["task"] |= {"main_session_id": uuid7(), "state": "idle"}
     waited = tool.run("task", "wait", "--task", task)[1]
     assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
 
