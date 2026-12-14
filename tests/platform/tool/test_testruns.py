@@ -369,6 +369,26 @@ def test_contract_check_of_the_body() -> None:
     assert workvm.parse_run({**run_body(), "log": {**log, "bytes": 1}}) is None
 
 
+def test_a_run_of_the_vm_packages_names_its_cores() -> None:
+    """VM packages (owner rule of 2026-12-14): a run written since names `cpus` (1 to 12), `memory_mib` and `disk_gib`
+    and no size name; one written before keeps its old size name (history); never both, never neither."""
+    plain = {k: v for k, v in body().items() if k != "size"}
+    for cpus in range(1, 13):
+        sized = {**plain, "cpus": cpus, "memory_mib": 2048 * cpus, "disk_gib": 50}
+        assert testruns.parse_run(sized) == sized, cpus
+    for name in ("standard", "large", "xlarge"):
+        assert testruns.parse_run(body(size=name)) is not None, name
+    for bad in (
+        plain,
+        {**plain, "cpus": 0, "memory_mib": 0, "disk_gib": 50},
+        {**plain, "cpus": 13, "memory_mib": 26624, "disk_gib": 200},
+        {**plain, "cpus": 4},
+        body(cpus=4, memory_mib=8192, disk_gib=50),
+        body(size="session"),
+    ):
+        assert testruns.parse_run(bad) is None, bad
+
+
 RESOURCES: dict[str, Any] = {
     "declared": {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]},
     "size": "large",

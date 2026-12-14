@@ -3,9 +3,10 @@
 
 - `billing --org`: `GET /v1/orgs/{org}/billing`: the balance, whether the credit is used up (`exhausted`) and whether
   billing is active (a price list is in force), the customer prices the hub computed for that list
-  (`price_list.customer`: per million tokens after the factor of the platform access, per VM hour without the
-  `default` size), the credit history and the consumption per day and per workgroup of the last 30 days, each row
-  with the hub's `total_micro_usd`.
+  (`price_list.customer`: per million tokens after the factor of the platform access, per package of 1 CPU core and
+  2 GiB RAM and hour, `package_usd_per_hour`, plus the Mac row; an older list's per-size hours without the `default`
+  size still show as history), the credit history and the consumption per day and per workgroup of the last 30
+  days, each row with the hub's `total_micro_usd`.
 - `task charges --task`: `GET /v1/tasks/{task}/charges`: the charges of the task per session (model tokens and VM
   runtime) and the total.
 
@@ -95,11 +96,18 @@ def _hourly(row: dict[str, Any]) -> dict[str, Any] | None:
     return None if not isinstance(row.get("size"), str) or usd is None else {"size": row["size"], "usd_per_hour": usd}
 
 
-def customer_prices(customer: object) -> dict[str, list[dict[str, Any]]]:
+def customer_prices(customer: object) -> dict[str, Any]:
     """The customer prices the hub computed for the price list in force (`price_list.customer`, `customerPrices` of
-    the web): USD per million tokens per model, USD per VM hour per size; malformed rows are left out."""
+    the web): USD per million tokens per model; the runtime price of one package of 1 CPU core and 2 GiB RAM per hour
+    (`per_package_hour`, price list key `runtime.per_package_hour`, owner rule of 2026-12-14; null for a list without
+    it) and the hourly rows the hub names besides it (the dedicated Mac, and the per-size prices of an older list,
+    history); malformed rows are left out."""
     found = _record(customer)
-    return {"token_prices": _rows(found.get("tokens"), _token_price), "hourly": _rows(found.get("hourly"), _hourly)}
+    return {
+        "token_prices": _rows(found.get("tokens"), _token_price),
+        "package_usd_per_hour": number(found.get("per_package_hour")),
+        "hourly": _rows(found.get("hourly"), _hourly),
+    }
 
 
 def _credit(row: dict[str, Any]) -> dict[str, Any] | None:

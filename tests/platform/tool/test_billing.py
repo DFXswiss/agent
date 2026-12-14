@@ -34,6 +34,7 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
         "billing_active": False,
         "price_list_version": None,
         "token_prices": [],
+        "package_usd_per_hour": None,
         "hourly": [],
         "credits": [],
         "days": [],
@@ -94,8 +95,11 @@ def test_billing_of_an_org(tool: Tool, hub: HubFake, account: User) -> None:
 def test_customer_prices_the_web_leaves_out() -> None:
     """The customer prices are the hub's (`price_list.customer`); rows of another form are left out, as the web's
     `customerPrices` leaves them out."""
-    assert billing_module.customer_prices(None) == {"token_prices": [], "hourly": []}
-    assert billing_module.customer_prices({"tokens": {}, "hourly": "x"}) == {"token_prices": [], "hourly": []}
+    none = {"token_prices": [], "package_usd_per_hour": None, "hourly": []}
+    assert billing_module.customer_prices(None) == none
+    assert billing_module.customer_prices({"tokens": {}, "hourly": "x"}) == none
+    assert billing_module.customer_prices({"per_package_hour": "0.09"}) == none
+    assert billing_module.customer_prices({"per_package_hour": True}) == none
     customer = {
         "tokens": [
             {"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4},
@@ -112,7 +116,16 @@ def test_customer_prices_the_web_leaves_out() -> None:
     }
     assert billing_module.customer_prices(customer) == {
         "token_prices": [{"model": "a", "input_usd_per_million": 2, "output_usd_per_million": 4}],
+        "package_usd_per_hour": None,
         "hourly": [{"size": "standard", "usd_per_hour": 1}],
+    }
+    # the price list of the VM packages (owner rule of 2026-12-14): one runtime price per package of 1 CPU core and
+    # 2 GiB RAM and hour, beside the row of the dedicated Mac
+    packages = {"tokens": [], "per_package_hour": 0.09, "hourly": [{"size": "mac", "usd_per_hour": 1.5}]}
+    assert billing_module.customer_prices(packages) == {
+        "token_prices": [],
+        "package_usd_per_hour": 0.09,
+        "hourly": [{"size": "mac", "usd_per_hour": 1.5}],
     }
     assert billing_module.number(float("nan")) is None
 

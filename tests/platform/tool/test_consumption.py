@@ -205,10 +205,13 @@ def test_task_usage_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: 
         {**answer, "total": {"tokens": 1}},
         without_equivalent,
         no_total,
-        {key: value for key, value in answer.items() if key != "sizes"},
+        {**answer, "sizes": ["standard"]},
     ):
         consumption(hub).answers[task] = broken
         assert tool.run("task", "usage", "--task", task)[1]["reason"] == "response_invalid"
+    # a hub of the VM packages (owner rule of 2026-12-14) names no sizes: the records carry their cores themselves
+    consumption(hub).answers[task] = {key: value for key, value in answer.items() if key != "sizes"}
+    assert tool.run("task", "usage", "--task", task)[0] == 0
 
 
 @pytest.mark.usefixtures("fixed_now")
