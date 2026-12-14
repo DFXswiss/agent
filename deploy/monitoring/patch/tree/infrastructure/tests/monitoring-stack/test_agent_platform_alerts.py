@@ -29,6 +29,7 @@ UIDS = [
     "agent-runner-sync-fatal",
     "agent-runner-hub-disconnected",
     "agent-hub-database-per-task",
+    "agent-hub-pulls-read-slow",
     "agent-hub-database-growth",
     "agent-hub-data-volume-warning",
     "agent-hub-data-volume-critical",
@@ -61,6 +62,7 @@ UIDS = [
     "agent-hub-github-budget-person-held",
     "agent-hub-github-app-events-missing",
     "agent-hub-github-hook-silent",
+    "agent-hub-github-handoff-failed",
 ]
 
 

@@ -54,6 +54,8 @@ const MOBILE_DEVICE_SPECS = [
   '**/devices/ticketing.spec.ts',
   // the memory and CPU bars of a device card and the (i) of its capacity warning (DEVICE-CPU) on a phone too
   '**/devices/capacity.spec.ts',
+  // the task at a glance (TASK-GLANCE): the head of the task page, its pull requests and the waiting question on a phone
+  '**/devices/task-glance.spec.ts',
 ];
 /**
  * The time to interactive of 06-web.md section 12.2 (`performance.spec.ts`): measured on a quiet machine, so its

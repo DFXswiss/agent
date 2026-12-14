@@ -366,6 +366,7 @@ Nothing in it decides an access: the hub's access order of
    60 s, as the measuring device (P2).
    So quota measurement sees every request; the polls stay for windows no answer
    carries.
+   (Amended 2026-12-14, [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6: a runner's `401`, `403` or `402` of a further subscription may also name `record_version`; the relay names none, so the hub judges the relay's refusals by the time of its write of the record, as before.)
    The usage of a request for billing stays the guest's `usage` record (05-runner.md §10.4): the relay
    books nothing twice.
 8. *End.*

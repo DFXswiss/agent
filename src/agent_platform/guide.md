@@ -461,6 +461,16 @@ Every result that names one task carries `url` beside its `task_id`: the link of
 `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
+
+`task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
+It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
+Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
+A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
+`outstanding` means the hub knows the change is not in that branch; where it cannot know it, the stage is `unknown` (for example `carrier_unknown`), so never report an unknown stage as missing.
+A stage says only that the change is contained in that branch; the platform does not know a deployment, so never report one from it.
+`release_pull` names the release pull request that carried the change, or the open one that would; `reverted_by` names a merged revert.
+When your user asks whether a pull request exists, what state it is in or whether a change is on `develop`, `staging` or `main`, answer from `glance` and give the task's link.
 The link opens the task for everyone who may read it; a person who is signed out signs in first and lands on the task.
 Prompts and answers are encrypted on this computer; the hub never sees them.
 A task is created even
@@ -870,6 +880,7 @@ agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VM: state, size, runtime, command runs
 agent-platform session mac --session <session_id>             # its dedicated Macs: waiting, assigned (box), released
 agent-platform wg mac-booking --wg <wg_id>                    # the workgroup's booked Mac (24 h minimum); --book, --assign, --end
+agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48  # a member books it for an agent, 24 to 168 hours
 agent-platform mac restore --device <device_id> --box mini-01  # emergency path: DFU restore of a box (its operators)
 agent-platform device profile --device <device_id> --target control --vm arp-48c7da54 --seconds 30  # py-spy (operators)
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
@@ -1092,11 +1103,12 @@ workgroup's booking: at least 24 hours (Apple's macOS licence, section 3A(ii)), 
 organization, held by one agent of the workgroup at a time.
 An agent's `mac.request` takes the booked Mac from another agent of the workgroup at once, without a new minimum and
 without an erase (the other agent's running jobs end); its `mac.release` gives it back to the workgroup.
-`wg mac-booking --wg` shows the booking (state, minimum period, end, every holder), the agents that can take it and
-the prices; a member with write access books it with `--book <session_id> --hours <24-168>` for an agent of the
-workgroup (`conflict` with `exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict`
-with `other_device` for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed
-(`conflict` with `minimum_not_passed` before); only then is the Mac erased.
+`wg mac-booking --wg` shows the booking (state, minimum period, end, the newest 100 holders and with
+`holders_truncated` whether older ones exist), the agents that can take it and the prices; a member with write
+access books it with `--book <session_id> --hours <24-168>` for an agent of the workgroup (`conflict` with
+`exists` or `no_mac`), gives it to another agent with `--assign <session_id>` (`conflict` with `other_device`
+for an agent on another device), and ends it with `--end <booking_id>` once the 24 hours passed (`conflict` with
+`minimum_not_passed` before); only then is the Mac erased.
 While the booking lives, the workgroup's new sessions start on the device of the booked Mac.
 Its `mac.state` events carry `scope` `workgroup` and, for a move, `reason` `moved`.
 
