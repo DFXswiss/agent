@@ -13,6 +13,9 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
+
+from agent_runner import lifecycle
 from agent_runner.vm import lima
 from agent_runner.vm.pool import VmEnv
 from agent_runner.workvm.service import Bases
@@ -98,6 +101,41 @@ def test_drain_waits_for_a_call_whose_caller_was_cancelled() -> None:
 
     asyncio.run(scenario())
     assert order == ["call-ended", "drained"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_daemon_ends_its_loop_only_after_the_calls_still_running(fails: bool) -> None:
+    """The daemon's `serve` (`lifecycle._drained`) returns its code - or raises - only after a `limactl` call whose
+    caller was cancelled has ended (KOR-03: the deletion behind an abandoned start), as `asyncio.run` waited for it in
+    the default pool. Red without the drain: the code came back while the call still ran."""
+    order: list[str] = []
+    release = threading.Event()
+
+    def call() -> None:
+        assert release.wait(10)
+        order.append("call-ended")
+
+    async def served() -> int:
+        caller = asyncio.ensure_future(lima.blocking(call))
+        await asyncio.sleep(0.05)
+        caller.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await caller
+        threading.Timer(0.05, release.set).start()
+        if fails:
+            raise RuntimeError("serve failed")
+        return 3
+
+    async def scenario() -> int | str:
+        try:
+            code: int | str = await lifecycle._drained(served())
+        except RuntimeError:
+            code = "raised"
+        order.append("served")
+        return code
+
+    assert asyncio.run(scenario()) == ("raised" if fails else 3)
+    assert order == ["call-ended", "served"]
 
 
 def test_workgroup_vms_call_limactl_in_its_own_pool() -> None:
