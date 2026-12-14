@@ -1,0 +1,4 @@
+{
+  "orchestrator_model": "claude-opus-5-5",
+  "default_handling": "orchestrator"
+}

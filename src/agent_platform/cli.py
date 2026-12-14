@@ -28,6 +28,7 @@ from agent_platform import (
     claude,
     diagnose,
     grouping,
+    handling,
     lookup,
     mainagents,
     membership,
@@ -480,12 +481,15 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
     """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
     hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
     answer (`tasks.existing_task`). `--monitor [INTERVAL]` is `--mode monitor`, and its interval, checked before
-    anything is sent, is set once the task exists (`monitors.set_interval`, ADR-940 section 1)."""
+    anything is sent, is set once the task exists (`monitors.set_interval`, ADR-940 section 1). `--handling`
+    (ADR-1012) is checked, and the hub's switch asked, before anything is written (`handling.chosen`); without it no
+    handling is sent, and the hub applies the organization's preselection."""
     modes = args.mode
     interval = None
     if args.monitor is not None:
         modes = monitors.with_monitor(args.mode)
         interval = monitors.interval_seconds(args.monitor) if args.monitor else None
+    chosen = handling.chosen(account, args.handling, handling.STARTED)
     try:
         created = tasks.task_create(
             account,
@@ -499,6 +503,7 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             task=args.id,
             model_id=args.model,
             blobs=tasks.attached(account, args.attach) if args.attach else None,
+            handling=chosen,
         )
     except PlatformError as error:
         created = _created_before(account, args, error)
@@ -533,11 +538,14 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
 
 
 def cmd_task_capture(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`."""
+    """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`. `--handling` takes
+    only `todo` (ADR-1012), checked with the hub's switch before anything is written; without it nothing is sent (the
+    hub stores a captured task as `todo`)."""
+    chosen = handling.chosen(account, args.handling, handling.CAPTURED)
     try:
-        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id)
+        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id, chosen)
     except PlatformError as error:
-        return _created_before(account, args, error)
+        return _created_before(account, args, handling.refusal(error))
 
 
 def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -545,8 +553,9 @@ def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) 
 
 
 def cmd_task_start(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    chosen = handling.chosen(account, args.handling, handling.STARTED)
     text = None if args.text is None else text_argument(args, context)
-    return tickets.task_start(account, args.task, text, args.model)
+    return tickets.task_start(account, args.task, text, args.model, chosen)
 
 
 def cmd_task_replies(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -605,7 +614,14 @@ def writing(work: Work) -> Handler:
 
 
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
-MODEL_HELP = "the task's model, a model ID of `agent-platform models` (default: the model of your settings)"
+MODEL_HELP = (
+    "the task's model, a model ID of `agent-platform models` (default: the organization's role model of the task's"
+    " handling while task handling is on, else the model of your settings)"
+)
+STARTED_HELP = (
+    "how the task is handled: session (one session works on it) or orchestrator (a main session that writes no code"
+    " and coordinates subagents); default: the hub applies the organization's (`org task-handling`)"
+)
 
 
 def _account_commands(tree: Tree) -> None:
@@ -839,6 +855,7 @@ def _task_commands(tree: Tree) -> None:
         " 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
+    sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)
     sub.add_argument(
         "--id",
         help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
@@ -994,6 +1011,11 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         "--id",
         help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
     )
+    sub.add_argument(
+        "--handling",
+        choices=handling.VALUES,
+        help="todo: a captured task is only the task, nothing starts (the only one)",
+    )
     _ticket_arguments(sub, edit=False)
     sub = tree.add(
         group,
@@ -1022,6 +1044,12 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
     sub.add_argument("--model", help=MODEL_HELP)
+    sub.add_argument(
+        "--handling",
+        choices=handling.VALUES,
+        help="session or orchestrator, changed before the start (default: the task's handling; a to-do starts as"
+        " session)",
+    )
     sub = tree.add(
         group,
         "replies",

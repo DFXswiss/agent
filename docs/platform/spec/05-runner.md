@@ -2457,7 +2457,10 @@ What stays on the runner is execution, its own check, measurement and reporting:
   order; a list holding a row the runner cannot read is no complete projection and neither ends nor revokes an entry
   it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
   `doctor` and `operator_quota` show the token files only.
-- **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (the task's model, else for a
+- **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
+  its own `model_id` or the executor model the hub chose for a subagent of an orchestrator task at any depth whose
+  request named no model, ADR-1012 §4 -, else the
+  task's model, else for a
   child whose parent runs on another device its parent's model (§13, ADR-631 §7), else the owner's `model_id`) if the
   catalog allows it for the ordered access kind, else the catalog default (`platform`:
   `deepseek/deepseek-v4.1-flash-1017`; API key/subscription: Claude Code default, no `--model`). A required model
@@ -2745,10 +2748,14 @@ what the runner does: it carries the order out and reports facts.
   does not list yet - a subagent starts right after its `subagent.request` - starts on the order the registration
   answer named for it (`child_access`) and on nothing else: no entry of its parent or of its task stands in for a
   decision (the former stand-ins of HOT-31 ended). `sessions[].model_required` (optional, default false; anything
-  but a boolean fails the step) marks `model_id_pref` as the model chosen for the task: the runner never replaces
-  it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A subagent's own
-  `model_id` is required the same way; the registration names it to the hub (`child_model`). A subagent that names
-  none runs the task's model as a required model as well: the hub decides its access for that model and names it
+  but a boolean fails the step) marks `model_id_pref` as a model a person chose - the session's requested model that
+  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`): the runner never
+  replaces it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A role
+  model or an executor model the hub chose (ADR-1012 §4) is a preference: named as `model_id_pref` without
+  `model_required`, like the owner's default. A subagent's own `model_id` is required the same way; the registration
+  names it to the hub (`child_model`). A subagent that names none runs the task's model - required only when a person
+  chose it; in an orchestrator task the executor model, a preference - and the hub decides its access for that model
+  and names it
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
@@ -4280,7 +4287,11 @@ list yet has its parent's profile. It enforces the effective profile three times
 - **Operations:** right after the formal checks of every request (`profiles.check.operation`): a type outside the
   profile is rejected locally with `rights_denied` and a sentence that names the profile and who can change it (a
   person for a main session, the parent for a child). `subagent.request` with `profile` needs a name known in the
-  workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
+  workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`. A
+  session whose effective profile is the built-in `task_orchestrator` (the main session of a task handled by an
+  orchestrator session, [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a
+  known name: the hub checks the child's profile against the ceiling without the computed profile and answers the
+  child's own effective profile as `child_profile`, which the runner keeps for the child instead of its parent's.
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -4291,7 +4302,9 @@ list yet has its parent's profile. It enforces the effective profile three times
 
 Every session start carries the profile in `POST /v1/sessions` (`profile`, guests 0.4.0 and later: the guest does
 not offer the excluded tools and records an excluded operation as locally rejected) and one harness line naming the
-profile. Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
+profile. The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
+`orchestrator` or `task_orchestrator`, and gives the main session of `task_orchestrator` the brief "Orchestrator
+session" of the rules (ADR-1012 §2). Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
 duties are §12.1 and 03-api.md §9.
 
 **Process analysis** (KOR-53, [ADR-097](../adr/097-process-analysis.md)): the read tools `get_usage`, `list_audit`,
@@ -4607,7 +4620,10 @@ every call raises `rate_limited` with the remaining wait before any request. Her
 with every answer form.
 
 **Bridge** (`agent_runner.telegram`, runner migration `0077_telegram`, tables `runner.telegram_poll`,
-`runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, 02-data-model.md §4), aligned by the
+`runner.telegram_update`, `runner.telegram_out` and `runner.telegram_notice`, and since ADR-993
+`runner.telegram_question` of runner migration `20261211193735_telegram_question`: the orchestrator's questions the
+mirror sent as a poll or as answer buttons, whose first vote or press of a linked account becomes its prompt and which
+are closed after it, `telegram.questions`; 02-data-model.md §4), aligned by the
 reconcile step 8 (§2.2) and every 5 s by the daemon task `telegram`; per owner two asyncio tasks, the poller and the
 mirror; no blocking call runs on the runner's event loop and no network wait inside a transaction:
 

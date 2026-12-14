@@ -66,6 +66,10 @@
         true
       ],
       "description": "the user's hosted orchestrator (ADR-320 section 1); absent for every other task"
+    },
+    "handling": {
+      "$ref": "../common.json#/$defs/task_handling",
+      "description": "how the task is handled, when the request named it (ADR-1012 section 1); absent otherwise"
     }
   },
   "required": [

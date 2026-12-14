@@ -547,6 +547,7 @@ def test_session_allowed_is_unchanged() -> None:
         ("monitor", "show"),
         ("task", "pause"),
         ("task", "resume"),
+        ("telegram", "ask"),  # ADR-993: builds a question block, calls nobody
     )
 
 
