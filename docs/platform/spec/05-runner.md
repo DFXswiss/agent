@@ -2537,7 +2537,8 @@ Deltas of different subscriptions are not merged.
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
   `stopped` or `failed` (observer `contexts.checkpoint`), every `CONTEXT_INTERVAL_SECONDS` (600) while it is
-  `working`, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
+  `working` - counted from the start of the turn when the checkpoint before was taken (`store.working_since`), so
+  the idle time before a turn never makes a second checkpoint of it -, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.

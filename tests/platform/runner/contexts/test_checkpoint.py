@@ -686,6 +686,94 @@ def test_working_sessions_are_checkpointed_periodically(rig: Rig) -> None:
     run(rig, body)
 
 
+SECOND_TURN = TURN + (
+    b'{"type":"user","message":{"role":"user","content":"again"}}\n'
+    b'{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}\n'
+)
+
+
+async def idle_for(env: Any, sid: str, seconds: int) -> None:
+    """The session's last checkpoint (or turn's start) lies `seconds` back: it sat idle that long."""
+    async with env.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE runner.context_session SET last_at = last_at - make_interval(secs => %s) WHERE session_id = %s",
+            (seconds, sid),
+        )
+
+
+def test_a_short_turn_after_a_long_idle_gets_one_checkpoint_at_its_end(rig: Rig) -> None:
+    """2026-12-13/14: a session idle for longer than the interval got a periodic checkpoint seconds after its next
+    prompt (session 01a265b0: working 10:28:03, saved 10:28:14, idle 10:28:20, saved 10:28:42), so every short turn
+    left two full copies. The interval counts working time: the turn's end alone takes its checkpoint."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        assert len(await objects(ck)) == 1
+        await idle_for(env, sid, 3600)
+        ck.guest.archives[sid] = archive(transcript=SECOND_TURN)  # the next turn writes its prompt
+        await observe(ck, sid, state="working", at=AT)
+        assert await worker.round() == 0  # no periodic checkpoint for the hour the session sat idle
+        assert len(await objects(ck)) == 1
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1  # the turn's end with its new content is taken
+        assert len(await objects(ck)) == 2
+        assert sum("checkpoint_taken" in line for line in ck.lines) == 2
+
+    run(rig, body)
+
+
+def test_a_long_turn_is_still_checkpointed_every_interval_of_work(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        await idle_for(env, sid, 3600)
+        ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
+        await observe(ck, sid, state="working", at=AT)
+        assert await worker.round() == 0
+        await idle_for(env, sid, 601)  # the turn works longer than the interval
+        assert await worker.round() == 1
+        assert len(await objects(ck)) == 2
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("dropped", [True, False])
+def test_a_turn_after_an_unsaved_one_is_checkpointed_at_once(rig: Rig, dropped: bool) -> None:
+    """The clock moves only after a taken request: a session whose last request was dropped, or one that is still due
+    (postponed), keeps the time of its last checkpoint, so its next turn is saved in the first round as before."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
+        await observe(ck, sid, state="idle", at=AT)  # a request the next round has not taken yet
+        async with env.pool.connection() as conn:
+            if dropped:
+                [due] = await store.due(conn, ck.contexts.now())
+                await store.drop_due(conn, sid, due_at=due.due_at, at=ck.contexts.now())
+            else:
+                await store.postpone(conn, sid, next_at=ck.contexts.now() + timedelta(hours=2))
+        await idle_for(env, sid, 3600)
+        await observe(ck, sid, state="working", at=AT)
+        async with env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT last_at <= %s FROM runner.context_session WHERE session_id = %s",
+                (ck.contexts.now() - timedelta(seconds=3000), sid),
+            )
+            assert (await cur.fetchone()) == (True,)  # the clock did not move
+            if dropped:
+                assert await store.mark_periodic(conn, interval_s=600.0, at=ck.contexts.now()) == 1
+
+    run(rig, body)
+
+
 def test_an_unexpected_error_of_a_checkpoint_postpones_it(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, sid = await prepared(env)
