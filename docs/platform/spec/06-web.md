@@ -795,7 +795,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   Such a row says so in that word, by its status (the hub's `need`; a token file's from its readability): "Login needed", "Check needed" or "Login being renewed".
   In place of the time such a row shows the cause of its need when it has one, for example "the provider refused the subscription".
   A token file that is not readable has a need only once a device has read it, which the browser builds from its readability ("the provider does not show the quota"); one no device has read has none and shows nothing in that place.
-  A subscription that asks for a login or a check, or holds no token, has that one action as a button, and the login opens on the page.
+  A record that asks its owner for a login or a check has that one action as a button ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
+  A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
   (unchanged), which keeps everything described below: the
