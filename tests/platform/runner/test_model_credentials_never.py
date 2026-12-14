@@ -52,6 +52,9 @@ CENTRAL_KINDS = ("google_api_key", "google_subscription")
 """The kinds that stay the central executor's (the relay-only family)."""
 DIRECT_KINDS = ("openai_api_key", "openai_subscription")
 """The second program's kinds, handled like the first program's (owner decision of 2026-12-14)."""
+CK_KINDS = ("openai_api_key", "openai_subscription")
+"""The second agent program's kinds: records under the owner's `CK` like the first program's (owner decision of
+2026-12-14)."""
 REQUEST_KINDS = ("model.check", "model.login")
 FORBIDDEN = re.compile(
     r"google_api_key|google_subscription|model\.check"
@@ -112,6 +115,15 @@ def test_the_closed_lists_of_the_runner_hold_only_the_direct_family() -> None:
     assert {provision.SECRET_FIELDS[kind] for kind in DIRECT_KINDS} == {"key", "token"}
     assert provision.family_of("antigravity-cli") is None  # relay-only: no direct path
     assert not any(FORBIDDEN.search(feature) for feature in ws.FEATURES)
+
+
+def test_the_second_program_kinds_are_ck_records() -> None:
+    """The reader set of the second program's records is exactly the first program's: the runner opens them under the
+    owner's `CK` like `anthropic_api_key` and `claude_subscription` (owner decision of 2026-12-14)."""
+    for kind in CK_KINDS:
+        assert kind in runner_credential.KINDS
+        assert not FORBIDDEN.search(f'x = "{kind}"'), kind
+    assert {"anthropic_api_key", "claude_subscription"} <= runner_credential.KINDS
 
 
 def _handled_kinds() -> dict[str, Any]:

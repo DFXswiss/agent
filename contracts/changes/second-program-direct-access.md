@@ -55,6 +55,8 @@ kept): the guest gateway injects it.
 - `PUT /v1/device/credentials/{owner}/{kind}` gains the optional `renewal` (`const true`); the body carries exactly one
   of `request_id` and `renewal` (`oneOf`), so every body that was valid stays valid and a body without either stays
   invalid (fixture `invalid/without-request.json`).
+  The schema file is the hub side's, byte-identical in both pull requests; its change document is
+  `contracts/changes/ADR-1027-second-program-credentials.md` (PR-A/B); this document describes the runner's side of it.
   It is the first program's renewal write on `/v1/device/subscriptions/{id}` (a body without `request_id`) with the one
   field this endpoint needs.
   Fixtures: `valid/renewal.json`, `invalid/renewal-and-request.json`, `invalid/renewal-false.json`.
