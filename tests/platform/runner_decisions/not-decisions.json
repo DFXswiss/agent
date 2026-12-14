@@ -459,6 +459,9 @@
       "SELFTEST_POLL_S": "transport",
       "_admission": "format"
     },
+    "agent_runner.vm_size": {
+      "takes_budget": "format"
+    },
     "agent_runner.vnc.requests": {
       "MARGIN_SECONDS": "transport"
     },

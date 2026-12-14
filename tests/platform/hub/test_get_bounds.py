@@ -266,6 +266,11 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
     "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
+    # ADR-1106: the workgroup's one live booking with its holders (each an explicit move by a member or an agent's
+    # `mac.request`, within at most 168 hours) and at most 200 agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
+    "/v1/workgroups/{wg}/mac-booking": (
+        "structural: the workgroup's one booking with the holders of its at most 168 hours and at most 200 agents"
+    ),
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag
