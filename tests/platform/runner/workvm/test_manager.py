@@ -2234,6 +2234,31 @@ def test_the_disk_quota_holds_requests_and_the_pool(world: World) -> None:
     assert caught.value.code == "timeout"
 
 
+def test_on_a_class_that_is_not_sold_the_quota_counts_the_former_disks(world: World) -> None:
+    """Owner rule of 2026-12-14: a device of class M5 holds as many work VMs as before the packages. Its quota counts
+    each VM with the disk of its former size (50 GiB for 4 cores), not with the 60 GiB of 4 packages: two 4-core VMs fit
+    a quota of 110 GiB there, while a device of the sold class M6 lets only one of them through."""
+    world.settings = manager_module.Settings(
+        **{**world.settings.__dict__, "slots": 3, "disk_quota_gib": 110, "queue_seconds": 2, "vm_class": "M5"}
+    )
+
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
+        return [await request(vms), await request(vms, {}, session(CHILD, task_id=TASK_B))]
+
+    first, second = world.run(body)
+    assert (first["created"], second["created"]) == (True, True)
+
+
+def test_on_the_sold_class_the_quota_counts_the_disks_of_the_packages(world: World) -> None:
+    world.settings = manager_module.Settings(
+        **{**world.settings.__dict__, "slots": 3, "disk_quota_gib": 110, "queue_seconds": 2, "vm_class": "M6"}
+    )
+    assert world.run(request)["created"] is True
+    with pytest.raises(OperationFailed) as caught:
+        world.run(lambda vms: request(vms, {}, session(CHILD, task_id=TASK_B)))  # 60 + 60 > 110: waits, times out
+    assert caught.value.code == "timeout"
+
+
 def test_without_a_disk_quota_the_disk_is_not_checked(world: World) -> None:
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "disk_quota_gib": 0})
     assert world.run(request)["created"] is True

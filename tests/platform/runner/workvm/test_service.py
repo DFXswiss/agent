@@ -475,6 +475,7 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
         "workvm_disk_quota_gib": 0,
+        "vm_class": "M6",  # the device's class (`vm.device_class`)
         "workvm_queue_seconds": 900,
         "workvm_ssh_port_base": 47200,
         "workvm_template": None,

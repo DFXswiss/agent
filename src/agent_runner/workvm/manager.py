@@ -1528,7 +1528,7 @@ class WorkVms:
                 async with self.slot_lock:
                     slot = await self._free_slot()
                     fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
-                    disk = await self._disk_fits(disk_gib)
+                    disk = await self._disk_fits(disk_gib, cpus)
                     if fits and not disk and waiter.admit is not None:
                         waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
                     if slot is not None and fits and disk:
@@ -1937,7 +1937,7 @@ class WorkVms:
             if await self._free_slot() is None:
                 return False
             fits, _free = await self._fits(memory_mib, kind=kind)
-            return fits and await self._disk_fits(disk_gib)
+            return fits and await self._disk_fits(disk_gib, cpus)
 
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
         """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (CPU; the RAM
@@ -2179,7 +2179,7 @@ class WorkVms:
                 len(await records.pool(self.deps.db)) >= settings.pool_size
                 or slot is None
                 or not (await self._fits(2 * memory_mib))[0]
-                or not await self._disk_fits(2 * self.deps.settings.sizes[POOL_CPUS][2])
+                or not await self._disk_fits(2 * self.deps.settings.sizes[POOL_CPUS][2], POOL_CPUS, count=2)
             ):
                 return 0
             lima_name = self.deps.lima_for(slot).name(_lima_suffix())
@@ -2221,17 +2221,24 @@ class WorkVms:
         except Exception as error:  # the sweep deletes the instance as an orphan later (HOT-59)
             self.deps.log(f"runner.workvm pool_delete_failed slot={entry.slot} {self._unexpected(error)}")
 
-    async def _disk_fits(self, disk_gib: int) -> bool:
-        """The disk of a new VM fits the device (the disks of every VM that is not deleted, of every kind, stay within
-        the VM volume less its host reserve: `Deps.disk_room_gib`, ADR-1085 D3) and the work VMs' own quota
-        (`WORKVM_DISK_QUOTA_GIB`, when configured)."""
+    async def _disk_fits(self, disk_gib: int, cpus: int, count: int = 1) -> bool:
+        """The disk of `count` new VMs of `cpus` cores (`disk_gib` together) fits the device (the disks of every VM that
+        is not deleted, of every kind, stay within the VM volume less its host reserve: `Deps.disk_room_gib`, ADR-1085
+        D3 - only on a device of the sold class) and the work VMs' own quota (`WORKVM_DISK_QUOTA_GIB`, when configured).
+        On a device of a class that is not sold (M5) the quota counts every VM with the disk of its former size
+        (`vm_size.former_disk_gib`, `records.former_disk_in_use`): the disks follow the cores now, and the quota must
+        not hold back a VM it let through before the packages."""
         room = await self.deps.disk_room_gib()
         if room is not None and room < disk_gib:
             return False
-        quota = self.deps.settings.disk_quota_gib
-        if quota == 0:
+        settings = self.deps.settings
+        if settings.disk_quota_gib == 0:
             return True
-        return await records.disk_in_use(self.deps.db, self.deps.settings.sizes[POOL_CPUS][2]) + disk_gib <= quota
+        if vm_size.sold(settings.vm_class):
+            used, need = await records.disk_in_use(self.deps.db, settings.sizes[POOL_CPUS][2]), disk_gib
+        else:
+            used, need = await records.former_disk_in_use(self.deps.db), count * vm_size.former_disk_gib(cpus)
+        return used + need <= settings.disk_quota_gib
 
     async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
         """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running

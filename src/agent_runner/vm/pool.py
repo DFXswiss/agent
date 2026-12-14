@@ -694,7 +694,11 @@ class Pool:
         """The disk a new workgroup VM may still be promised (`capacity.disk_room_gib`, ADR-1085 D3): the VM volume less
         the host reserve less the disks of every VM of the device that is not deleted - the workgroup VMs' rows, the
         other areas' VMs (`Usage.disk_gib`) - and of those in flight without a row (the clones of `disk_reserved`, the
-        pool VMs being filled). None: the volume's size is unknown. Call it under `slot_lock`."""
+        pool VMs being filled). None: no bound - a device of a class that is not sold (M5: the owner's rule that only
+        the sold class never overbooks the disk, so such a device holds as many VMs as before) or a volume of unknown
+        size. Call it under `slot_lock`."""
+        if not vm_size.sold(self.env.settings.vm_class):
+            return None
         total = self.env.disk_total_gib()
         if total is None:
             return None

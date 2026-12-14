@@ -176,7 +176,7 @@ from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.vm import guest_stand, records
-from agent_runner.vm.capacity import Candidate, Capacity, lru_victim, vm_footprint_mib
+from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB, Candidate, Capacity, lru_victim, vm_footprint_mib
 from agent_runner.vm.extensions import Retire
 from agent_runner.vm.golden_cleanup import GoldenCleanup
 from agent_runner.vm.golden_switch import SWITCH_STATES, GoldenSwitch, judge
@@ -1363,8 +1363,11 @@ class VmManager:
         need = vm_footprint_mib(env.settings.memory_mib)  # with its host share
         # no check of the CPU: a session the hub placed is not sent back because the device is busy (ADR-819 section 8)
         disk = env.disk_free_mib()
-        if disk is not None and disk < env.settings.disk_gib * 1024:
-            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=env.settings.disk_gib * 1024)
+        # the free disk a new VM needs: its disk on the sold class; on another class (M5) the former 20 GiB, so such a
+        # device takes as many VMs as before the packages
+        free_need_gib = env.settings.disk_gib if vm_size.sold(env.settings.vm_class) else LEGACY_VM_DISK_GIB
+        if disk is not None and disk < free_need_gib * 1024:
+            self._refuse(wg_id, "disk", disk_free_mib=disk, need_mib=free_need_gib * 1024)
         if disk_gib:
             room = await self.pool.disk_room_gib()
             if room is not None and room < disk_gib:

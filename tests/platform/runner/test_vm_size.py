@@ -27,9 +27,12 @@ def test_the_catalogue_has_the_twelve_sizes() -> None:
 
 
 def test_the_copy_is_the_one_catalogue_of_the_contracts() -> None:
-    """ADR-1085 D14: `contracts/vm/packages.json` is the one catalogue, per device class; the runner keeps a copy this
-    test compares (the runner reads no contract at run time)."""
-    found = json.loads((ROOT / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8"))
+    """ADR-1085 D14: `contracts/vm/packages.json` is the one catalogue, per device class; the runner ships it byte for
+    byte as package data and takes every figure from it (no figure of a class is a constant of the code)."""
+    contract = (ROOT / "contracts" / "vm" / "packages.json").read_bytes()
+    shipped = (ROOT / "src" / "agent_runner" / vm_size.CATALOGUE_FILE).read_bytes()
+    assert shipped == contract
+    found = json.loads(contract.decode("utf-8"))
     assert (found["cores_min"], found["cores_max"]) == (vm_size.MIN_CPUS, vm_size.MAX_CPUS)
     assert (found["error_code"], found["message"]) == (vm_size.CODE, vm_size.SENTENCE)
     classes = {
@@ -57,6 +60,13 @@ def test_the_classes_of_the_devices() -> None:
     assert vm_size.memory_of(4, 8192) == 8192
     with pytest.raises(VmSizeInvalid):
         vm_size.memory_of(4, 24576)
+
+
+def test_only_the_sold_class_never_overbooks_and_the_former_disks_for_the_other() -> None:
+    """The disk is never overbooked only on the sold class (M6); a device of another class (M5) counts the former disks
+    in today's checks: 50 GiB up to 4 cores, 100 up to 8, 200 above (the former standard, large and xlarge)."""
+    assert (vm_size.sold(vm_size.M6), vm_size.sold(vm_size.M5)) == (True, False)
+    assert [vm_size.former_disk_gib(n) for n in (1, 4, 5, 8, 9, 12)] == [50, 50, 100, 100, 200, 200]
 
 
 def test_a_class_of_its_own_ratio_sizes_with_it(monkeypatch: pytest.MonkeyPatch) -> None:

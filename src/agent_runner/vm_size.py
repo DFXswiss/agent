@@ -15,7 +15,13 @@ Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid
 class of the device the VM runs on - `M6`, sold to every organization, 2 GiB RAM and 15 GiB disk per core; `M5`, an
 operator's own workspace device, never sold and never charged, for the time being with the ratio of `M6` (`interim`:
 the owner decides its own ratio later; the runner uses the ratio like any other). The class is a property of the
-device that the hub keeps and delivers (`vm_class` of the device state); the runner never chooses it.
+device that the hub keeps and delivers (`vm_class` of the device state); the runner never chooses it. Every figure -
+the bounds, each class's ratio, the code and the fixed sentence - comes from the catalogue the runner ships
+(`CATALOGUE_FILE`, a byte copy of `contracts/vm/packages.json`).
+
+Only a sold class (`sold`, M6) never overbooks the disk (`vm.capacity.disk_room_gib`); on a device of another class
+(M5) the disk checks stay as before the packages: they count the former disks (`former_disk_gib`), so such a device
+holds at least as many VMs at once as before.
 A request still names only cores, and the declarations of ADR-390 keep the package's figures (`memory_of`, `disk_of`:
 twice the cores in GiB, 15 GiB per core - the public rule); the VM gets the RAM and disk of its device's class
 (`memory_mib(cpus, vm_class)`, `disk_gib(cpus, vm_class)`, `catalogue(vm_class)`). Without a class - an older hub, or
@@ -26,16 +32,16 @@ before the classes. The names the CI area uses (`VmSizeInvalid`, `cpus`, `name_g
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from importlib import resources
 from types import MappingProxyType
+from typing import Any
 
-MIN_CPUS = 1
-MAX_CPUS = 12
-MIB_PER_CPU = 2048
-"""The RAM of one package (class `M6`)."""
-GIB_PER_CPU = 15
-"""The disk of one package (class `M6`, ADR-1085 D3)."""
+CATALOGUE_FILE = "vm_packages.json"
+"""The catalogue the runner ships (package data): a byte copy of `contracts/vm/packages.json`, the one configured value
+of every class's ratio (a test keeps the two equal); no figure of a class is a constant of the code."""
 
 
 @dataclass(frozen=True)
@@ -50,15 +56,31 @@ class VmClass:
     """The ratio is set for the time being (`interim` of the catalogue)."""
 
 
+def _load() -> dict[str, Any]:
+    return dict(json.loads(resources.files("agent_runner").joinpath(CATALOGUE_FILE).read_text(encoding="utf-8")))
+
+
+_CATALOGUE = _load()
 M6 = "M6"
 M5 = "M5"
 CLASSES: Mapping[str, VmClass] = MappingProxyType(
     {
-        M6: VmClass(M6, MIB_PER_CPU, GIB_PER_CPU, sold=True),
-        # the ratio of M5 is open; for the time being the ratio of M6 (owner decision of 2026-12-14)
-        M5: VmClass(M5, MIB_PER_CPU, GIB_PER_CPU, sold=False, interim=True),
+        name: VmClass(
+            name,
+            int(entry["memory_mib_per_core"]),
+            int(entry["disk_gib_per_core"]),
+            sold=bool(entry["sold"]),
+            interim=bool(entry.get("interim", False)),
+        )
+        for name, entry in _CATALOGUE["classes"].items()
     }
 )
+MIN_CPUS = int(_CATALOGUE["cores_min"])
+MAX_CPUS = int(_CATALOGUE["cores_max"])
+MIB_PER_CPU = CLASSES[M6].memory_mib_per_core
+"""The RAM of one package (class `M6`, the class sold)."""
+GIB_PER_CPU = CLASSES[M6].disk_gib_per_core
+"""The disk of one package (class `M6`, ADR-1085 D3)."""
 DEFAULT_CLASS = M6
 """The class of a device whose hub names none (an older hub) and before the first device state (module docstring)."""
 
@@ -73,15 +95,29 @@ def vm_class(value: object) -> str:
     return value
 
 
-CODE = "vm_size_invalid"
-SENTENCE = (
-    "A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12,"
-    " 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB)."
-)
+CODE = str(_CATALOGUE["error_code"])
+SENTENCE = str(_CATALOGUE["message"])
 CORES_MISSING = "cores missing"
 OLD_NAMES: Mapping[str, int] = MappingProxyType({"standard": 4, "large": 8, "xlarge": 12})
 """The former size names and their cores, for stored history and an older device configuration only; never accepted
 in a request."""
+FORMER_DISK_GIB: Mapping[str, int] = MappingProxyType({"standard": 50, "large": 100, "xlarge": 200})
+"""The disk of a work VM of each former size (ADR-390 section 3): what a device of a class that is not sold counts in
+the work VMs' own disk quota, so it holds as many VMs as before the packages (`former_disk_gib`)."""
+
+
+def sold(vm_class: str) -> bool:
+    """Whether the class is sold (`sold` of the catalogue): only there is the disk never overbooked (ADR-1085 D3)."""
+    return CLASSES[vm_class].sold
+
+
+def former_disk_gib(cpus: int) -> int:
+    """The disk of the smallest former size with at least `cpus` cores (`FORMER_DISK_GIB`): 50 GiB up to 4 cores,
+    100 up to 8, 200 above - the figure the disk checks of today count on a device of a class that is not sold."""
+    names = [name for name, cores in OLD_NAMES.items() if cores >= cpus]
+    return FORMER_DISK_GIB[names[0] if names else "xlarge"]
+
+
 _REASON_LIMIT = 64
 """Characters of a value named in a reason at most (a long or odd value is cut, never echoed whole)."""
 

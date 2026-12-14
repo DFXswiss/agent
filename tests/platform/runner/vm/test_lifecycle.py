@@ -421,6 +421,25 @@ def test_a_new_vm_whose_disk_the_device_cannot_promise_is_refused(harness: Harne
     assert (promised, reserved) == (2 * disk, 0)  # the rows hold the disks; nothing stays reserved
 
 
+def test_a_device_of_a_class_that_is_not_sold_keeps_its_disk_behaviour(harness: Harness) -> None:
+    """Owner rule of 2026-12-14: only the sold class (M6) never overbooks the disk. A device of class M5 (the operator's
+    own) refuses no clone for the disk sum and needs only the former 20 GiB of free disk, so it holds as many VMs at
+    once as before the packages."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0, vm_class="M5")
+    stop_vm_of(harness)
+
+    async def body(manager: VmManager) -> Any:
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 1  # an M6 device would refuse
+        manager.env.disk_free_mib = lambda: capacity.LEGACY_VM_DISK_GIB * 1024  # the former need, not 60 GiB
+        return await manager.ensure_vm(ORG, WG_B), await manager.pool.disk_room_gib()
+
+    row, room = harness.run(body)
+    assert row.state == "running"
+    assert room is None
+    assert not [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+
+
 def test_a_workgroup_vm_from_before_the_packages_counts_with_its_former_disk(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
