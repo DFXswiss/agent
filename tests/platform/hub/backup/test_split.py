@@ -1,17 +1,17 @@
-"""The split form of a backup (`agent_hub.backup.export`): the hub-wide tables once in the hub-wide file, the org files
-without them and bound to it; the restore of a split backup and of split files next to self-contained ones, the
-refusals of files that do not belong together, and the commands `agent-hub export --hub-wide` and
-`--hub-wide-file`."""
+"""The split form of a backup (`agent_hub.backup.export.write_split`): the hub-wide tables once in the hub-wide file,
+the org files without them and bound to it, all from one snapshot while the hub keeps writing; the restore of a split
+backup and of split files next to self-contained ones, the refusals of files that do not belong together, and the
+command `agent-hub export --split --out-dir`."""
 
 from __future__ import annotations
 
-import dataclasses
 import hashlib
 import io
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import Any, BinaryIO
 from uuid import UUID
 
 import pytest
@@ -20,50 +20,61 @@ from agent_hub import cli as main_cli
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.query import verify as verify_audit
 from agent_hub.backup import cli as backup_cli
+from agent_hub.backup import export as export_module
 from agent_hub.backup import restore as restore_module
 from agent_hub.backup.export import (
     HUB_WIDE_FORMAT,
-    HubWideMismatch,
-    HubWideRef,
+    HUB_WIDE_NAME,
+    OrgUnknown,
     hub_wide_signed_text,
     line,
-    write_export,
-    write_hub_wide,
+    org_file_name,
+    write_split,
 )
-from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, Source, hub_wide_reference, restore
+from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, Source, restore
 from agent_hub.backup.tables import HUB_WIDE, RULES
 from agent_hub.config import load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
-from tests.platform.hub.backup.support import Estate, Json, lines, resign, table_rows
+from tests.platform.hub.backup.support import Estate, Json, lines, resign, rows_of, table_rows
 from tests.platform.hub.conftest import HubDatabase, hub_environ
+from tests.platform.hub.orgs.support import new_id
 
 Change = Callable[[list[Json]], None]
+Files = dict[str, bytes]
 CHANGED_ON_EXPORT = {"agent", "ceremony", "device_presence", "device_vm_queue", "row_history"}
 """The tables whose exported rows differ from the stored ones on purpose (`agent_hub.backup.tables`)."""
 
 
-def hub_wide(estate: Estate) -> bytes:
-    """The hub-wide file of the estate at the hub clock."""
-    out = io.BytesIO()
-    with estate.hub.pool.connection() as connection:
-        connection.autocommit = True
-        write_hub_wide(connection, estate.hub.config.signer(), out, estate.hub.clock())
-    return out.getvalue()
+class _Kept(io.BytesIO):
+    """A file of a split backup in memory: its bytes are kept when the export closes it."""
+
+    def __init__(self, files: Files, name: str) -> None:
+        super().__init__()
+        self._files, self._name = files, name
+
+    def close(self) -> None:
+        self._files[self._name] = self.getvalue()
+        super().close()
 
 
-def reference(estate: Estate, source: Source) -> HubWideRef:
-    signer = estate.hub.config.signer()
-    return hub_wide_reference(source, signer.key_id, signer.public_key)
+def split_backup(
+    estate: Estate, orgs: Sequence[str] = (), before: Callable[[str], None] | None = None
+) -> tuple[Files, dict[str, int]]:
+    """One split backup of the estate at the hub clock, in memory; `before` runs before each file is opened."""
+    files: Files = {}
 
+    @contextmanager
+    def open_file(name: str) -> Iterator[BinaryIO]:
+        if before is not None:
+            before(name)
+        with _Kept(files, name) as out:
+            yield out
 
-def split(estate: Estate, org: str, shared: bytes) -> bytes:
-    """The org file of the split form that names the hub-wide file `shared`."""
-    out = io.BytesIO()
     with estate.hub.pool.connection() as connection:
         connection.autocommit = True
         signer, now = estate.hub.config.signer(), estate.hub.clock()
-        write_export(connection, UUID(org), signer, out, now, hub_wide=reference(estate, shared))
-    return out.getvalue()
+        written = write_split(connection, [UUID(org) for org in orgs], signer, open_file, now)
+    return files, written
 
 
 def tables_of(data: bytes) -> set[str]:
@@ -75,12 +86,10 @@ def resign_hub_wide(data: bytes, estate: Estate, change: Change) -> bytes:
     body = lines(data)[:-1]
     change(body)
     raw = b"".join(line(item) for item in body)
-    digest, header = hashlib.sha256(raw).hexdigest(), hashlib.sha256(line(body[0])).hexdigest()
-    count = len(body) - 1
+    digest, count = hashlib.sha256(raw).hexdigest(), len(body) - 1
     signer = estate.hub.config.signer()
-    signature = signer.sign(hub_wide_signed_text(signer.key_id, count, header, digest))
-    trailer = {"trailer": HUB_WIDE_FORMAT, "rows": count, "header": header, "sha256": digest, "signature": signature}
-    return raw + line(trailer)
+    signature = signer.sign(hub_wide_signed_text(signer.key_id, count, digest))
+    return raw + line({"trailer": HUB_WIDE_FORMAT, "rows": count, "sha256": digest, "signature": signature})
 
 
 def run(target: HubDatabase, files: Sequence[Source], **environ: str) -> str:
@@ -115,8 +124,19 @@ def append_audit_row(estate: Estate) -> None:
 @pytest.fixture
 def backup(estate: Estate) -> tuple[bytes, bytes, bytes]:
     """The split backup of the estate: the files of both orgs and their hub-wide file."""
-    shared = hub_wide(estate)
-    return split(estate, estate.org, shared), split(estate, estate.other_org, shared), shared
+    files, _written = split_backup(estate)
+    return files[org_file_name(UUID(estate.org))], files[org_file_name(UUID(estate.other_org))], files[HUB_WIDE_NAME]
+
+
+def test_one_backup_holds_the_hub_wide_file_and_every_org(estate: Estate) -> None:
+    files, written = split_backup(estate)
+    orgs = sorted(UUID(str(row[0])) for row in estate.rows("SELECT id FROM hub.org"))
+    assert list(files) == list(written) == [HUB_WIDE_NAME, *(org_file_name(org) for org in orgs)]
+    assert written == {name: len(lines(data)) - 2 for name, data in files.items()}
+    named, _ = split_backup(estate, [estate.other_org])
+    assert list(named) == [HUB_WIDE_NAME, org_file_name(UUID(estate.other_org))]
+    with pytest.raises(OrgUnknown):
+        split_backup(estate, [str(new_id())])
 
 
 def test_the_hub_wide_tables_are_written_once(estate: Estate, backup: tuple[bytes, bytes, bytes]) -> None:
@@ -132,7 +152,6 @@ def test_the_hub_wide_tables_are_written_once(estate: Estate, backup: tuple[byte
     header, trailer = lines(shared)[0], lines(shared)[-1]
     assert trailer["rows"] == len(lines(shared)) - 2
     assert trailer["sha256"] == hashlib.sha256(shared[: shared.rindex(b'{"trailer"')]).hexdigest()
-    assert trailer["header"] == hashlib.sha256(shared[: shared.index(b"\n") + 1]).hexdigest()
     named = {"sha256": trailer["sha256"], "rows": trailer["rows"]}
     assert lines(first)[0] == {**lines(full)[0], "hub_wide": named}
     assert lines(second)[0] == {**lines(other_full)[0], "hub_wide": named}
@@ -140,6 +159,43 @@ def test_the_hub_wide_tables_are_written_once(estate: Estate, backup: tuple[byte
         name: lines(full)[0][name] for name in ("schema", "platform_head", "audit_head")
     }
     assert len(first) + len(second) + len(shared) < len(full) + len(other_full)
+
+
+def test_rows_written_during_the_backup_belong_to_no_file(
+    estate: Estate, migrated_db: HubDatabase, target: HubDatabase
+) -> None:
+    """A second connection appends an audit row and an org row after the hub-wide file and before every org file: the
+    one snapshot sees neither, so the files agree on their heads, restore together and verify."""
+    logs: list[str] = []
+    head = estate.rows("SELECT max(seq) FROM hub.audit")[0][0]
+
+    def write_meanwhile(name: str) -> None:
+        if name == HUB_WIDE_NAME:
+            return
+        append_audit_row(estate)
+        logs.append(str(new_id()))
+        now = estate.hub.clock()
+        with estate.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by)"
+                " VALUES (%s, %s, %s, %s, %s, 60, %s, %s)",
+                (logs[-1], estate.org, estate.task, estate.scene.writer.id, now, now, estate.scene.writer.id),
+            )
+
+    files, _written = split_backup(estate, before=write_meanwhile)
+    assert len(logs) == 2
+    assert estate.rows("SELECT max(seq) FROM hub.audit")[0][0] == head + 2
+    for data in files.values():
+        assert lines(data)[0]["audit_head"]["seq"] == head
+        assert not {row["id"] for row in rows_of(data, "work_log")} & set(logs)
+    assert [row["seq"] for row in rows_of(files[HUB_WIDE_NAME], "audit")][-1] == head
+    assert run(target, list(files.values())).startswith("restored ")
+    assert audit_verifies(target)
+    with target.admin() as connection:
+        assert connection.execute("SELECT max(seq) FROM hub.audit").fetchone() == (head,)
+        restored_logs = {str(row[0]) for row in connection.execute("SELECT id FROM hub.work_log")}
+    assert not restored_logs & set(logs)
+    assert restored_logs  # the estate's own work log is there
 
 
 def test_a_split_backup_of_two_orgs_restores_every_table(
@@ -156,9 +212,10 @@ def test_a_split_backup_of_two_orgs_restores_every_table(
     assert audit_verifies(target)
 
 
-def test_self_contained_and_split_files_restore_together(estate: Estate, target: HubDatabase) -> None:
-    shared = hub_wide(estate)
-    assert run(target, [estate.export(), split(estate, estate.other_org, shared), shared]).startswith("restored ")
+def test_self_contained_and_split_files_restore_together(
+    estate: Estate, backup: tuple[bytes, bytes, bytes], target: HubDatabase
+) -> None:
+    assert run(target, [estate.export(), backup[1], backup[2]]).startswith("restored ")
     assert audit_verifies(target)
 
 
@@ -192,88 +249,30 @@ def test_a_hub_wide_file_that_is_not_the_named_one_is_refused(
         _member("audit_head", {"seq": 1, "hash": "x"}),
     ):
         assert run(target, [resign(first, estate.hub, change), second, shared]) == "failed file:hub_wide"
+    # the hub-wide file of a later backup
     estate.hub.clock.advance(60)
     append_audit_row(estate)
-    newer = hub_wide(estate)
-    assert run(target, [first, second, newer]) == "failed file:hub_wide"
+    later, _written = split_backup(estate)
+    assert run(target, [first, second, later[HUB_WIDE_NAME]]) == "failed file:hub_wide"
     assert empty(target)
-    # the export binds an org file only to a hub-wide file of its own snapshot
-    with pytest.raises(HubWideMismatch):
-        split(estate, estate.org, shared)
-    assert run(target, [split(estate, estate.org, newer), split(estate, estate.other_org, newer), newer]).startswith(
-        "restored "
-    )
+    assert run(target, list(later.values())).startswith("restored ")
 
 
-def _export_with(estate: Estate, named: HubWideRef) -> bytes:
-    out = io.BytesIO()
-    with estate.hub.pool.connection() as connection:
-        connection.autocommit = True
-        signer, now = estate.hub.config.signer(), estate.hub.clock()
-        write_export(connection, UUID(estate.org), signer, out, now, hub_wide=named)
-    return out.getvalue()
-
-
-def test_the_export_binds_only_to_the_schema_and_both_heads_of_its_snapshot(
-    estate: Estate, backup: tuple[bytes, bytes, bytes]
-) -> None:
-    """Each of schema, platform-log head and audit head alone makes a hub-wide file one of another state."""
-    named = reference(estate, backup[2])
-    assert _export_with(estate, named) == backup[0]
-    assert named.platform_head is not None
-    assert named.audit_head is not None
-    for other in (
-        dataclasses.replace(named, schema=[*named.schema, "0" * 64]),
-        dataclasses.replace(named, schema=named.schema[:-1]),
-        dataclasses.replace(named, platform_head={**named.platform_head, "hash": "x"}),
-        dataclasses.replace(named, audit_head={**named.audit_head, "seq": cast(int, named.audit_head["seq"]) - 1}),
-    ):
-        with pytest.raises(HubWideMismatch):
-            _export_with(estate, other)
-
-
-def test_header_and_trailer_of_different_hub_wide_files_are_refused(
+def test_a_changed_hub_wide_file_is_refused(
     estate: Estate, backup: tuple[bytes, bytes, bytes], target: HubDatabase
 ) -> None:
-    """The trailer signs the SHA-256 of its header line: the header of a newer hub-wide file with the trailer of the
-    older one is refused as two lines (by the export) and as a whole file (by the restore)."""
-    first, second, older = backup
+    """The digest of the hub-wide file covers its header and every row: the header of a later backup, or one changed
+    byte in a row, is refused."""
+    first, second, shared = backup
     estate.hub.clock.advance(60)
     append_audit_row(estate)
-    newer = hub_wide(estate)
-    old_lines, new_lines = lines(older), lines(newer)
-    assert new_lines[0] != old_lines[0]
-    with pytest.raises(RestoreFailed) as failure:
-        split(estate, estate.org, line(new_lines[0]) + line(old_lines[-1]))
-    assert failure.value.step == "file:digest"
-    # the trailer's header digest set to the newer header: the signature, which covers it, no longer verifies
-    renamed = {**old_lines[-1], "header": hashlib.sha256(line(new_lines[0])).hexdigest()}
-    with pytest.raises(RestoreFailed) as failure:
-        split(estate, estate.org, line(new_lines[0]) + line(renamed))
-    assert failure.value.step == "signature"
-    mixed = b"".join(line(item) for item in [new_lines[0], *old_lines[1:]])
+    later, _written = split_backup(estate)
+    mixed = b"".join(line(item) for item in [lines(later[HUB_WIDE_NAME])[0], *lines(shared)[1:]])
     assert run(target, [first, second, mixed]) == "failed file:digest"
-    assert empty(target)
-
-
-def test_a_whole_hub_wide_file_with_a_changed_row_is_refused(
-    estate: Estate, backup: tuple[bytes, bytes, bytes]
-) -> None:
-    """Given the whole hub-wide file, the export recomputes its digest: one changed byte in a row is refused, while the
-    first and last line alone still verify."""
-    shared = backup[2]
     position = shared.index(b'"action":"') + len(b'"action":"')
     changed = shared[:position] + bytes([shared[position] ^ 1]) + shared[position + 1 :]
-    assert lines(changed)[0] == lines(shared)[0]
-    assert lines(changed)[-1] == lines(shared)[-1]
-    with pytest.raises(RestoreFailed) as failure:
-        reference(estate, changed)
-    assert failure.value.step == "file:digest"
-    raw = lines(shared)
-    shorter = b"".join(line(item) for item in [*raw[:-2], raw[-1]])  # a row left out
-    with pytest.raises(RestoreFailed) as failure:
-        reference(estate, shorter)
-    assert failure.value.step == "file:digest"
+    assert run(target, [first, second, changed]) == "failed file:digest"
+    assert empty(target)
 
 
 def test_the_hub_wide_file_is_staged_once(
@@ -323,48 +322,20 @@ def test_a_reference_of_another_form_is_refused(backup: tuple[bytes, bytes, byte
         restore_module._header({**lines(backup[0])[0], "hub_wide": named})
 
 
-def test_a_hub_wide_header_of_another_form_is_refused(backup: tuple[bytes, bytes, bytes]) -> None:
+def test_a_hub_wide_header_or_trailer_of_another_form_is_refused(
+    backup: tuple[bytes, bytes, bytes], target: HubDatabase
+) -> None:
     header = lines(backup[2])[0]
     assert restore_module._header(header) == (header, restore_module.HUB_PART)
     for changed in ({**header, "exported_at": 1}, {**header, "format": "agent-hub-export-v1"}, {**header, "x": 1}):
         with pytest.raises(RestoreFailed, match="file:header"):
             restore_module._header(changed)
+    shared = lines(backup[2])
+    other_format = b"".join(line(item) for item in shared[:-1]) + line({**shared[-1], "trailer": "agent-hub-export-v1"})
+    assert run(target, [backup[0], backup[1], other_format]) == "failed file:trailer"
 
 
-def test_the_reference_is_read_from_the_first_and_last_line(
-    estate: Estate, backup: tuple[bytes, bytes, bytes], tmp_path: Path
-) -> None:
-    shared = backup[2]
-    found = reference(estate, shared)
-    header, trailer = lines(shared)[0], lines(shared)[-1]
-    assert found == HubWideRef(
-        sha256=trailer["sha256"],
-        rows=trailer["rows"],
-        schema=header["schema"],
-        platform_head=header["platform_head"],
-        audit_head=header["audit_head"],
-    )
-    assert reference(estate, line(header) + line(trailer)) == found
-    path = tmp_path / "hub-wide.jsonl"
-    path.write_bytes(shared)
-    assert reference(estate, path) == found
-    refused = (
-        (backup[0], "file:header"),
-        (line(header) + line({**trailer, "trailer": "agent-hub-export-v1"}), "file:trailer"),
-        (line(header) + line({"rows": trailer["rows"], **trailer}), "file:trailer"),
-        (line(header) + line({**trailer, "rows": str(trailer["rows"])}), "file:trailer"),
-        (line(header) + line({**trailer, "signature": 1}), "file:trailer"),
-        (line(header) + line({**trailer, "rows": trailer["rows"] + 1}), "signature"),
-        (line(header), "file:end"),
-        (tmp_path / "missing", "file:read"),
-    )
-    for source, step in refused:
-        with pytest.raises(RestoreFailed) as failure:
-            reference(estate, source)
-        assert failure.value.step == step
-
-
-# --- the commands ----------------------------------------------------------------------------------------------------
+# --- the command -----------------------------------------------------------------------------------------------------
 
 
 def use(monkeypatch: pytest.MonkeyPatch, environ: dict[str, str]) -> None:
@@ -381,53 +352,112 @@ def source_env(estate: Estate, migrated_db: HubDatabase, monkeypatch: pytest.Mon
     use(monkeypatch, hub_environ(migrated_db))
 
 
-def test_the_export_command_chooses_one_form() -> None:
+def test_the_export_command_parses_the_split_form() -> None:
     parser = main_cli.build_parser()
-    assert parser.parse_args(["export", "--hub-wide"]).hub_wide is True
-    chosen = parser.parse_args(["export", "--org", "x", "--hub-wide-file", "f"])
-    assert (chosen.org, chosen.hub_wide, chosen.hub_wide_file) == ("x", False, "f")
-    for argv in (["export"], ["export", "--org", "x", "--hub-wide"]):
-        with pytest.raises(SystemExit):
-            parser.parse_args(argv)
+    chosen = parser.parse_args(["export", "--split", "--out-dir", "d", "--org", "a", "--org", "b"])
+    assert (chosen.split, chosen.out_dir, chosen.org, chosen.out) == (True, "d", ["a", "b"], None)
+    assert parser.parse_args(["export", "--org", "x"]).org == ["x"]
 
 
 @pytest.mark.usefixtures("source_env")
-def test_the_commands_write_and_restore_a_split_backup(
+def test_the_command_writes_one_split_backup_and_restore_reads_it(
     estate: Estate,
     target: HubDatabase,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    shared = tmp_path / "hub-wide.jsonl"
-    assert main_cli.main(["export", "--hub-wide", "--out", str(shared)]) == 0
-    assert capsys.readouterr().out == f"exported {len(lines(shared.read_bytes())) - 2}\n"
-    assert shared.read_bytes() == hub_wide(estate)
-    ends = tmp_path / "hub-wide.ends"
-    raw = lines(shared.read_bytes())
-    ends.write_bytes(line(raw[0]) + line(raw[-1]))
-    first, second = tmp_path / "org-1.jsonl", tmp_path / "org-2.jsonl"
-    assert main_cli.main(["export", "--org", estate.org, "--hub-wide-file", str(shared), "--out", str(first)]) == 0
-    assert main_cli.main(["export", "--org", estate.other_org, "--hub-wide-file", str(ends), "--out", str(second)]) == 0
+    out = tmp_path / "exports"
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 0
+    files, written = split_backup(estate)
+    assert capsys.readouterr().out.splitlines() == [f"exported {name} {count}" for name, count in written.items()]
+    assert sorted(path.name for path in out.iterdir()) == sorted(files)
+    assert {path.name: path.read_bytes() for path in out.iterdir()} == files
+    assert stat_mode(out) == 0o700
+    assert {stat_mode(path) for path in out.iterdir()} == {0o600}
+    assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+    one = tmp_path / "one"
+    assert main_cli.main(["export", "--split", "--out-dir", str(one), "--org", estate.org]) == 0
+    assert sorted(path.name for path in one.iterdir()) == sorted([HUB_WIDE_NAME, org_file_name(UUID(estate.org))])
     capsys.readouterr()
-    assert first.read_bytes() == split(estate, estate.org, shared.read_bytes())
     use(monkeypatch, {**hub_environ(target), OWNER_VARIABLE: target.owner_url})
-    assert main_cli.main(["restore", "--in", str(first), "--in", str(second), "--in", str(shared)]) == 0
+    assert main_cli.main(["restore", *(item for path in out.iterdir() for item in ("--in", str(path)))]) == 0
     assert capsys.readouterr().out.startswith("restored ")
     assert audit_verifies(target)
 
 
+def stat_mode(path: Path) -> int:
+    return path.stat().st_mode & 0o777
+
+
 @pytest.mark.usefixtures("source_env")
-def test_the_export_command_refuses_a_hub_wide_file_that_does_not_fit(
+def test_the_command_refuses_wrong_arguments_and_an_existing_directory(
     estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    shared = tmp_path / "hub-wide.jsonl"
-    shared.write_bytes(hub_wide(estate))
-    assert main_cli.main(["export", "--hub-wide", "--hub-wide-file", str(shared)]) == 1
-    assert main_cli.main(["export", "--org", estate.org, "--hub-wide-file", str(tmp_path / "missing")]) == 1
-    estate.hub.clock.advance(60)
-    append_audit_row(estate)
-    out = tmp_path / "org.jsonl"
-    assert main_cli.main(["export", "--org", estate.org, "--hub-wide-file", str(shared), "--out", str(out)]) == 1
-    assert capsys.readouterr().err.splitlines() == ["failed hub_wide"] * 3
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["hub-wide.jsonl"]
+    existing = tmp_path / "existing"
+    existing.mkdir()  # empty: a rename would replace it
+    calls = (
+        ["export", "--split"],
+        ["export", "--out-dir", str(tmp_path / "a"), "--org", estate.org],
+        ["export", "--split", "--out-dir", str(tmp_path / "b"), "--out", str(tmp_path / "c")],
+        ["export", "--split", "--out-dir", str(tmp_path / "d"), "--org", "not-an-id"],
+        ["export", "--split", "--out-dir", str(tmp_path / "e"), "--org", str(new_id())],
+        ["export", "--split", "--out-dir", str(existing)],
+        ["export"],
+        ["export", "--org", estate.org, "--org", estate.other_org],
+    )
+    for argv in calls:
+        assert main_cli.main(argv) == 1, argv
+    assert capsys.readouterr().err.splitlines() == [
+        "failed out_dir",
+        "failed out_dir",
+        "failed out_dir",
+        "failed org",
+        "failed org",
+        "failed out_exists",
+        "failed org",
+        "failed org",
+    ]
+    assert [path.name for path in tmp_path.iterdir()] == ["existing"]
+    assert list(existing.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+def test_an_interrupted_backup_leaves_no_directory_that_looks_complete(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after the hub-wide file (here: the disk while the second org file is written) removes the partial
+    directory; nothing of the name of the backup exists."""
+    real = export_module._org_file
+    seen: list[UUID] = []
+
+    def failing(connection: Any, org: UUID, *rest: Any, **named: Any) -> int:
+        seen.append(org)
+        if len(seen) == 2:
+            raise OSError("no space left on device")
+        return real(connection, org, *rest, **named)
+
+    monkeypatch.setattr(export_module, "_org_file", failing)
+    out = tmp_path / "exports"
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+    assert capsys.readouterr().err == "failed write\n"
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.usefixtures("source_env")
+def test_a_directory_created_during_the_backup_is_kept(
+    estate: Estate, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "exports"
+    real_rename = os.rename
+
+    def racing_rename(source: Path, destination: Path) -> None:
+        Path(destination).mkdir()
+        (Path(destination) / "other").write_bytes(b"other")
+        real_rename(source, destination)
+
+    monkeypatch.setattr(os, "rename", racing_rename)
+    assert main_cli.main(["export", "--split", "--out-dir", str(out)]) == 1
+    assert capsys.readouterr().err == "failed out_exists\n"
+    assert [path.name for path in tmp_path.iterdir()] == ["exports"]
+    assert [path.name for path in out.iterdir()] == ["other"]

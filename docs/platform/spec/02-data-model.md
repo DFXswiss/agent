@@ -1363,9 +1363,9 @@ and moves the column's sequence past the highest (`setval`).
   holds the hub-wide single chains complete – platform log and the whole audit chain with checkpoints, including
   other orgs' entries – so it is an operator backup, not an org data takeout (DR-01 decision 1,
   `runbooks/export-restore.md`); in the split form, the hub-wide file holds them.
-  Split form of a backup of every org (`runbooks/export-restore.md` §1a): `agent-hub export --hub-wide` writes the tables every self-contained export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`; the rows; a trailer `trailer`, `rows`, `header`, `sha256`, `signature`).
-  The trailer's signature covers `agent-hub-export-hub-wide-v1`, the hub key ID, the rows, the SHA-256 of the header line (`header`) and the digest of the file (`sha256`), so header and trailer are authenticated on their own.
-  `agent-hub export --org <id> --hub-wide-file <file>` writes the org's file without those tables; its header ends with `hub_wide` `{"sha256","rows"}`, the trailer digest and row count of that hub-wide file.
+  Split form of a backup of every org (`runbooks/export-restore.md` §1a): `agent-hub export --split --out-dir <dir> [--org <id> …]` writes, from ONE `REPEATABLE READ, READ ONLY` snapshot while the hub runs, `hub-wide.jsonl` and `org-<id>.jsonl` of every named org (every org when none is named) into a directory that exists only once every file is complete.
+  `hub-wide.jsonl` holds the tables every self-contained export selects completely once, as `agent-hub-export-hub-wide-v1` (header `format`, `exported_at`, `hub_key_id`, `schema`, `platform_head`, `audit_head`; the rows; a trailer `trailer`, `rows`, `sha256`, `signature`, the signature over `agent-hub-export-hub-wide-v1`, the hub key ID, the rows and the digest).
+  An org file of the split form leaves those tables out; its header ends with `hub_wide` `{"sha256","rows"}`, the trailer digest and row count of its hub-wide file.
   Restore takes the org files with their one hub-wide file and refuses a missing, second or other hub-wide file; nothing is left out, and the audit chain is complete in the hub-wide file.
   Required for disaster recovery tests (`07-testing.md` §5.6).
 

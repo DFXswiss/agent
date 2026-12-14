@@ -57,22 +57,32 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
 ### 1a. Split form: the hub-wide tables once per backup
 
 A backup of every organization does not need the hub-wide tables once per organization.
-The split form writes them once:
+The split form writes them once, with one call:
 
-- `agent-hub export --hub-wide --out <file>` writes the hub-wide file `agent-hub-export-hub-wide-v1`: header, the rows of every table whose rule selects all rows, and a signed trailer with its own row count, the SHA-256 of the header line and the digest of the file.
+`agent-hub export --split --out-dir <dir> [--org <org id> …]` writes, into the new directory `<dir>`:
+
+- `hub-wide.jsonl` (format `agent-hub-export-hub-wide-v1`): header, the rows of every table whose rule selects all rows, and a signed trailer with its own row count and digest.
   These tables are `HUB_WIDE` in `src/agent_hub/backup/tables.py`: the whole audit chain with its checkpoints, the platform log, the platform roles, keys and certificates, the community, the price lists and the other hub-wide tables.
-- `agent-hub export --org <org id> --hub-wide-file <file> --out <file>` writes the organization's file without those tables.
+- `org-<org id>.jsonl` for every named organization, or for every organization when none is named: the organization's file without those tables.
   Its header names the hub-wide file it belongs to: the member `hub_wide` with the digest and row count of that file's trailer, covered by the org file's own digest and signature.
-- `--hub-wide-file` is the hub-wide file itself or a file of just its first and last line (header and trailer), so the hub-wide file may be compressed before the org exports run.
-  The signature of the trailer covers the SHA-256 of the header line, so the two lines are authenticated on their own; given the whole file, the export also recomputes its digest and row count.
-  The export refuses it (`failed hub_wide`) unless all of this holds and it names the schema, platform-log head and audit head of the export's own snapshot: the files of one backup are of one state of the hub.
-- Without `--hub-wide-file` the organization's file is self-contained, exactly as before; the caller chooses the form per call.
 
-**One state of the hub.**
-An org export with `--hub-wide-file` refuses as soon as an audit row or a platform-log entry was written after the hub-wide file, and so does each further org export of the same backup.
-The split form therefore needs the hub's writes stopped from the hub-wide export to the last org export.
-A backup that runs while the hub serves requests keeps the self-contained form (`--org` without `--hub-wide-file`), or falls back to it for the whole backup once an org export of the split form refuses.
-The same condition holds for a restore of several self-contained files, which refuses files of different audit heads (`failed conflict`, section 2): the split form makes a moved state visible at export time instead of at restore time.
+The output is one line `exported <file> <rows>` per file.
+`agent-hub export --org <org id>` without `--split` writes the self-contained form, exactly as before; the caller chooses the form per call.
+
+**One snapshot, while the hub runs.**
+All files of one call are read in ONE `REPEATABLE READ, READ ONLY` transaction, the same isolation a self-contained export uses for its one file.
+Their schema, platform-log head and audit head therefore agree by construction, also while the hub keeps writing: rows written during the call belong to no file of this backup and to the next one.
+The snapshot takes only the share locks of a read: no insert, update or delete of the hub waits for it, but a migration that changes a table does, so a release does not start while the call runs.
+It holds back the vacuum of every row deleted or updated after it began, for as long as it runs; such rows are cleaned up once it ends.
+The call takes about as long as the per-organization exports it replaces, minus the repeated hub-wide part; a full nightly backup took 64 minutes on 2026-12-10, of which 144 s were the database dump.
+Its memory is bounded as for one export (section 2: blocks of at most 500 rows and about 16 MiB, every line written at once).
+
+**A directory of that name is always a whole backup.**
+The files (mode 0600) are written into a private partial directory next to `<dir>` (`.<dir>.<random>.partial`, mode 0700), which is renamed to `<dir>` only when every file is complete.
+Any failure (a full disk, an unknown organization, a lost database connection) removes the partial directory, and the call ends with `failed <step>` and exit code 1; a killed process leaves at most the hidden partial directory, never `<dir>`.
+An existing `<dir>` is refused (`failed out_exists`), also one that appears during the call and is not empty.
+`--split` and `--out-dir` go together and exclude `--out` (`failed out_dir`); without `--split` exactly one `--org` is named (`failed org`).
+The files are not compressed: the caller compresses them after the call, and needs the room of the uncompressed set for that time.
 
 Nothing is deleted or left out: the split backup holds every row of the self-contained files, each hub-wide row once instead of once per organization.
 The audit chain stays complete in one file, from `seq` 1 to its head with every checkpoint, so it is verified and continued as a whole (DR-01 decision 1, rule [E-66](../KONZEPT.md#e-66)).
@@ -99,7 +109,7 @@ Output `exported <rows>`.
 Exit codes: 0 ok, 1 refused, 2 configuration error, 3 database unreachable.
 Export every organization (one file each) and keep a database dump of the whole `agent_hub` database beside it
 (the dump is the primary backup; the export is the verified, per-org portable form).
-For a backup of every organization use the split form (section 1a): the hub-wide file first, then each organization with `--hub-wide-file`.
+For a backup of every organization use the split form (section 1a): one call `agent-hub export --split --out-dir <dir>` writes every file from one snapshot, also while the hub runs.
 The files of one restore must
 come from one state of the hub: stop the hub, export every organization, then start the hub again.
 A restore of

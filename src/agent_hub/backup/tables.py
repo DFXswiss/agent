@@ -541,7 +541,7 @@ RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 HUB_WIDE: frozenset[str] = frozenset(rule.table for rule in RULES if rule.where == ALL_ROWS)
 """The tables every export selects completely (`ALL_ROWS`: the audit chain with its checkpoints, the platform log, the
 platform roles, keys and certificates, the community, the price lists, ...). A split backup writes them once into the
-hub-wide file (`agent_hub.backup.export.write_hub_wide`) and leaves them out of its org files."""
+hub-wide file (`agent_hub.backup.export.write_split`) and leaves them out of its org files."""
 
 _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z")
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")

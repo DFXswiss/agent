@@ -14,23 +14,24 @@ without spaces, ASCII only, members in a fixed order), every line ending in `\\n
    `agent-hub-export-v1\\n<hub key id>\\n<org id>\\n<rows>\\n<sha256>`. `agent-hub restore` refuses a file whose
    bytes or signature do not verify, so no line can be changed, added or removed unnoticed (decision DR-01 2).
 
-Split form (one backup of every org): the tables every export selects completely (`agent_hub.backup.tables.HUB_WIDE`,
-the audit chain above all) are written once, into the hub-wide file `agent-hub-export-hub-wide-v1`
-(`write_hub_wide`): the header `{"format","exported_at","hub_key_id","schema","platform_head","audit_head"}`, the rows
-of those tables in the same line form, and the trailer `{"trailer","rows","header","sha256","signature"}` (`trailer`
-its format name, `header` the SHA-256 of the header line with its newline, the signature over
-`agent-hub-export-hub-wide-v1\\n<hub key id>\\n<rows>\\n<header>\\n<sha256>`): its first and last line are
-authenticated on their own, and the whole file by its digest. An org file of the split
-form (`write_export` with `hub_wide`) holds every line of its self-contained form but the rows of those tables, and its
-header ends with the member `hub_wide` `{"sha256","rows"}`: the digest and row count of the trailer of the hub-wide
-file it belongs to, covered by its own digest and signature. The export refuses a hub-wide file whose signature, schema
-or heads differ from its own snapshot (`HubWideMismatch`), and the restore refuses an org file of the split form
-without exactly that hub-wide file (`agent_hub.backup.restore`). Without `hub_wide` an org file keeps its
-self-contained form.
+Split form (one backup of every org, `write_split`): the tables every export selects completely
+(`agent_hub.backup.tables.HUB_WIDE`, the audit chain above all) are written once, into the hub-wide file
+`hub-wide.jsonl` of format `agent-hub-export-hub-wide-v1`: the header
+`{"format","exported_at","hub_key_id","schema","platform_head","audit_head"}`, the rows of those tables in the same
+line form, and the trailer `{"trailer","rows","sha256","signature"}` (`trailer` its format name, the signature over
+`agent-hub-export-hub-wide-v1\\n<hub key id>\\n<rows>\\n<sha256>`). Each org file `org-<id>.jsonl` of the
+split form holds every line of its self-contained form but the rows of those tables, and its header ends with the
+member `hub_wide` `{"sha256","rows"}`: the digest and row count of the trailer of its hub-wide file, covered by its own
+digest and signature. All files of one split backup are written in ONE snapshot transaction, so their schema and heads
+agree by construction while the hub keeps writing; the restore refuses an org file of the split form without exactly
+its hub-wide file (`agent_hub.backup.restore`). `write_export` writes the self-contained form.
 
-The rows are read in one `REPEATABLE READ, READ ONLY` transaction of the writer role: the file is one consistent
-snapshot while the hub keeps running. The hub stores only ciphertext and the metadata of 04-crypto.md section 7
-(02-data-model.md section 1.1), and the export copies stored values unchanged, so the file holds no plaintext.
+The rows are read in one `REPEATABLE READ, READ ONLY` transaction of the writer role: the file (or every file of a
+split backup) is one consistent snapshot while the hub keeps running. The snapshot takes only the share locks of a
+read, so no insert, update or delete waits for it (a migration that changes a table does); it holds back the vacuum of
+rows deleted or updated after it began, for as long as it runs. The hub stores only ciphertext and the metadata of
+04-crypto.md section 7 (02-data-model.md section 1.1), and the export copies stored values unchanged, so the file holds
+no plaintext.
 
 Memory (HOT-27): the export streams. Each table is read with two server-side cursors over the same ordered query in the
 snapshot: one returns only the stored size of each row, the other the rows, fetched in blocks of at most `FETCH_ROWS`
@@ -45,7 +46,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, BinaryIO
@@ -83,10 +85,10 @@ HEADER_ORDER = (
     "audit_head",
 )
 TRAILER_ORDER = ("trailer", "rows", "sha256", "signature")
-HUB_WIDE_TRAILER_ORDER = ("trailer", "rows", "header", "sha256", "signature")
-"""The trailer of the hub-wide file: `header` is the SHA-256 of its header line (module docstring)."""
 HUB_WIDE_FORMAT = "agent-hub-export-hub-wide-v1"
 """The format of the hub-wide file of a split backup (module docstring)."""
+HUB_WIDE_NAME = "hub-wide.jsonl"
+"""The name of the hub-wide file of a split backup (`write_split`)."""
 HUB_WIDE_HEADER_ORDER = ("format", "exported_at", "hub_key_id", "schema", "platform_head", "audit_head")
 SPLIT_HEADER_ORDER = (*HEADER_ORDER, "hub_wide")
 """The header of an org file of the split form: the self-contained header and the reference to its hub-wide file."""
@@ -98,20 +100,12 @@ class OrgUnknown(LookupError):
     """No org with this ID exists."""
 
 
-class HubWideMismatch(ValueError):
-    """The hub-wide file names another schema, platform-log head or audit head than the org export's snapshot."""
-
-
 @dataclass(frozen=True)
 class HubWideRef:
-    """What an org file of the split form needs of its hub-wide file: the digest and row count of its trailer (the
-    reference), and the schema and heads of its header (checked against the org export's snapshot)."""
+    """What an org file of the split form names of its hub-wide file: the digest and row count of its trailer."""
 
     sha256: str
     rows: int
-    schema: list[str]
-    platform_head: dict[str, object] | None
-    audit_head: dict[str, object] | None
 
     def member(self) -> dict[str, object]:
         """The header member `hub_wide` of the org file."""
@@ -128,10 +122,9 @@ def signed_text(hub_key_id: str, org_id: str, rows: int, digest: str) -> bytes:
     return "\n".join([FORMAT, hub_key_id, org_id, str(rows), digest]).encode("ascii")
 
 
-def hub_wide_signed_text(hub_key_id: str, rows: int, header_digest: str, digest: str) -> bytes:
-    """The text the trailer signature of a hub-wide file covers: also the SHA-256 of its header line, so header and
-    trailer are authenticated on their own (`agent_hub.backup.restore.hub_wide_reference`)."""
-    return "\n".join([HUB_WIDE_FORMAT, hub_key_id, str(rows), header_digest, digest]).encode("ascii")
+def hub_wide_signed_text(hub_key_id: str, rows: int, digest: str) -> bytes:
+    """The text the trailer signature of a hub-wide file covers."""
+    return "\n".join([HUB_WIDE_FORMAT, hub_key_id, str(rows), digest]).encode("ascii")
 
 
 @dataclass(frozen=True)
@@ -279,60 +272,88 @@ class _Body:
         return self._digest.hexdigest()
 
 
-def write_export(
+SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+
+
+def _org_file(
     connection: Connection,
     org: UUID,
+    tables: Sequence[Table] | None,
     signer: HubSigner,
+    *,
     out: BinaryIO,
     now: datetime,
-    *,
-    hub_wide: HubWideRef | None = None,
+    hub_wide: HubWideRef | None,
 ) -> int:
-    """Write the export of `org` to `out`; the number of rows. Runs its own snapshot transaction. With `hub_wide` the
-    file has the split form (module docstring): without the rows of `HUB_WIDE`, with the reference to that hub-wide
-    file, and HubWideMismatch when its schema or heads are not those of the snapshot."""
+    """The org's file inside the caller's snapshot: self-contained, or with `hub_wide` without the rows of `HUB_WIDE`
+    and with the reference to that hub-wide file of the same snapshot. `tables` None: read after the header, so an
+    unknown org is OrgUnknown before the rules are compared with the schema."""
     body = _Body(out)
-    with connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        first = header(connection, org, signer.key_id, now)
-        if hub_wide is not None:
-            state = [hub_wide.schema, hub_wide.platform_head, hub_wide.audit_head]
-            if state != [first["schema"], first["platform_head"], first["audit_head"]]:
-                raise HubWideMismatch("the hub-wide file is of another state of the hub")
-            first["hub_wide"] = hub_wide.member()
-        body.emit(first)
-        tables = export_tables(connection)
-        selection = select(connection, org)
-        for table in tables:
-            if hub_wide is None or table.name not in HUB_WIDE:
-                body.table(connection, table, selection, now)
+    first = header(connection, org, signer.key_id, now)
+    if hub_wide is not None:
+        first["hub_wide"] = hub_wide.member()
+    body.emit(first)
+    selection = select(connection, org)
+    for table in tables if tables is not None else export_tables(connection):
+        if hub_wide is None or table.name not in HUB_WIDE:
+            body.table(connection, table, selection, now)
     sha256 = body.sha256()
     signature = signer.sign(signed_text(signer.key_id, str(org), body.rows, sha256))
     out.write(line({"trailer": FORMAT, "rows": body.rows, "sha256": sha256, "signature": signature}))
     return body.rows
 
 
-def write_hub_wide(connection: Connection, signer: HubSigner, out: BinaryIO, now: datetime) -> int:
-    """Write the hub-wide file of a split backup to `out` (module docstring); the number of rows. Runs its own
-    snapshot transaction."""
+def _hub_wide_file(
+    connection: Connection, tables: Sequence[Table], signer: HubSigner, out: BinaryIO, now: datetime
+) -> HubWideRef:
+    """The hub-wide file inside the caller's snapshot; the reference its org files carry."""
     body = _Body(out)
-    with connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        first = hub_wide_header(connection, signer.key_id, now)
-        header_sha256 = hashlib.sha256(line(first)).hexdigest()
-        body.emit(first)
-        nobody = Selection(org=NIL, wgs=[], users=[], devices=[])  # `ALL_ROWS` reads none of its sets
-        for table in export_tables(connection):
-            if table.name in HUB_WIDE:
-                body.table(connection, table, nobody, now)
+    body.emit(hub_wide_header(connection, signer.key_id, now))
+    nobody = Selection(org=NIL, wgs=[], users=[], devices=[])  # `ALL_ROWS` reads none of its sets
+    for table in tables:
+        if table.name in HUB_WIDE:
+            body.table(connection, table, nobody, now)
     sha256 = body.sha256()
-    signature = signer.sign(hub_wide_signed_text(signer.key_id, body.rows, header_sha256, sha256))
-    values: dict[str, object] = {
-        "trailer": HUB_WIDE_FORMAT,
-        "rows": body.rows,
-        "header": header_sha256,
-        "sha256": sha256,
-        "signature": signature,
-    }
-    out.write(line(values))
-    return body.rows
+    signature = signer.sign(hub_wide_signed_text(signer.key_id, body.rows, sha256))
+    out.write(line({"trailer": HUB_WIDE_FORMAT, "rows": body.rows, "sha256": sha256, "signature": signature}))
+    return HubWideRef(sha256=sha256, rows=body.rows)
+
+
+def write_export(connection: Connection, org: UUID, signer: HubSigner, out: BinaryIO, now: datetime) -> int:
+    """Write the self-contained export of `org` to `out`; the number of rows. Runs its own snapshot transaction."""
+    with connection.transaction():
+        connection.execute(SNAPSHOT)
+        return _org_file(connection, org, None, signer, out=out, now=now, hub_wide=None)
+
+
+def org_file_name(org: UUID) -> str:
+    """The name of an org file of a split backup."""
+    return f"org-{org}.jsonl"
+
+
+Opener = Callable[[str], AbstractContextManager[BinaryIO]]
+"""Opens the file of the given name of a split backup for writing (`agent_hub.backup.cli` writes into a private
+directory that becomes the backup only when every file is complete)."""
+
+
+def write_split(
+    connection: Connection, orgs: Sequence[UUID], signer: HubSigner, open_file: Opener, now: datetime
+) -> dict[str, int]:
+    """Write one split backup (module docstring): `HUB_WIDE_NAME` and the file of every org of `orgs` (every org of
+    the snapshot when empty, by ID), all in ONE `REPEATABLE READ, READ ONLY` transaction, so the heads of every file
+    agree by construction and rows written meanwhile belong to no file. The rows per file name, in writing order;
+    OrgUnknown for a named org the snapshot does not hold."""
+    written: dict[str, int] = {}
+    with connection.transaction():
+        connection.execute(SNAPSHOT)
+        tables = export_tables(connection)
+        with open_file(HUB_WIDE_NAME) as out:
+            reference = _hub_wide_file(connection, tables, signer, out, now)
+        written[HUB_WIDE_NAME] = reference.rows
+        chosen = list(orgs) or [row[0] for row in connection.execute("SELECT id FROM hub.org ORDER BY id")]
+        for org in chosen:
+            with open_file(org_file_name(org)) as out:
+                written[org_file_name(org)] = _org_file(
+                    connection, org, tables, signer, out=out, now=now, hub_wide=reference
+                )
+    return written

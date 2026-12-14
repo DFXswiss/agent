@@ -5,13 +5,13 @@
   overwritten) or to
   stdout, and prints `exported <rows>` (on stderr when the file goes to stdout). It reads as the writer role
   (`AGENT_HUB_DATABASE`, the hub's configuration) and signs with the hub key.
-- A backup of every org writes the hub-wide tables once (the split form of `agent_hub.backup.export`):
-  `agent-hub export --hub-wide [--out <file>]` writes the hub-wide file, and `agent-hub export --org <id>
-  --hub-wide-file <file> [--out <file>]` the org's file without the hub-wide tables, bound to that hub-wide file. The
-  `--hub-wide-file` is the hub-wide file or a file of its first and last line; the export refuses it (`failed
-  hub_wide`) unless the hub key signed its trailer and the SHA-256 of its header line, its whole file (when given)
-  hashes to that trailer, and it names the schema and heads of the export's own snapshot. Without
-  `--hub-wide-file` the org's file is self-contained, as before. Output and file handling are the same for all forms.
+- `agent-hub export --split --out-dir <dir> [--org <id> ...]` writes one backup of the split form
+  (`agent_hub.backup.export.write_split`): `hub-wide.jsonl` and `org-<id>.jsonl` of every named org, or of every org
+  when none is named, from ONE snapshot of the running hub. The files (mode 0600) are written into a private partial
+  directory next to `<dir>` (mode 0700), which is renamed to `<dir>` only when every file is complete and removed on
+  any failure: a directory of that name is always a whole backup; an existing `<dir>` is refused (`failed
+  out_exists`). It prints `exported <file> <rows>` per file. `--split` and `--out-dir` go together and exclude
+  `--out` (`failed out_dir`); without `--split` exactly one `--org` is named (`failed org`).
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
   `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
   as a whole (HOT-36).
@@ -29,6 +29,7 @@ import argparse
 import json
 import os
 import secrets
+import shutil
 import sys
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
@@ -40,8 +41,8 @@ import psycopg
 from psycopg_pool import PoolTimeout
 
 from agent_hub.backup import rebuild
-from agent_hub.backup.export import HubWideMismatch, OrgUnknown, write_export, write_hub_wide
-from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, hub_wide_reference, owner_string, restore
+from agent_hub.backup.export import OrgUnknown, write_export, write_split
+from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, owner_string, restore
 from agent_hub.backup.tables import ValueUnwritable
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
@@ -52,6 +53,7 @@ EXIT_CONFIG = 2
 EXIT_UNAVAILABLE = 3
 CONNECT_TIMEOUT_SECONDS = 30.0
 FILE_MODE = 0o600
+DIR_MODE = 0o700
 Clock = Callable[[], datetime]
 Writer = Callable[[psycopg.Connection[Any], BinaryIO], int]
 """One export form: writes its file to the stream with the connection; the number of rows."""
@@ -78,12 +80,13 @@ def _refused(line: str) -> int:
     return EXIT_REFUSED
 
 
-def _export_to(config: HubConfig, writer: Writer, out: BinaryIO) -> int:
+def _connected[T](config: HubConfig, action: Callable[[psycopg.Connection[Any]], T]) -> T:
+    """`action` with one connection of the writer role (autocommit: the export opens its own snapshot)."""
     pool = open_pool(config.database, min_size=1, max_size=1, timeout=CONNECT_TIMEOUT_SECONDS, name="agent-hub-export")
     try:
         with pool.connection() as connection:
             connection.autocommit = True
-            return writer(connection, out)
+            return action(connection)
     finally:
         pool.close()
 
@@ -96,16 +99,21 @@ class _Refused(Exception):
         self.line = line
 
 
+def _private_file(path: Path) -> BinaryIO:
+    """A new file of mode 0600 (refused when the name exists)."""
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE), "wb")
+
+
 def _write_file(config: HubConfig, writer: Writer, target: Path) -> int:
     """Write the export to a private partial file next to `target` and link it to `target` when complete: an existing
     target is refused, also one created meanwhile (the link fails); the partial file is always removed."""
     if target.exists():
         raise _Refused("failed out_exists")
     partial = target.with_name(f".{target.name}.{secrets.token_hex(8)}.partial")
-    descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
+    out = _private_file(partial)
     try:
-        with os.fdopen(descriptor, "wb") as out:
-            count = _export_to(config, writer, out)
+        with out:
+            count = _connected(config, lambda connection: writer(connection, out))
         try:
             os.link(partial, target)
         except FileExistsError:
@@ -115,40 +123,68 @@ def _write_file(config: HubConfig, writer: Writer, target: Path) -> int:
     return count
 
 
-def _writer(config: HubConfig, args: argparse.Namespace) -> Writer:
-    """The export form the arguments choose (module docstring)."""
+def _write_dir(config: HubConfig, orgs: list[UUID], target: Path) -> dict[str, int]:
+    """Write one split backup into a private partial directory next to `target` and rename it to `target` when every
+    file is complete, so a directory of that name is always a whole backup; an existing target is refused, and the
+    partial directory is always removed."""
+    if target.exists():
+        raise _Refused("failed out_exists")
+    partial = target.with_name(f".{target.name}.{secrets.token_hex(8)}.partial")
+    os.mkdir(partial, DIR_MODE)
     signer = config.signer()
-    if args.hub_wide:
-        if args.hub_wide_file is not None:
-            raise _Refused("failed hub_wide")
-        return lambda connection, out: write_hub_wide(connection, signer, out, CLOCK[0]())
     try:
-        org = UUID(args.org)
+        written = _connected(
+            config,
+            lambda connection: write_split(
+                connection, orgs, signer, lambda name: _private_file(partial / name), CLOCK[0]()
+            ),
+        )
+        try:
+            os.rename(partial, target)
+        except OSError:  # created meanwhile: a file, or a directory that is not empty
+            raise _Refused("failed out_exists") from None
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+    return written
+
+
+def _orgs(values: list[str] | None) -> list[UUID]:
+    try:
+        return [UUID(value) for value in values or []]
     except ValueError:
         raise _Refused("failed org") from None
-    reference = None
-    if args.hub_wide_file is not None:
-        try:
-            reference = hub_wide_reference(Path(args.hub_wide_file), signer.key_id, signer.public_key)
-        except RestoreFailed:
-            raise _Refused("failed hub_wide") from None
-    return lambda connection, out: write_export(connection, org, signer, out, CLOCK[0](), hub_wide=reference)
+
+
+def _export_one(config: HubConfig, args: argparse.Namespace) -> None:
+    """The self-contained export of one org (module docstring)."""
+    orgs = _orgs(args.org)
+    if len(orgs) != 1:
+        raise _Refused("failed org")
+    signer = config.signer()
+
+    def writer(connection: psycopg.Connection[Any], out: BinaryIO) -> int:
+        return write_export(connection, orgs[0], signer, out, CLOCK[0]())
+
+    if args.out is None:
+        count = _connected(config, lambda connection: writer(connection, sys.stdout.buffer))
+        sys.stdout.buffer.flush()
+        print(f"exported {count}", file=sys.stderr)
+    else:
+        count = _write_file(config, writer, Path(args.out))
+        print(f"exported {count}")
 
 
 def _export(config: HubConfig, args: argparse.Namespace) -> int:
-    writer = _writer(config, args)
+    if args.split != (args.out_dir is not None) or (args.split and args.out is not None):
+        raise _Refused("failed out_dir")  # `--split` writes a directory, and only it does
     try:
-        if args.out is None:
-            count = _export_to(config, writer, sys.stdout.buffer)
-            sys.stdout.buffer.flush()
-            print(f"exported {count}", file=sys.stderr)
+        if args.split:
+            for name, count in _write_dir(config, _orgs(args.org), Path(args.out_dir)).items():
+                print(f"exported {name} {count}")
         else:
-            count = _write_file(config, writer, Path(args.out))
-            print(f"exported {count}")
+            _export_one(config, args)
     except OrgUnknown:
         raise _Refused("failed org") from None
-    except HubWideMismatch:
-        raise _Refused("failed hub_wide") from None
     except ValueUnwritable:
         raise _Refused("failed value_unwritable") from None
     except OSError:
@@ -233,15 +269,13 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     export_parser = subparsers.add_parser(
         "export", help="write the export file agent-hub-export-v1 of one org, or the hub-wide file of a backup"
     )
-    which = export_parser.add_mutually_exclusive_group(required=True)
-    which.add_argument("--org", help="the org ID")
-    which.add_argument(
-        "--hub-wide", action="store_true", help="write the hub-wide tables once (the hub-wide file of a backup)"
+    export_parser.add_argument(
+        "--org", action="append", help="the org ID (with --split: repeatable, default every org)"
     )
     export_parser.add_argument(
-        "--hub-wide-file",
-        help="the hub-wide file of this backup: the org's file leaves the hub-wide tables out and names that file",
+        "--split", action="store_true", help="write the hub-wide file and the org files of one backup from one snapshot"
     )
+    export_parser.add_argument("--out-dir", help="with --split: the directory to write (new)")
     export_parser.add_argument("--out", help="the file to write (new; default: stdout)")
     export_parser.set_defaults(handler=export_command)
     restore_parser = subparsers.add_parser(
