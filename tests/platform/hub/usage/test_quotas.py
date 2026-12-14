@@ -5,13 +5,20 @@ owner, the smallest ID), the move of the duty when that device goes offline, `qu
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
+from typing import cast
 from uuid import UUID
 
 from agent_hub.credentials.eligibility import eligible_device_ids
+from agent_hub.device.access import DeviceView
+from agent_hub.device.state import StateRequest
 from agent_hub.stream.presence import online_devices
-from agent_hub.usage import polling
-from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry, switched_off
+from agent_hub.subscriptions import device_state as subscriptions_state
+from agent_hub.usage import binding, polling
+from agent_hub.usage import device_state as usage_state
+from tests.platform.hub.conftest import SWITCHED_OFF, contracts_registry
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -146,18 +153,26 @@ def test_with_multi_agent_on_the_second_programs_owner_is_measured_and_renewal_a
     assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("ok", None)
 
 
-@switched_off
 def test_with_multi_agent_off_the_second_programs_owner_is_not_measured(meter: Meter) -> None:
     """Condition 3 of the owner decision of 2026-12-14: while `multi_agent` is off the second program's login makes
-    nobody an owner (`polling.subscription_kinds`) - no device is elected for it, its `quota` item is refused - and the
-    hub announces `subscriptions.api` 6, so no runner renews such a login towards it; the first program's owner is
-    measured as before."""
+    nobody an owner (`polling.subscription_kinds`) - the device state elects no device for it, its `quota` item is
+    refused - and the hub announces `subscriptions.api` 6, so no runner renews such a login towards it; the first
+    program's owner is measured as before. The sections run with the hub's configuration switched off."""
     writer, reader = _second_program_owner(meter)
-    state = meter.state(meter.low)
-    assert state["quota_poll_owners"] == [reader]
-    assert state["subscriptions"]["api"] == 6
-    assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("rejected", "forbidden")
-    assert meter.quota(reader, window("five_hour", 10), device=meter.low) == ("ok", None)
+    off = replace(meter.hub.config, features=SWITCHED_OFF, platform_budget_usd_per_org_day=None)
+    view = cast(DeviceView, SimpleNamespace(assigned=list))  # the sections read only the assigned workgroups
+    try:
+        with meter.hub.pool.connection() as connection:
+            request = StateRequest(
+                connection=connection, device_id=UUID(meter.low.id), view=view, now=meter.hub.clock(), config=off
+            )
+            assert usage_state.provide(request)["quota_poll_owners"] == [reader]
+            assert subscriptions_state.provide(request)["subscriptions"]["api"] == 6
+        # the outbox reads the switches the hub bound (`usage.binding`): switched off, as the section above bound them
+        assert meter.quota(writer, window("five_hour", 10), device=meter.low) == ("rejected", "forbidden")
+        assert meter.quota(reader, window("five_hour", 10), device=meter.low) == ("ok", None)
+    finally:
+        binding.bind(meter.hub.config)
     assert polling.subscription_kinds(SWITCHED_OFF) == ("claude_subscription",)
 
 
