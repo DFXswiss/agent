@@ -237,8 +237,8 @@ def test_the_size_of_the_vm_packages_and_the_old_names_as_history() -> None:
     assert workvm.parse_state(packaged) == packaged
     for name in ("standard", "large", "xlarge"):
         assert workvm.parse_state(state_body(size=name)) is not None, name
-    for name in ("session", "huge", 4):
-        assert workvm.parse_state(state_body(size=name)) is None, name
+    for wrong in ("session", "huge", 4):
+        assert workvm.parse_state(state_body(size=wrong)) is None, wrong
     declared = {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]}
     new = {"declared": declared, "reason": "declared", "message": "Declared in ci.sh:2.", "cpus": 8}
     new |= {"memory_mib": 16384, "disk_gib": 100}
