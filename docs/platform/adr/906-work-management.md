@@ -1205,7 +1205,7 @@ What it settled:
   The agent tool ends a search with `hub_refused`, `query_too_expensive`.
   Nothing is configured: the value is a constant
   of the hub (`STATEMENT_TIMEOUT_MS`) like its other bounds.
-  This timeout and the time it allows contradict rule [E-87](../KONZEPT.md#e-87) ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): a statement or a request over 100 ms is a bug, and the place is open in [part D](../KONZEPT.md#d-offen) until it is repaired.
+  This timeout and the time it allows are open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9).
 - **Refusals.**
   The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
   `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a

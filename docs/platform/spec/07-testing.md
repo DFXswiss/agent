@@ -532,7 +532,7 @@ and the agent tool.
   - Pass criterion: Stepwise load on one runner device with the model double, only with `E2E_PERF_CAPACITY=1` in the exclusive measuring mode:
     sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no VM slot is left.
     Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds.
-    Its bound of the hub's health (p95 ≤ 1 s) contradicts rule [E-87](../KONZEPT.md#e-87) (every call of the hub within 100 ms, every single request); the place is open in [part D](../KONZEPT.md#d-offen) until it is repaired
+    Its bound of the hub's health (p95 ≤ 1 s) is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9)
 
 #### 2.2.1 Capacity statement of one execution device (PERF-06, KOR-60)
 
