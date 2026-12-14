@@ -151,7 +151,7 @@ def test_only_a_confirmed_conflict_orders_and_an_unknown_state_is_read_again(che
     task, _session = scene(checkpoints)
     [entry] = watched(checkpoints)["items"]
     assert entry["auto_fix"] == {"in_effect": True, "read_only": False, "responsible": "link_task", "order": None}
-    unknown = fix("checking", reason="pending", found=None)
+    unknown = fix("checking", reason="pending", found=facts())  # measured facts change nothing without a conflict
     assert [fixed(checkpoints, unknown)[0]["again_s"] for _ in range(4)] == [15, 30, 60, None]
     assert orders(checkpoints) == []
     # another reason, or a clean read, ends the row: a later unknown state is read early again
@@ -337,6 +337,8 @@ def test_never_twice_for_the_same_pull_request_head_and_base(checkpoints: Checkp
     waits_for_person(checkpoints, task, True)
     assert fixed(checkpoints, fix(key=NEWER))[0]["order"] is None
     waits_for_person(checkpoints, task, False)
+    # the first key once more: never twice for the same pull request, head and base until a clean read
+    assert fixed(checkpoints, fix())[0]["order"] is None
     second = fixed(checkpoints, fix(key=NEWER))[0]["order"]
     assert (second["conflict_key"], second["head_key"]) == (NEWER, HEAD)
     # a clean read clears every order and outdates an open one; the same key may be ordered again
