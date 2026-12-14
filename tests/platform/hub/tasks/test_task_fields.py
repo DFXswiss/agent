@@ -26,6 +26,7 @@ ON = Switches("local", frozenset({WORK_MANAGEMENT}))
 DISCOVERED = [
     *("status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"),
     *("issue_type", "type_id", "parent_id", "color"),
+    *("estimate_seconds", "remaining_seconds"),  # ADR-906 section 9, WM-16b (tests/platform/hub/worklogs)
 ]
 """The discovered fields in their order (areas sorted): the four ticket fields of the tasks area, then the two of the
 workflows area (ADR-906 section 1, `agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906
