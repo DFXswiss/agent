@@ -716,7 +716,7 @@ def test_a_former_size_name_is_handed_to_the_runner_with_a_deprecation_notice(tm
 
 def test_a_check_of_16_cores_is_handed_to_the_runner(tmp_path: Path) -> None:
     """Review 2 of 856ae74 (ADR-1085 D10): the controller reads `.agent/ci.json` for no particular device, so a check of
-    16 cores (a size of M5, `platform` of #1173) is no invalid definition; the runner, which knows its device's class,
+    16 cores (a size of M5 only) is no invalid definition; the runner, which knows its device's class,
     decides whether its table offers it (`ci.area.cpus_in`)."""
     control, link, github, _clock, logs = _controller(tmp_path)
     github.files["develop"] = json.dumps(
