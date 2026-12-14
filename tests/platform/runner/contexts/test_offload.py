@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 from concurrent.futures.process import BrokenProcessPool
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 
@@ -26,6 +26,13 @@ from ..reconcile.rig import Rig
 from .kit import archive as make_archive
 from .test_checkpoint import due_now, objects, prepared
 from .test_gitpart import LIMITS, REFERENCE, blobs, files_of, legacy, tree, workspace, write
+
+
+class ExportLimits(TypedDict):
+    """The guest's byte limits of an export request, as keyword arguments of `offload.export_body`."""
+
+    workspace_max_bytes: int
+    transcript_max_bytes: int
 
 
 def in_this_process(*_args: Any, **_kwargs: Any) -> archive.Context:
@@ -77,7 +84,7 @@ def test_the_export_body_is_built_once_in_the_worker_or_not_above_the_limits() -
     process, as the bytes the runner sends; above the guest's limits of directories or paths there is none."""
     files = {"a.py": "1" * 40, "b.py": "2" * 40}
     packed = [("repos/o/a", gittree.encode(files), "sha1"), ("repos/o/b", gittree.encode({"c.py": "3" * 40}), "sha1")]
-    limits = {"workspace_max_bytes": 5, "transcript_max_bytes": 7}
+    limits: ExportLimits = {"workspace_max_bytes": 5, "transcript_max_bytes": 7}
 
     async def build(dirs_max: int, files_max: int) -> bytes | None:
         return await offload.export_body(packed, **limits, dirs_max=dirs_max, files_max=files_max)
