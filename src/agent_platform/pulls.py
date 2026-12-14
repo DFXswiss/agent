@@ -60,13 +60,13 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   `pr_no_conflict` with the `reason` otherwise; for a link the hub knows as merged or closed that outcome, without a
   read) unless `--anyway`, and a linked task (`pr_not_linked`) unless
   `--task` names one; a pull request linked to several tasks needs `--task`.
-- The auto-fix of ADR-1088 (`agent_platform.autofix`, while the hub has `auto_fix_conflicts` on): every link carries
-  the pull request of the hub's central state it maps to (`pull_id`, null when the hub keeps none) and that pull
-  request's `auto_fix`, `auto_fix_line` and `auto_fix_step` (null from a hub that sends none). A row whose `pull_id` or
-  `auto_fix` has another form keeps the row with these four fields null and `auto_fix_dropped` true, counted as
-  `auto_fix_unverified` of `pr list` and `pr show`, as the web client keeps it. `pr auto-fix <pull> [on|off] [--wg]`
-  shows or sets the setting of the pull request, once per `pull_id` its links name (`PUT /v1/orgs/{org}/pulls/{pull_id}/
-  auto-fix`).
+- The auto-fix of ADR-1088 (`agent_platform.autofix`, while the hub has `auto_fix_conflicts` on): `pr list` and `pr
+  show` read the `auto_fix` of the pull requests of the opened links by repository and number (`autofix.read`, per
+  organization of the links) and give every opened link its pull request's `auto_fix`, `auto_fix_line` and
+  `auto_fix_step` (null for one the hub does not hold, a locked link and while the feature is off). One the hub answers
+  in another form is null too and counted as `auto_fix_unverified`; a read that fails is `auto_fix_error` and never
+  fails the command. `pr auto-fix <pull> [on|off] [--wg]` shows or sets the setting of the pull request in each
+  organization of its links (`autofix.read`, `autofix.put`).
 """
 
 from __future__ import annotations
@@ -282,11 +282,6 @@ def open_row(
     task, origin, sealed = row.get("task_id"), _origin(row), row.get("sealed")
     outcome, outcome_at = row.get("outcome"), row.get("outcome_at")
     merge = row.get("auto_merge")
-    shaped, pull_id = autofix.fields(row.get("auto_fix")), row.get("pull_id")
-    # a malformed `pull_id` or `auto_fix` drops only the auto-fix fields of the row, counted (as the web client does)
-    dropped = shaped is None or not autofix.valid_pull_id(pull_id)
-    fix: dict[str, Any] = dict.fromkeys(FIX_FIELDS) if shaped is None or dropped else shaped
-    pull_id = None if dropped else pull_id
     if (
         (merge is not None and not valid_auto_merge(merge))
         or not isinstance(epoch, int)
@@ -322,9 +317,8 @@ def open_row(
         "adopted": None,
         "auto_merge": merge,
         "auto_merge_line": auto_merge_line(merge),
-        "pull_id": pull_id,
-        **fix,
-        "auto_fix_dropped": dropped,
+        # the pull request's auto-fix, read by repository and number once the link is opened (`_with_auto_fix`)
+        **dict.fromkeys(FIX_FIELDS),
     }
     key = ring.get((WG, wg, epoch))
     if key is None:
@@ -608,9 +602,36 @@ def _with_states(
             item.update(pull=pull, merge_state=merge_state(pull), state_source="device", state_current=True)
 
 
-def auto_fix_dropped(links: list[dict[str, Any]]) -> int:
-    """The links whose malformed `pull_id` or `auto_fix` the tool dropped (`auto_fix_dropped`, `open_row`)."""
-    return sum(1 for link in links if link.get("auto_fix_dropped") is True)
+def _error_code(error: PlatformError) -> str:
+    return str(error.fields.get("hub_error") or error.fields.get("reason") or error.code)
+
+
+def _with_auto_fix(account: Account, links: list[dict[str, Any]]) -> dict[str, Any]:
+    """Give every opened link its pull request's `auto_fix`, `auto_fix_line` and `auto_fix_step` (ADR-1088 section 10),
+    read by repository and number per organization of the links (`autofix.read`) while the hub has the feature on.
+    Answers `auto_fix_unverified` (pull requests the hub answered in another form, left null) and `auto_fix_error`
+    (the code of a read that failed, whose links stay null; the command never fails for it)."""
+    named = [link for link in links if link["repo"] is not None]
+    result: dict[str, Any] = {"auto_fix_unverified": 0, "auto_fix_error": None}
+    if not named:
+        return result
+    try:
+        if not autofix.enabled(account):
+            return result
+    except PlatformError as error:
+        return {**result, "auto_fix_error": _error_code(error)}
+    for org in dict.fromkeys(str(link["org_id"]) for link in named):
+        mine = [link for link in named if link["org_id"] == org]
+        try:
+            found, dropped = autofix.read(account, org, [(str(link["repo"]), int(link["number"])) for link in mine])
+        except PlatformError as error:
+            result["auto_fix_error"] = _error_code(error)
+            continue
+        result["auto_fix_unverified"] += dropped
+        for link in mine:
+            held = found[autofix.named((str(link["repo"]), int(link["number"])))]
+            link.update(cast(dict[str, Any], autofix.fields(held)))
+    return result
 
 
 def _task_row(account: Account, task: str) -> dict[str, Any]:
@@ -657,11 +678,9 @@ def pr_list(
             _with_states(account, (place_org, place_wg, task), items, seconds, fresh=fresh, read_stale=False)
         links.extend(items)
         skipped += left_out
-    return {
-        "links": _with_urls(account, links),
-        "unverified": skipped,
-        "auto_fix_unverified": auto_fix_dropped(links),
-    }
+    # the auto-fix fields first: `_with_urls` copies each link
+    fix = _with_auto_fix(account, links)
+    return {"links": _with_urls(account, links), "unverified": skipped, **fix}
 
 
 def pr_show(
@@ -684,8 +703,11 @@ def pr_show(
             "entries": _with_urls(account, found["entries"]),
         },
         "unverified": found["unverified"],
-        "auto_fix_unverified": auto_fix_dropped(links),
+        **_with_auto_fix(account, links),
     }
+    # the pull request's own auto-fix: the one its links carry (all name the same pull request)
+    held = next((link for link in links if link["auto_fix"] is not None), None)
+    result.update({key: None if held is None else held[key] for key in FIX_FIELDS})
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
     # a pull request the hub knows as merged or closed (the outcome of its link) is not read through a device
     shown: dict[str, Any] = {
@@ -829,30 +851,28 @@ def fix_conflicts(
 FIX_FIELDS = ("auto_fix", "auto_fix_line", "auto_fix_step")
 
 
-def _set_auto_fix(account: Account, org: str, pull_id: str, setting: str) -> dict[str, Any]:
-    """`auto_fix`, `auto_fix_line` and `auto_fix_step` of the hub's answer to `PUT /v1/orgs/{org}/pulls/{pull_id}/
-    auto-fix {setting}`: `auto_fix_unavailable` for `404` (a hub without the route, or a pull request it does not
-    keep), `response_invalid` for an answer of another form; every other refusal as the hub answered."""
-    target = f"/v1/orgs/{segment(org)}/pulls/{segment(pull_id)}/auto-fix"
+def _auto_fix_of(account: Account, org: str, pull: autofix.Ref, setting: str | None) -> dict[str, Any] | None:
+    """The pull request's `auto_fix` in organization `org` as the hub holds it (`autofix.read`; None when it does not
+    hold it there, `response_invalid` for one of another form), or after setting it (`autofix.put`; None for `404`)."""
+    if setting is None:
+        found, dropped = autofix.read(account, org, [pull])
+        if dropped:
+            raise unverified("response_invalid")
+        return found[autofix.named(pull)]
     try:
-        answer = account.call("PUT", target, {"setting": setting})
+        return autofix.put(account, org, pull, setting)
     except PlatformError as error:
-        if error.fields.get("hub_error") == "not_found":
-            raise PlatformError("hub_refused", reason="auto_fix_unavailable") from None
+        if error.fields.get("reason") == autofix.NOT_KEPT:
+            return None
         raise
-    found = autofix.fields(answer)
-    if found is None or found["auto_fix"] is None:
-        raise unverified("response_invalid")
-    return found
 
 
 def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None) -> dict[str, Any]:
-    """The auto-fix of a pull request (ADR-1088 section 7): one setting per pull request of the hub's central state,
-    found through the `pull_id` its links name. With `setting` (`on` or `off`) it is set once per such pull request
-    (`_set_auto_fix`, a person with `wg:write`; a session is refused), without it shown as the links carry it. The
-    answers are the hub's decision (`effective`, `state`, `reason`, `step`: KONZEPT E-58). `hub_refused` with
-    `auto_fix_conflicts_off` while the hub has the feature off, `auto_fix_not_kept` when no link names a pull request
-    the hub keeps."""
+    """The auto-fix of a pull request (ADR-1088 section 7), named to the hub by its repository and number in each
+    organization of its links: with `setting` (`on` or `off`) set (`autofix.put`, a person with `wg:write`; a session is
+    refused), without it read (`autofix.read`). The answers are the hub's decision (`effective`, `state`, `reason`,
+    `step`: KONZEPT E-58). `hub_refused` with `auto_fix_conflicts_off` while the hub has the feature off, and with
+    `auto_fix_not_kept` when no organization holds the pull request (or no task links it there: `404`)."""
     if setting is not None and setting not in autofix.SETTINGS:
         raise PlatformError("invalid_argument", reason="setting")
     repo, number = parse_ref(ref)
@@ -860,24 +880,16 @@ def pr_auto_fix(account: Account, ref: str, setting: str | None, wg: str | None)
     links = lookup(account, (repo, number), wg)
     if not links:
         raise PlatformError("pr_not_linked")
-    kept = {(str(link["org_id"]), str(link["pull_id"])): link for link in links if link["pull_id"] is not None}
-    if not kept:
-        raise PlatformError("hub_refused", reason=autofix.NOT_KEPT)
+    pull = (str(links[0]["repo"] or repo), number)
     found: list[dict[str, Any]] = []
-    for (org, pull_id), link in kept.items():
-        if setting is None:
-            fix = {key: link[key] for key in FIX_FIELDS}
-        else:
-            fix = _set_auto_fix(account, org, pull_id, setting)
-        found.append({"org_id": org, "pull_id": pull_id, **fix})
-    places = [{key: link[key] for key in ("wg_id", "epoch", "tag", "task_id", "pull_id")} for link in links]
-    return {
-        "repo": str(links[0]["repo"]),
-        "number": number,
-        "set": setting is not None,
-        "pulls": found,
-        "links": places,
-    }
+    for org in dict.fromkeys(str(link["org_id"]) for link in links):
+        value = _auto_fix_of(account, org, pull, setting)
+        if value is not None:
+            found.append({"org_id": org, "pull": autofix.named(pull), **cast(dict[str, Any], autofix.fields(value))})
+    if not found:
+        raise PlatformError("hub_refused", reason=autofix.NOT_KEPT)
+    places = [{key: link[key] for key in ("wg_id", "epoch", "tag", "task_id")} for link in links]
+    return {"repo": pull[0], "number": number, "set": setting is not None, "pulls": found, "links": places}
 
 
 def _seconds(args: argparse.Namespace) -> int:

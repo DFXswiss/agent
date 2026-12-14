@@ -395,6 +395,7 @@ def test_rows_that_do_not_verify_are_left_out(tool: Tool, hub: HubFake, account:
         "links": [],
         "unverified": 1,
         "auto_fix_unverified": 0,
+        "auto_fix_error": None,
     }
     # nothing to read when no link names a pull request
     old = {k: v for k, v in rows[1].items() if k != "wg"}
@@ -1006,6 +1007,7 @@ def test_an_outcome_of_another_form_is_left_out(
         "links": [],
         "unverified": 1,
         "auto_fix_unverified": 0,
+        "auto_fix_error": None,
     }
 
 

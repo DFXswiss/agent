@@ -537,14 +537,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "changed. It is switched per environment by the platform, not by a setting of yours: send the fix by hand with "
         "`agent-platform pr fix-conflicts <pull>`, and run the command again once it is switched on."
     ),
-    ("hub_refused", "auto_fix_unavailable"): (
-        "The hub has no auto-fix setting for this pull request (an older hub, or one that no longer keeps it); nothing "
-        "was changed. Send the fix by hand with `agent-platform pr fix-conflicts <pull>`."
-    ),
     ("hub_refused", "auto_fix_not_kept"): (
-        "The platform keeps no state of this pull request (it is not in a core repository, or its link is not mapped "
-        "yet), so it orders no fix for it; nothing was changed. Send the fix by hand with `agent-platform pr "
-        "fix-conflicts <pull>`."
+        "The platform keeps no state of this pull request (it is not in a core repository, or no task links it in "
+        "this organization), so it orders no fix for it; nothing was changed. Send the fix by hand with "
+        "`agent-platform pr fix-conflicts <pull>`."
     ),
     ("hub_refused", "direct_messages_off"): (
         "Direct messages are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "

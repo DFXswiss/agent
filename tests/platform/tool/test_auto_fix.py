@@ -1,6 +1,6 @@
 """The auto-fix of merge conflicts in the agent tool (ADR-1088 sections 1, 7, 8, 9, 10 and 13): the instruction v2 as a
-person sends it, the `pull_id` and `auto_fix` of a link in `pr show` and `pr list` as the hub decided them, `pr
-auto-fix` once per pull request of the hub's central state, no recheck of any read, and the chat line of
+person sends it, the `auto_fix` of the linked pull requests in `pr show` and `pr list` read by repository and number as
+the hub decided it, `pr auto-fix` by repository and number, no recheck of any read, and the chat line of
 `pr.fix_instruction` in `task follow` - against the hub double of `fakes/pulls.py`, with the feature switch
 `auto_fix_conflicts` of `GET /v1/config` on and off."""
 
@@ -131,8 +131,14 @@ def puts(hub: HubFake) -> list[tuple[str, Any]]:
     return [(r.path, json.loads(r.raw)) for r in hub.requests if r.method == "PUT" and r.path.endswith("/auto-fix")]
 
 
-def setting_path(pull: dict[str, Any]) -> str:
-    return f"/v1/orgs/{pull['org']}/pulls/{pull['id']}/auto-fix"
+def setting_path(org: str, repo: str = "Octo/Repo", number: int = 5) -> str:
+    """The setting route of a pull request by repository and number (ADR-1088 section 13)."""
+    return f"/v1/orgs/{org}/pulls/{repo}/{number}/auto-fix"
+
+
+def reads(hub: HubFake) -> list[list[str]]:
+    """The `pull` parameters of every answered auto-fix read, in order."""
+    return index(hub).fix_reads
 
 
 # --- the instruction v2 ---
@@ -201,19 +207,11 @@ def test_valid_auto_fix() -> None:
         assert not autofix.valid_auto_fix(wrong), wrong
 
 
-def test_valid_pull_id() -> None:
-    assert autofix.valid_pull_id(None)
-    assert autofix.valid_pull_id(ORDER)
-    for wrong in (5, "x", "01930033-0000-4000-8000-0000000000aa", ""):
-        assert not autofix.valid_pull_id(wrong), wrong
-
-
 def test_the_closed_lists_are_the_contracts() -> None:
     states = json.loads((ENUMS / "auto-fix-states.json").read_text(encoding="utf-8"))
     assert (list(autofix.ORDER_STATES), list(autofix.STATES)) == (states["states"], states["link_states"])
     reasons = json.loads((ENUMS / "auto-fix-reasons.json").read_text(encoding="utf-8"))["reasons"]
-    assert set(autofix.REASONS) == set(reasons)
-    assert len(autofix.REASONS) == len(reasons)
+    assert list(autofix.REASONS) == reasons
 
 
 def test_the_line_and_the_step_show_the_hubs_answer() -> None:
@@ -247,65 +245,130 @@ def test_the_line_and_the_step_show_the_hubs_answer() -> None:
     }
 
 
-def test_pr_show_and_list_carry_the_pull_requests_auto_fix(tool: Tool, hub: HubFake, account: User) -> None:
+# --- the read by repository and number (pr show, pr list) ---
+
+
+def fix_of(item: dict[str, Any]) -> tuple[Any, Any, Any]:
+    return item["auto_fix"], item["auto_fix_line"], item["auto_fix_step"]
+
+
+SHOWN = (BLOCKED, "Auto-fix: on - blocked: fork_unwritable", STEP)
+NOTHING = (None, None, None)
+
+
+def test_pr_show_and_list_read_the_auto_fix_by_repository_and_number(tool: Tool, hub: HubFake, account: User) -> None:
     wg = default_wg(hub, account)
+    org = str(hub.org_of_wg(wg))
     task = new_task(tool, wg)
     first = device_link(hub, account, task, "Octo/Repo", 5)
     device_link(hub, account, task, "Octo/Other", 6)
-    # the feature off (the hub sends no field): null
-    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]["links"]
-    assert [(i["pull_id"], i["auto_fix"], i["auto_fix_line"], i["auto_fix_step"]) for i in listed] == [
-        (None, None, None, None)
-    ] * 2
-    pull = keep_pull(hub, [first], BLOCKED)
-    shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["links"][0]
-    assert (shown["pull_id"], shown["auto_fix"], shown["auto_fix_line"], shown["auto_fix_step"]) == (
-        pull["id"],
-        BLOCKED,
-        "Auto-fix: on - blocked: fork_unwritable",
-        STEP,
-    )
-    listed = tool.run("pr", "list", "--task", task, "--no-status")[1]["links"]
-    assert [(i["pull_id"], i["auto_fix_line"]) for i in listed] == [
-        (None, None),
-        (pull["id"], "Auto-fix: on - blocked: fork_unwritable"),
-    ]
-    assert listed[1]["auto_fix_step"] == STEP
-    assert [i["auto_fix_dropped"] for i in listed] == [False, False]
+    keep_pull(hub, first, "Octo/Repo", 5, BLOCKED)
+    # the feature off: nothing is read, every field null
     listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
-    assert (listed["unverified"], listed["auto_fix_unverified"]) == (0, 0)
-    assert tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["auto_fix_unverified"] == 0
-    # a link whose auto_fix or pull_id is of another form stays, without any auto-fix field, and is counted (as the
-    # web client keeps it)
-    dropped = {
-        "pull_id": None,
-        "auto_fix": None,
-        "auto_fix_line": None,
-        "auto_fix_step": None,
-        "auto_fix_dropped": True,
-    }
+    assert [fix_of(i) for i in listed["links"]] == [NOTHING, NOTHING]
+    assert (listed["auto_fix_unverified"], listed["auto_fix_error"], reads(hub)) == (0, None, [])
+    assert all("pull_id" not in i for i in listed["links"])
     switch(hub, True)
-    for broken in ("auto_fix", "pull_id"):
-        if broken == "auto_fix":
-            first["auto_fix"] = {**FIX, "state": "fixing"}
-        else:
-            del first["auto_fix"]
-            pull["id"] = "not-an-id"
-        listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
-        assert ([i["number"] for i in listed["links"]], listed["unverified"], listed["auto_fix_unverified"]) == (
-            [6, 5],
+    # pr show: the pull request's own fields and its link's, named in lower case (an unquoted `#` would end the
+    # address before the number, which the double refuses)
+    shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
+    assert (fix_of(shown), fix_of(shown["links"][0])) == (SHOWN, SHOWN)
+    assert (shown["auto_fix_unverified"], shown["auto_fix_error"]) == (0, None)
+    asked = [r.path for r in hub.requests if r.method == "GET" and r.path.endswith("/pulls/auto-fix")]
+    assert (reads(hub), asked) == ([["octo/repo#5"]], [f"/v1/orgs/{org}/pulls/auto-fix"])
+    # pr list: one read for the pull requests of the listed links, in their order; one the hub does not hold is null
+    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
+    assert [(i["number"], fix_of(i)) for i in listed["links"]] == [(6, NOTHING), (5, SHOWN)]
+    assert reads(hub)[-1] == ["octo/other#6", "octo/repo#5"]
+    # a pull request not shown by pr show is null at the top as well
+    assert fix_of(tool.run("pr", "show", "Octo/Other#6", "--no-status")[1]) == NOTHING
+
+
+def test_the_read_never_fails_the_command(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    switch(hub, True)
+    wg = default_wg(hub, account)
+    org = str(hub.org_of_wg(wg))
+    task = new_task(tool, wg)
+    first = device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 6)
+    keep_pull(hub, first, "Octo/Repo", 5, BLOCKED)
+    path = f"/v1/orgs/{org}/pulls/auto-fix"
+
+    def answer(items: list[dict[str, Any]]) -> Any:
+        return lambda body, request: (200, {"items": items})
+
+    # an auto_fix of another form: null and counted, the rest shown
+    hub.hooks[("GET", path)] = answer(
+        [{"pull": "octo/other#6", "auto_fix": {**FIX, "state": "fixing"}}, {"pull": "octo/repo#5", "auto_fix": BLOCKED}]
+    )
+    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
+    assert [fix_of(i) for i in listed["links"]] == [NOTHING, SHOWN]
+    assert (listed["auto_fix_unverified"], listed["auto_fix_error"]) == (1, None)
+    # an answer that names other pull requests, in another order, or none: response_invalid, every field null
+    for items in (
+        [{"pull": "octo/repo#5", "auto_fix": None}, {"pull": "octo/other#6", "auto_fix": None}],
+        [{"pull": "octo/other#6", "auto_fix": None}],
+        ["octo/other#6", "octo/repo#5"],
+    ):
+        hub.hooks[("GET", path)] = answer(items)  # type: ignore[arg-type]
+        code, listed = tool.run("pr", "list", "--wg", wg, "--no-status")
+        assert (code, listed["auto_fix_error"], [fix_of(i) for i in listed["links"]]) == (
             0,
-            1,
-        ), broken
-        kept = listed["links"][1]
-        assert ({key: kept[key] for key in dropped}, kept["task_id"], kept["repo"]) == (dropped, task, "Octo/Repo")
-        assert listed["links"][0]["auto_fix_dropped"] is False
-        shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
-        assert (shown["unverified"], shown["auto_fix_unverified"]) == (0, 1), broken
-        assert {key: shown["links"][0][key] for key in dropped} == dropped
-        # a dropped pull_id offers no setting
-        assert tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]["reason"] == autofix.NOT_KEPT
-    assert puts(hub) == []
+            "response_invalid",
+            [NOTHING, NOTHING],
+        ), items
+    hub.hooks[("GET", path)] = lambda body, request: (200, {"elements": []})
+    assert tool.run("pr", "list", "--wg", wg, "--no-status")[1]["auto_fix_error"] == "response_invalid"
+    # a refusal of the hub, and a config that cannot be read
+    hub.hooks[("GET", path)] = lambda body, request: (403, {"error": "forbidden"})
+    shown = tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]
+    assert (shown["auto_fix_error"], fix_of(shown)) == ("forbidden", NOTHING)
+    del hub.hooks[("GET", path)]
+
+    def unreadable(account: object) -> bool:
+        raise PlatformError("hub_refused", hub_error="unavailable")
+
+    monkeypatch.setattr(autofix, "enabled", unreadable)
+    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
+    assert (listed["auto_fix_error"], [fix_of(i) for i in listed["links"]]) == ("unavailable", [NOTHING, NOTHING])
+
+
+def test_the_read_goes_in_batches_and_names_each_pull_request_once(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    switch(hub, True)
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    other = new_task(tool, wg)
+    first = device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 6)
+    device_link(hub, account, other, "Octo/Third", 7)
+    keep_pull(hub, first, "Octo/Repo", 5, BLOCKED)
+    monkeypatch.setattr(autofix, "PULLS_MAX", 2)
+    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
+    assert reads(hub) == [["octo/third#7", "octo/other#6"], ["octo/repo#5"]]
+    assert [fix_of(i) for i in listed["links"]] == [NOTHING, NOTHING, SHOWN]
+
+    asked: list[str] = []
+
+    class Hub:
+        def call(self, method: str, path: str, body: object = None) -> dict[str, Any]:
+            asked.append(path)
+            return {"items": [{"pull": "a/b#1", "auto_fix": None}]}
+
+    found, dropped = autofix.read(Hub(), ORDER, [("A/B", 1), ("a/b", 1)])  # type: ignore[arg-type]
+    assert (found, dropped, asked) == ({"a/b#1": None}, 0, [f"/v1/orgs/{ORDER}/pulls/auto-fix?pull=a%2Fb%231"])
+
+
+def test_a_locked_link_reads_nothing(tool: Tool, hub: HubFake, account: User) -> None:
+    switch(hub, True)
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    device_link(hub, account, task, "Octo/Old", 4, sealed=False)
+    listed = tool.run("pr", "list", "--wg", wg, "--no-status")[1]
+    assert ([fix_of(i) for i in listed["links"]], reads(hub), listed["auto_fix_error"]) == ([NOTHING], [], None)
 
 
 def test_no_read_sends_a_recheck(tool: Tool, hub: HubFake, account: User) -> None:
@@ -321,7 +384,7 @@ def test_no_read_sends_a_recheck(tool: Tool, hub: HubFake, account: User) -> Non
         "told_at": None,
         "current": True,
     }
-    keep_pull(hub, [link])
+    keep_pull(hub, link, "Octo/Repo", 5)
     device_answers(hub, {}, {})
     listed = tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]
     assert (listed[0]["merge_state"], "recheck" in listed[0]) == ("conflict", False)
@@ -337,61 +400,65 @@ def test_no_read_sends_a_recheck(tool: Tool, hub: HubFake, account: User) -> Non
 def test_pr_auto_fix_shows_and_sets_the_pull_request(tool: Tool, hub: HubFake, account: User) -> None:
     switch(hub, True)
     wg = default_wg(hub, account)
+    org = str(hub.org_of_wg(wg))
     task = new_task(tool, wg)
     link = device_link(hub, account, task, "Octo/Repo", 5)
     ordered = {**FIX, "state": "ordered", "order": {**FIX["order"], "state": "ordered"}}  # type: ignore[dict-item]
-    pull = keep_pull(hub, [link], ordered)
+    pull = keep_pull(hub, link, "Octo/Repo", 5, ordered)
     code, shown = tool.run("pr", "auto-fix", "Octo/Repo#5")
     assert code == 0, shown
-    assert (shown["set"], shown["repo"], shown["number"], puts(hub)) == (False, "Octo/Repo", 5, [])
-    assert shown["links"] == [
-        {"wg_id": wg, "epoch": link["epoch"], "tag": link["tag"], "task_id": task, "pull_id": pull["id"]}
-    ]
-    assert [(i["org_id"], i["pull_id"], i["auto_fix"]) for i in shown["pulls"]] == [(pull["org"], pull["id"], ordered)]
+    assert (shown["set"], shown["repo"], shown["number"], puts(hub), reads(hub)) == (
+        False,
+        "Octo/Repo",
+        5,
+        [],
+        [["octo/repo#5"]],
+    )
+    assert shown["links"] == [{"wg_id": wg, "epoch": link["epoch"], "tag": link["tag"], "task_id": task}]
+    assert [(i["org_id"], i["pull"], i["auto_fix"]) for i in shown["pulls"]] == [(org, "octo/repo#5", ordered)]
     assert shown["pulls"][0]["auto_fix_line"] == "Auto-fix: on - ordered - last sent 2026-12-14 10:02 UTC"
+    # by repository and number, as the link names it
     off = tool.run("pr", "auto-fix", "https://github.com/octo/repo/pull/5", "off")[1]
-    assert puts(hub) == [(setting_path(pull), {"setting": "off"})]
+    assert puts(hub) == [(setting_path(org), {"setting": "off"})]
     assert off["set"] is True
     assert off["pulls"][0]["auto_fix"]["order"]["state"] == "outdated"
     assert off["pulls"][0]["auto_fix_line"] == "Auto-fix: off - last sent 2026-12-14 10:02 UTC"
     on = tool.run("pr", "auto-fix", "Octo/Repo#5", "on", "--wg", wg)[1]
-    assert (puts(hub)[-1], on["pulls"][0]["auto_fix"]["effective"]) == ((setting_path(pull), {"setting": "on"}), True)
-    # the hub's answer is what pr show carries afterwards
-    assert tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["links"][0]["auto_fix"] == on["pulls"][0]["auto_fix"]
+    assert (puts(hub)[-1], on["pulls"][0]["auto_fix"]["effective"]) == ((setting_path(org), {"setting": "on"}), True)
+    # the hub's answer is what pr show reads afterwards
+    assert tool.run("pr", "show", "Octo/Repo#5", "--no-status")[1]["auto_fix"] == on["pulls"][0]["auto_fix"]
     # the answer's step is shown as the hub sends it
     pull["auto_fix"] = BLOCKED
     assert tool.run("pr", "auto-fix", "Octo/Repo#5", "on")[1]["pulls"][0]["auto_fix_step"] == STEP
 
 
-def test_pr_auto_fix_sets_each_pull_request_once(
+def test_pr_auto_fix_asks_each_organization_once(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Links of several workgroups or epochs that map to one pull request set it once; a link the hub keeps no pull
-    request for is listed and not set."""
+    """Links of several epochs or workgroups of one organization name the pull request once there."""
     switch(hub, True)
     wg = default_wg(hub, account)
+    org = str(hub.org_of_wg(wg))
     task = new_task(tool, wg)
     link = device_link(hub, account, task, "Octo/Repo", 5)
-    pull = keep_pull(hub, [link])
+    keep_pull(hub, link, "Octo/Repo", 5)
     real = pulls.lookup
 
     def doubled(account: Any, pull_ref: Any, wg: Any = None) -> list[dict[str, Any]]:
         found = real(account, pull_ref, wg)
-        return [*found, {**found[0], "epoch": 2}, {**found[0], "epoch": 3, "pull_id": None}]
+        return [*found, {**found[0], "epoch": 2}]
 
     monkeypatch.setattr(pulls, "lookup", doubled)
     answer = tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]
-    assert puts(hub) == [(setting_path(pull), {"setting": "off"})]
-    assert [i["pull_id"] for i in answer["pulls"]] == [pull["id"]]
-    assert [(i["epoch"], i["pull_id"]) for i in answer["links"]] == [
-        (link["epoch"], pull["id"]),
-        (2, pull["id"]),
-        (3, None),
-    ]
+    assert (puts(hub), [i["org_id"] for i in answer["pulls"]]) == ([(setting_path(org), {"setting": "off"})], [org])
+    assert [i["epoch"] for i in answer["links"]] == [link["epoch"], 2]
+    tool.run("pr", "auto-fix", "Octo/Repo#5")
+    assert reads(hub) == [["octo/repo#5"]]
 
 
 def test_pr_auto_fix_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     wg = default_wg(hub, account)
+    org = str(hub.org_of_wg(wg))
     task = new_task(tool, wg)
     link = device_link(hub, account, task, "Octo/Repo", 5)
     # the feature off: refused before anything else is asked
@@ -409,46 +476,53 @@ def test_pr_auto_fix_refusals(tool: Tool, hub: HubFake, account: User) -> None:
     with pytest.raises(PlatformError) as caught:
         pulls.pr_auto_fix(None, "Octo/Repo#5", "inherit", None)  # type: ignore[arg-type]
     assert caught.value.fields["reason"] == "setting"
-    # a link the hub keeps no pull request for: nothing to set, nothing sent
-    for wanted in (None, "off"):
-        args = ("pr", "auto-fix", "Octo/Repo#5") + (() if wanted is None else (wanted,))
-        refused = tool.run(*args)[1]
+    # a pull request the hub does not hold: the read answers null, the setting 404 - both auto_fix_not_kept
+    for wanted in ((), ("off",)):
+        refused = tool.run("pr", "auto-fix", "Octo/Repo#5", *wanted)[1]
         assert (refused["reason"], refused["next"]) == (
             autofix.NOT_KEPT,
             NEXT_FOR_REASON[("hub_refused", autofix.NOT_KEPT)],
-        )
-    assert puts(hub) == []
-    pull = keep_pull(hub, [link])
-    path = setting_path(pull)
+        ), wanted
+    assert ([path for path, _body in puts(hub)], len(reads(hub))) == ([setting_path(org)], 1)
+    keep_pull(hub, link, "Octo/Repo", 5)
+    path = setting_path(org)
     # a session is refused by the hub, and the tool says so as the hub answered
     hub.hooks[("PUT", path)] = lambda body, request: (403, {"error": "forbidden"})
     refused = tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]
     assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
-    # an older hub without the route
-    hub.hooks[("PUT", path)] = lambda body, request: (404, {"error": "not_found"})
-    older = tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]
-    assert (older["reason"], older["next"]) == (
-        "auto_fix_unavailable",
-        NEXT_FOR_REASON[("hub_refused", "auto_fix_unavailable")],
-    )
+    # an answer of another form, of the setting and of the read
     hub.hooks[("PUT", path)] = lambda body, request: (200, {**FIX, "state": "fixing"})
     assert tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[1]["reason"] == "response_invalid"
     del hub.hooks[("PUT", path)]
+    read = f"/v1/orgs/{org}/pulls/auto-fix"
+    hub.hooks[("GET", read)] = lambda body, request: (
+        200,
+        {"items": [{"pull": "octo/repo#5", "auto_fix": {**FIX, "state": "fixing"}}]},
+    )
+    assert tool.run("pr", "auto-fix", "Octo/Repo#5")[1]["reason"] == "response_invalid"
+    del hub.hooks[("GET", read)]
     assert tool.run("pr", "auto-fix", "Octo/Repo#5", "off")[0] == 0
-    # the double itself: a pull request of another org, and an unknown one, are not found
-    other = {**pull, "org": uuid7()}
-    assert tool.run("pr", "auto-fix", "Octo/Repo#5")[0] == 0
-    index(hub).pulls[pull["id"]] = other
-    assert tool.run("pr", "auto-fix", "Octo/Repo#5", "on")[1]["reason"] == "auto_fix_unavailable"
+    # the double: a pull request held in another organization is not found in this one
+    index(hub).pulls["octo/repo#5"]["org"] = uuid7()
+    assert tool.run("pr", "auto-fix", "Octo/Repo#5", "on")[1]["reason"] == autofix.NOT_KEPT
+    assert tool.run("pr", "auto-fix", "Octo/Repo#5")[1]["reason"] == autofix.NOT_KEPT
 
 
-def test_an_empty_answer_of_the_setting_is_invalid() -> None:
+def test_an_answer_of_another_form_is_invalid() -> None:
     class Empty:
         def call(self, method: str, path: str, body: object = None) -> None:
             return None
 
     with pytest.raises(PlatformError) as caught:
-        pulls._set_auto_fix(Empty(), ORDER, ORDER, "on")  # type: ignore[arg-type]
+        autofix.put(Empty(), ORDER, ("Octo/Repo", 5), "on")  # type: ignore[arg-type]
+    assert caught.value.fields.get("reason") == "response_invalid"
+
+    class Bare:
+        def call(self, method: str, path: str, body: object = None) -> dict[str, Any]:
+            return {"items": [5]}
+
+    with pytest.raises(PlatformError) as caught:
+        autofix.read(Bare(), ORDER, [("Octo/Repo", 5)])  # type: ignore[arg-type]
     assert caught.value.fields.get("reason") == "response_invalid"
 
 

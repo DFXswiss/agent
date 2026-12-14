@@ -4,12 +4,14 @@ and the tool shows what the hub decided - it decides nothing of it (KONZEPT E-58
 
 - The feature is the hub's switch `auto_fix_conflicts` (ADR-906 section 11): `features.auto_fix_conflicts` of the
   signed `GET /v1/config` is read (`enabled`), and the tool holds no switch of its own. While it is off `pr auto-fix`
-  ends as `hub_refused` with `reason` `auto_fix_conflicts_off` before anything else is asked, and a link carries no
-  `auto_fix` (the hub sends none).
-- A link row names the pull request of the hub's central state it maps to (`pull_id`, ADR-1088 I-3; null for a link
-  the hub keeps no pull request for), and the setting is one per pull request (`PUT /v1/orgs/{org}/pulls/{pull_id}/
-  auto-fix`, `pulls.pr_auto_fix`).
-- `valid_auto_fix` checks the `auto_fix` of a link or of the setting's answer as the hub serves it (ADR-1088 section
+  ends as `hub_refused` with `reason` `auto_fix_conflicts_off` before anything else is asked, and nothing of it is
+  read for `pr show` and `pr list`.
+- A pull request is named to the hub by its repository and number, which the tool holds in the clear once it opened
+  a link: `read` asks `GET /v1/orgs/{org}/pulls/auto-fix?pull=<owner>/<name>#<n>` (1 to `PULLS_MAX` per request,
+  `auto_fix` null for one the hub's central state does not hold), `put` sets it with
+  `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` (a person; `404` for a pull request the hub
+  does not hold or that no task links: `auto_fix_not_kept`).
+- `valid_auto_fix` checks an `auto_fix` of the read or of the setting's answer as the hub serves it (ADR-1088 section
   13: `setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`), `auto_fix_line` prints it in one
   line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`) and `step_of` names the step that unblocks a blocked state:
   the fixed text of its reason (`STEPS`) and the hub's link in the clear (`step {reason, url}`, for a fork the GitHub
@@ -21,16 +23,22 @@ from __future__ import annotations
 
 import re
 from typing import Any, cast
+from urllib.parse import urlencode
 
-from agent_platform.account import Account
+from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
+from agent_platform.hub import segment
 from agent_runner.crypto.ids import is_uuid7
 
 FEATURE = "auto_fix_conflicts"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "auto_fix_conflicts_off"
 NOT_KEPT = "auto_fix_not_kept"
-"""`pr auto-fix` for a pull request no link of which names a pull request of the hub's central state."""
+"""`pr auto-fix` for a pull request the hub's central state does not hold, or that no task links (`404`)."""
+PULLS_MAX = 50
+"""The pull requests of one read (`pull` 1 to 50 times)."""
+Ref = tuple[str, int]
+"""`(owner/name, number)` of a pull request, the repository as the tool holds it."""
 CHAT_KIND = "pr.fix_instruction"
 """The sealed task event the device writes with the hand-over (ADR-1088 section 10)."""
 SETTINGS = ("on", "off")
@@ -103,9 +111,49 @@ def require_on(account: Account) -> None:
         raise PlatformError("hub_refused", reason=SWITCHED_OFF)
 
 
-def valid_pull_id(value: object) -> bool:
-    """A link's `pull_id`: null, or the UUIDv7 of a pull request of the hub's central state (ADR-1088 I-1, I-3)."""
-    return value is None or (isinstance(value, str) and is_uuid7(value))
+def named(ref: Ref) -> str:
+    """`owner/name#n` in lower case, as the hub names a pull request in the read's answer."""
+    return f"{ref[0].lower()}#{ref[1]}"
+
+
+def read(account: Account, org: str, refs: list[Ref]) -> tuple[dict[str, dict[str, Any] | None], int]:
+    """The `auto_fix` of every pull request of `refs` by `named` (null for one the hub's central state does not hold)
+    and how many the hub answered in another form, which are null as well (counted, as the web client keeps the row).
+    `PULLS_MAX` per request; an answer that names other pull requests, or in another order, is `response_invalid`."""
+    wanted = list(dict.fromkeys(named(ref) for ref in refs))
+    found: dict[str, dict[str, Any] | None] = {}
+    dropped = 0
+    for start in range(0, len(wanted), PULLS_MAX):
+        batch = wanted[start : start + PULLS_MAX]
+        answer = account.call(
+            "GET", f"/v1/orgs/{segment(org)}/pulls/auto-fix?{urlencode([('pull', p) for p in batch])}"
+        )
+        items = answer.get("items")
+        if not isinstance(items, list) or [i.get("pull") if isinstance(i, dict) else None for i in items] != batch:
+            raise unverified("response_invalid")
+        for pull, item in zip(batch, items, strict=True):
+            value = item.get("auto_fix")
+            shaped = value is None or valid_auto_fix(value)
+            found[pull] = cast(dict[str, Any], value) if shaped and value is not None else None
+            dropped += 0 if shaped else 1
+    return found, dropped
+
+
+def put(account: Account, org: str, ref: Ref, setting: str) -> dict[str, Any]:
+    """The hub's `auto_fix` after a person set `setting` (`PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`):
+    `hub_refused` `auto_fix_not_kept` for `404`, `response_invalid` for an answer of another form, every other refusal
+    as the hub answered (a session's `forbidden`)."""
+    owner, name = ref[0].split("/", 1)
+    target = f"/v1/orgs/{segment(org)}/pulls/{segment(owner)}/{segment(name)}/{ref[1]}/auto-fix"
+    try:
+        answer = account.call("PUT", target, {"setting": setting})
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "not_found":
+            raise PlatformError("hub_refused", reason=NOT_KEPT) from None
+        raise
+    if not valid_auto_fix(answer):
+        raise unverified("response_invalid")
+    return answer
 
 
 def _time(value: object) -> bool:

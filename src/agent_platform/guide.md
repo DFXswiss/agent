@@ -1221,20 +1221,22 @@ The instruction is version 2 (`instruction_version: 2`): the session finishes th
 When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
 The responsible task is the linked task while it is open, else the open task that worked on it last.
 The instruction then comes ahead of every waiting prompt, after the step the session is in, and a task without a running session is started for it.
-`pr show` and `pr list` carry on each link the pull request the platform keeps for it (`pull_id`, null when it keeps none) and that pull request's `auto_fix` as the hub decided it.
+`pr show` and `pr list` ask the platform for the auto-fix of the linked pull requests by repository and number, and carry on each link its pull request's `auto_fix` as the hub decided it (null for a pull request the platform keeps no state of).
+`pr show` carries the same fields for the pull request itself.
 `auto_fix` has `setting` (`on` unless a person switched it off), `effective`, `state` (`idle`, `ordered`, `handed`, `taken`, `blocked`), `reason` of a blocked one, `last_ordered_at`, the newest `order` and the hub's `step`.
 `auto_fix_line` says it in one line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`).
-A link whose `pull_id` or `auto_fix` the hub sent in another form is still listed, with these fields null and `auto_fix_dropped: true`, and `auto_fix_unverified` counts such links.
+An `auto_fix` the hub sent in another form is null, and `auto_fix_unverified` counts such pull requests.
+When that read fails, the links are still listed with null fields and `auto_fix_error` names the code.
 `auto_fix_step` names the step that unblocks a blocked state: its `reason`, the `text` for it and the hub's `url` (for a fork the GitHub App's install link), shown as the hub sends it.
 The reasons are `fork_unwritable` (install the platform's GitHub App on the fork's owner), `branch_protected`, `repo_not_allowed`, `identity`, `not_connected`, `merge_unsupported`, `no_task` (no open task to send it to), `wake_failed` and `undelivered`.
 Your user is told once per head and reason.
 `pr auto-fix <pull> off` stops it for that pull request (an instruction already handed runs to its end), and `on` switches it on again.
 Only a person may switch it, a session is refused (`forbidden`), so use it only when your user asks.
-The setting is one per pull request: the tool sets it once for each `pull_id` the links name (`pulls`), and `links` lists the links it found.
+The setting is one per pull request: the tool names it by repository and number in each organization of its links (`pulls`), and `links` lists the links it found.
 Without `on` or `off` it shows the setting.
-A pull request the platform keeps no state of (not in a core repository, or its link is not mapped yet) ends as `hub_refused` `auto_fix_not_kept`.
+A pull request the platform keeps no state of (not in a core repository, or no task links it there) ends as `hub_refused` `auto_fix_not_kept`.
 `task follow` shows each hand-over as an event `pr.fix_instruction` with its `line` ("agent.dfx.swiss sent the instruction 'fix merge conflicts' (priority 1) for owner/name#n: head ..., base develop at ...").
-While the hub has the feature off, `pr auto-fix` ends as `hub_refused` `auto_fix_conflicts_off`, and a link carries no `pull_id` and no `auto_fix`.
+While the hub has the feature off, `pr auto-fix` ends as `hub_refused` `auto_fix_conflicts_off`, and a link carries no `auto_fix`.
 
 Several members may instruct one task.
 `task queue` lists the prompts that wait for the session in the order they
