@@ -9,7 +9,7 @@ from agent_hub.auth.keys import DEVICE_PREFIX
 from agent_hub.http.nonces import insert_nonce, purge_nonces
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubHarness, uuid7
-from tests.platform.hub.kept import archived
+from tests.platform.hub.kept import has_archive
 
 
 def owners(hub: HubHarness) -> dict[str, tuple[Any, Any]]:
@@ -73,15 +73,11 @@ def test_every_nonce_names_the_owner_of_its_key(hub: HubHarness) -> None:
             "SELECT DISTINCT owner_kind, owner_id::text FROM hub.request_nonce WHERE nonce = 'n2'"
         ).fetchall()
     assert later == [("user", str(user))]
-    # the archive keeps the owner with the nonce
+    # after the window every nonce is deleted without a copy (owner's decision of 2026-12-14)
     hub.clock.advance(601)
     assert purge_nonces(hub.pool, hub.clock()) == 12
-    moved = {
-        (row["key_id"], row["nonce"]): (row["owner_kind"], row["owner_id"])
-        for row in archived(hub.pool, "request_nonce")
-    }
-    assert moved[(keys["agent"], "n2")] == ("user", user)
-    assert moved[(keys["root"], "n1")] == ("hub", None)
+    assert owners(hub) == {}
+    assert not has_archive(hub.pool, "request_nonce")
 
 
 def test_a_stored_owner_is_kept(hub: HubHarness) -> None:

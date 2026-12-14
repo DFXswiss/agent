@@ -13,8 +13,10 @@ of four kinds:
   the keep tables); it grows with the actions, never with copies.
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
-the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
-that are never deleted and that no reader loads, so the bounds above are bounds on what the readers load.
+the checkpoint and attachment objects move it to their archive `<table>_removed`, the others copy it into
+`row_history`; both are records that are never deleted and that no reader loads, so the bounds above are bounds on what
+the readers load. The amendment of 2026-12-14 (owner's decision; `history.DELETED`): the retention of the chunks,
+receipts, samples, rollups and nonces deletes again, without a copy - for these tables the bound is on what is stored.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -65,7 +67,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed",
+            " (0107_context_chunk_autovacuum); deleted without a copy (owner's decision of 2026-12-14)",
         ),
         "context_start_failure": (
             "entity",
@@ -83,15 +85,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "outbox_receipt": (
             "retention",
-            "1 h below the device's position (outbox.prune_receipts); live rows move to outbox_receipt_removed",
+            "1 h below the device's position (outbox.prune_receipts); deleted without a copy (owner's decision of"
+            " 2026-12-14)",
         ),
         "metric_sample": (
             "retention",
-            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed",
+            "raw samples 7 h (monitoring rollup pass); deleted without a copy (owner's decision of 2026-12-14)",
         ),
         "metric_rollup": (
             "retention",
-            "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
+            "5-minute rollups 90 days (monitoring rollup pass); deleted without a copy (owner's decision of"
+            " 2026-12-14)",
         ),
         "subscription_sample": (
             "retention",
@@ -109,8 +113,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "retention",
-            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); live rows move"
-            " to request_nonce_removed",
+            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
+            " a copy (owner's decision of 2026-12-14)",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (
@@ -270,6 +274,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
         ),
         "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
+        "work_log": (
+            "entity",
+            "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
+        ),
         # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
         "milestone": (
             "entity",
@@ -340,7 +348,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "attachment_chunk": (
             "entity",
-            "the chunks of attachment_object (cascade); live rows move to attachment_chunk_removed",
+            "the chunks of attachment_object (cascade); deleted without a copy (owner's decision of 2026-12-14)",
         ),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),
         "community_epoch": ("entity", "one per community key epoch"),

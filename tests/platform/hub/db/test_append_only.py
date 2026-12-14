@@ -364,6 +364,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # delete and before a truncate, also by the previous hub code (ADR-1050, migration 20261212154500_direct_messages)
     expected.append(("direct_message", "direct_message_kept", "A", 1 | 2 | 8 | 16, "direct_message_kept"))
     expected.append(("direct_message", "direct_message_no_truncate", "A", 2 | 32, "direct_message_kept"))
+    # and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,
+    # migration 20261214072516_work_logs; 8 = delete, 16 = update)
+    expected.append(("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"))
     assert sorted(rows) == sorted(expected)
 
 

@@ -1,0 +1,7 @@
+{
+  "summary": "The guest objects and the session context export of the second agent program session kinds, merged in #1072 without a change file.",
+  "parts": [],
+  "covers": [
+    "57178a23149fd31fd76e25885b21100c36333f5f"
+  ]
+}
