@@ -23,7 +23,8 @@
 //   `untold` (ADR-608, the bound): since when and why the hub could not have the link's conflict told, or nobody read
 //   the link; kept as the hub sent it and shown on the situation view's line (`ui/screens/home/PullLine.tsx`); a
 //   malformed one or an unknown reason refuses the row like a malformed `watch`. A row may carry `auto_fix` (ADR-1088,
-//   `core/pulls/autoFix.ts`) while the hub has the feature `auto_fix_conflicts` on; a malformed one shows no auto-fix.
+//   `core/pulls/autoFix.ts`) and the hub's `pull_id` of its pull request while the hub has the feature
+//   `auto_fix_conflicts` on; a malformed `auto_fix` shows no auto-fix, a row without a `pull_id` offers no switch.
 // - `findLinks`: the links of a pasted pull request under every epoch of the workgroup the browser holds (the tag of
 //   each epoch, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`; `404` is none) – a pull request linked already is
 //   shown with its task, never moved silently (idea 40).
@@ -83,8 +84,10 @@ interface LinkRow {
   readonly watch?: unknown;
   /** Why the link is past the bound of ADR-608 (`pr_untold`); null within it, absent from an older hub. */
   readonly untold?: unknown;
-  /** The link's automatic conflict resolution (ADR-1088); absent while the hub has the feature off. */
+  /** The automatic conflict resolution of the link's pull request (ADR-1088); absent while the hub has the feature off. */
   readonly auto_fix?: unknown;
+  /** The hub's ID of the pull request the link names (ADR-1088 I-3); absent or null while it is not mapped. */
+  readonly pull_id?: unknown;
   /** In a task's list: the task, when it watches this link of a closed task (ADR-608, adopted links). */
   readonly watching_task_id?: string;
 }
@@ -166,6 +169,8 @@ export async function openLink(
   const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
   // ADR-1088: a malformed `auto_fix` shows no auto-fix and leaves the rest of the row as it is
   const autoFix = parseAutoFix(row.auto_fix) ?? null;
+  // the key of the pull request's auto-fix setting; anything but an ID offers no switch
+  const pullId = isUuid7(row.pull_id) ? (row.pull_id as string) : null;
   const base = {
     wg,
     epoch,
@@ -180,6 +185,7 @@ export async function openLink(
     ...(watch === null ? {} : { watch }),
     ...(untold === null ? {} : { untold }),
     ...(autoFix === null ? {} : { autoFix }),
+    ...(pullId === null ? {} : { pullId }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };

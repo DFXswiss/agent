@@ -54,15 +54,19 @@ export interface PullLink {
   /** The hub's `untold` of the link (ADR-608, amendment of 2026-12-12): since when and why its conflict was not told
    *  to the task's agent, or nobody read it, past the bound; absent within the bound, when told or settled. */
   readonly untold?: PullUntold;
-  /** The link's automatic conflict resolution as the hub decided it (ADR-1088 section 10, `core/pulls/autoFix.ts`);
-   *  absent while the hub has the feature `auto_fix_conflicts` off, from an older hub and for a malformed field. */
+  /** The automatic conflict resolution of the link's pull request as the hub decided it (ADR-1088 section 10,
+   *  `core/pulls/autoFix.ts`); absent while the hub has the feature `auto_fix_conflicts` off, from an older hub and for
+   *  a malformed field. */
   readonly autoFix?: AutoFix;
+  /** The hub's ID of the pull request the link names (`pull_id` of the row, ADR-1088 I-3), the key of its auto-fix
+   *  setting; absent while the hub has not mapped the link or has the feature off. */
+  readonly pullId?: string;
 }
 
-/** The setting of a link's automatic conflict resolution (ADR-1088 section 7): a link without a record is `on`. */
+/** The setting of a pull request's automatic conflict resolution (ADR-1088 section 7): one without a record is `on`. */
 export type AutoFixSetting = 'on' | 'off';
 
-/** `state` of `pr_link.auto_fix` (`enums/auto-fix-states.json`). */
+/** `state` of `auto_fix` (`pr_link_auto_fix`): idle, or that of the newest open or blocked order. */
 export const AUTO_FIX_STATES = ['idle', 'ordered', 'handed', 'taken', 'blocked'] as const;
 
 /** `reason` of a blocked state (`enums/auto-fix-reasons.json`, ADR-1088 section 8). */
@@ -72,11 +76,13 @@ export const AUTO_FIX_REASONS = [
   'repo_not_allowed',
   'identity',
   'not_connected',
+  'merge_unsupported',
   'no_task',
   'wake_failed',
+  'undelivered',
 ] as const;
 
-/** The states of an order of the hub (ADR-1088 sections 4 to 6). */
+/** The states of an order of the hub (`enums/auto-fix-states.json`, ADR-1088 section 13). */
 export const AUTO_FIX_ORDER_STATES = [
   'ordered',
   'handed',
@@ -84,19 +90,28 @@ export const AUTO_FIX_ORDER_STATES = [
   'outdated',
   'superseded',
   'lost',
-  'refused',
   'blocked',
 ] as const;
 
-/** `pr_link.auto_fix` of contracts/api/objects.json as a row shows it; the client decides none of it (E-58). */
+export type AutoFixReason = (typeof AUTO_FIX_REASONS)[number];
+
+/** The step that unblocks a blocked state, as the hub names it (ADR-1088 section 8): its reason and, for an unwritable
+ *  fork, the install link of the platform's GitHub App on the fork's owner (null for every other reason). */
+export interface AutoFixStep {
+  readonly reason: AutoFixReason;
+  readonly url: string | null;
+}
+
+/** `auto_fix` (`pr_link_auto_fix` of contracts/api/objects.json) as a row shows it; the client decides none of it
+ *  (E-58). */
 export interface AutoFix {
   readonly setting: AutoFixSetting;
-  /** The hub's decision whether auto-fix is in effect for the link. */
+  /** The hub's decision whether auto-fix is in effect for the pull request. */
   readonly effective: boolean;
   readonly state: (typeof AUTO_FIX_STATES)[number];
   /** The reason of a blocked state, else null. */
-  readonly reason: (typeof AUTO_FIX_REASONS)[number] | null;
-  /** When the hub last ordered a fix of the link; null when never. */
+  readonly reason: AutoFixReason | null;
+  /** When the hub last ordered a fix of the pull request; null when never. */
   readonly lastOrderedAt: string | null;
   /** The newest order, null when there is none. */
   readonly order: {
@@ -104,11 +119,16 @@ export interface AutoFix {
     readonly state: (typeof AUTO_FIX_ORDER_STATES)[number];
     readonly at: string;
   } | null;
+  /** The step that unblocks a blocked state, null otherwise. */
+  readonly step: AutoFixStep | null;
 }
 
-const AUTO_FIX_KEYS = ['setting', 'effective', 'state', 'reason', 'last_ordered_at', 'order'];
+const AUTO_FIX_KEYS = ['setting', 'effective', 'state', 'reason', 'last_ordered_at', 'order', 'step'];
 const ORDER_KEYS = ['id', 'state', 'at'];
+const STEP_KEYS = ['reason', 'url'];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const isReason = (value: unknown): value is AutoFixReason => (AUTO_FIX_REASONS as readonly unknown[]).includes(value);
 
 function isTime(value: unknown): value is string {
   try {
@@ -131,20 +151,32 @@ function parseOrder(value: unknown): AutoFix['order'] | undefined {
   return { id, state: state as (typeof AUTO_FIX_ORDER_STATES)[number], at };
 }
 
-/** The hub's `auto_fix` of a link row or a `pr_watch` frame (ADR-1088 section 10): null when absent or null, the
- *  value when it is of the contract's form, undefined for any other form. */
+/** `step` of `auto_fix`: null, or `{reason, url}` with a reason of the closed list and the hub's link or null; the
+ *  link is kept as the hub sent it, the view shows it only as an `https:` link (`ui/pulls/AutoFix.tsx`). */
+function parseStep(value: unknown): AutoFixStep | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || !exactKeys(value, STEP_KEYS)) return undefined;
+  const { reason, url } = value;
+  if (!isReason(reason) || !(url === null || typeof url === 'string')) return undefined;
+  return { reason, url };
+}
+
+/** The hub's `auto_fix` of a link row, a `pr_watch` frame or the answer of the setting (ADR-1088 section 13): null
+ *  when absent or null, the value when it is of the contract's form, undefined for any other form. */
 export function parseAutoFix(value: unknown): AutoFix | null | undefined {
   if (value === undefined || value === null) return null;
   if (!isRecord(value) || !exactKeys(value, AUTO_FIX_KEYS)) return undefined;
   const { setting, effective, state, reason, last_ordered_at: lastOrderedAt } = value;
   const order = parseOrder(value.order);
+  const step = parseStep(value.step);
   if (
     (setting !== 'on' && setting !== 'off') ||
     typeof effective !== 'boolean' ||
     !(AUTO_FIX_STATES as readonly unknown[]).includes(state) ||
-    !(reason === null || (AUTO_FIX_REASONS as readonly unknown[]).includes(reason)) ||
+    !(reason === null || isReason(reason)) ||
     !(lastOrderedAt === null || isTime(lastOrderedAt)) ||
-    order === undefined
+    order === undefined ||
+    step === undefined
   ) {
     return undefined;
   }
@@ -152,9 +184,10 @@ export function parseAutoFix(value: unknown): AutoFix | null | undefined {
     setting,
     effective,
     state: state as AutoFix['state'],
-    reason: reason as AutoFix['reason'],
+    reason,
     lastOrderedAt: lastOrderedAt as string | null,
     order,
+    step,
   };
 }
 

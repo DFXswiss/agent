@@ -63,5 +63,16 @@
   "text.support.people.joined": "Eine Person ist neu im DFX-Support: Sie kann die freigegebenen Workgroups von „{org}“ lesen",
   "text.support.people.left": "Eine Person hat den DFX-Support verlassen: Die freigegebenen Workgroups von „{org}“ erhalten neue Schlüssel",
   "text.support.people.unknown": "Die Personen des DFX-Supports haben sich geändert",
-  "text.message.direct": "Neue Nachricht von {subject} in „{org}“"
+  "text.message.direct": "Neue Nachricht von {subject} in „{org}“",
+  "text.pr.conflict_unfixable": "Task „{task}“: Ein Merge-Konflikt liess sich nicht automatisch lösen – seine Pull Requests zeigen den nächsten Schritt",
+  "text.pr.conflict_unfixable.reason": "Task „{task}“: Ein Merge-Konflikt liess sich nicht automatisch lösen: {reason} – seine Pull Requests zeigen den nächsten Schritt",
+  "conflict-fix.fork_unwritable": "der Task kann den Branch im Fork nicht schreiben",
+  "conflict-fix.branch_protected": "der Branch ist geschützt",
+  "conflict-fix.repo_not_allowed": "die GitHub-Verbindung des Tasks darf das Repository nicht verwenden",
+  "conflict-fix.identity": "kein GitHub-Konto des Tasks kann den Branch schreiben",
+  "conflict-fix.not_connected": "GitHub ist für den Owner des Tasks nicht verbunden",
+  "conflict-fix.merge_unsupported": "die Plattform kann die Basis nicht in den Branch mergen",
+  "conflict-fix.no_task": "kein offener Task ist zuständig",
+  "conflict-fix.wake_failed": "die Session des Tasks liess sich nicht starten",
+  "conflict-fix.undelivered": "die Session des Tasks hat die Anweisung abgelehnt"
 }

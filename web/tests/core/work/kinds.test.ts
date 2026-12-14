@@ -32,9 +32,7 @@ function sources(directory: string): string[] {
 describe('the event kinds of a feature (ADR-906 section 11)', () => {
   it('holds the table of the shared vectors, which the hub holds too', () => {
     expect(KIND_FEATURES).toEqual(vectors.kind_features);
-    expect(new Set(Object.values(KIND_FEATURES))).toEqual(
-      new Set([WORK_MANAGEMENT, MILESTONES, AUTO_FIX_CONFLICTS]),
-    );
+    expect(new Set(Object.values(KIND_FEATURES))).toEqual(new Set([WORK_MANAGEMENT, MILESTONES, AUTO_FIX_CONFLICTS]));
     // the kinds of milestones (ADR-1049 section 2), named by the code of milestones through these constants
     expect([KIND_FEATURES[MILESTONE_PROFILE], KIND_FEATURES[MILESTONE_ITEM]]).toEqual([MILESTONES, MILESTONES]);
     const milestones = { ...older, features: { milestones: true } } as PlatformConfig;
@@ -94,9 +92,14 @@ describe('the event kinds of a feature (ADR-906 section 11)', () => {
   it('is the only module beside the two lists of all kinds that names a kind of a feature', () => {
     // a read of such a kind outside the code of its feature would be refused by a hub that has the feature off
     const allowed = new Set(['core/work/kinds.ts', 'core/store/focus.ts', 'core/log/events.ts']);
+    // the closed list of audit actions names actions, no event kinds; the action `task.worklog` (ADR-906 section 9) is
+    // only spelled like the kind of a work log's note, so the list is no reader of a kind
+    const AUDIT = 'core/monitoring/audit.ts';
     const files = sources(SRC);
     expect(files.length).toBeGreaterThan(200);
+    expect(files.map((path) => relative(SRC, path).split('\\').join('/'))).toContain(AUDIT);
     const naming = files
+      .filter((path) => relative(SRC, path).split('\\').join('/') !== AUDIT)
       .filter((path) => {
         const text = readFileSync(path, 'utf8');
         return Object.keys(KIND_FEATURES).some((kind) => text.includes(`'${kind}'`) || text.includes(`"${kind}"`));

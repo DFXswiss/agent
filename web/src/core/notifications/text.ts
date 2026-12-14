@@ -36,6 +36,9 @@
 // | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
 //   `{operation}` |
 // | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
+// | `pr.conflict_unfixable` | "Task Y: a merge conflict could not be fixed automatically: <reason> – its pull requests
+//   show the next step" (ADR-1088 section 8; without a known reason the sentence without it) | `{order_id, pull_id,
+//   reason}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -57,6 +60,7 @@ import {
   SUBSCRIPTION_KIND,
 } from '../store/slices/notifications';
 import { ASSIGNED } from '../store/slices/attention';
+import { AUTO_FIX_REASONS } from '../store/slices/pulls';
 import type { StoreState } from '../store/store';
 import { boardPath } from '../whiteboards/location';
 import { DIRECT_MESSAGES } from '../work/features';
@@ -149,6 +153,10 @@ export const HOST_WAITING_KIND = 'host.waiting';
 /** A direct message from another member of the organization (ADR-1050 C5); the hub's detail is `{from, message}`. */
 export const DIRECT_KIND = 'message.direct';
 
+/** The hub could not order the fix of a merge conflict (ADR-1088 section 8, feature `auto_fix_conflicts`); the hub's
+ *  detail is `{order_id, pull_id, reason}`. */
+export const CONFLICT_UNFIXABLE_KIND = 'pr.conflict_unfixable';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -236,6 +244,18 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     case SUBSCRIPTION_KIND: {
       const check = detailText(row, 'blocker') === 'human_check';
       return { key: `notifications.text.subscription.${check ? 'check' : 'login'}`, params: {} };
+    }
+    case CONFLICT_UNFIXABLE_KIND: {
+      // the reason the hub could not order the fix (ADR-1088 section 8); the step stands on the pull request's row
+      const reason = detailText(row, 'reason');
+      if (!(AUTO_FIX_REASONS as readonly string[]).includes(reason)) {
+        return { key: 'notifications.text.pr.conflict_unfixable', params: { task, org } };
+      }
+      return {
+        key: 'notifications.text.pr.conflict_unfixable.reason',
+        params: { task, org },
+        reason: `notifications.conflict-fix.${reason}`,
+      };
     }
     case 'model.switched': {
       const switched = switchedOf(row);

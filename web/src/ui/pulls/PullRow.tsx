@@ -15,13 +15,13 @@
 //
 // The second line: the task it is linked to (the workgroup's pages), the migration check in one sentence (HOT-54,
 // ADR-504: "Not mergeable" or the new migrations), the task's newest review verdict with its head (marked when the head
-// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), the conflict auto-fix line
-// as the hub decided it with its switch for writers (ADR-1088, `AutoFix.tsx`), and "Details".
+// has moved on since), the auto-merge line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict
+// auto-fix state as the hub decided it (ADR-1088, `AutoFix.tsx`), and "Details".
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
 // account or a company account, ADR-113, ADR-636), the migration check in full (what to rename, the new migrations,
-// late IDs, other pull requests taking the same number or ID), the auto-merge settings for writers, and "Who worked on
-// it" (ADR-650, `Involved`).
+// late IDs, other pull requests taking the same number or ID), the auto-merge settings for writers, a blocked conflict
+// auto-fix's reason and step and its switch for writers, and "Who worked on it" (ADR-650, `Involved`).
 //
 // What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
 // sentence for a fork, "Connect GitHub" right in the row for a read the device refused with `github_not_connected`
@@ -399,7 +399,7 @@ export function PullRow({
           {shownCheck(migrations) && <MigrationSummary check={migrations} />}
           {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
           <AutoMergeBlock link={link} writer={writer} part="line" />
-          <AutoFixBlock link={link} writer={writer} />
+          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
           <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
             <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
               {display.kind === 'found' && display.openedBy !== null && (
@@ -409,6 +409,7 @@ export function PullRow({
               )}
               {shownCheck(migrations) && <MigrationLines check={migrations} />}
               <AutoMergeBlock link={link} writer={writer} part="settings" />
+              <AutoFixBlock org={org} link={link} writer={writer} part="details" />
               <Involved org={org} link={link} />
             </div>
           </Disclosure>

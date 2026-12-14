@@ -101,13 +101,15 @@ export function setLinkAutoMerge(store: Store, link: PullLink, autoMerge: AutoMe
   });
 }
 
-/** The hub's new auto-fix of a link (ADR-1088 section 7) replaces the one it had; a link no longer loaded stays out. */
-export function setLinkAutoFix(store: Store, link: PullLink, autoFix: AutoFix): void {
-  const id = idOf(link);
+/** The hub's new auto-fix of a pull request (ADR-1088 section 7, a setting per pull request) replaces the one of every
+ *  held link that names it (`pullId`); without such a link nothing changes. */
+export function setPullAutoFix(store: Store, pullId: string, autoFix: AutoFix): void {
   store.update('pulls', (state) => {
-    const known = state.links[id];
-    if (known === undefined) return state;
-    return { ...state, links: { ...state.links, [id]: { ...known, autoFix } } };
+    const ids = Object.keys(state.links).filter((id) => state.links[id]!.pullId === pullId);
+    if (ids.length === 0) return state;
+    const links = { ...state.links };
+    for (const id of ids) links[id] = { ...links[id]!, autoFix };
+    return { ...state, links };
   });
 }
 

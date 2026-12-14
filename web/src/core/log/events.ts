@@ -195,8 +195,6 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('browser.action', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('browser.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   rule('mac.state', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
-  // the hub's order "fix merge conflicts" as the device handed it to a session (ADR-1088 section 10)
-  rule('pr.fix_instruction', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
   // one check of a pull request head on the platform's own CI (ADR-691): `ref` is the run; the binding of a run to its
   // device and task is the hub's (readers check the device's assignment only)
   rule(
@@ -207,6 +205,8 @@ export const KIND_RULES: readonly KindRule[] = [
     { ...SESSION, ref: 'set' },
     'only for a run this device wrote first, under the same task (hub)',
   ),
+  // the hub's order "fix merge conflicts" as the device handed it to a session (ADR-1088 section 10)
+  rule('pr.fix_instruction', 'wg', [DEVICE], DEVICE_ASSIGNED_WG_SESSION, SESSION),
 ];
 const BY_KEY = new Map(KIND_RULES.flatMap((r) => r.authors.map((author) => [`${r.kind} ${r.scope} ${author}`, r])));
 
