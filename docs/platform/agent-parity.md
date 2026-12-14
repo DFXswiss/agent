@@ -209,7 +209,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the full list `/subscriptions/all` (alphabetical, least free, usable again;
     until ADR-796 "Sorted by") – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e).
     Written exception: the tool's line and its `not_recovering` name each subscription behind a reason and, where `subscriptions list` asks for it, its login command, while the page's sentence below the chart gives the count per reason – reason:
-    the page names these subscriptions with their action in its list of the subscriptions waiting for a login or a check on the same screen; the tool's summary is one answer of its own, and an agent must know which subscription to log in without a second call.
+    the page names the subscriptions in lists of their own – on the landing page in the open at most three of those that ask their owner for a login or a check and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
+    the tool's summary is one answer of its own, and an agent must know which subscription to log in without a second call.
   - Command: `subscriptions summary --fable --sort`
   - State: done
 - Action: subscriptions-history
@@ -231,7 +232,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     75 and 100 % free within 7 days and which subscriptions do not recover without an action - the tool's `held` per line; written exception: the agent tool gives the same rule over those 7 days, whatever the range, and not the chart's preview of the range – reason:
     it answers with data, has no time axis whose middle "now" would be, and its points and milestones are the 7 days of the milestones the page shows; the hub's `preview` and `ahead` of `GET /v1/me/subscriptions/summary`; ADR-091 §3d and §3e).
     Written exception: the tool's `held` names each subscription behind a reason and, where `subscriptions list` asks for it, its login command, while the page's sentence below the chart gives the count per reason – reason:
-    the page names these subscriptions with their action in its list of the subscriptions waiting for a login or a check on the same screen; the tool's answer is one of its own, and an agent must know which subscription to log in without a second call.
+    the page names the subscriptions in lists of their own – on the landing page in the open at most three of those that ask their owner for a login or a check and behind one closed line the ten least free of the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –;
+    the tool's answer is one of its own, and an agent must know which subscription to log in without a second call.
   - Command: `subscriptions history --preview --fable`
   - State: done
 - Action: subscriptions-add

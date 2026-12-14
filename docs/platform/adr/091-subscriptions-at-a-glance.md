@@ -410,11 +410,11 @@ subscriptions of the operator, records measured by the central executor, and end
        Each item of `held` also names its subscriptions by their keys, in the order of the list.
        So
        the line reaches 100 % (or the value of the subscriptions that recover) and never ends lower unexplained.
-       A refused record of the caller asks its owner for a login in its `need` (`provider_refused`, 03-api.md §4.8),
-       unless the measuring device stored a need of its own.
        Not
        chosen: keeping them at 0 % in the line – that is the value the list will show if nobody acts, but it hides
        which subscriptions hold the line down and makes "when 100 % again" never come.
+       A refused record of the caller asks its owner for a login in its `need` (`provider_refused`, 03-api.md §4.8),
+       unless the measuring device stored a need of its own.
    - **One time axis, "now" in its middle** (2026-12-04: "Der Jetzt-Balken soll immer in der Mitte sein, also die linke
      und die rechte Seite von Jetzt soll immer gleich sein.
      Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24
@@ -449,8 +449,10 @@ subscriptions of the operator, records measured by the central executor, and end
      that command as `next`.
      Those names and that command are the tool's own: the page's sentence below the chart gives the count per reason, a
      written exception of `docs/platform/agent-parity.md` (`subscriptions-summary`, `subscriptions-preview`), because the
-     page names these subscriptions with their action in its list of those waiting for a login or a check on the same
-     screen, and an agent must know which one to log in without a second call.
+     page names the subscriptions in lists of their own – on the landing page in the open at most three of those that
+     ask their owner for a login or a check and behind one closed line the ten least free of the others, each with its
+     state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –, while the
+     tool's summary is one answer of its own, and an agent must know which one to log in without a second call.
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.
