@@ -425,8 +425,8 @@
 - risk: high
 
 ### MQ-29  The week of a required model's family
-- where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352); `src/agent_runner/model/gateways.py` `required_week` (157)
-- names: `agent_runner.model.limits:model_week_until`, `agent_runner.model.limits:family`, `agent_runner.model.limits:FAMILIES`, `agent_runner.model.limits:Limits.week_until`, `agent_runner.model.limits:Limits.used_up`, `agent_runner.model.gateways:required_week`, `agent_runner.model.operator:Pool.week_full`
+- where: `src/agent_runner/model/limits.py` `model_week_until` (277), `family` (271), `Limits.week_until` (140), `Limits.used_up` (148); `src/agent_runner/model/access.py` `_week` (352)
+- names: `agent_runner.model.limits:model_week_until`, `agent_runner.model.limits:family`, `agent_runner.model.limits:FAMILIES`, `agent_runner.model.limits:Limits.week_until`, `agent_runner.model.limits:Limits.used_up`, `agent_runner.model.operator:Pool.week_full`
 - kind: policy-check, estimate
 - decides: a session with a required model skips or leaves a subscription whose `weekly:<family>` window is full; a window without reset counts for `fetched_at + 900 s`.
 - inputs: this device's latest reading of the access, the model ID.
@@ -544,8 +544,8 @@
 - risk: medium
 
 ### MQ-38  Renewing, moving and withdrawing a running session's credential
-- where: `src/agent_runner/model/gateways.py` `refresh_all` (663), `refresh` (621), `target` (169), `owner_target` (419), `operator_target` (175), `withdraw` (527), `_moved` (278), `on_purge` (688); `src/agent_runner/model/tasks.py` `tick` (37)
-- names: `agent_runner.model.gateways:refresh_all`, `agent_runner.model.gateways:target`, `agent_runner.model.gateways:operator_target`, `agent_runner.model.gateways:withdraw`, `agent_runner.model.gateways:_moved`, `agent_runner.model.gateways:KEEP`, `agent_runner.model.gateways:ENDED`, `agent_runner.model.gateways:RENEWED`, `agent_runner.model.gateways:MOVABLE`, `agent_runner.model.tasks:TICK_S`
+- where: `src/agent_runner/model/gateways.py` `refresh_all` (663), `refresh` (621), `target` (169), `owner_target` (419), `withdraw` (527), `on_purge` (688); `src/agent_runner/model/tasks.py` `tick` (37)
+- names: `agent_runner.model.gateways:refresh_all`, `agent_runner.model.gateways:target`, `agent_runner.model.gateways:withdraw`, `agent_runner.model.gateways:KEEP`, `agent_runner.model.gateways:ENDED`, `agent_runner.model.gateways:RENEWED`, `agent_runner.model.gateways:MOVABLE`, `agent_runner.model.tasks:TICK_S`
 - kind: choose, fallback, schedule, admit
 - decides: every 2 s and on every desired state: keep, re-provision, move the session to another pool entry, or take the access away and fail the session with `model_access_unavailable`.
 - inputs: the credential cache, the pool, the stamps in memory.

@@ -34,9 +34,12 @@ of it as `effect`):
   gateway was provisioned from, `_replaced`): one that names another version than the record's current one is
   nothing (`none`) - an older one is the refusal of a token a later write of the record replaced (a renewal revokes
   the former token at once), a newer one the refusal of a version the hub does not hold yet -, makes no limit and is
-  no act of the session; one that names the current version blocks that version, and the block carries the version
-  the observation names, never a newer one: a refusal that reaches the hub before the write of the renewal blocks the
-  old version only, and the write ends the block.
+  no act of the session. One that names the current version is nothing as well while the record was written within
+  `REACH` before the refusal or after it: the runner names the version its gateway held when the guest journaled the
+  answer, so a request sent with the former token just before the gateway got the new one names the new one (two
+  clocks, the guest's and the host's). Later, one that names the current version blocks that version, and the block
+  carries the version the observation names, never a newer one: a refusal that reaches the hub before the write of
+  the renewal blocks the old version only, and the write ends the block.
   An observation without the version (a runner before it) is judged by the time of the hub's write instead: a
   `401`/`403` of a record written within `GRACE` before the refusal or after it is nothing (`none`), as for an own
   subscription; a request that still carried the former token later than `GRACE` after the write blocks the record;
@@ -111,6 +114,12 @@ LONGEST_WAIT = timedelta(days=8)
 RETRY_AFTER = "retry_after"
 """The reason of an `exhausted` mark made from a provider's `retry_after` (a free reading ends it, `read`)."""
 GRACE = timedelta(seconds=60)
+REACH = timedelta(seconds=180)
+"""How long after the hub's write of a renewed record a refusal that names its new version is still taken for a
+request that carried the former token: a runner names the version its gateway held when the guest journaled the
+answer, and a request sent just before the gateway got the new version is answered after it; a device other than the
+renewing one gets the new version up to 138 s after the write (measured on production, 2026-12-11 to 2026-12-14), so
+the window covers that with a margin."""
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
 REFUSED_MODEL_TIME = timedelta(hours=6)
@@ -318,11 +327,13 @@ def _replaced(connection: Connection, seen: Observed, key: str) -> bool | None:
 def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, datetime | None]:
     """A `401`, `403` or `429` of a subscription of the organization: the effect and the end of the limit it makes
     (module docstring: the limit of the untrusted guest). A refusal that names another version than the record's
-    current one, and a refusal without a version of a record written within `GRACE` before it or after it, make
-    nothing and are no act of the session."""
+    current one, a refusal of the current version of a record written within `REACH` before it or after it, and a
+    refusal without a version of a record written within `GRACE` before it or after it, make nothing and are no act
+    of the session."""
     if seen.status != "429":
         replaced = _replaced(connection, seen, key)
-        if replaced or (replaced is None and _renewed_since(connection, key, seen.at - GRACE)):
+        guard = GRACE if replaced is None else REACH
+        if replaced or _renewed_since(connection, key, seen.at - guard):
             return NONE, None
     acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
     if seen.status == "429":
@@ -414,7 +425,8 @@ def _limit(
     key = seen.key
     assert key is not None  # only an access with a key is limited
     record = key if RECORD_RE.fullmatch(key) else None
-    named = None if record is None or seen.record_version is None else str(seen.record_version)
+    # a version only stamps a record that exists (the statement reads it from the record's row)
+    named = None if seen.record_version is None else str(seen.record_version)
     values = {
         "id": uuid7(int(now.timestamp() * 1000)),
         "key": key,

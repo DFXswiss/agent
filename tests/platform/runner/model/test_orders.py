@@ -1541,6 +1541,10 @@ def test_the_version_a_gateway_held_follows_its_provisionings() -> None:
     orders.provisioned(context, "s1", (SHARED, (0, 0, 5, 0)), 20.0)
     assert (orders.version_at(context, "s1", 19.9), orders.version_at(context, "s1", 20.0)) == (4, 5)
     assert orders.version_at(context, "s1", 9.9) is None  # before the former version came
+    assert orders.version_at(context, "s1", 10.0) == 4  # when the former version came
+    # an identity of three parts still carries the version in its third
+    orders.provisioned(context, "s3", (SHARED, (0, 0, 7)), 1.0)
+    assert orders.version_at(context, "s3", 1.0) == 7
     orders.provisioned(context, "s1", (other, (0, 0, 9, 0)), 30.0)
     assert (orders.version_at(context, "s1", 29.0), orders.version_at(context, "s1", 31.0)) == (None, 9)
     for nothing in (None, ("a", (1, 2, 3, 4)), (SHARED, (0, 0, 0, 0)), (SHARED, (0, 0, 2**31, 0)), (SHARED, ())):
