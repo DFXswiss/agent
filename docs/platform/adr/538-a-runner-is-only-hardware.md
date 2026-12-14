@@ -276,12 +276,14 @@ sentence names devices of an organization itself, that sentence holds.
   widens the open deviation of E-62 to the family `openai`**: two new credential kinds are opened by runner devices
   and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths.
   Under [E-78](../KONZEPT.md#e-78) point 8 only the owner may do that.
-  The owner delegated the choice to the owner's orchestrator, in the owner's own words „entscheide das selbst“ in the owner's instruction that the platform verified as sent by the owner, and the orchestrator chose decision A (amended 2026-12-14, pull request #1176):
-  runner devices may open `openai_api_key` and `openai_subscription` on the direct path exactly as they open the first program's credentials.
+  The instruction of 14.12.2026 (10:05 UTC) was verified by the platform as the owner's instruction, sent through the owner's orchestrator.
+  It reports the owner's words „entscheide das selbst“ and, in the same text, the orchestrator's choice of decision A with its four conditions; so the party that reports the delegation is the party that made the choice, and the owner sent that instruction (platform-verified).
+  Decision A (amended 2026-12-14, pull request #1176): runner devices may open `openai_api_key` and `openai_subscription` on the direct path exactly as they open the first program's credentials.
   This replaces the decision of 12.12.2026 that these keys never go through a runner device, for the family `openai`, and holds only until P6, which ends it for both programs (section 7).
   Four conditions bind it: (1) every protection of the first program's credentials applies, proven by the same tests, extended; (2) the record of ADR-1027 and of the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78); (3) DEV first, staging and production only through the normal release path, with `multi_agent` off there until the acceptance on DEV passed;
-  (4) nothing else of the security model changes, and any weakened property stops the work.
-  Condition 4 implements the clause of the instruction "if parity would weaken a security property, keep the property".
+  (4) nothing else of the security model changes, and if decision A would weaken a property the first program has today, the work stops and reports it.
+  The owner's earlier instruction of 14.12.2026 (06:39 UTC) says verbatim: "If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it."
+  Condition 4 of the instruction of decision A (10:05 UTC) implements that clause.
   The ChatGPT plan login (`openai_subscription`) is allowed like a Claude subscription; its
   token is injected by the gateway or the relay and never reaches the program's sandbox.
   The previous bullet holds
@@ -907,7 +909,7 @@ path is removed only after every running session moved over by itself.
    with the strip procedure.
    No behaviour of a running device changes; nothing new is moved onto a runner device.
    *Amended 2026-12-14 (decision A, section 3, [E-78](../KONZEPT.md#e-78) addendum): the one exception to "nothing new" is the family `openai` - its records `openai_api_key` and `openai_subscription`, their opening for the direct path and the OpenAI login and renewal take the first program's paths.*
-   *The owner's orchestrator chose this on the owner's delegation („entscheide das selbst“), bound by the four conditions of section 3; P6 removes them from the runner devices together with the first program's.*
+   *The owner's orchestrator chose this and reported it, with the owner's words „entscheide das selbst“, in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), bound by the four conditions of section 3; P6 removes them from the runner devices together with the first program's.*
 2. **P1 hub**: central certificate, routing of device requests and operations to central executors, the
    pull-request outcome reports of central executors (section 4), a flag in the
    desired state that tells runner devices which functions are central.
