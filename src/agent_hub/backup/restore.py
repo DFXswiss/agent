@@ -11,13 +11,11 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 2. `owner`, `lock`: the login role owns the database and is no superuser; the advisory lock of `migrate` and an
    `ACCESS EXCLUSIVE` lock on every hub table, so neither a migration nor a running hub writes meanwhile;
 3. `schema`: the tables of the target are those the export rules know, and the target's applied migrations equal
-   those named by every file - or a file names them without `20261214104832_drop_unneeded_archives` (the owner's
-   decision of 2026-12-14 dropped six archives, `agent_hub.backup.tables.DROPPED`): the restore skips the rows of those
-   archives and reports their count per table (`skipped <table> <rows>`), and a file that names that migration holds
-   none;
+   those named by every file - or a file lacks `agent_hub.storage.history.ARCHIVES_RESTORED_BY` alone (a file written
+   while the drop of #1133 stood, on DEV or STG: it simply has no archive rows, ADR-111 addendum 2026-12-14);
 4. `file`: every file is in the writer's form (each line re-serialises to its own bytes; members, order and value
-   forms as written; header, rows in table order, trailer), its `sha256` and row count match (the skipped rows count
-   like every line), its rows are consistent with its header (the org's log head, the platform-log and audit heads);
+   forms as written; header, rows in table order, trailer), its `sha256` and row count match, its rows are consistent
+   with its header (the org's log head, the platform-log and audit heads);
    a backup of the split form (`agent_hub.backup.export`) is its org files and their one hub-wide file: an org file of
    that form holds no hub-wide row and the hub-wide file nothing else (`file:part`), every such org file names the
    digest, row count, schema and heads of exactly that hub-wide file, which the run holds once (`file:hub_wide`,
@@ -46,8 +44,7 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 10. `projections`: every registered rebuilder runs on the restored rows and must not change a table (the projections
    in the files equal the projections of their logs and events, `agent_hub.backup.rebuild.compare`).
 
-The run prints one line `skipped <table> <rows>` per dropped archive whose rows it left out, then `restored <rows>`,
-and exits 0, or prints `failed <step>` and exits 1 (2 for a configuration error);
+The run prints `restored <rows>` and exits 0, or prints `failed <step>` and exits 1 (2 for a configuration error);
 nothing is committed unless every step passed. Restore writes no audit row: the restored audit head equals the
 exported one, which E2E-33 asserts; the hub's next audit row continues the chain.
 
@@ -69,7 +66,7 @@ import json
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import TracebackType
@@ -101,7 +98,6 @@ from agent_hub.backup.export import (
     signed_text,
 )
 from agent_hub.backup.tables import (
-    DROPPED,
     EXCLUDED,
     FORMAT,
     HUB_WIDE,
@@ -126,7 +122,7 @@ from agent_hub.db.migration_files import stem_of
 from agent_hub.log.entries import entry_hash
 from agent_hub.log.platform import PlatformState, verify_platform_log
 from agent_hub.log.verify import VerifiedLog, verify_log
-from agent_hub.storage.history import DROPPED_BY
+from agent_hub.storage.history import ARCHIVES_RESTORED_BY
 
 Connection = psycopg.Connection[Any]
 Row = dict[str, Any]
@@ -265,12 +261,10 @@ class _Copier:
 
 @dataclass
 class ExportFile:
-    """What step `file` keeps of one file: header and trailer (its rows went to the staging tables), and per dropped
-    archive (`agent_hub.backup.tables.DROPPED`) the number of its rows the file held and the restore skipped."""
+    """What step `file` keeps of one file: header and trailer (its rows went to the staging tables), and its kind."""
 
     header: Row
     trailer: Row
-    skipped: dict[str, int] = field(default_factory=dict)
     kind: str = FULL
     """`FULL`, `ORG_PART` or `HUB_PART`."""
 
@@ -456,7 +450,6 @@ def read_file(connection: Connection, source: Source, file_index: int, tables: M
         order = {rule.table: index for index, rule in enumerate(RULES)}
         heads = _Heads()
         position, count = 0, 0
-        skipped: dict[str, int] = {}
         stream.seek(len(first))
         offset = len(first)
         with _Copier(connection, file_index, cast(str, header["exported_at"])) as copier:
@@ -465,16 +458,7 @@ def read_file(connection: Connection, source: Source, file_index: int, tables: M
                 offset += len(raw)
                 digest.update(raw)
                 value = _object(raw[:-1])
-                if tuple(value) != ("table", "row"):
-                    raise _file_invalid("row")
-                if value["table"] in DROPPED and isinstance(value["row"], dict):
-                    # a row of an archive dropped by the owner's decision of 2026-12-14: counted by the trailer and
-                    # the digest like every line, then left out (`_check_schema` accepts it only from a file of the
-                    # schema before the drop)
-                    count += 1
-                    skipped[value["table"]] = skipped.get(value["table"], 0) + 1
-                    continue
-                if value["table"] not in RULE_BY_TABLE:
+                if tuple(value) != ("table", "row") or value["table"] not in RULE_BY_TABLE:
                     raise _file_invalid("row")
                 table = tables[value["table"]]
                 _check_part(kind, table.name)
@@ -497,7 +481,7 @@ def read_file(connection: Connection, source: Source, file_index: int, tables: M
     if trailer["rows"] != count or trailer["sha256"] != digest.hexdigest():
         raise _file_invalid("digest")
     heads.check(header, kind)
-    return ExportFile(header=header, trailer=trailer, skipped=skipped, kind=kind)
+    return ExportFile(header=header, trailer=trailer, kind=kind)
 
 
 def check_parts(files: Sequence[ExportFile]) -> None:
@@ -1015,28 +999,19 @@ def _lock(connection: Connection, lock_timeout_ms: int) -> None:
 
 
 def _check_schema(connection: Connection, files: Sequence[ExportFile]) -> None:
-    """Every file names the target's applied migrations. One difference is allowed: a file of the schema without
-    `DROPPED_BY`, which only dropped the archives of `DROPPED` (owner's decision of 2026-12-14) - such a file is the
-    target's schema once their rows are skipped (`read_file`). A file that names `DROPPED_BY` holds no such row."""
+    """Every file names the target's applied migrations, by checksum in version order. A file may also lack
+    `ARCHIVES_RESTORED_BY` alone: written while the drop of #1133 stood (DEV, STG), it holds no row of the six archives
+    that migration creates again and is the target's schema otherwise (ADR-111 addendum 2026-12-14)."""
     rows = connection.execute("SELECT version, name, checksum FROM hub.schema_version ORDER BY version").fetchall()
     applied = [str(checksum) for _version, _name, checksum in rows]
-    before = [str(checksum) for version, name, checksum in rows if stem_of(int(version), str(name)) != DROPPED_BY]
+    before = [
+        str(checksum) for version, name, checksum in rows if stem_of(int(version), str(name)) != ARCHIVES_RESTORED_BY
+    ]
     for parsed in files:
         schema = parsed.header["schema"]
-        if schema == applied and not parsed.skipped:
-            continue
-        if before != applied and schema == before:
+        if schema == applied or (before != applied and schema == before):
             continue
         raise RestoreFailed("schema")
-
-
-def skipped_rows(files: Sequence[ExportFile]) -> dict[str, int]:
-    """Per dropped archive the rows the files held and the restore skipped (`read_file`), for the restore's note."""
-    found: dict[str, int] = {}
-    for parsed in files:
-        for table, count in parsed.skipped.items():
-            found[table] = found.get(table, 0) + count
-    return dict(sorted(found.items()))
 
 
 def _check_empty(connection: Connection) -> None:
@@ -1107,11 +1082,9 @@ def restore(
     config: HubConfig,
     *,
     lock_timeout_ms: int = LOCK_TIMEOUT_MS,
-    skipped: dict[str, int] | None = None,
 ) -> int:
     """Steps `owner` to `projections` in one transaction of the owner's connection; the number of rows restored.
-    `contents` are the export files, as bytes or as paths (streamed, module docstring). `skipped` receives, per dropped
-    archive, the rows of the files the restore left out (`skipped_rows`)."""
+    `contents` are the export files, as bytes or as paths (streamed, module docstring)."""
     steps = _Steps()
     signer = config.signer()
     try:
@@ -1131,8 +1104,6 @@ def restore(
             )
             if result.differences:
                 raise RestoreFailed("projections")
-            if skipped is not None:
-                skipped.update(skipped_rows(files))
     except RestoreFailed:
         raise
     except psycopg.errors.LockNotAvailable:

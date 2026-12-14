@@ -12,9 +12,8 @@
   hub_wide`) unless the hub key signed it and it names the schema and heads of the export's own snapshot. Without
   `--hub-wide-file` the org's file is self-contained, as before. Output and file handling are the same for all forms.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
-  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`, before `restored` one line `skipped
-  <table> <rows>` per archive dropped on 2026-12-14 whose rows an older file held. The files are read line by line,
-  never as a whole (HOT-36).
+  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
+  as a whole (HOT-36).
 - `agent-hub rebuild-projections [--check]` (`agent_hub.backup.rebuild`) prints one JSON line
   `{"ok","check","rebuilt","differences"}`.
 
@@ -192,16 +191,13 @@ def restore_command(args: argparse.Namespace) -> int:
     except psycopg.OperationalError:
         print("agent-hub: the hub database is not reachable", file=sys.stderr)
         return EXIT_UNAVAILABLE
-    skipped: dict[str, int] = {}
     try:
         with connection:
             for statement in SESSION_STATEMENTS:
                 connection.execute(statement)
-            count = restore(connection, owner.role, contents, config, skipped=skipped)
+            count = restore(connection, owner.role, contents, config)
     except RestoreFailed as failure:
         return _refused(f"failed {failure.step}")
-    for table, rows in skipped.items():
-        print(f"skipped {table} {rows}")
     print(f"restored {count}")
     return 0
 

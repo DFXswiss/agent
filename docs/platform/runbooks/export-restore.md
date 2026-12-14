@@ -37,12 +37,10 @@ Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete, `02-data-model.m
 - the kept rows of `row_history` selected like the live rows they were (the org, its workgroups, users, devices,
   tasks and sessions; the history of a VM start queue under the same rule as the queue), and every row of kind `hub`
   (the community, the platform's invitations) in every export;
-- the archives `context_object_removed` and `attachment_object_removed` (the metadata of removed checkpoints, logs and
-  attachments, by the org); the live request nonces by the owner of their key: device keys
+- the archives `*_removed` (checkpoints and logs, attachments by the org; their chunks by the archived object;
+  receipts, samples and rollups by device; the request nonces, live and archived, by the owner of their key: device keys
   with the device's org, agent and session keys with their user's orgs, an orchestrator pairing's key with its
-  session's org, the platform root's in every export, a key of no owner or of no known form in none.
-  The archives of the chunks, receipts, samples, rollups and nonces are dropped since the owner's decision of 2026-12-14
-  ([E-66](../KONZEPT.md#e-66) amendment, [hub-storage.md](hub-storage.md) §8) and in no export;
+  session's org, the platform root's in every export, a key of no owner or of no known form in none);
 - the passkey ceremonies of the org's users (`ceremony`) without their secrets: the challenge replaced by 32 zero
   bytes, `hub_value` a zero placeholder where it was set, `expires_at` at most the export time and `used_at`
   untouched, so a restored ceremony can never complete; a ceremony without a user goes with the user of its
@@ -136,9 +134,8 @@ Only into an **empty, migrated** database:
    the owner role only during the restore.
    Output `restored <rows>` or `failed <step>`; a non-empty target database
    is refused.
-   A file exported right before migration `20261214104832_drop_unneeded_archives` restores into a hub after it: the
-   rows of the six dropped archives are skipped, and one line `skipped <table> <rows>` per table comes before
-   `restored <rows>`; the file differs from the target only by that migration, any other difference is `failed schema`.
+   The files must name the target's applied migrations (`failed schema` otherwise).
+   One difference is allowed: a file written while the drop of #1133 stood (`20261214104832_drop_unneeded_archives` applied, `20261214151831_restore_archives` not yet) lacks only the latter, has no archive rows and restores as it is ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
    The restore streams as well: it reads each file line by line, copies the rows into staging tables of
    its transaction and lets the database merge and insert them; it verifies events and the audit chain in the same
    bounded blocks as the export.

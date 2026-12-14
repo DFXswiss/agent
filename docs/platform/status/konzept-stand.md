@@ -1227,7 +1227,6 @@ Sie verlinken noch nicht in KONZEPT.md auf
   - Stand: teilweise
   - Belege: Draft-PR 782 (`hub-deletion-ban-e66`): Migrationen `20261210092540_row_history` (Trigger `hub.keep_row()`, Tabelle `hub.row_history`) und `20261210092541_removed_archives` (Archive `hub.<tabelle>_removed`, Fristjobs verschieben statt löschen); `src/agent_hub/storage/history.py` mit Prüftest; [ADR-111](../adr/111-bounded-hub-storage.md) §7;
     [runbooks/hub-storage.md](../runbooks/hub-storage.md) §6
-    Ergänzung vom 2026-12-14 (Entscheid des Auftraggebers, [E-66](../KONZEPT.md#e-66)): PR 1133, Migration `20261214104832_drop_unneeded_archives` entfernt die Archive der Chunks, Quittungen, Rohmesswerte, Rollups und Nonces samt Kopier-Triggern; ihre Fristjobs löschen wieder, nur die Archive der Objekte bleiben ([ADR-111](../adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14)
   - Was fehlt: bewusst nicht geändert, mit Grund in KONZEPT Teil D: geheimes Material, Inhalt gelöschter Community-Nachrichten, Aufzeichnungen nach E-46, zur Laufzeit abgeleitete Daten, frühere Migrationen; Messung von Wachstum und freiem Platz vor dem Rollout
   - Paket / PR: PR 782
   - Rest: S
