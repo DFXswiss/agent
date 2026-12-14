@@ -1168,9 +1168,10 @@ business (addendum 1).
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail; an event written since the owner decision of 2026-12-12 has no tail and, once the run ended, says "Output not stored:
   the platform keeps no file contents, and the session got the output.", as a `workvm.run` without `output`,
-  06-web.md §5.4a) with "Open log"; the operation card of `test.run`; `workvm.run` items with `log` open the
-  full log; the session's chat lists its runs (ADR-642).
-  The log viewer fetches chunks on demand (`GET
+  06-web.md §5.4a); the operation card of `test.run`; the session's chat lists its runs (ADR-642).
+  A log reference `{bytes, kept}` shows "Full log not kept by the hub" with the size and where the output stays
+  (ADR-080, addendum of 2026-12-12); only a card whose log the hub stored before 2026-12-12 offers "Open log".
+  For such a log the viewer fetches chunks on demand (`GET
   /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`), opens them with the workgroup key, shows a window of lines
   and downloads the whole log as a file; it never renders the whole log at once.
   A `starting` event counts down like an

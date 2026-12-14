@@ -464,7 +464,7 @@ main session failed and no retry is pending; `closed` only by user action.
     migration `0105_handed_runs` - were written until the addenda of ADR-080 and ADR-631 of 2026-12-12 only:
     the hub stores no copy of code, refuses both kinds at the upload and completes no upload of them begun before;
     the rows stay (KONZEPT E-66), a stored log is read by the members with `task:read`, a workspace copy by nobody;
-    listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; `released_at` NULL marks a workspace copy no run or check used any more; neither `contexts.expire` nor `storage.context_retention` removes a workspace copy)
+    listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; `released_at` was set until 2026-12-12 when no run or check used a workspace copy any more, and nothing sets it since; neither `contexts.expire` nor `storage.context_retention` removes a workspace copy)
   - Notes: `complete` ⇔ `completed_at` set, and then epoch, digest, manifest and signature are set.
     Only complete objects are listed or downloaded.
     Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 1, `agent_hub.config.DEFAULT_CONTEXT_KEEP`; 3 before HOT-37 part 2;

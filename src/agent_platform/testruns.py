@@ -20,8 +20,9 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
   stored before 2026-12-12 (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12).
   Since then the hub stores no full log (ADR-080, addendum): a log reference without an object (`{bytes, kept}`) is
   `not_found` with the reason `log_not_kept`, where it is kept (`machine`: in the run's work VM or on its Mac while that
-  lives, read with `workvm_output`; `nowhere`) and its size - the run's `tail` stays in `test show`. The manifest must
-  verify with the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
+  lives, read with `workvm_output`; `nowhere`) and its size - the run's `tail` reaches only the session with the
+  operation's answer (`test show` names it only for an event written before 2026-12-12). The manifest must verify with
+  the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
   work VM job), `object` the log, org, workgroup, task, session and the sizes; otherwise the log is refused
   (`hub_refused`, `reason`). A window of the kept bytes is printed as text (chunks of `runlog.CHUNK_BYTES` bytes, only
   those of the window are fetched); `--output` writes the whole kept log to a file chunk by chunk and checks it

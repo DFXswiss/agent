@@ -205,7 +205,8 @@ Section 3 is withdrawn for new output; what the hub stored before stays (rule E-
   A CI check of the platform: nowhere after the check, for the same reason; GitHub gets no output either (as before).
   A check of GitHub Actions keeps its log at GitHub, as before.
 - **What a person can no longer see.**
-  The complete output of a test run or a CI check that ended after the update: "Open log" of the chat card and of the CI page, the log viewer and its download, and `agent-platform test log` show "full log not kept by the hub" (with the size and where it is kept) instead of the output; the tail (test runs) and the counts stay.
+  The complete output of a test run or a CI check that ended after the update: "Open log" of the chat card and of the CI page, the log viewer and its download, and `agent-platform test log` show "full log not kept by the hub" (with the size and where it is kept) instead of the output.
+  A person sees the counts and the size; the tail of a test run reaches only the session with the operation's answer.
   The complete output of a work VM job is read in the session with `workvm_output` while its VM lives, no longer from the task page after the VM is gone.
   Logs stored before stay readable as before.
 - `AGENT_HUB_LOG_KEEP`, `AGENT_HUB_LOG_ORG_BYTES` and `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bound nothing any more (the device
