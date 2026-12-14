@@ -75,11 +75,14 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 80 | 194 |
-| total | 433 | 54 | 97 | 584 |
+| medium | 197 | 24 | 13 | 234 |
+| low | 91 | 23 | 80 | 194 |
+| total | 430 | 57 | 97 | 584 |
 
-584 items in 861 modules; 380 modules decide nothing (their line in the module table names why).
+584 items in 855 modules; 377 modules decide nothing (their line in the module table names why).
+The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
+the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
+Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
 
 ## The five highest risks
 
@@ -1716,7 +1719,7 @@ covers that.
   - Package: WP-29
 - ID: EA-01
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, choose
   - Where: `src/agent_runner/handover/runs.py` `copy_for` (131), `_copy` (152-166); `src/agent_runner/operations/pipeline.py` `Pipeline._copy` (967), the registration (`workspace_copy`, 950-953)
   - Decides: that a `test.run` that passed its checks is offered for handover only while the hub sends `capacity_move` and the device's own admission (`WorkVms.can_start`, WV-10) would not start the VM now at the size the device chose (`TestRuns.choose`, WV-03); otherwise, or on any failure of export, pack, key or upload, the run stays here;
@@ -1724,7 +1727,7 @@ covers that.
   - Package: WP-08
 - ID: EA-03
   - Risk: medium
-  - Verdict: moves
+  - Verdict: removed
   - Kind: admit, measure-decide, threshold, local-state, choose
   - Where: `src/agent_runner/ci/area.py` `DEFERRED` (161), `DEFER_S` (163), `Area._held` (487), `Area._check` (550), `Area._hand` (579-635), `Area._resume` (637), `Area.result` (644-663), `Area.cancel` (665); `src/agent_runner/ci/controller.py` (946-948)
   - Decides: that a check is handed only when `can_start` says no for its size and the hub sends `capacity_move`, never when its owner's session is not in this device's `runner.session`; that after the hub refuses, the size counts as not fitting for 300 s unless the hint `handover_room` comes on again;
@@ -3297,7 +3300,7 @@ covers that.
   - Package: WP-07
 - ID: EA-02
   - Risk: low
-  - Verdict: moves
+  - Verdict: removed
   - Kind: threshold, schedule
   - Where: `src/agent_runner/operations/pipeline.py` `REMOTE_PULL_S` (220), `HUB_ENDED` (222), `Pipeline._remote` (1313-1369), the branch in `_advance` (504); `src/agent_runner/handover/runs.py` `REMOTE_SLACK_S` (47), `LOST` (50), `wait_limit` (91)
   - Decides: that a handed run waits for the target's `operation.result` for its time limit plus 7200 s and then ends `failed` (`timeout`, retryable) with `LOST`; that the device pulls the inbox at most every 30 s meanwhile; and that a run the hub lists as ended without a result is mapped to `timeout` or the hub's code with this device's message.
@@ -4954,8 +4957,6 @@ covers that.
   - Items: CT-24
 - Module: `src/agent_runner/contexts/involvement.py`
   - Items: CT-22
-- Module: `src/agent_runner/contexts/logs.py`
-  - Items: CT-10, CT-11
 - Module: `src/agent_runner/contexts/offload.py`
   - Items: CT-02
 - Module: `src/agent_runner/contexts/outcomes.py`
@@ -5330,16 +5331,6 @@ covers that.
   - Items: none - error classes only
 - Module: `src/agent_runner/guestlink/reader.py`
   - Items: none - transport loop only
-- Module: `src/agent_runner/handover/__init__.py`
-  - Items: none - package docstring only
-- Module: `src/agent_runner/handover/ci.py`
-  - Items: EA-04
-- Module: `src/agent_runner/handover/objects.py`
-  - Items: none - packs, seals and verifies the handed object (format, crypto)
-- Module: `src/agent_runner/handover/reconcile.py`
-  - Items: none - routes the hub's `handed_runs` and `ci_handovers` to the take and the CI handover; a device without a CI area reports `gone` (physics)
-- Module: `src/agent_runner/handover/runs.py`
-  - Items: EA-01, EA-02, SE-45
 - Module: `src/agent_runner/hardware.py`
   - Items: none - reports name proposal
 - Module: `src/agent_runner/host.py`

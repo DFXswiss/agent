@@ -92,7 +92,7 @@ places and their reasons are listed there.
 in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_ROOT_KEY` (b64u), `HOST`, `PORT`
 (default 8788), `STATIC_DIR` (default package `static/`), `DEVICE_ONLINE_SECONDS` (30), `PLATFORM_BUDGET_USD_PER_ORG_DAY`
 (empty = unlimited), `MODEL_CATALOG` (path of the model catalog file, same format as the runner's, source of `/v1/config.models`),
-`CONTEXT_MAX_OBJECT_BYTES` (32 MiB per context checkpoint since the ADR-111 addendum of 2026-12-08, 8 GiB before; checkpoints only), `LOG_MAX_OBJECT_BYTES` (8 GiB per log, the former shared object limit, so logs are unchanged;
+`CONTEXT_MAX_OBJECT_BYTES` (32 MiB per context checkpoint since the ADR-111 addendum of 2026-12-08, 8 GiB before; checkpoints only), `LOG_MAX_OBJECT_BYTES` (8 GiB per log, the former shared object limit; it bounds nothing since the hub stores no log, ADR-080 addendum of 2026-12-12;
 1 to 2^53−1 bytes, ADR-111 addendum 2026-12-08), `CONTEXT_KEEP` (1 complete checkpoint per task since HOT-37, 1–1000), `CONTEXT_CLOSED_DAYS` (days after the close at which a task's checkpoints and logs go: 30, 1–3650),
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
@@ -1188,8 +1188,7 @@ A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
 that already worked and whose resume failed is neither avoided nor counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
 avoid=...)`, the log names `preferred=<device>:avoided`).
-The targets of ADR-631 (a move, a child, a
-handed run) are judged without point (7): their own room test decides.
+The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
@@ -1365,8 +1364,7 @@ Booked is every open `release_requested` mark
 whose target it is, every main session a move created there without a VM yet - each with at least the task's need
 stored at the request (`session.release_need_mib`: its work VMs and its waiting starts, so the start that caused a cut
 stays booked after the device withdrew it) -, every child placed there whose start
-its device has not reported, every handed test run and CI check that has not started or started less than 15 s
-before the device's last heartbeat or connect (before, its VM is in no capacity sample).
+its device has not reported (no test run or CI check is handed to a device since the ADR-631, addendum of 2026-12-12).
 The room is computed before
 the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
 processes never count the same room twice.
@@ -1887,8 +1885,7 @@ names its own in `combination_detail` (below).
   `agent.codex-app-server` respectively `agent.antigravity-cli` (only with an attested golden), at creation, retry,
   follow-up, transition, reschedule, wake, a capacity move and the failover sweep (§4.6.5; waiting with
   `scheduler.waiting ... detail=device_runtime` in the placement log).
-  A test run or CI check handed off a device runs
-  no agent program and is handed without that filter.
+  No test run or CI check is handed off a device (ADR-631, addendum of 2026-12-12).
   While no device announces the runtime the session **waits**: it
   stays `requested` (task scheduling reason `combination_unavailable`, category waiting for device) and is shown with
   `combination_detail` `device_runtime`; it is placed once a device announces the runtime.
@@ -3354,7 +3351,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     An order made for such a runner is a placement that counts for the next choice; an order for an older runner, which reads past the field and still chooses itself, is recorded as not applied.
     A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
     `session_ping`)`,credentials_changed:[owner_id],rotation_pending:[…],github_defaults:[{scope,scope_id,identity_id}],github_enablement:[{identity_id,wg_id}],quota_poll_owners:[owner_id],platform_budget:{usd_per_org_day,spent_today_by_org}|null,model_fallback:{api:4},dfx_keys?:{requests:[{request_id,org_id,device_id,device_kem,headroom_usd}],keys:[{key_ref,org_id,device_id,headroom_usd,disabled,revoke}]},dfx_key_held?:[{org_id,key_ref,envelope,issuer_device_id}],prompt_queue?:{via_agent:[event_id],withdrawn:[event_id]},restore_reports?:true,contexts?:{api,max_object_bytes,log_max_object_bytes,exclude?},hub_time}`;
-    `contexts`: the hub's limits of one checkpoint and one log, its rule of what a checkpoint leaves out (`exclude`, ADR-072 addendum 2026-12-12: the hub stores no pictures;
+    `contexts`: the hub's limit of one checkpoint (`log_max_object_bytes` is still sent for older runners and bounds nothing since 2026-12-12, ADR-080 addendum of 2026-12-12), its rule of what a checkpoint leaves out (`exclude`, ADR-072 addendum 2026-12-12: the hub stores no pictures;
     the runner passes it on with every export order to a guest with `CHECKPOINT-EXCLUDE` and orders none without it), and the sign that it takes `size` with a chunk upload and refuses an object declared above its limit at the first chunk (ADR-111, addendum "a refused checkpoint stores nothing"; a runner sends `size` only to a hub that sends it); `contexts.api` 1: the limits and `size` alone;
     2 (ADR-072 addendum 2026-12-12): the hub also takes a checkpoint without workspace in `session.context_restored` - `workspace` `git` or `git_unsaved` with `unsaved` (the number of files git did not hold, null when not counted) - and stores `context_reason` `workspace_from_git` or `workspace_unsaved`;
     a runner names those only to a hub with `api` 2 or more and reports `full` or `partial` without `unsaved` to an older one); `context_refused` (instead of `context`, §4.6.3):
@@ -3388,7 +3385,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     ADR-631 (a task moves off a device short of room, §4.6.2–§4.6.5; a move, a release request and a child placed on another device only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, except `failovers[].cut` and the release request of a task whose work VM start is stuck (ADR-953 decision 4, listed whatever the switch);
     `parent_elsewhere`, `child_prompts`, `jobs` and `remote_children` are listed whatever the switch and list no child while no child was ever placed elsewhere): `outside_claims:{api:1}` (LOKI-02, ADR-775 §3) – sent while `AGENT_HUB_CAPACITY_MOVE` is on and the hub holds a login at the log store:
     the device claims every start or resume of a session on an ordered access outside the permitted one at `POST /v1/device/loki/claim` first; absent otherwise.
-    `capacity_move:{api:1}` – the hub accepts the outbox items `session_release` and `child_prompt`, `jobs` of a `session_transition`, the reason `device_short`, the object kind `workspace`, `workspace_copy` of a `test.run` registration, the endpoints of `/v1/device/ci-handovers` (post, room, report, cancel),
+    `capacity_move:{api:1}` – the hub accepts the outbox items `session_release` and `child_prompt`, `jobs` of a `session_transition`, the reason `device_short` (no object kind `workspace`, no `workspace_copy` and no `/v1/device/ci-handovers` since the ADR-631 addendum of 2026-12-12: no test run or CI check is handed to another device),
     and the runner sends them only to such a hub (`session_release` and the reason `device_short` also to a hub that sends `queue_move`); the hub sends it only from implementation step 5 on (behind `AGENT_HUB_CAPACITY_MOVE=1`, which stays off until then);
     `queue_move:{api:1}` (ADR-953) - sent by every hub: it accepts `session_release` and the reason `device_short` and asks for the release of a task whose work VM start is stuck also with the switch off; the runner answers release requests with `queue_move` or `capacity_move` and takes nothing else of ADR-631 from `queue_move`;
     `sessions[].release:{reason:"device_short",within_s,cut,prompt_event_id?,requested_at}` – the hub asks the device to release this main session (`prompt_event_id` exactly with `cut: true`: the queue prompt of the turn to cut and repeat;
@@ -3397,13 +3394,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     the device starts it although it did not ask for it), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
     `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?,setting_failure?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
     each while the parent's device has not completed the operation, and for a child that failed at its start because no model access serves the model it took from its owner's setting for subagents `setting_failure:{model_id,reason}` (ADR-1032 §3: the device fails the `subagent.request` with the sentence that names the setting, §8.3);
-    `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
-    `handed_runs:[{operation_id,session_id,task_id,wg_id,object_id,decided_at?,cancel?}]` – test runs of other devices' sessions the hub handed to this device with the object of their workspace copy (`13-work-vm.md` §12.2a), each while it has not started and a started one while it must end:
-    `decided_at` the hub time of the operation's acceptance (the hub expires the run 30 minutes later while it has not started), `cancel` `"task_closed"|"session_ended"|"operation_ended"` – the device ends the run of that operation alone (`operation_ended`: the hub or the session's device ended the operation while its session and task live on);
-    `handed_runs_out:[{operation_id,state:"succeeded"|"failed"|"expired",error_code,result_event_id}]` – the test runs this device handed away that ended in the last hour, with the hub's final state, from which the device ends them and takes only the attested result;
-    `ci_handovers:[{handover_id,session_id,task_id,wg_id,org_id,object_id,state:"booked"|"running",cancel?}]` – CI checks handed to this device, and `ci_handovers_out:[{handover_id,target_id,state:"booked"|"running"|"ended"|"gone",result,started_at?}]` – the checks this device handed away that are open or ended in the last hour (the hub keeps every one),
-    from which it answers the controller's `result` (16-ci-runners.md §18.1 step 5; `started_at` the hub time the target reported `running`, absent: it never started there, so the source may run a `gone` check itself);
-    `handover_room:true` – behind `AGENT_HUB_CAPACITY_MOVE`, this device is short for a CI check and another device has room (a hint: the CI area may answer the controller's capacity probe with fits and hand the check over, which may still be refused).
+    `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off).
     `central:{api:2,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1 and P2, §4.16a; `agent_hub.central.device_state`;
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
@@ -3459,7 +3450,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: as §4.3 for the device as recipient / wrapper (W2)
 - Endpoint: `POST /v1/device/operations`
   - Right: device:session
-  - Request → Response: §8.3 → decision; a `test.run` of a device short of room may carry `workspace_copy:{object_id,memory_mib}` (ADR-631 §8: the sealed copy of its workspace as a `workspace` object), and the accepted decision then names `handed_to`, the device with room that runs it (absent: it runs on the session's device)
+  - Request → Response: §8.3 → decision; a `test.run` runs on the session's device, a registration with `workspace_copy` is refused `400 request_invalid` and no decision names `handed_to` (ADR-631 addendum of 2026-12-12)
 - Endpoint: `POST /v1/device/orchestrator-pairings`, `GET /v1/device/sessions/{session}/orchestrator`
   - Right: device:session
   - Request → Response: the keys an orchestrator session drew, with the device's signature `device_sig`, and the session's orchestrator work with the task owner's signed handover (KOR-57, ADR-082 §6; `11-agent-access.md` §4 and §11); `GET /v1/device/state` adds `orchestrators:[{session_id,step:"keys"|"handover",pairing_id}]`
@@ -3555,13 +3546,12 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session
   - Request → Response: `{session_id,ct,kind?,size?}` (`size`: the sealed bytes of the whole object, its manifest's `size`; an object declared above its limit is refused at the first chunk sent, before anything of it is stored - ADR-111, addendum "a refused checkpoint stores nothing";
-    a runner sends it only to a hub whose device state carries `contexts?:{api,max_object_bytes,log_max_object_bytes}`, the hub's limits of one checkpoint and one log; `ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11;
-    `kind` `context` (default), `workspace` (ADR-631 §8, only to a hub that sends `capacity_move`: the sealed copy of a workspace a `test.run` or a CI check is handed over with, committed like a checkpoint and read by the target device with the reads below;
-    released (kept, no longer readable) when the run or check ends, never deleted (KONZEPT E-66), never a checkpoint) or `log` (KOR-43: a log, chunks up to 256 KiB + 28 B, `04-crypto.md` §4.12; it may belong to a subagent session; a chunk of another kind than its object's is `409 id_conflict`; quotas `AGENT_HUB_LOG_MAX_OBJECT_BYTES` per log and `AGENT_HUB_LOG_ORG_BYTES` apart from the checkpoints;
-    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP`; checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
+    a runner sends it only to a hub whose device state carries `contexts?:{api,max_object_bytes,log_max_object_bytes}`, the hub's limit of one checkpoint (`log_max_object_bytes` is still sent for older runners and bounds nothing since 2026-12-12, ADR-080 addendum of 2026-12-12); `ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11;
+    `kind` `context` (the default and the only kind: the hub stores no copy of code, also not encrypted - `log` and `workspace` are refused `400 request_invalid` at `/kind`, a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12;
+    a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint (a log or a workspace copy: `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; `limit` names the limit that applied), `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -3570,12 +3560,11 @@ receive → browser frame: p95 < 300 ms on LAN.
     In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) are deleted; audit `session.context_saved {chunks,size,pruned}`
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session
-  - Request → Response: `{session_id,ct,kind?}` (`ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11; `kind` `context` (default), `workspace` (ADR-631 §8, only to a hub that sends `capacity_move`: the sealed copy of a workspace a `test.run` or a CI check is handed over with, committed like a checkpoint and read by the target device with the reads below;
-    released (kept, no longer readable) when the run or check ends, never deleted (KONZEPT E-66), never a checkpoint) or `log` (KOR-43: a log, chunks up to 256 KiB + 28 B, `04-crypto.md` §4.12; it may belong to a subagent session; a chunk of another kind than its object's is `409 id_conflict`; quotas `AGENT_HUB_LOG_MAX_OBJECT_BYTES` per log and `AGENT_HUB_LOG_ORG_BYTES` apart from the checkpoints;
-    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP` (the objects move to `context_object_removed`, E-66; their chunks are deleted since 2026-12-14); checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
+  - Request → Response: `{session_id,ct,kind?}` (`ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11; `kind` `context` (the default and the only kind: the hub stores no copy of code, also not encrypted - `log` and `workspace` are refused `400 request_invalid` at `/kind`,
+    a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12; a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint (a log or a workspace copy: `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; `limit` names the limit that applied), `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -3585,29 +3574,6 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`
-- Endpoint: `POST /v1/device/ci-handovers` **(ADR-631 §8)**
-  - Right: device:session
-  - Request → Response: `{handover_id,session_id,object_id,memory_mib}` → `{target,replayed}`: a device short of room hands a CI check of a pull request its session created to a device with room (the object: kind `workspace` of that session by that device, holding the controller's head archive and the check);
-    the session runs on the calling device (`404`/`403`), the object is a complete `workspace` object of it by that device (`400` at `/object_id`).
-    While the device is short, the check is booked on the first device with room that announced a CI area (live-channel feature `ci.checks`; the room computed before the audit lock, the bookings read again under it) and `target` names it, or `target` is `null` (the hub released the object; the check waits on the source as before);
-    the same `handover_id` again answers the same (`replayed`), other content `409 id_conflict`; audit `ci.handover {target_id,memory_mib}`.
-    Only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`
-- Endpoint: `POST /v1/device/ci-handovers/room` **(ADR-631 §8)**
-  - Right: device:session
-  - Request → Response: `{session_id,memory_mib}` → `{room}`: before it uploads a CI check, a device short of room asks whether `POST /v1/device/ci-handovers` would book a device with room for it now (`session_id` the owner's session as there, with the same session checks `404`/`403`, `memory_mib` the RAM of the check's VM; the same plan, the bookings read without the lock);
-    `false`: the gate is off, the device is not short or no device has room - the device uploads nothing and the check stays queued.
-    A hint: the handover decides.
-    The hub writes nothing and appends no audit row of its own (only the request pipeline's windowed `request.write`).
-    Only to a hub that sends `capacity_move`
-- Endpoint: `POST /v1/device/ci-handovers/{handover}/report` **(ADR-631 §8)**
-  - Right: device:session (the target)
-  - Request → Response: `{state:"running"|"ended"|"gone",result?}` (`result` exactly with `ended`, the controller's answer) → `{}`: a step of the target - `running` (the check stays booked on the target until a heartbeat or connect of it came 15 s after this step), `ended`, or `gone` for a check it lost in a restart or one whose copy it cannot read now (`restore_failed`, `context_unavailable`);
-    `booked` → `running`/`ended`/`gone`, `running` → `ended`/`gone`, the current state again changes nothing, every other step `409 id_conflict`, a step of the source `403`; a final step releases the object; audit `ci.handover_reported {state}`.
-    The source reads the state and result from `ci_handovers_out` of its device state
-- Endpoint: `POST /v1/device/ci-handovers/{handover}/cancel` **(ADR-631 §8)**
-  - Right: device:session (the source)
-  - Request → Response: `{reason:"superseded"|"closed"|"stopped"}` → `{}`: the controller's cancel, kept (the first wins; an ended check keeps its result) and listed to the target in `ci_handovers`, which ends the check; a cancel of the target `403`; audit `ci.handover_cancelled {reason}`.
-    Only the source and the target know a handover (`404 not_found` for every other device)
 - Endpoint: `GET /v1/device/attachments/{object}/chunks/{index}` **(new, ATT-01)**
   - Right: device:wg
   - Request → Response: → `{ct}` of a chunk of a **complete** attachment of a workgroup the device is assigned to (ADR-109 §5: the runner fetches the files a prompt names before it types the prompt (target of ADR-538 §4a, rule E-62, step P7: the party that seals the prompt to the session key fetches and opens them, and the runner carries ciphertext)); read log `read.device.attachment.chunk`;
@@ -3869,7 +3835,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: `metric_sample`
 - `item_kind`: `job_memory` **(JOB-TIMELINE)**
   - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples}` (the memory and CPU timeline of one ended job of a work VM;
-    its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample, or the device is the one the hub handed a `test.run` or CI check of that session to, open or ended, `handover.runs.handled_for`)
+    its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample; no device reports a job of another device's session, since no run is handed, ADR-631, addendum of 2026-12-12)
   - Effect: `job_memory` (the first report of a job counts)
 - `item_kind`: `orchestrator_claim` **(ADR-320 §4)**
   - Body: `{session_id,pairing_id,claim:"claimed"|"missing",kept,outcome,at}` (`outcome`: an error code of the last restore the hub ordered, or null)
@@ -4074,11 +4040,12 @@ JSON bodies except tar streams.
     `&changes=true` (with `replace=true`, guest change `HOT-52-import-changes`, HOT-52 stage 4): the archive holds only changes - first member `.agent-import-changes.json` `{expect: {path: blob|null}, delete: [path]}`, then the written files;
     a file that is not as expected is `409 state_conflict` and nothing changes (a change of the session during the moves that follow is `409 state_conflict` too, with the earlier moves done: the runner then imports the whole tree); files it does not name are never opened
 - Endpoint: `POST /v1/sessions/{id}/files/export`
-  - Request → Response: `{dir,paths?:[…],known?:[…],head?,exclude?}` → `application/x-tar` + header `X-Manifest-Sha256`; `exclude` (`CHECKPOINT-EXCLUDE`, ADR-072 addendum 2026-12-12): the hub's rule for an export into the hub's storage (the copy of a handed-over `test.run`), whose entries - and the files the listed screenshot tools wrote - are neither sent nor listed;
+  - Request → Response: `{dir,paths?:[…],known?:[…],head?,exclude?}` → `application/x-tar` + header `X-Manifest-Sha256`; `exclude` (`CHECKPOINT-EXCLUDE`, ADR-072 addendum 2026-12-12): the hub's rule for an export into the hub's storage (no runner orders one since the ADR-631, addendum of 2026-12-12: a `test.run` is never handed over),
+    whose entries - and the files the listed screenshot tools wrote - are neither sent nor listed;
     regular files only, symlinks are reported in the manifest as skipped; each manifest file names its `mode` (`100755` when its owner execute bit is set, else `100644`; HOT-62); `head` (ADR-390): only the first `head` bytes of each file, the manifest's size and sha256 of the bytes sent
 - Endpoint: `POST /v1/sessions/{id}/context/export`
   - Request → Response: `{workspace_max_bytes,transcript_max_bytes,trees?,exclude?}` → `application/x-tar`: context archive v1 (ADR-072 §2 and addendum 2026-12-12: `context.json`, `transcript/…`, never the workspace - the hub stores no copies of code;
-    `exclude` (`guest/objects.json#/$defs/context_exclude`, the hub's `contexts.exclude`, ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): every picture of a conversation line becomes its `image_placeholder` (its other fields name what the export of handed-over files leaves out);
+    `exclude` (`guest/objects.json#/$defs/context_exclude`, the hub's `contexts.exclude`, ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): every picture of a conversation line becomes its `image_placeholder` (its other fields name what an export of workspace files into the hub's storage leaves out; no runner orders one since the ADR-631 addendum of 2026-12-12);
     a guest with the change `CHECKPOINT-EXCLUDE` answers an order without it `400 request_invalid` with `detail.cause` `decision_missing`;
     `trees` `[{dir,files,format?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`: `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
     without it `workspace: "omitted_too_large"` with zero counts and no `unsaved`, not counted - never `empty`, a complete state for an older runner; `workspace_max_bytes` is no longer used); any state with directories;
@@ -4354,8 +4321,8 @@ all others → `{}`.
 ### 8.3 Operation registration (runner → hub)
 
 `POST /v1/device/operations`:
-`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,workspace_copy?:{object_id,memory_mib},label_ci?:{requested,present,review1}}`
-→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,handed_to?,executor_id?}` (the ADR-631 fields and `executor_id` below).
+`{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1}}`
+→ `{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?}` (the ADR-631 fields and `executor_id` below).
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `params_invalid` when its registration names no
@@ -4464,10 +4431,8 @@ cut (§4.6.5) never counts it.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
 another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
 it (implementation step 4).
-`test.run` with `workspace_copy {object_id, memory_mib}` (the sealed copy of the workspace
-as an object of kind `workspace` of the session, and the RAM of the run's VM): the accepted answer names `handed_to`
-when the hub booked the run on a device with room, which runs it; without `handed_to` the copy is released and the run
-starts on the session's device (`13-work-vm.md` §12.2a, implementation step 5).
+A `test.run` runs on the session's device:
+the hub hands no run to another device and takes no copy of its workspace (`13-work-vm.md` §12.2a, ADR-631 addendum of 2026-12-12).
 
 ## 9. Operation types (formal rules)
 
@@ -5104,9 +5069,9 @@ Texts a person or a session writes for a reader are no file contents and stay: t
 - `operation.result`: `github.get_pull_request` keeps every file's `path`, `status`, `additions`, `deletions`, never its `patch` (git holds the code: `github.checkout` or `github.bundle` of the head show it again); `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log` and `cut` with `excerpt_count` instead of `excerpts`;
   `host.exec` and `host.applescript` the sizes, flags and `stdout_sha256`/`stderr_sha256` instead of the output; `host.browser.*` the page's `ok`, `error`, `url`, `title` and `truncated` with `snapshot_sha256`, `value_sha256` and `image_format`/`image_sha256` instead of the snapshot, the evaluated value and the picture (a result answered from it has an empty snapshot and value,
   no picture and `truncated`); `host.file` a read's `content_sha256` instead of `content`; `web.request` status, headers, `body_bytes` and `body_sha256` instead of `body`; `test.run` its result without `tail`.
-- `test.run` and `workvm.run`: no `tail` and no `output` (only `output_bytes`; a longer output is the run's `log` object), `command` reduced as above (`""` when the first word is no plain word) with `command_bytes`, `command_sha256` and `command_lines` of the whole command.
+- `test.run` and `workvm.run`: no `tail` and no `output` (only `output_bytes`; the run's `log` names only the size of a longer output and where it stays, ADR-080, addendum of 2026-12-12), `command` reduced as above (`""` when the first word is no plain word) with `command_bytes`, `command_sha256` and `command_lines` of the whole command.
 
-A result another device stored reaches a session in its stored form: the original of a duplicate on another device and a `test.run` handed to another device (ADR-631 §8) answer without the content, every missing content marked (an output or a body empty and `truncated`, a pull
+A result another device stored reaches a session in its stored form: the original of a duplicate on another device answers without the content (no `test.run` is handed to another device since the ADR-631, addendum of 2026-12-12), every missing content marked (an output or a body empty and `truncated`, a pull
 request whose patches were left out `truncated` - the stored form sets it -, a job's excerpts empty and `cut`, a
 `host.file` read's content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that
 ran it).
@@ -5190,7 +5155,8 @@ Events written before 2026-12-12 keep their content (E-66); the contracts accept
   - Body: `{tool,arguments,result_count}`
 - Kind: `ci.check`
   - Body: `{repo,number,sha,check,state,reason,check_id,job_id,queued_at,started_at,ended_at,duration_ms,exit_code,summary,log}`: one state of one check of a pull request head on the platform's own CI, written by the CI area of the device that runs it whenever the state changes (`held` waiting for Review 1, `queued`, `running`, `passed`, `failed`, `timed_out`, `cancelled`, `error`, `superseded`;
-    `reason` a closed code or null; `log` the encrypted log of the ended check, its `ref` the `job_id`, `04-crypto.md` §4.12); never the command, its environment or a line of output.
+    `reason` a closed code or null; `log` the log reference of the ended check, `{bytes, kept: "nowhere"}`: the complete output goes with the check's VM, the hub stores no full log - ADR-080, addendum of 2026-12-12; an event written before names `{object_id, bytes, stored_bytes, truncated}`, the encrypted log of `04-crypto.md` §4.12 with its `ref` the `job_id`);
+    never the command, its environment or a line of output.
     Header `task`, `session` (the session that bears the check), `ref` = the run (one head as the CI controller follows it); right `device_ci_run`: the hub binds a run to the device and task of its first event (`04-crypto.md` §4.3); not delivered to devices (ADR-691)
 
 ## 11. Error codes (HTTP status)
@@ -5263,7 +5229,7 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)
-  - Value: chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 32 MiB (ADR-111 addendum 2026-12-08), 1 per task in the live tables (`AGENT_HUB_CONTEXT_KEEP`) and 30 days after the task closed, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); a log has its own object limit, 8 GiB (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`), never the 32 MiB of a checkpoint;
+  - Value: chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 32 MiB (ADR-111 addendum 2026-12-08), 1 per task in the live tables (`AGENT_HUB_CONTEXT_KEEP`) and 30 days after the task closed, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); no log is stored since 2026-12-12 (ADR-080 addendum of 2026-12-12; `AGENT_HUB_LOG_*` bound nothing);
     an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal moves the object into `context_object_removed`; its chunks are deleted without a copy since 2026-12-14 (ADR-111 addendum 2026-12-14)
 - Item: List reads (ADR-086 §2)
   - Value: pages: events and logs ≤ 1000 (default 200), lists ≤ 200 (default 50); hard caps without paging: whiteboard history 10 000 events, invitations 1 000, device lists 10 000, the log of `GET /v1/platform/enrollments` 10 000 entries, monitoring overview 2 000 sessions; UI health read 10 000 rows

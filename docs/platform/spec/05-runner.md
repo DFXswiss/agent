@@ -295,7 +295,7 @@ CPU and disk.
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
 - Name: `LOG_MAX_MIB`
   - Default: 256
-  - Notes: KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3)
+  - Notes: KOR-43: the bound of the host mirror of one test run's output, its last part (1–1000000; 13-work-vm.md §12.3); nothing of it is uploaded since the ADR-080 addendum of 2026-12-12
 - Name: `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS`
   - Default: 600 / 86400
   - Notes: work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md
@@ -2577,8 +2577,9 @@ Deltas of different subscriptions are not merged.
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
-  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
-  handed test run or CI check, ADR-631 §8, is uploaded with the hub's object kind `workspace`, 13-work-vm.md §12.2a), `runner.test_run` (one row
+  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
+  addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
+  `runner.test_run` (one row
   per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
