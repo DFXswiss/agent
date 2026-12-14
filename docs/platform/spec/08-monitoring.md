@@ -406,6 +406,54 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
 Device-level host metrics (CPU, RAM, disk, network, boot time) are **not** duplicated: they come from the
 existing node_exporter + `macos-memory-free.sh` series under the same `server` label.
 
+### 3.1 Durations of hub requests and statements
+
+Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+The hub measures it itself (`agent_hub.http.timing`); how an operator reads it is in [hub-operation.md §7](../runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule).
+
+- **Request.**
+  The clock starts when the request reaches the outermost hub middleware (`SecurityHeaders`) and stops when the last body message of the response is handed to the server.
+  A `stream`, a `long_poll` (a route declared with `long_poll`) and a `websocket` stop at the response start (a WebSocket when it is accepted or closed); `kind` tells them from a `plain` route.
+  The route is the template the router matched, never the concrete path or a query string; a request no route serves is `(unmatched)`, a method no route has `OTHER`.
+- **Statement.**
+  Every statement of the pool's connections is timed by their cursor class (`TimedCursor`, from the call to the end of `execute` or `executemany`).
+  It belongs to the request whose clock runs in its context, to the background job that runs it (`job <name>`), or to `(unattributed)`.
+  Its shape is its SQL text with every quoted string and number replaced by `?` (a composed query keeps its SQL and identifiers, its literals become `?`), named by a 12-digit hash.
+- **Log.**
+  One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
+  `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<route or job>" ms= statement=<hash> sql="<first 80 characters of the shape>"`.
+  `status` is `101` for an accepted WebSocket, `403` for one closed before, and `499` when the client left before an answer.
+- **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start; `_max` is the longest since the file was written before.
+  The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.
+- **Not on the request path.**
+  The measurement writes nothing to the database, holds no lock during I/O and never fails a request or a statement: a failure of its own is counted in `agent_hub_timing_failures_total` and logged once per process.
+  No line and no metric carries a value, a body, a header, a token, a path ID, a query string or a client address.
+- **Stored form.**
+  The figures are measurement, not an answer of the API: no route reads them.
+  A later view of them through a route needs them stored; `Timings.snapshot` is the immutable copy a job would write as rows per interval.
+
+- Metric: `agent_hub_request_duration_seconds` (`_bucket`, `_sum`, `_count`)
+  - Type: histogram
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_requests_over_budget_total` (requests over 100 ms)
+  - Type: counter
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_request_duration_seconds_max`
+  - Type: gauge
+  - Labels: `method`, `route`, `kind`
+- Metric: `agent_hub_statements_total` / `agent_hub_statement_seconds_total` / `agent_hub_statements_over_budget_total`
+  - Type: counter
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_duration_seconds_max`
+  - Type: gauge
+  - Labels: `owner`, `statement`
+- Metric: `agent_hub_statement_info` (1 per shape, its text)
+  - Type: gauge
+  - Labels: `statement`, `sql`
+- Metric: `agent_hub_timing_failures_total`
+  - Type: counter
+  - Labels: –
+
 ## 4. Sink B – hub (web display and user-owned devices)
 
 - Outbox item `metrics` (`03-api.md` §6.1) with samples of the device, its VMs and sessions → `metric_sample`

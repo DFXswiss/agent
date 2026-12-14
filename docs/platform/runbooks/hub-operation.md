@@ -218,3 +218,55 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | devices offline in the UI while running | WebSocket blocked, clock skew, `DEVICE_ONLINE_SECONDS` too low | `agent-runner doctor` on the device (hub, clock) |
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
+| a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+
+## 7. Durations of requests and statements (the 100 ms rule)
+
+Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+The hub measures every request and every database statement itself (`agent_hub.http.timing`, [08 §3.1](../spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
+The figures are those of the one hub process (§1) since its start.
+
+**Where the durations are.**
+
+- One log line per request on the logger `agent_hub.timing` (INFO, on the hub's standard error like the placement lines):
+  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
+- One log line per statement over 100 ms on the same logger (WARNING):
+  `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
+- The textfile `agent_hub.prom` (job `storage.textfile`, every minute, only with `AGENT_HUB_TEXTFILE_DIR`): per route the histogram `agent_hub_request_duration_seconds`, the counter `agent_hub_requests_over_budget_total` and the longest request of the last interval; per statement shape and owner the count, the time, the count over 100 ms and the longest of the last interval.
+- `route` is the route's template, never the concrete path; `(unmatched)` is a request no route serves, and `OTHER` a method no route has.
+- `kind` is `plain` (timed until the response is fully sent), `stream`, `long_poll` or `websocket` (timed until the response starts, a WebSocket until it is accepted or closed).
+- `owner` is the route (`GET /v1/tasks/{task}`), the background job (`job monitoring.rollup`) or `(unattributed)` (the pool's own connection setup, the live channels and the read-log writer).
+- `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
+- No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
+
+**List the routes over 100 ms.**
+
+- From the log: `grep 'hub.request ' | grep 'budget=over'`, then count by `route` and `kind`.
+- From Prometheus, the routes with answers over 100 ms in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
+- Their 95th and 99th percentile: `histogram_quantile(0.99, sum by (route, le) (rate(agent_hub_request_duration_seconds_bucket[1h])))`; the median with `0.5`.
+- Their maximum: `max_over_time(agent_hub_request_duration_seconds_max[1h])`.
+- A `stream`, `long_poll` or `websocket` route is listed with its kind, so it is told apart from a route that answers at once.
+
+**List the statements over 100 ms.**
+
+- From the log: `grep 'hub.statement '`; each line names its owner, its duration, its hash and the start of its text.
+- From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.
+- The statements that cost a route most: `topk(10, sum by (statement) (rate(agent_hub_statement_seconds_total{owner="GET /v1/tasks/{task}"}[1h])))`.
+- `db_ms` of a request line against its `ms` tells a slow statement from time outside the database (a lock in the process, a held request, the event loop).
+
+**Cost.**
+One request line is about 120 bytes, and a statement over 100 ms adds one line of about 200 bytes.
+Measured on 2026-12-14 in a 4-CPU Linux VM against a local PostgreSQL 16: the bookkeeping of a statement costs 0.4 to 0.6 µs and that of a request 1.3 µs (5.5 µs with its line written).
+A `SELECT 1` through the timed cursor took 10 to 18 µs longer than through a plain one, on a round trip of 180 to 260 µs.
+The counters live in the process: a restart starts them again at 0, which `rate` and `increase` take into account.
+
+### 7.1 Proposal: `pg_stat_statements` on the hub database
+
+The database server of the hub is not set up by this repository, so this is a proposal for its operator.
+`pg_stat_statements` would show the server's own time of each statement shape without the network, also for statements of other clients (`migrate`, `audit verify`, exports), and its buffer and I/O figures, which the hub's own measurement does not see.
+
+1. Add `pg_stat_statements` to `shared_preload_libraries` of the server and restart it once.
+2. Set `pg_stat_statements.track = top` and `pg_stat_statements.max = 5000`.
+3. As the owner role, `CREATE EXTENSION IF NOT EXISTS pg_stat_statements` in the hub's database (a migration of the hub would need the library to be loaded first, so it is no migration).
+4. Read it as the owner: `SELECT calls, mean_exec_time, max_exec_time, left(query, 80) FROM pg_stat_statements WHERE max_exec_time > 100 ORDER BY max_exec_time DESC LIMIT 20`.
+5. Its normalized texts carry `$1` for values, never the values themselves; grant the view only to the owner role, never to the writer.
