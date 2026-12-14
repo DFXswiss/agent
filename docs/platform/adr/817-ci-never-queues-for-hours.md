@@ -296,6 +296,7 @@ needs a new push).
   How long
   the platform suite takes in a 16-CPU CI VM, and how long its checks wait for a VM, is to be measured on the first
   real runs.
+  Note of 2026-12-14: since #1173 that time is to be measured on 8 CPUs (E-78).
 - Fork pull requests keep running on GitHub-hosted runners with the read-only token, after the guard's approval of
   held runs, and are never delegated.
   A pull request a person opens - from a fork or from a branch of this repository -

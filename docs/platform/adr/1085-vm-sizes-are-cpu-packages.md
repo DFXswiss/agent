@@ -110,6 +110,7 @@ An old device setting (`WORKVM_MAX_SIZE`) and, during the transition, a check of
 - class M5: `standard` = 4, `large` = 8, `xlarge` = 16.
 
 This repository's checks keep their names in this pull request; its CI device is of class M5, so `xlarge` stays 16 cores (D10).
+Note of 2026-12-14: since #1173 the checks name `cpus` (`platform` 8, `legacy` 8, `static` 4, `web` 8), sizes every class offers ([E-78](../KONZEPT.md#e-78)).
 Reason: stored records and device files written before this change must stay readable with what they had, and a translated name gives the nearest size its class allows.
 
 ### D5 - The session VM takes the cores of its workgroup
