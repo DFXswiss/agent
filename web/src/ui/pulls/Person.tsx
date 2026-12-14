@@ -90,12 +90,17 @@ export function PersonChange({ org, link }: { readonly org: string; readonly lin
   const { t, error } = useI18n();
   const { app } = useAppEnv();
   const people = usePeople(org);
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
   const id = useId();
   const [saving, setSaving] = useState<Saving>({ kind: 'idle' });
   const value = link.assigneeId ?? '';
-  // a person set by hand who is no member any more stays choosable as the current value
+  // a person set by hand who is no member any more stays the current value, named as the row names them (an ID is
+  // never shown, C9)
   const options =
-    value === '' || people.some((person) => person.id === value) ? people : [...people, { id: value, name: value }];
+    value === '' || people.some((person) => person.id === value)
+      ? people
+      : [...people, { id: value, name: personName(t, directory, value) }];
   const change = async (next: string) => {
     setSaving({ kind: 'busy' });
     try {

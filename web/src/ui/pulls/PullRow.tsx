@@ -32,7 +32,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { pullLabel } from '../../core/pulls/address';
 import { fixConflicts } from '../../core/pulls/fix';
-import { linkErrorCode, unlinkPull } from '../../core/pulls/links';
+import { linkErrorCode, refreshCounts, unlinkPull } from '../../core/pulls/links';
 import { checkPulls } from '../../core/pulls/status';
 import { type Verdict, verdictApplies } from '../../core/pulls/verdict';
 import type { MigrationCheck } from '../../core/pulls/checks';
@@ -328,7 +328,16 @@ export function PullRow({
             id: 'unlink',
             label: t('pulls.unlink'),
             disabled: busy,
-            onSelect: () => void run(() => unlinkPull(app.tasks, link), linkErrorCode, { kind: 'idle' }),
+            onSelect: () =>
+              void run(
+                async () => {
+                  await unlinkPull(app.tasks, link);
+                  // the hub's figures of the workgroup, read anew (the client counts nothing itself)
+                  await refreshCounts(app.tasks, org, wg);
+                },
+                linkErrorCode,
+                { kind: 'idle' },
+              ),
             testId: 'pulls.unlink',
           },
         ]

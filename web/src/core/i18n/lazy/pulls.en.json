@@ -5,7 +5,6 @@
   "summary.conflict": "With a conflict",
   "summary.untold": "Not told or not read",
   "summary.waiting": "Auto-merge waiting",
-  "summary.partial": "of the pull requests loaded so far",
   "summary.stale": "Older than 24 h",
   "summary.stale.goal": "should be 0",
   "show-all.more": "Show all pull requests",

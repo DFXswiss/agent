@@ -251,8 +251,10 @@ describe('Pull requests screen', () => {
     });
     fireEvent.click(within(first).getByTestId('pulls.fix'));
     expect(await within(first).findByTestId('pulls.error')).toHaveAttribute('data-code', 'forbidden');
-    // the hub has a further page: the landing page counts the loaded ones and leads to the full list without a number
-    expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent('of the pull requests loaded so far');
+    // a hub without figures: the client counts nothing itself and says '–'; with a further page the way on is the full
+    // list without a number
+    expect(screen.getByTestId('pulls.summary.figure.open')).toHaveTextContent(/Open\s*–/);
+    expect(screen.queryByTestId('pulls.summary.link.open')).toBeNull();
     expect(screen.queryByTestId('pulls.summary.show-all')).toBeNull();
     fireEvent.click(screen.getByTestId('pulls.summary.remainder'));
     expect(await screen.findByTestId('pulls.all')).toBeInTheDocument();
@@ -1659,7 +1661,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
     const items = await twelve(t);
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    // the hub's figures of the twelve (the client counts nothing)
+    const counts = { open: 12, conflict: 1, untold: 1, waiting: 1, stale: 1 };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, counts }));
     const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(10));
     // a conflict, past the bound, a stopped auto-merge, no state yet, then the clean ones in the hub's order
@@ -1676,7 +1680,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       'o/r#10',
     ]);
     expect(screen.getByTestId('pulls.list')).toHaveAttribute('data-calm-list', '');
-    // the figures count the delivered rows with one exact value of the hub's fields, each a link to its filter
+    // the hub's figures, each a link to the filter of the same exact value
     const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
     expect(figure('open')).toHaveTextContent(/Open\s*12/);
     expect(figure('open')).not.toHaveTextContent('loaded so far');
@@ -1829,14 +1833,23 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(shown()[0]).toBe('o/r#12');
   });
 
-  it('counts a pull request linked on the page and one unlinked there in the figures', async () => {
-    // Review 1, defect 2
+  it("reads the hub's figures anew after an unlink on the page", async () => {
+    // Review 1, defect 2: the figures follow an unlink, and they are the hub's (the client computes none)
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
     const own = { ...(await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id })), stale: true };
-    const counts = { open: 40, conflict: 0, untold: 0, waiting: 0, stale: 1 };
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own], next_cursor: null, counts }));
-    t.client.on(`DELETE /v1/workgroups/${t.wg}/pr-links/1/${own.tag}`, () => ({ deleted: true }));
+    let linked = true;
+    const asked: string[] = [];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      asked.push(target);
+      return linked
+        ? { items: [own], next_cursor: null, counts: { open: 40, conflict: 0, untold: 0, waiting: 0, stale: 1 } }
+        : { items: [], next_cursor: null, counts: { open: 39, conflict: 0, untold: 0, waiting: 0, stale: 0 } };
+    });
+    t.client.on(`DELETE /v1/workgroups/${t.wg}/pr-links/1/${own.tag}`, () => {
+      linked = false;
+      return { deleted: true };
+    });
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
     await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*40/));
@@ -1845,6 +1858,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fireEvent.click(await screen.findByTestId('pulls.unlink'));
     await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*39/));
     expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*0/);
+    // one read of a single row for the figures
+    expect(asked.at(-1)).toContain('limit=1');
   });
 
   it('refuses a list answer with malformed figures', async () => {

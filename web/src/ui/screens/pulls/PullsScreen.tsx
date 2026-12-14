@@ -10,9 +10,9 @@
 // - the summary (C14): the open pull requests of the workgroup, those with a conflict the platform keeps, those whose
 //   conflict was not told or whose state was not read past the bound (ADR-608), those whose auto-merge waits (ADR-695)
 //   and those older than 24 hours (PR-AGE-RESPONSIBLE; "should be 0", in the bad tone when any) – the hub's figures
-//   over every open link (`counts` of the first page), each a link to the full list with that filter set. From a hub
-//   before them the figures count the delivered rows with the same exact values (`core/pulls/order.ts`) and say so
-//   while the hub has a further page;
+//   over every open link (`counts` of the first page, read anew after a link or an unlink on the page), each a link to
+//   the full list with that filter set. The client counts nothing itself: from a hub before `counts` the figures are
+//   '–';
 // - the ten pull requests that need a person first (`byNeed`: a conflict, then past the bound, a stopped auto-merge, a
 //   state not known yet, then the clean ones; the hub's order, newest first, within each), one calm row each
 //   (`PullRow`), then "Show all {n}" to the full list (`PullsAllScreen`) – the rows of the overview are the first rows
@@ -26,7 +26,8 @@ import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { byNeed, summaryOf } from '../../../core/pulls/order';
+import { byNeed } from '../../../core/pulls/order';
+import type { PullCounts } from '../../../core/pulls/state';
 import { Disclosure } from '../../calm/Disclosure';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
@@ -95,29 +96,26 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
       ),
     [items, org, writer],
   );
-  // the hub's figures over every open link of the workgroup; from a hub before them the loaded rows
-  const summary = summaryOf(items, list.counts ?? null);
-  const read = list.status === 'ready' || items.length > 0;
+  // the hub's figures over every open link of the workgroup (the client counts nothing itself; a hub before them
+  // sends none and the figures stay '–')
+  const counts = list.counts;
   // the hub has a further page: the loaded rows are not the whole list
   const partial = list.nextCursor !== null;
   const all = scope.path(wg, true);
-  type Counted = 'open' | 'conflict' | 'untold' | 'waiting' | 'stale';
-  const figure = (id: Counted, query: string): Figure => ({
+  const figure = (id: keyof PullCounts, query: string): Figure => ({
     id,
     label: t(`pulls.summary.${id}`),
-    value: read ? (
-      <Link className={FIGURE_LINK} to={`${all}${query}`} data-testid={`pulls.summary.link.${id}`}>
-        {formatNumber(summary[id], locale)}
-      </Link>
-    ) : (
-      '–'
-    ),
+    value:
+      counts === undefined ? (
+        '–'
+      ) : (
+        <Link className={FIGURE_LINK} to={`${all}${query}`} data-testid={`pulls.summary.link.${id}`}>
+          {formatNumber(counts[id], locale)}
+        </Link>
+      ),
     // a conflict and a pull request older than 24 hours need a person; the latter should never be there at all
-    ...((id === 'conflict' || id === 'stale') && summary[id] > 0 && { tone: 'bad' as const }),
-    // each figure counts the loaded rows only while the hub sent no figures and has a further page
-    ...(!summary.complete && partial
-      ? { hint: t('pulls.summary.partial') }
-      : id === 'stale' && { hint: t('pulls.summary.stale.goal') }),
+    ...((id === 'conflict' || id === 'stale') && counts !== undefined && counts[id] > 0 && { tone: 'bad' as const }),
+    ...(id === 'stale' && { hint: t('pulls.summary.stale.goal') }),
   });
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="pulls.screen" data-wg={wg}>

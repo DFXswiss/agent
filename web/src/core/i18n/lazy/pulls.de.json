@@ -5,7 +5,6 @@
   "summary.conflict": "Mit Konflikt",
   "summary.untold": "Nicht gemeldet oder nicht gelesen",
   "summary.waiting": "Auto-Merge wartet",
-  "summary.partial": "der bisher geladenen Pull Requests",
   "summary.stale": "Älter als 24 h",
   "summary.stale.goal": "sollte 0 sein",
   "show-all.more": "Alle Pull Requests anzeigen",

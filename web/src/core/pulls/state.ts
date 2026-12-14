@@ -97,37 +97,23 @@ export function setLinkAssignee(store: Store, link: PullLink, assignee: string |
   });
 }
 
-/** The hub's figures of a list with `link` added (`delta` 1) or taken away (-1): every figure whose exact value the
- *  link carries (the same values `core/pulls/order.ts` counts), so the figures follow a link or an unlink on the page
- *  until the next read brings the hub's own. */
-function shifted(counts: PullCounts | undefined, link: PullLink, delta: 1 | -1): PullCounts | undefined {
-  if (counts === undefined) return undefined;
-  const step = (holds: boolean): number => (holds ? delta : 0);
-  return {
-    open: counts.open + delta,
-    conflict: counts.conflict + step(link.watch?.state === 'conflict'),
-    untold: counts.untold + step(link.untold !== undefined),
-    waiting: counts.waiting + step(link.autoMerge?.state === 'waiting'),
-    stale: counts.stale + step(link.stale === true),
-  };
+/** The hub's figures of a loaded list read anew (`core/pulls/links.ts` `refreshCounts`); a list not loaded stays out. */
+export function setListCounts(store: Store, key: string, counts: PullCounts): void {
+  store.update('pulls', (state) => {
+    const list = state.lists[key];
+    if (list === undefined) return state;
+    return { ...state, lists: { ...state.lists, [key]: { ...list, counts } } };
+  });
 }
 
-/** A list with its figures shifted by a link (`shifted`); a list without figures stays as it is. */
-const withCounts = (list: LinkList, counts: PullCounts | undefined): LinkList =>
-  counts === undefined ? list : { ...list, counts };
-
-/** A new link enters every loaded list it belongs to (the workgroup's and its task's) at the top, and the workgroup's
- *  figures count it. */
+/** A new link enters every loaded list it belongs to (the workgroup's and its task's) at the top. */
 export function addLink(store: Store, link: PullLink): void {
   const id = idOf(link);
   store.update('pulls', (state) => {
     const lists = { ...state.lists };
     for (const key of [listKey(link.wg, null), listKey(link.wg, link.taskId)]) {
       const list = state.lists[key];
-      if (list === undefined) continue;
-      const known = list.ids.includes(id);
-      const ids = [id, ...list.ids.filter((other) => other !== id)];
-      lists[key] = withCounts({ ...list, ids }, known ? undefined : shifted(list.counts, link, 1));
+      if (list !== undefined) lists[key] = { ...list, ids: [id, ...list.ids.filter((other) => other !== id)] };
     }
     return { ...state, links: { ...state.links, [id]: link }, lists };
   });
@@ -143,19 +129,16 @@ export function setLinkAutoMerge(store: Store, link: PullLink, autoMerge: AutoMe
   });
 }
 
-/** A removed link leaves every list, and the figures of a list that held it no longer count it. */
+/** A removed link leaves every list. */
 export function removeLink(store: Store, link: PullLink): void {
   const id = idOf(link);
   store.update('pulls', (state) => {
     const links = { ...state.links };
     delete links[id];
-    const known = state.links[id] ?? link;
     const lists = Object.fromEntries(
       Object.entries(state.lists).map(([key, list]) => [
         key,
-        list.ids.includes(id)
-          ? withCounts({ ...list, ids: list.ids.filter((other) => other !== id) }, shifted(list.counts, known, -1))
-          : list,
+        { ...list, ids: list.ids.filter((other) => other !== id) },
       ]),
     );
     return { ...state, links, lists };

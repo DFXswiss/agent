@@ -34,7 +34,7 @@
 // - The workgroup's list (contracts/changes/PR-AGE-RESPONSIBLE.md): each row may carry `assignee_id` (the person a
 //   member set for the link by hand) and `stale` (the hub's decision that it is older than 24 hours), and the first
 //   page `counts`, the hub's figures over every open link of the workgroup, kept with the list. A malformed one refuses
-//   the row or the answer. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
+//   the row or the answer. After a link or an unlink on the page `refreshCounts` reads the figures anew. `setAssignee`: `PUT …/pr-links/{epoch}/{tag}/assignee {assignee_id}` (`task:write`), the
 //   answer's person enters the link.
 import { openPrLinkBody, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';
@@ -53,6 +53,7 @@ import {
   type PullLink,
   removeLink,
   setLinkAssignee,
+  setListCounts,
 } from './state';
 import { parseUntold, type PullCounts, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
 import type { Store } from '../store/store';
@@ -389,8 +390,26 @@ export async function linkPull(
     throw new HubError('unavailable', 200);
   }
   const link = await openLink(store, org, wg, epoch, tag, answer.link);
-  if (answer.created) addLink(store, link);
+  if (answer.created) {
+    addLink(store, link);
+    await refreshCounts(context, org, wg);
+  }
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
+}
+
+/** The hub's figures of the workgroup's open list read anew after a link or an unlink on the page: its first page of
+ *  one row, of which only `counts` is taken (the client computes no figure, CONTRIBUTING "The frontend shows what the
+ *  database holds"). Nothing is read for a list that is not loaded or has no figures (an older hub); a failed read
+ *  keeps the figures it had. */
+export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
+  const key = listKey(wg, null);
+  if (context.store.getState().pulls.lists[key]?.counts === undefined) return;
+  try {
+    const page = await readPage(context, org, wg, null, null, 1);
+    if (page.counts !== null) setListCounts(context.store, key, page.counts);
+  } catch {
+    // the figures stay as the last read gave them
+  }
 }
 
 /** Removes a person's link (module comment). */

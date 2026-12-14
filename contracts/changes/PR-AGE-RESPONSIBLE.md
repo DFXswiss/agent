@@ -47,5 +47,5 @@ task row it reads for the task's title anyway.
 ## Rollout
 
 An older hub sends neither the two row fields nor `counts`: the web client then shows no age flag, takes the task's
-person, and counts the loaded rows as before (the figures say so).
+person, and shows the figures as '–' (the client counts nothing itself).
 The new route answers `404` on an older hub.

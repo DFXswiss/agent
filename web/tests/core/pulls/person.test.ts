@@ -2,17 +2,17 @@
 // (contracts/changes/PR-AGE-RESPONSIBLE.md): the person rule (the link's own person, else the task's), the filter
 // "Responsible", the figures of a list answer and where the store keeps them.
 import { describe, expect, it } from 'vitest';
-import { isLinkRow, parseCounts } from '../../../src/core/pulls/links';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { isLinkRow, parseCounts, refreshCounts } from '../../../src/core/pulls/links';
 import { byAge } from '../../../src/core/pulls/order';
 import { linkPerson, matchesPerson, selectLinkPeople } from '../../../src/core/pulls/person';
 import {
-  addLink,
   linkList,
   listKey,
   listPage,
   type PullLink,
-  removeLink,
   setLinkAssignee,
+  setListCounts,
 } from '../../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from '../tasks/world';
@@ -130,41 +130,39 @@ describe('the figures and the store', () => {
     expect(t.store.getState().pulls.links['wg 1 a']).not.toHaveProperty('assigneeId');
   });
 
-  it('shifts the figures by the values of a link that is linked or unlinked on the page (Review 1, defect 2)', async () => {
+  it("reads the hub's figures anew, never for a list without them, and keeps them when a read fails", async () => {
+    // Review 1: after a link or an unlink the figures are the hub's again (the client computes none)
     const t = await taskWorld();
-    const key = listKey('wg', null);
-    const counts = { open: 5, conflict: 1, untold: 1, waiting: 1, stale: 2 };
-    listPage(t.store, key, [link('a')], null, true, counts);
-    // the task's own list has no figures and stays without
-    listPage(t.store, listKey('wg', TASK), [link('a')], null, true);
-    const busy = link('busy', {
-      watch: { state: 'conflict', checkedAt: '2026-12-14T08:00:00Z', current: true },
-      untold: { since: '2026-12-14T08:00:00Z', basis: 'read', reason: 'unread' },
-      autoMerge: {
-        setting: 'on',
-        conditions: null,
-        effective: true,
-        state: 'waiting',
-        reason: null,
-        refusals: 0,
-        updatedAt: null,
-      },
-      stale: true,
+    const key = listKey(t.wg, null);
+    const first = { open: 5, conflict: 1, untold: 1, waiting: 1, stale: 2 };
+    const second = { open: 4, conflict: 1, untold: 1, waiting: 1, stale: 1 };
+    let answer: unknown = { items: [], next_cursor: null, counts: second };
+    const asked: string[] = [];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      asked.push(target);
+      if (answer instanceof Error) throw answer;
+      return answer;
     });
     const figures = () => linkList(t.store.getState().pulls, key).counts;
-    addLink(t.store, busy);
-    expect(figures()).toEqual({ open: 6, conflict: 2, untold: 2, waiting: 2, stale: 3 });
-    expect(linkList(t.store.getState().pulls, listKey('wg', TASK)).counts).toBeUndefined();
-    // a link the list holds already is not counted twice
-    addLink(t.store, busy);
-    expect(figures()).toEqual({ open: 6, conflict: 2, untold: 2, waiting: 2, stale: 3 });
-    removeLink(t.store, busy);
-    expect(figures()).toEqual(counts);
-    // a plain link moves only "open"; a link no list holds changes nothing
-    removeLink(t.store, link('a'));
-    expect(figures()).toEqual({ ...counts, open: 4 });
-    removeLink(t.store, link('gone'));
-    expect(figures()).toEqual({ ...counts, open: 4 });
+    // no list, or a list of a hub without figures: nothing is read
+    await refreshCounts(t.context, t.org, t.wg);
+    listPage(t.store, key, [], null, true);
+    await refreshCounts(t.context, t.org, t.wg);
+    expect(asked).toEqual([]);
+    listPage(t.store, key, [], null, true, first);
+    await refreshCounts(t.context, t.org, t.wg);
+    expect(figures()).toEqual(second);
+    expect(new URLSearchParams(asked[0]!.split('?')[1]).get('limit')).toBe('1');
+    // an answer without figures, or a failed read, keeps the ones the list has
+    answer = { items: [], next_cursor: null };
+    await refreshCounts(t.context, t.org, t.wg);
+    answer = new HubError('unavailable', 503);
+    await refreshCounts(t.context, t.org, t.wg);
+    expect(figures()).toEqual(second);
+    // a list not loaded takes no figures
+    const before = t.store.getState().pulls;
+    setListCounts(t.store, listKey('other', null), first);
+    expect(t.store.getState().pulls).toBe(before);
   });
 
   it('orders the oldest first and keeps equal times as they are', () => {
