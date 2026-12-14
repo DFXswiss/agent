@@ -4,7 +4,7 @@
 // the frame (`requestAnimationFrame`). It fails when the visit takes longer than the bound (100 ms on the desktop,
 // 400 ms on the phone with its CPU ×4) or when a request the page waited for took longer than 50 ms at the hub
 // (`Server-Timing: hub`), both scaled by the slowdown of the test device calibrated in the tab (`speed.ts`), like every
-// time bound of the gate.
+// time bound of the gate, or when the visit read nothing from the hub or a request names no hub time.
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { slowdown } from './speed.ts';
 
