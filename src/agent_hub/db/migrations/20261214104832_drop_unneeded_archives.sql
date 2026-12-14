@@ -13,8 +13,8 @@
 -- owner columns of `hub.request_nonce` with their trigger (the export of the live nonces selects by them), and every
 -- row of every live table, of `hub.audit`, the platform log, `hub.event` and `hub.row_history`.
 --
--- Locks: DROP TRIGGER takes a SHARE ROW EXCLUSIVE lock on the live table for the moment of the catalog change, DROP
--- TABLE the archive's ACCESS EXCLUSIVE lock; no live table is rewritten or scanned, and the files of the dropped tables
+-- Locks: DROP TRIGGER takes the ACCESS EXCLUSIVE lock of the live table (PostgreSQL 16) for the catalog change only,
+-- DROP TABLE the archive's; no live table is rewritten or scanned, and the files of the dropped tables
 -- go back to the file system at the commit (no VACUUM FULL). The previous hub code runs on this schema unchanged: its
 -- deletes no longer copy, and its export refuses to run against it (its rules name the dropped tables) until the new
 -- code runs, as with every changed table.
