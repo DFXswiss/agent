@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.model.selection import load_catalog
 from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed
@@ -182,10 +183,44 @@ def with_(op_type: str, **changes: Any) -> dict[str, Any]:
 
 def test_a_work_vm_request_names_the_command_its_vm_is_for() -> None:
     """ADR-390: `command` (the script whose resource declaration decides the size) and its `cwd` in the VM."""
-    params = {"size": "large", "scope": "session", "command": "bash ci.sh", "cwd": "/workspace/repo"}
+    params = {"cpus": 8, "scope": "session", "command": "bash ci.sh", "cwd": "/workspace/repo"}
     assert checks.check(request("workvm.request", params)) == checks.effective("workvm.request", params, SETTINGS)
     for bad in ({"cwd": "repo"}, {"cwd": 1}, {"command": ""}, {"command": "x" * 65537}):
         assert refused("workvm.request", bad).code == "params_invalid", bad
+
+
+@pytest.mark.parametrize("op_type", ["workvm.request", "test.run"])
+@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12, 16])
+def test_every_size_of_every_class_passes(op_type: str, cpus: int) -> None:
+    base = {"kind": "unit", "command": "pytest"} if op_type == "test.run" else {}
+    assert checks.check(request(op_type, {**base, "cpus": cpus}))["cpus"] == cpus
+
+
+@pytest.mark.parametrize("op_type", ["workvm.request", "test.run"])
+@pytest.mark.parametrize(
+    ("change", "pointer", "reason"),
+    [
+        ({"cpus": 0}, "cpus", "cores not offered: 0"),
+        ({"cpus": 13}, "cpus", "cores not offered: 13"),
+        ({"cpus": None}, "cpus", "cores missing"),
+        ({"cpus": True}, "cpus", "cores not offered: True"),
+        ({"cpus": "4"}, "cpus", "cores not offered: 4"),
+        ({"size": "standard"}, "size", "size names are gone: standard"),
+        ({"size": "large", "cpus": 8}, "size", "size names are gone: large"),
+        ({"size": "xlarge"}, "size", "size names are gone: xlarge"),
+    ],
+)
+def test_a_size_that_is_no_package_is_vm_size_invalid(
+    op_type: str, change: dict[str, Any], pointer: str, reason: str
+) -> None:
+    """The sizes in cores (`agent_runner.vm_size`): a size name or cores outside 1-12 are `vm_size_invalid` with the
+    fixed sentence and the reason, before every other check; a request without `cpus` passes here (its command's
+    declaration may name the cores, the executor refuses it otherwise)."""
+    base = {"kind": "unit", "command": "pytest"} if op_type == "test.run" else {}
+    failed = refused(op_type, {**base, **change})
+    assert (failed.code, failed.pointers) == ("vm_size_invalid", [f"/params/{pointer}"])
+    assert failed.message == f"{vm_size.SENTENCE} {reason}."
+    assert checks.check(request(op_type, base)) == checks.effective(op_type, base, SETTINGS)
 
 
 VAULT_ITEM = "0193000d-0000-7000-8000-00000000000d"

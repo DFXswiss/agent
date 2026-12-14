@@ -5,6 +5,7 @@
 // Only for users who may write in the workgroup.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { searchMatches } from '../../core/calm/query';
 import { parsePullAddress } from '../../core/pulls/address';
 import { linkErrorCode, linkPull, type LinkOutcome } from '../../core/pulls/links';
 import type { TaskRow } from '../../core/store/slices/tasks';
@@ -14,6 +15,7 @@ import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useTitle, useTitles } from '../screens/tasks/hooks';
 import { useTaskTitle } from './hooks';
+import { useKeyedText } from '../work/TaskName';
 
 type Status =
   | { kind: 'idle' }
@@ -22,15 +24,29 @@ type Status =
   | { kind: 'done'; outcome: LinkOutcome }
   | { kind: 'error'; code: string };
 
-function TaskOption({ row }: { readonly row: TaskRow }) {
-  const { t } = useI18n();
+/** One task to choose; hidden while a search text is set that its title does not contain (the chosen one stays). */
+function TaskOption({
+  row,
+  query,
+  chosen,
+}: {
+  readonly row: TaskRow;
+  readonly query: string;
+  readonly chosen: string;
+}) {
+  const { t, locale } = useI18n();
   const title = useTitle(row);
-  return <option value={row.task_id}>{title.status === 'verified' ? title.text : t('pulls.task.untitled')}</option>;
+  const text = title.status === 'verified' ? title.text : t('pulls.task.untitled');
+  // work management on: the task's key (or handle) before its title (ADR-906 section 2; WM-06)
+  const named = useKeyedText(row.task_id, text);
+  if (row.task_id !== chosen && !searchMatches(text, query, locale)) return null;
+  return <option value={row.task_id}>{named}</option>;
 }
 
 /**
  * The workgroup's tasks to choose from: the first page of its list (`PAGE_SIZE`, newest activity first), also when the
- * task list has loaded further pages (ADR-086 section 1: a bounded choice).
+ * task list has loaded further pages (ADR-086 section 1: a bounded choice), narrowed by a search over their titles
+ * (calm pages WP-6: a long choice of titles is searched, not scrolled).
  */
 function TaskChoice({
   wg,
@@ -44,6 +60,7 @@ function TaskChoice({
   const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
+  const [query, setQuery] = useState('');
   const loaded = useStore(selectListRows(wg, null), app.store);
   const rows = useMemo(() => loaded.slice(0, PAGE_SIZE), [loaded]);
   useTitles(rows);
@@ -55,6 +72,15 @@ function TaskChoice({
       <label htmlFor={id} className="text-sm">
         {t('pulls.link.task')}
       </label>
+      <input
+        type="search"
+        className="min-h-11 w-full min-w-0 rounded border border-gray-300 px-2"
+        aria-label={t('pulls.link.task.search')}
+        placeholder={t('pulls.link.task.search')}
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        data-testid="pulls.link.task.search"
+      />
       <select
         id={id}
         className="min-h-11 rounded border border-gray-300 px-2"
@@ -64,7 +90,7 @@ function TaskChoice({
       >
         <option value="">{t('pulls.link.task.choose')}</option>
         {rows.map((row) => (
-          <TaskOption key={row.task_id} row={row} />
+          <TaskOption key={row.task_id} row={row} query={query} chosen={value} />
         ))}
       </select>
     </div>
@@ -74,13 +100,14 @@ function TaskChoice({
 function ExistingTask({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();
   const title = useTaskTitle(task);
+  const named = useKeyedText(task, title.status === 'verified' ? title.text : t('pulls.task.untitled'));
   return (
     <Link
       className="inline-flex min-h-11 items-center text-blue-800 underline"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.link.exists.task"
     >
-      {title.status === 'verified' ? title.text : t('pulls.task.untitled')}
+      {named}
     </Link>
   );
 }
@@ -89,11 +116,14 @@ export function LinkForm({
   org,
   wg,
   task: fixed,
+  framed = true,
 }: {
   readonly org: string;
   readonly wg: string;
   /** The task to link to (the task's panel); without it the person chooses one. */
   readonly task?: string;
+  /** With its own frame and heading (the task's tab); without them inside a dialog that names it already. */
+  readonly framed?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -120,7 +150,7 @@ export function LinkForm({
   };
   return (
     <form
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+      className={framed ? 'flex flex-col gap-2 rounded border border-gray-200 p-3' : 'flex flex-col gap-2'}
       aria-label={t('pulls.link.title')}
       onSubmit={(event) => {
         event.preventDefault();
@@ -128,7 +158,7 @@ export function LinkForm({
       }}
       data-testid="pulls.link"
     >
-      <h2 className="font-semibold">{t('pulls.link.title')}</h2>
+      {framed && <h2 className="font-semibold">{t('pulls.link.title')}</h2>}
       <label htmlFor={id} className="text-sm">
         {t('pulls.link.label')}
       </label>

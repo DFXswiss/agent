@@ -8,11 +8,51 @@
     "at": {
       "$ref": "../common.json#/$defs/time"
     },
+    "owner_requests": {
+      "description": "the subscriptions that ask the caller to act, once for both variants (SUB-REFUSED): an own record the hub verifies whose `need` names a blocker, a token file that cannot be read; `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows, `count` their number - the figure \"Action needed\" of the page and its list \"Waiting for your login or check\"; an older hub sends none",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
+          },
+          "maxItems": 6200,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "count",
+        "subscriptions"
+      ],
+      "additionalProperties": false
+    },
     "general": {
-      "$ref": "#/$defs/variant"
+      "description": "Null only when the request asked for `variant=fable` (SUB-VARIANT).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/variant"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "fable": {
-      "$ref": "#/$defs/variant"
+      "description": "Null only when the request asked for `variant=general` (SUB-VARIANT).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/variant"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -696,7 +736,7 @@
                 ]
               },
               "held": {
-                "description": "the subscriptions of the line that do not recover without further use, per reason (`blocked`: the provider refused it, a new login is needed; `unknown_release`: not usable without any known end): they count at `from`, as on the page, and are left out of every later point; absent from an older hub",
+                "description": "the subscriptions of the line that do not recover without further use, per reason (`blocked`: the provider refused it, a new login is needed; `unknown_release`: not usable without any known end): `count` their number, `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows; they count at `from`, as on the page, and are left out of every later point; an older hub sends no `held`, or items without `subscriptions`",
                 "type": "array",
                 "items": {
                   "type": "object",
@@ -711,6 +751,16 @@
                     "count": {
                       "type": "integer",
                       "minimum": 1
+                    },
+                    "subscriptions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 6200,
+                      "uniqueItems": true
                     }
                   },
                   "required": [

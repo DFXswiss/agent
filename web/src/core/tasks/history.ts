@@ -88,7 +88,8 @@ export type HistoryValue =
   | { readonly type: 'none' }
   | { readonly type: 'unrecorded' }
   | { readonly type: 'locked' }
-  | { readonly type: 'code'; readonly value: string }
+  /** A code; a status may carry the own status of its workflow (`status_id`, work management; ADR-906 section 3). */
+  | { readonly type: 'code'; readonly value: string; readonly statusId?: string }
   | { readonly type: 'person'; readonly id: string }
   | { readonly type: 'topic'; readonly id: string }
   | { readonly type: 'text'; readonly text: string }
@@ -189,14 +190,24 @@ function auditEntries(rows: readonly AuditRow[], people: HistoryPeople): History
       }
     } else if (row.action === 'task.fields') {
       for (const [name, field] of HUB_FIELDS) {
-        if (!Object.hasOwn(detail, name)) continue;
-        const value = hubValue(field, detail[name]);
+        // a move between two own statuses of one category records the status ID alone (work management)
+        const statusId = field === 'status' && typeof detail.status_id === 'string' ? detail.status_id : null;
+        const sameCategory = statusId !== null && !Object.hasOwn(detail, name);
+        if (!Object.hasOwn(detail, name) && !sameCategory) continue;
+        let value = sameCategory ? previous.get(field)! : hubValue(field, detail[name]);
+        if (statusId !== null && value.type === 'code') value = { ...value, statusId };
         const old = previous.get(field)!;
         // a value equal to the one before is no change (the hub records `task.fields {status: completed}` right after
         // `task.close`, which made the status completed already; as the agent tool's history)
         if (JSON.stringify(old) === JSON.stringify(value)) continue;
         add(field, old, value);
-        if (field === 'status' && old.type === 'code' && old.value === 'completed' && detail[name] !== 'completed') {
+        if (
+          field === 'status' &&
+          !sameCategory &&
+          old.type === 'code' &&
+          old.value === 'completed' &&
+          detail[name] !== 'completed'
+        ) {
           add('reopened', NONE, NONE);
         }
         previous.set(field, value);

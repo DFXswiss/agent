@@ -176,16 +176,21 @@
 ### GU-03  Rights by profile name
 - where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
 - names: `agent_guest.profiles:NO_WEB_SEARCH`, `agent_guest.profiles:ORCHESTRATOR_WITHHELD`, `agent_guest.profiles:ORCHESTRATOR_READS`, `agent_guest.profiles:ORCHESTRATOR_LOOKUPS`, `agent_guest.profiles:ORCHESTRATOR_TOOLS`, `agent_guest.profiles:TOOL_TYPES`, `agent_guest.profiles:BROWSER_INPUT`, `agent_guest.profiles:_typed`, `agent_guest.profiles:FILE_WRITE_TOOLS`,
-  `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`
+  `agent_guest.profiles:disallowed_tools`, `agent_guest.profiles:writes_files`, `agent_guest.profiles:withheld`, `agent_guest.harness:ANALYSIS_PROFILE`, `agent_guest.harness:ANALYSIS_BRIEF`, `agent_guest.harness:ORCHESTRATOR_PROFILE`, `agent_guest.harness:ORCHESTRATOR_BRIEF`, `agent_guest.harness:TASK_ORCHESTRATOR_BRIEF_NAME`,
+  `agent_guest.harness:TASK_ORCHESTRATOR_BRIEF`
 - kind: policy-check, local-state
 - decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator` since ADR-912: no file tool that writes, no question tool, of the platform tools without a type only its five reads of tasks and its three operation tools), which tool name or prefix stands for which operation type or right (the contract's `tools` map,
   with the right `browser.input` for the browser tools that act in a page, ADR-912), and which extra block the harness file gets.
-- inputs: `profile.name` and `profile.operations` of the session start; `depth`.
+  The orchestrator session of ADR-1012 is no longer recognised by name (second review of #1012, rule E-76): the hub sends `withheld_tools` (`Edit`, `NotebookEdit`, `Write`) and `brief` (`orchestrator_session`) with the profile (`contracts/common.json#/$defs/device_agent_profile`, filled from `agent_hub.profiles.model.APPLIED`), and the guest withholds the file tools that write
+  from a profile naming one (`withheld`, `writes_files`) and gives block 5b to a main session with the brief, whatever the profile's name.
+  The runner sends both only to a guest with the change `ADR-1012-tools`; a guest with `ADR-1012-guest` still recognises `task_orchestrator` by its name, one before it withholds nothing (hub and runner still refuse every type outside the profile).
+- inputs: `profile.name`, `profile.operations`, `profile.withheld_tools` and `profile.brief` of the session start; `depth`.
 - hub knows today: the inputs (the profile); the module text says the guest is "the third of three checks (hub, runner, guest)", the hub's copy of the name-based rules was not located in this group.
 - two devices differ: a rights difference: the same profile hides different tools on two goldens (since ADR-912 an older golden withholds the orchestrator's lookups, file reads, web search and browser, a newer one offers them, and an older golden offers the browser input tools to a profile with `browser.open` but without `browser.input`);
   a new profile name the hub knows has no rule in an older guest and gets every tool.
 - verdict: moves
 - why: the hub should send the explicit lists (withheld tools, writes allowed, harness block) with the profile; the guest then has no rule keyed on a profile name.
+  Done for the orchestrator session of ADR-1012 (`withheld_tools`, `brief`); `analysis` and the hosted `orchestrator` are still keyed on their names.
 - adr538: none
 - risk: high
 
@@ -258,7 +263,7 @@
 - risk: low
 
 ### GU-09  Enforcement of the model allow-list and the turn gate
-- where: `src/agent_guest/gateway.py` `Gateway._admit` (762), `Gateway._turn` (685), `Gateway._gate` (696), `Gateway._window_answer` (712), `UsageMeter._window_event` (429), `window_body` (526), `can_act` (536); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
+- where: `src/agent_guest/gateway.py` `Gateway._admit` (774), `Gateway._turn` (697), `Gateway._gate` (708), `Gateway._window_answer` (724), `UsageMeter._window_event` (434), `window_body` (531), `can_act` (541); `src/agent_guest/control_routes/turns.py` `check` (84), `compaction` (93); `src/agent_guest/hook_addons/compaction.py` `handle` (24)
 - names: `agent_guest.gateway:Gateway._admit`, `agent_guest.gateway:Gateway._turn`, `agent_guest.gateway:Gateway._gate`, `agent_guest.gateway:Gateway._window_answer`, `agent_guest.gateway:window_body`, `agent_guest.hook_addons.compaction:handle`, `agent_guest.control_routes.turns:compaction`, `agent_guest.gateway:can_act`, `agent_guest.catalog:ModelPolicy.context_window`,
   `agent_guest.control_routes.turns:check`
 - kind: admit
@@ -274,7 +279,7 @@
 - risk: low
 
 ### GU-10  The daily budget is decided from the guest's own estimate
-- where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (762), `_drain` (983)
+- where: `src/agent_guest/catalog.py` `ModelPolicy.within_budget` (47); `src/agent_guest/gateway_credentials.py` `_renewed` (177), `CredentialStore.charge` (208); `src/agent_guest/gateway.py` `Gateway._admit` (774), `_drain` (1001)
 - names: `agent_guest.catalog:ModelPolicy.within_budget`, `agent_guest.catalog:Budget`, `agent_guest.gateway_credentials:_renewed`, `agent_guest.gateway_credentials:CredentialStore.charge`, `agent_guest.gateway_credentials:CredentialStore.journaled`, `agent_guest.gateway_credentials:MAX_CHARGES`, `agent_guest.gateway:_drain`
 - kind: estimate, measure-decide, admit, local-state
 - decides: whether the organization's daily budget is used up (`429 budget_exceeded`), from `spent_usd` of the last provisioning plus the cost this API process observed since, with a carry rule across renewals; and that an abandoned platform answer is read to its end so its cost counts.
@@ -287,7 +292,7 @@
 - risk: high
 
 ### GU-11  Classifying a provider refusal as "model not in plan"
-- where: `src/agent_guest/gateway.py` `refusal_of` (232), `UsageMeter.finish` (388)
+- where: `src/agent_guest/gateway.py` `refusal_of` (237), `UsageMeter.finish` (393)
 - names: `agent_guest.gateway:MODEL_REFUSALS`, `agent_guest.gateway:MODEL_NOT_IN_PLAN`, `agent_guest.gateway:refusal_of`
 - kind: policy-check
 - decides: that a provider error whose message contains one of five phrases means the subscription does not cover the model (not a used-up quota).
@@ -300,7 +305,7 @@
 - risk: medium
 
 ### GU-12  Shaping the request to the provider
-- where: `src/agent_guest/gateway.py` `Gateway._call` (662), `Gateway._send` (776); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (49)
+- where: `src/agent_guest/gateway.py` `Gateway._call` (674), `Gateway._send` (788); `src/agent_guest/gateway_credentials.py` `Credential.upstream_headers` (97), `parse_credential` (123); `src/agent_guest/api_routes/model.py` `count_tokens` (49)
 - names: `agent_guest.gateway:ROUTING_FIELDS`, `agent_guest.gateway:FORWARDED_QUERY`, `agent_guest.gateway_credentials:OAUTH_BETA`, `agent_guest.gateway_credentials:STRIPPED_HEADERS`, `agent_guest.gateway_credentials:RESERVED_HEADERS`, `agent_guest.gateway_credentials:Credential.upstream_headers`, `agent_guest.gateway_credentials:parse_credential`
 - kind: policy-check
 - decides: which body fields and query parameters a session may not send (provider routing), which headers are removed, that a subscription gets an extra beta header, and that `count_tokens` writes no usage.
@@ -313,7 +318,7 @@
 - risk: medium
 
 ### GU-13  Waiting for a missing credential
-- where: `src/agent_guest/gateway.py` `Gateway._await_credential` (803), `Gateway._take_over` (827)
+- where: `src/agent_guest/gateway.py` `Gateway._await_credential` (815), `Gateway._take_over` (839)
 - names: `agent_guest.gateway:CREDENTIAL_WAIT_SECONDS`, `agent_guest.gateway:CREDENTIAL_REPORT_SECONDS`, `agent_guest.gateway:CREDENTIAL_POLL_SECONDS`, `agent_guest.gateway:CREDENTIAL_WAITERS`, `agent_guest.gateway:Gateway._await_credential`, `agent_guest.gateway:Gateway._take_over`
 - kind: retry-policy, threshold
 - decides: how long a model request is held without a credential (22 s), how often `credential_missing` is reported (every 10.5 s) and how many requests may wait (4) before `503`.
@@ -327,7 +332,7 @@
 - risk: low
 
 ### GU-14  Capacity bounds of the API process
-- where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (600); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
+- where: `src/agent_guest/capacity.py` `connections` (52); `src/agent_guest/gateway.py` `Gateway.forward` (605); `src/agent_guest/server.py` `ApiHttpServer.process_request` (71); `src/agent_guest/hooks.py` `handle` (617); `src/agent_guest/routing.py` `parse_json` (186)
 - names: `agent_guest.capacity:MIB_PER_CONNECTION`, `agent_guest.capacity:CONNECTION_FLOOR`, `agent_guest.capacity:connections`, `agent_guest.capacity:handlers`, `agent_guest.capacity:model_requests`, `agent_guest.gateway:MAX_MODEL_REQUESTS`, `agent_guest.server:MAX_CONNECTIONS`, `agent_guest.server:MAX_HANDLERS`, `agent_guest.server:HANDLER_TIMEOUT`, `agent_guest.hooks:WORKERS`,
   `agent_guest.routing:LARGE_PARSES`
 - kind: measure-decide, admit

@@ -98,6 +98,8 @@
 - two devices differ: The same session gets a different machine depending on where it lands, slot counts and billed disk differ, and a release that changes the default changes devices one by one.
 - verdict: moves
 - why: The hub should send the VM size with the order to create or assign a VM (or in the desired state); the device only refuses loudly when its hardware cannot carry it.
+- since ADR-1085 (2026-12-14, rule E-84): the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`, 4 for every existing workgroup), and memory is 2048 MiB and disk 15 GiB per core (in place of `VM_DISK_GIB` 20).
+  The device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair is translated when it is a size of a class table, otherwise the pool has 4 cores and the runner warns at every start (`runner.config_size_replaced`).
 - adr538: none
 - risk: high
 
@@ -164,6 +166,7 @@
 - two devices differ: A script that declares `xlarge` runs on one device and is refused or shrunk on another.
 - verdict: moves
 - why: The hub should know each device's allowed sizes and quota (set centrally per device) and place the request on a device that fits; the device reports its hardware and refuses only what physically cannot start.
+- since ADR-1085 (2026-12-14, rule E-84): the cap is `WORKVM_MAX_CPUS`, a number of cores (default 8, the former `large`), in place of `WORKVM_MAX_SIZE`; it is still a device setting.
 - adr538: none
 - risk: high
 
@@ -519,11 +522,12 @@
 - risk: high
 
 ### MI-32  Enforcement of the profile on operations, tools and reads
-- where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `tool_type` (65)
-- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`,
-  `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`, `agent_runner.profiles.model:RIGHTS`
+- where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `ceiling_at_hub`, `tool_type` (65)
+- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:ceiling_at_hub`,
+  `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`, `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`, `agent_runner.profiles.model:RIGHTS`
 - kind: policy-check, admit
 - decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and rights (the contract's `tools` map; since ADR-912 the browser tools that act in a page stand for the right `browser.input`, which the hub puts into the profile) and the list of workgroup-wide reads.
+  The `within` check of a child profile is skipped for a session whose profile the hub marked `children_at_hub` (the orchestrator session of ADR-1012; second review of #1012, rule E-76): the runner reads the field the hub sends to a runner that announced `profile.tools` and no longer recognises `task_orchestrator` by name; from an older hub the field is missing and the `within` check applies.
 - inputs: The effective profile (MI-31), the operation or tool name, its arguments.
 - hub knows today: For operations the hub checks too (`profiles/session_request.py` says "the runner and the hub still check every request"); for tool calls and reads answered on the device the hub sees only the audit.
 - two devices differ: The tool mapping and the read list change with the device's release, so the same session is refused a tool or a read on one device and not on another.

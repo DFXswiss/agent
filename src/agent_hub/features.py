@@ -12,7 +12,7 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
   `environment_of` is the twin of `agent_runner.github.approval_policy.environment_of`, which the hub cannot import;
   both are tested against `contracts/vectors/environment/hosts.json`. The one difference: the approval gate runs
   nowhere outside the three environments (None there), while a product feature needs a defined value (`local`).
-- **`local` is on, so production relies on its DNS host** (the decision of ADR-906 section 11): a feature that is on
+- **Production relies on its DNS host** (the decision of ADR-906 section 11): a feature that is on
   for `local` and off for `prd` is off in production only because the production hub's public URL names a DNS host
   with a zone. `agent_hub.config.parse_public_url` refuses an address as the public URL, and a single-label name
   such as `localhost` is the one kind of host that reads as `local`; a production hub is never given one.
@@ -71,6 +71,23 @@ DIRECT_MESSAGES = "direct_messages"
 MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+MAC_BOOKING = "mac_booking"
+"""A dedicated Mac is booked by a workgroup for at least 24 hours and moved between its sessions (ADR-1106): the
+booking decisions of the registration of `mac.request` and `mac.release` (`agent_hub.macbooking.registration`), the
+device-state section `mac_bookings` and the routes of `agent_hub.macbooking`. While it is off a Mac is ordered per task
+or session as ADR-325 built it; bookings made while it was on keep their rows and charges."""
+
+REFERRAL = "referral"
+"""Referral credit (ADR-1104, rule E-85): the settle records what a referred customer's VM charges earn for the
+referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
+and other credit of every organization are recorded whatever the switch: a period switched on later must already know
+them."""
+VM_CLASSES = "vm_classes"
+"""The organization rule of the device classes (ADR-1085 D12, D15): a device of a class that is not sold serves only the
+workgroups of the organization that owns it (`agent_hub.scheduler.load.class_allows`). While it is off such a device
+serves every workgroup assigned to it, as before the classes. Not behind it: the classes themselves - the class of a
+device, the sizes, RAM and disk, the device state, the prices - and the rule that a device's class must offer the
+session VM size (a device without a class takes nothing), which moves no organization."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -81,6 +98,9 @@ FEATURES = (
     TASK_HANDLING,
     DIRECT_MESSAGES,
     MILESTONES,
+    MAC_BOOKING,
+    REFERRAL,
+    VM_CLASSES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -92,6 +112,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "topic.key": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
+        "task.worklog": WORK_MANAGEMENT,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

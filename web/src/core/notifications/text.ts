@@ -33,6 +33,9 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+// | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has reported no run for a while" / "… was paused: too
+//   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
+//   "The monitor of task Y reports") | `{event}` |
 // | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
 //   `{operation}` |
 // | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
@@ -45,6 +48,7 @@
 import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
+import { keyedTitle } from '../work/label';
 import { agentName } from '../store/slices/agents';
 import { newestByRef } from '../tasks/org-events';
 import { MILESTONE_PROFILE } from '../work/kinds';
@@ -141,6 +145,13 @@ export const REPLY_KIND = 'task.reply';
 /** The organization's skill source could not be used for a session start (ADR-433 section 5); the hub's detail is
  *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
+
+/** A brake of a monitor, a stale monitor or its recovery (ADR-940 section 7); the hub's detail is `{event}` and its
+ *  target the task. */
+export const MONITOR_KIND = 'monitor.alert';
+
+/** The events of a `monitor.alert` (`agent_hub.notifications.view.MONITOR_EVENTS`). */
+export const MONITOR_EVENTS = ['degraded', 'stale', 'wake_cap', 'cost_cap', 'recovered'];
 
 /** A session waits for the owner's laptop bridge (ADR-904 stage S4b); the hub's detail is `{operation}` and its target
  *  the task. */
@@ -244,6 +255,11 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
     }
+    case MONITOR_KIND: {
+      const event = detailText(row, 'event');
+      const known = MONITOR_EVENTS.includes(event) ? event : 'unknown';
+      return { key: `notifications.text.monitor.${known}`, params: { task, org } };
+    }
     case 'milestone.at_risk':
     case 'milestone.overdue':
     case 'milestone.reached': {
@@ -334,20 +350,28 @@ function deviceLabel(state: StoreState, org: string, device: string): string | n
   return label;
 }
 
-const named = new WeakMap<object, WeakMap<object, WeakMap<object, WeakMap<NotificationRow, Names>>>>();
+/** Nested caches, one level per slice the names depend on, then the row. */
+type Level = WeakMap<object, Level | Names>;
+const named: Level = new WeakMap();
 
 /**
  * The decrypted names a notification refers to (null where not read yet or not readable); the same object while the
- * `events`, `agents` and `support` slices and the row are unchanged (a stable selector for `useStore`).
+ * `events`, `agents` and `support` slices, the task rows, the hub's configuration (the switch of work management), the
+ * organizations' logs (who can open the sealed names) and the row are unchanged (a stable selector for `useStore`).
  */
 export function notificationNames(state: StoreState, row: NotificationRow): Names {
-  const byAgents = named.get(state.events) ?? new WeakMap<object, WeakMap<object, WeakMap<NotificationRow, Names>>>();
-  named.set(state.events, byAgents);
-  const bySupport = byAgents.get(state.agents) ?? new WeakMap<object, WeakMap<NotificationRow, Names>>();
-  byAgents.set(state.agents, bySupport);
-  const byRow = bySupport.get(state.support) ?? new WeakMap<NotificationRow, Names>();
-  bySupport.set(state.support, byRow);
-  const known = byRow.get(row);
+  const path: object[] = [state.events, state.agents, state.support, state.tasks.tasks, state.config, state.orgs];
+  let level = named;
+  for (const key of path) {
+    let next = level.get(key) as Level | undefined;
+    if (next === undefined) {
+      next = new WeakMap();
+      level.set(key, next);
+    }
+    level = next;
+  }
+  const byRow = level;
+  const known = byRow.get(row) as Names | undefined;
   if (known !== undefined) return known;
   const names = readNames(state, row);
   byRow.set(row, names);
@@ -382,7 +406,8 @@ function readNames(state: StoreState, row: NotificationRow): Names {
   return {
     org: directory.orgName,
     wg: row.wg_id === null ? null : (directory.workgroups.get(row.wg_id) ?? null),
-    task: title?.status === 'verified' ? title.text : null,
+    // work management on: the task's key (or handle) before its title (ADR-906 section 2; WM-06)
+    task: title?.status === 'verified' ? keyedTitle(state, row.task_id!, title.text) : null,
     subject,
     agent: null,
     ...(MILESTONE_KINDS.includes(row.kind) && { milestone: milestoneTitle(state, row) }),

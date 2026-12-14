@@ -19,6 +19,9 @@ feature.
   work management, and with `--set KEY=on|off` (repeatable) a change of the named keys; the other settings are sent
   back as they are stored.
 
+Every answer of the task commands carries the task's link `url` (`agent_platform.weblinks.of_task`), read before any
+write.
+
 The refusals of the hub keep their code; three get a reason whose next step says what to do: the bound of a task's
 watchers (`watcher_limit`), a person who does not read the task (`watcher_not_reader`), and an event that is not a
 text of the task written by the user (`mention_event`).
@@ -29,7 +32,7 @@ from __future__ import annotations
 from typing import Any, TypeGuard
 from urllib.parse import urlencode
 
-from agent_platform import work
+from agent_platform import weblinks, work
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import invalid
@@ -72,13 +75,14 @@ def _limit(error: PlatformError) -> PlatformError:
 def watch(account: Account, task: str, watching: bool) -> dict[str, Any]:
     """`task watch` / `task unwatch` (module docstring)."""
     target = f"/v1/tasks/{segment(uuid_argument(task))}/watch"
+    link = weblinks.of_task(account, task)
     try:
         answer = account.call("PUT", target, {}) if watching else account.call("DELETE", target)
     except PlatformError as error:
         raise _limit(error) from None
     if answer.get("task_id") != task or answer.get("watching") is not watching:
         raise unverified("response_invalid")
-    return {"task_id": task, "watching": watching}
+    return {"task_id": task, **link, "watching": watching}
 
 
 def watchers(account: Account, task: str, *, limit: int | None = None, before: str | None = None) -> dict[str, Any]:
@@ -98,7 +102,13 @@ def watchers(account: Account, task: str, *, limit: int | None = None, before: s
         or not (following is None or isinstance(following, str))
     ):
         raise unverified("response_invalid")
-    return {"task_id": task, "watchers": rows, "total": total, "next_before": following}
+    return {
+        "task_id": task,
+        **weblinks.of_task(account, task),
+        "watchers": rows,
+        "total": total,
+        "next_before": following,
+    }
 
 
 def _watcher(row: dict[str, Any]) -> bool:
@@ -110,13 +120,15 @@ def _watcher(row: dict[str, Any]) -> bool:
 def add_watcher(account: Account, task: str, user: str) -> dict[str, Any]:
     """`task watchers --add`: another person watches the task."""
     target = f"/v1/tasks/{segment(uuid_argument(task))}/watchers"
+    person = uuid_argument(user)
+    link = weblinks.of_task(account, task)
     try:
-        answer = account.call("POST", target, {"user_id": uuid_argument(user)})
+        answer = account.call("POST", target, {"user_id": person})
     except PlatformError as error:
         raise _refused(_limit(error), "/user_id", "watcher_not_reader") from None
     if (answer.get("task_id"), answer.get("user_id"), answer.get("watching")) != (task, user, True):
         raise unverified("response_invalid")
-    return {"task_id": task, "user_id": user, "watching": True}
+    return {"task_id": task, **link, "user_id": user, "watching": True}
 
 
 def mention(
@@ -128,7 +140,9 @@ def mention(
     if (event is None) == (text is None) or not 0 < len(named) <= USERS_MAX:
         raise invalid("mention_arguments")
     uuid_argument(task)
-    sent = send_prompt(account, task, text)[0] if text is not None else uuid_argument(str(event))
+    given = uuid_argument(str(event)) if event is not None else None
+    link = weblinks.of_task(account, task)  # before the prompt is sent: a refused read sends nothing
+    sent = send_prompt(account, task, text)[0] if text is not None else str(given)
     try:
         answer = account.call("POST", f"/v1/tasks/{segment(task)}/mentions", {"event_id": sent, "user_ids": named})
     except PlatformError as error:
@@ -141,7 +155,7 @@ def mention(
         or sorted([*mentioned, *skipped]) != sorted(named)
     ):
         raise unverified("response_invalid")
-    return {"task_id": task, "event_id": sent, "mentioned": mentioned, "skipped": skipped}
+    return {"task_id": task, **link, "event_id": sent, "mentioned": mentioned, "skipped": skipped}
 
 
 def _switches(found: object) -> TypeGuard[dict[str, bool]]:
@@ -228,7 +242,7 @@ def register(tree: Tree) -> None:
         work.command(_watchers),
         "the watchers of a task, or with --add another person as a watcher",
         writes=True,
-        example="agent-platform task watchers --task <task_id> [--add <user_id>]",
+        example="agent-platform task watchers --task <task_id> --add <user_id>",
         words="beobachter wer beobachtet hinzufügen watchers who watches add follower",
         then="agent-platform task watch --task <task_id>",
     )
@@ -242,7 +256,9 @@ def register(tree: Tree) -> None:
         work.command(_mention),
         "tell the hub whom a text of a task mentions: they watch the task and are notified",
         writes=True,
-        example='agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) look"',
+        example=(
+            'agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"'
+        ),
         words="erwähnen erwähnung ansprechen at mention ping notify person",
         then="agent-platform task watchers --task <task_id>",
     )
@@ -257,7 +273,7 @@ def register(tree: Tree) -> None:
         work.command(_preferences),
         "your preference per notification kind of work management; --set KEY=on|off changes one",
         writes=True,
-        example="agent-platform notifications settings --set status=off",
+        example="agent-platform notifications settings [--set status=off]",
         words="benachrichtigungen einstellungen abschalten stumm preferences mute notification settings kinds",
         then="agent-platform notifications list",
     )

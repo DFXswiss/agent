@@ -55,9 +55,14 @@ VOLUME_CACHE = Path(__file__).resolve().parent / "hub_test_volume_cache.py"
 ANONYMOUS_PER_MINUTE = 100_000
 RECOVERY_PER_SOURCE = 100_000
 SESSION_PER_MINUTE = 100_000
-# `python -m agent_hub serve` with the anonymous limit of the test hub (see the module docstring)
+# `python -m agent_hub serve` with the anonymous limit of the test hub (see the module docstring) and every feature on:
+# the test hub never reads the shipped switches of `src/agent_hub/features.json`, so switching a feature on or off is a
+# change of that file's line only (CONTRIBUTING.md, "Switching a feature on or off is a one-line change")
 LAUNCH = (
     "import runpy, sys\n"
+    "import agent_hub.features as features\n"
+    "features.switches = lambda hub_url, path=features.PATH: features.Switches(\n"
+    "    features.environment_of(hub_url), frozenset(features.FEATURES))\n"
     "import agent_hub.http.limits as limits\n"
     "limits.PER_MINUTE['anonymous'] = int(sys.argv[1])\n"
     "limits.PER_MINUTE['session'] = int(sys.argv[3])\n"
@@ -72,7 +77,7 @@ LAUNCH = (
 def admin_params(environ: dict[str, str]) -> dict[str, Any]:
     value = environ.get(TEST_POSTGRES)
     if not value:
-        raise SystemExit(f"{TEST_POSTGRES} is not set (tools/wp/testpg.sh)")
+        raise SystemExit(f"{TEST_POSTGRES} is not set (docs/platform/runbooks/local-development-and-tests.md)")
     params = conninfo_to_dict(value)
     if not params.get("host") or str(params["host"]).startswith("/"):
         raise SystemExit(f"{TEST_POSTGRES} must name a TCP host")

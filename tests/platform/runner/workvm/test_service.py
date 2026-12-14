@@ -40,7 +40,6 @@ from agent_runner.workvm.manager import VOLUME_POLL, Identity, Settings, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.service import Bases, Boundary
 from agent_runner.workvm.shell import SlotCommand, VmShell
-from agent_runner.workvm.testrun import Spool
 
 ROOT = Path(__file__).resolve().parents[4]
 WALL = 1_800_000_000.0
@@ -465,16 +464,17 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
     values: dict[str, Any] = {
         "home": home,
         "memory_reserve_mib": 4096,
-        "vm_memory_mib": 8192,
+        "vm_pool_memory_mib": 8192,
         "cpu_load_max_percent": 85,
         "test_mode": False,
         "vm_prefix": "agent",
         "workvm_slots_self": False,
-        "workvm_max_size": "large",
+        "workvm_max_cpus": 8,
         "workvm_idle_seconds": 14400,
         "workvm_keep_stopped_seconds": 7200,
         "workvm_pool_size": 1,
         "workvm_disk_quota_gib": 0,
+        "vm_class": "M6",  # the device's class (`vm.device_class`)
         "workvm_queue_seconds": 900,
         "workvm_ssh_port_base": 47200,
         "workvm_template": None,
@@ -603,7 +603,7 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     assert deps.db is db
     assert deps.settings == Settings(
         slots=2,
-        max_size="large",
+        max_cpus=8,
         idle_seconds=14400,
         queue_seconds=900,
         ssh_port_base=47200,
@@ -1083,7 +1083,7 @@ def workvm_row(workvm_id: str, *, slot: int, state: str, memory_mib: int) -> Wor
         org_id="0192f3a4-0000-7000-8000-0000000000aa",
         wg_id="0192f3a4-0000-7000-8000-0000000000bb",
         owner_id=None,
-        size="standard",
+        size=None,
         cpus=4,
         memory_mib=memory_mib,
         disk_gib=50,
@@ -1154,8 +1154,7 @@ def test_test_runs_are_built_once_over_the_work_vms(monkeypatch: pytest.MonkeyPa
     assert runs is not None
     assert runs.workvms is service.existing(ctx)
     assert service.testruns_for(ctx) is runs
-    assert isinstance(runs.capture, service.Capturer)
-    assert runs.capture_spool == runs.capture.spooled  # HOT-45: the log from the host mirror
+    assert not hasattr(runs, "capture")  # no log leaves the device (ADR-080, addendum of 2026-12-12)
     assert runs.spool_keep == 2 * 1024 * 1024
     assert isinstance(runs.workvms.deps.alert, service.Alarm)
     monkeypatch.setattr(service, "installed", lambda slots: False)
@@ -1192,69 +1191,6 @@ def test_the_lease_reads_the_hub_client_and_the_desired_state(monkeypatch: pytes
     assert workvms.deps.hub_lease() is False
     env.desired = None  # the default failover time before the first desired state
     assert workvms.deps.hub_lease() is True
-
-
-def test_the_capturer_stores_the_last_part_of_a_job_as_a_log(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import agent_runner.contexts.env as contexts_env  # noqa: PLC0415
-    import agent_runner.contexts.logs as contexts_logs  # noqa: PLC0415
-
-    stored: list[tuple[Any, ...]] = []
-
-    async def store_log(env: Any, owner: Any, *, ref: str, total: int, pieces: Any) -> dict[str, Any]:
-        stored.append((env, owner, ref, total, [piece async for piece in pieces]))
-        return {"object_id": "x"}
-
-    async def shell(argv: Sequence[str], **kwargs: Any) -> Any:
-        offset, limit = int(argv[5]), int(argv[6])
-        body = b"0123456789"[offset : offset + limit]
-        header = {
-            "state": "exited",
-            "exit_code": 0,
-            "output_bytes": 10,
-            "output_start": offset,
-            "body_bytes": len(body),
-            "duration_ms": 1,
-        }
-        return SimpleNamespace(returncode=0, stdout=(json_text(header) + "\n").encode() + body, truncated=False)
-
-    monkeypatch.setattr(contexts_logs, "store_log", store_log)
-    found: dict[str, Any] = {"env": None}
-    monkeypatch.setattr(contexts_env, "contexts_for", lambda ctx: found["env"])
-    ctx = SimpleNamespace(config=SimpleNamespace(log_max_mib=1))
-    capture = service.Capturer(ctx, lambda vm: shell)
-    vm: Any = SimpleNamespace(id="wvm-0000000a")
-    identity = Identity("o", "w", "t", "s")
-    assert asyncio.run(capture(vm, identity, "j-00000000000a", 10)) is None  # no context environment yet
-    found["env"] = "env"
-    assert asyncio.run(capture(vm, identity, "j-00000000000a", 10, "tr-00000000000a")) == {"object_id": "x"}
-    assert asyncio.run(capture(vm, identity, "j-00000000000b", 10)) == {"object_id": "x"}
-    (_env, owner, ref, total, pieces), (_e, _o, job_ref, _t, _p) = stored
-    assert (owner.session_id, ref, total, pieces) == ("s", "tr-00000000000a", 10, [b"0123456789"])
-    assert job_ref == "j-00000000000b"
-
-
-def test_the_capturer_stores_the_host_mirror_of_a_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """HOT-45: the log of a test run comes from the host mirror, without the VM."""
-    import agent_runner.contexts.env as contexts_env  # noqa: PLC0415
-    import agent_runner.contexts.logs as contexts_logs  # noqa: PLC0415
-
-    stored: list[tuple[Any, ...]] = []
-
-    async def store_log(env: Any, owner: Any, *, ref: str, total: int, pieces: Any) -> dict[str, Any]:
-        stored.append((owner.session_id, ref, total, b"".join([piece async for piece in pieces])))
-        return {"object_id": "y"}
-
-    monkeypatch.setattr(contexts_logs, "store_log", store_log)
-    found: dict[str, Any] = {"env": None}
-    monkeypatch.setattr(contexts_env, "contexts_for", lambda ctx: found["env"])
-    capture = service.Capturer(SimpleNamespace(config=SimpleNamespace(log_max_mib=1)), lambda vm: None)
-    spool = Spool(tmp_path / "output", keep=100)
-    spool.add(0, b"collected 3 items\n")
-    identity = Identity("o", "w", "t", "s")
-    assert asyncio.run(capture.spooled(identity, spool, spool.end, "tr-00000000000a")) is None  # no environment yet
-    found["env"] = "env"
-    assert asyncio.run(capture.spooled(identity, spool, spool.end, "tr-00000000000a")) == {"object_id": "y"}
-    assert stored == [("s", "tr-00000000000a", 18, b"collected 3 items\n")]
 
 
 def test_the_alarm_writes_an_audit_row_through_the_outbox(monkeypatch: pytest.MonkeyPatch) -> None:

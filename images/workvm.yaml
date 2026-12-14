@@ -13,7 +13,7 @@ images:
 - location: "https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-arm64.img"
   arch: aarch64
   digest: "sha256:50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e"
-# Size of the `standard` work VM; the runner sets cpus/memory/disk per request.
+# Size of a work VM of 4 cores (4 packages of 1 core and 2 GiB); the runner sets cpus/memory/disk per request.
 cpus: 4
 memory: 8GiB
 disk: 50GiB

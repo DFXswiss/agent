@@ -47,6 +47,8 @@ from agent_platform import (
     tickets,
     trust,
     upkeep,
+    vmsize,
+    weblinks,
     work,
 )
 from agent_platform.account import Account
@@ -312,7 +314,11 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
     """`settings set`: `PUT /v1/me/settings` with the given options over the stored settings. `--theme` is the
     theme of the web client (ADR-906 section 10, work package WM-04): it belongs to work management, so the hub is
     asked for the switch first and the command ends with `work_management_off` before it writes anything; without the
-    option the body names no theme and the hub keeps the stored one."""
+    option the body names no theme and the hub keeps the stored one. `--subagent-model <model-id|default>` is the
+    model of the person's subagents (ADR-1032, `modelaccess.subagent_body`): `default` clears it (like the main
+    agent), without the option the hub keeps the stored one; a model the hub does not offer for the access preference
+    is `invalid_argument` `model_unknown`, whose next step names `agent-platform models`."""
+    subagents = modelaccess.subagent_body(args.subagent_model)
     if args.theme is not None:
         work.require(account)
     current = account.me().get("settings")
@@ -327,7 +333,11 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
         body["fallback"] = fallback
     if args.theme is not None:
         body["theme"] = args.theme
-    return {"settings": account.call("PUT", "/v1/me/settings", body)}
+    body.update(subagents)
+    try:
+        return {"settings": account.call("PUT", "/v1/me/settings", body)}
+    except PlatformError as error:
+        raise modelaccess.model_refusal(error, modelaccess.SUBAGENT_POINTER) from None
 
 
 def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -342,7 +352,7 @@ def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -
 
 
 def cmd_org_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.org_create(account, args.name, args.display_name)
+    return orgs.org_create(account, args.name, args.display_name, args.session_vm_cpus)
 
 
 def cmd_org_show(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -385,7 +395,7 @@ def cmd_wg_list(account: Account, args: argparse.Namespace, context: Context) ->
 
 
 def cmd_wg_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return orgs.wg_create(account, args.org, args.name)
+    return orgs.wg_create(account, args.org, args.name, args.session_vm_cpus)
 
 
 def cmd_org_admit(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -406,7 +416,7 @@ def cmd_wg_grant(account: Account, args: argparse.Namespace, context: Context) -
 
 def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     per_task = None if args.vm_per_task is None else args.vm_per_task == "on"
-    return orgs.wg_placement(account, args.wg, args.auto, vm_per_task=per_task)
+    return orgs.wg_placement(account, args.wg, args.auto, vm_per_task=per_task, session_vm_cpus=args.session_vm_cpus)
 
 
 def cmd_wg_logs(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -614,6 +624,9 @@ def writing(work: Work) -> Handler:
 
 
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
+SESSION_VM_CPUS_HELP = (
+    "the cores of the workgroup's session VM, one of " + ", ".join(str(cpus) for cpus in vmsize.SIZES) + " (ADR-1085)"
+)
 MODEL_HELP = (
     "the task's model, a model ID of `agent-platform models` (default: the organization's role model of the task's"
     " handling while task handling is on, else the model of your settings)"
@@ -735,7 +748,7 @@ def _account_commands(tree: Tree) -> None:
         words=(
             "einstellungen modell sprache abo ausweichen erschöpft dfx-zugang immer so preferences model language "
             "locale configure fallback exhausted darstellung design hell dunkel dunkelmodus theme appearance light "
-            "dark mode"
+            "dark mode subagent subagenten hauptagent subagents main agent"
         ),
     )
     sub.add_argument(
@@ -744,7 +757,12 @@ def _account_commands(tree: Tree) -> None:
         help="the theme of the web client: light, dark, or system (follow the device; needs work management on)",
     )
     sub.add_argument("--model-access", choices=["auto", "subscription", "api_key", "platform"])
-    sub.add_argument("--model", help="model ID ('' clears it)")
+    sub.add_argument("--model", help="model ID of the main agent ('' clears it)")
+    sub.add_argument(
+        "--subagent-model",
+        metavar="MODEL|default",
+        help="model ID for the subagents your main agents start without a model of their own, or default (like them)",
+    )
     sub.add_argument("--locale", choices=["de", "en"])
     sub.add_argument(
         "--fallback",
@@ -824,7 +842,7 @@ def _task_commands(tree: Tree) -> None:
         "a new task with its first prompt",
         example="agent-platform task create --wg <wg_id> --text -  < prompt.txt",
         words="beauftragen aufgabe auftrag starten anlegen neu start job new order",
-        then="agent-platform task follow --task <task_id>",
+        then=f"agent-platform task follow --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument("--text", required=True, help="the prompt, or - to read it from stdin")
@@ -851,8 +869,8 @@ def _task_commands(tree: Tree) -> None:
         nargs="?",
         const="",
         metavar="INTERVAL",
-        help="the task is a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs: seconds or"
-        " 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
+        help="makes the new task a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs:"
+        " seconds or 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)
@@ -1004,7 +1022,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
             "erfassen ticket jira notieren vormerken thema zuordnen person dringlichkeit ohne agent später capture"
             " backlog todo note assign urgency later"
         ),
-        then="agent-platform task start --task <task_id>",
+        then=f"agent-platform task start --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument(
@@ -1039,7 +1057,7 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         "start the agent of a captured task (its first prompt; default title and description)",
         example="agent-platform task start --task <task_id>",
         words="starten agent beginnen loslegen übergeben ausführen start agent run begin hand over",
-        then="agent-platform task follow --task <task_id>",
+        then=f"agent-platform task follow --task <task_id> {weblinks.REPORT}",
     )
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
@@ -1139,6 +1157,37 @@ def _claude_commands(tree: Tree) -> None:
     )
 
 
+def _wg_create_command(tree: Tree, group: Any) -> None:
+    """`wg create`: `--session-vm-cpus` is checked by the command itself (`vm_size_invalid` when it is missing or no
+    size on offer, ADR-1085 D5), not by argparse."""
+    sub = tree.add(
+        group,
+        "create",
+        writing(cmd_wg_create),
+        "create a workgroup",
+        example='agent-platform wg create --org <org_id> --name "Research" --session-vm-cpus 4',
+        words="projektgruppe arbeitsgruppe gruppe anlegen neu projekt group new project",
+        then="agent-platform device assign --wg <wg_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--name", required=True)
+    sub.add_argument("--session-vm-cpus", help=SESSION_VM_CPUS_HELP)
+
+
+def _placement_arguments(sub: Parser) -> None:
+    """The options of `wg placement`."""
+    sub.add_argument("--wg", required=True)
+    sub.add_argument(
+        "--auto", action="store_true", help="clear an old default device (no default device is applied any more)"
+    )
+    sub.add_argument(
+        "--vm-per-task",
+        choices=["on", "off"],
+        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
+    )
+    sub.add_argument("--session-vm-cpus", help=f"change: {SESSION_VM_CPUS_HELP} (admins of the organization)")
+
+
 def _org_commands(tree: Tree) -> None:
     group = tree.group("org", "organizations")
     tree.add(
@@ -1156,12 +1205,13 @@ def _org_commands(tree: Tree) -> None:
         "create",
         writing(cmd_org_create),
         "create a team organization",
-        example='agent-platform org create --name "Acme"',
+        example='agent-platform org create --name "Acme" --session-vm-cpus 4',
         words="gründen organisation firma anlegen neu found company new",
-        then='agent-platform wg create --org <org_id> --name "Research"',
+        then='agent-platform wg create --org <org_id> --name "Research" --session-vm-cpus 4',
     )
     sub.add_argument("--name", required=True)
     sub.add_argument("--display-name")
+    sub.add_argument("--session-vm-cpus", help=SESSION_VM_CPUS_HELP)
     sub = tree.add(
         group,
         "show",
@@ -1255,17 +1305,7 @@ def _org_commands(tree: Tree) -> None:
         trim="first",
     )
     sub.add_argument("--org", required=True)
-    sub = tree.add(
-        group,
-        "create",
-        writing(cmd_wg_create),
-        "create a workgroup",
-        example='agent-platform wg create --org <org_id> --name "Research"',
-        words="projektgruppe arbeitsgruppe gruppe anlegen neu projekt group new project",
-        then="agent-platform device assign --wg <wg_id>",
-    )
-    sub.add_argument("--org", required=True)
-    sub.add_argument("--name", required=True)
+    _wg_create_command(tree, group)
     sub = tree.add(
         group,
         "grant",
@@ -1341,15 +1381,7 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
         " eigene vm je aufgabe test workgroup own vm per task",
         then="agent-platform task create --wg <wg_id> --text -",
     )
-    sub.add_argument("--wg", required=True)
-    sub.add_argument(
-        "--auto", action="store_true", help="clear an old default device (no default device is applied any more)"
-    )
-    sub.add_argument(
-        "--vm-per-task",
-        choices=["on", "off"],
-        help="test workgroup: every task runs in a fresh VM of its own, deleted after the task (ADR-112)",
-    )
+    _placement_arguments(sub)
     group = tree.group("device", "execution devices")
     sub = tree.add(
         group,

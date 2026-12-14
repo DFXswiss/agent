@@ -214,6 +214,19 @@ packages that add them.
   - Why it is needed: an old web client would hand the user's identity to an agent of an account with a passkey (ADR-082 §9.10); the agent receives its own identity instead
   - Handling: the step the platform starts (E-05): the page reloads and confirms with the current client
   - Started by: client
+- Code: `combination_fixed`
+  - Where: request
+  - Class: `input`
+  - Why it is needed: a task keeps the agent program, provider family and access kind it was pinned to at its creation for its whole life, and changes its model only inside that combination (E-81, ADR-1027 §4)
+  - Handling: the step the platform starts (E-05): the client keeps the pinned combination and names a model of it (`/model_id`); another combination is a new task
+  - Started by: client, user
+- Code: `combination_unavailable`
+  - Where: task wait, session failure, operation, request
+  - Class: `option`
+  - Why it is needed: a task's combination never falls back to another one (E-81, ADR-1027 §6), so it fails visibly when it cannot run: no device announces its program (`device_runtime`), the owner holds no record of its access kind (`credential`),
+    the central model relay is not there (`relay`), the switch `multi_agent` is off (`feature_off`), a further program cannot run a subagent, a rights profile or a restore yet (`subagents`, `profile`, `restore`), or a subscription login of a new family waits for the owner's decision (`owner_decision_open`)
+  - Handling: the step the platform starts (E-05): the task waits and is placed by itself as soon as a device announces the program; the owner stores the missing record; otherwise the user creates a task with another combination
+  - Started by: hub, user
 - Code: `community_epoch_exists`
   - Where: community
   - Class: `input`
@@ -713,9 +726,9 @@ packages that add them.
 - Code: `params_invalid`
   - Where: operation, request
   - Class: `input`
-  - Why it is needed: the parameters do not fit the contract
-  - Handling: the step the platform starts (E-05): the agent or client corrects the request
-  - Started by: agent, client
+  - Why it is needed: the parameters do not fit the contract; also the hub's refusal of a type that can set labels (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`) whose registration names no facts `label_ci` (fail closed, ADR-983 as amended 2026-12-14: a code a runner older than ADR-983 knows)
+  - Handling: the step the platform starts (E-05): the agent or client corrects the request; a runner that sends no facts `label_ci` is updated
+  - Started by: agent, client, operator
 - Code: `path_invalid`
   - Where: operation
   - Class: `input`
@@ -1107,8 +1120,8 @@ packages that add them.
 - Code: `label_forbidden`
   - Where: operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a)
   - Class: `rights`
-  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue; or a registration of such a type names no facts `label_ci` (fail closed, ADR-983)
-  - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub; an older runner is updated
+  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `params_invalid` instead
+  - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub
   - Started by: agent, person
 - Code: `device_failed`
   - Where: operation (hub, after a device failure)

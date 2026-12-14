@@ -35,7 +35,7 @@ OFF = {
 
 @pytest.fixture
 def on(hub: HubFake) -> HubFake:
-    """The hub with task handling switched on (as `dev` and `local`)."""
+    """The hub with task handling switched on, set by the test."""
     hub.features = {"work_management": True, "task_handling": True}
     return hub
 
@@ -292,7 +292,8 @@ def test_task_handling_changes_it(tool: Tool, on: HubFake, account: User) -> Non
     task = tool.run("task", "capture", "--wg", wg, "--title", "Later", "--handling", "todo")[1]["task_id"]
     code, changed = tool.run("task", "handling", "--task", task, "--handling", "orchestrator")
     assert code == 0, changed
-    assert changed == {"ok": True, "task_id": task, "handling": "orchestrator"}
+    url = f"{on.origin}/o/{private_org(on, account)}/t/{task}"  # the task's page (`agent_platform.weblinks`)
+    assert changed == {"ok": True, "task_id": task, "url": url, "handling": "orchestrator"}
     assert _bodies(on, "PUT", f"/v1/tasks/{task}/handling")[-1] == {"handling": "orchestrator"}
     assert tool.run("task", "handling", "--task", task, "--handling", "todo")[1]["handling"] == "todo"
     assert handling_state(on).changes == [(task, "orchestrator"), (task, "todo")]

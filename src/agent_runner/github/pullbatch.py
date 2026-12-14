@@ -58,8 +58,10 @@ NAME = "BackgroundPulls"
 FIELDS = (
     "number state merged mergeable headRefName headRefOid headRepository { nameWithOwner }"
     " headRef { target { oid } } baseRefName baseRefOid baseRef { target { oid } }"
+    " title body changedFiles author { __typename }"
 )
-"""What each pull request of the query reads: exactly what the keeper's and the watch's rounds read of it."""
+"""What each pull request of the query reads: exactly what the keeper's and the watch's rounds read of it (the title,
+text, changed file count and author's kind for the watch's judgement of the text, `watch._text_round`)."""
 STATES = {"OPEN": ("open", False), "CLOSED": ("closed", False), "MERGED": ("closed", True)}
 MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False, "UNKNOWN": None}
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -134,6 +136,14 @@ def rest(repo: str, node: object) -> tuple[dict[str, Any], bool, dict[str, str]]
     }
     if mergeable == "CONFLICTING":
         pull["mergeable_state"] = "dirty"
+    title, body, changed = node.get("title"), node.get("body"), node.get("changedFiles")
+    if isinstance(title, str) and (body is None or isinstance(body, str)) and "body" in node:
+        # the text as `GET /pulls/{n}` gives it (an empty text is null there), for the watch's judgement of it
+        author = node.get("author")
+        kind = author.get("__typename") if isinstance(author, dict) else None
+        pull.update(title=title, body=body or None, user={"type": "Bot" if kind == "Bot" else "User"})
+        if isinstance(changed, int) and not isinstance(changed, bool):
+            pull["changed_files"] = changed
     refs: dict[str, str] = {}
     base_tip = _target(node.get("baseRef"))
     if base_tip is not None:

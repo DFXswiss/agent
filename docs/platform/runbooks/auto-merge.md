@@ -65,16 +65,60 @@ below fails closed: until all of them are done, nothing merges and the pull requ
   page.
   The pull request's setting wins over the task's mode.
 
+## Markdown-only and tests-only pull requests (per repository)
+
+ADR-695, addendum of 2026-12-14: a pull request whose every changed file is Markdown, or whose every changed file is a
+test file, is a candidate without a setting or a mode, once its repository names the class in the trusted
+`.github/auto-merge.json` on its default branch and the steps above are done for the repository (merge account
+installed, allowed to merge into `develop`, workgroup switch on).
+The conditions of ADR-695 §3 stay the same.
+
+```json
+{
+  "schema": "auto-merge/v1",
+  "classes": {
+    "markdown": { "paths": ["**/*.md"], "except": ["CHANGELOG.md"] },
+    "tests": { "paths": ["**/*.spec.ts", "**/__tests__/**"], "except": ["**/jest.config.*"] }
+  }
+}
+```
+
+- `paths` (1-64) and `except` (0-64) are globs as in `.gitignore`; a class takes a path that one of its `paths` matches
+  and none of its `except` matches, and `markdown` takes only `.md` files.
+- The class of a pull request is decided from its full list of changed paths at the current head: every path - both
+  paths of a rename, the path of a deletion - must be taken by the same class; a mixed pull request, an empty one and
+  one whose list GitHub may have cut are in no class.
+- Write the test patterns from the repository's real conventions; leave out test configuration (`jest.config.*`,
+  `playwright.config.*`, `pytest.ini`, `conftest.py`, setup files), test workflows and anything that ships.
+- Leave out every test file that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration: changing it changes the rule.
+  A new such test joins the `except` list in the same pull request.
+- Prefer listing the folders a class may take over listing exceptions: a document nobody listed, also a new one, then
+  stays with a person.
+- Leave out every Markdown file a push deploys or publishes (a handbook, a package's README, legal texts) and every
+  document that sets rules (contribution and review rules, decisions, policies, specifications).
+- The file is a protected path: a person merges every change of it.
+  A key the file does not know makes the whole file no classes (fail closed).
+- The pull request's link on the task shows no auto-merge state while its head is in no class; in a class it shows the
+  first missing condition as any candidate does.
+  After the merge the merge account comments on the pull request with the class and the head, and the task's audit
+  row `pr.auto_merge` (`merged`) carries `change_class`.
+- A pull request set `off` is never merged by its class.
+
 ## Not built yet
 
 ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
 refusals (read the state on the task's pull request: `merged`, `stopped`); the release pull request does not yet list
 the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).
+Why a pull request waits is recorded on its task while it is a candidate: every new head or new first missing condition is an audit row
+`pr.auto_merge` with the event `waiting`, the condition as `reason` and the facts, and facts that could not be read are
+one such row with `unread` and no facts until a report reads them again (the task's audit, also for its sessions).
+`workgroup_off` and `no_merge_account` are only shown on the pull request, not recorded on the task.
 
 ## What a person still merges
 
 Every release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork, every pull
-request that changes a protected path of ADR-695 §4 (workflows, `.github/pr-guard.json`, `.github/a38.json`,
+request that changes a protected path of ADR-695 §4 (workflows, `.github/pr-guard.json`, `.github/auto-merge.json`,
+`.github/a38.json`,
 `.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
 every pull request without auto-merge.
 
@@ -92,6 +136,10 @@ every pull request without auto-merge.
 - Shown: `release_base`, `protected_path`, `fork`
   - Meaning: never automatic
   - Remedy: a person merges
+- Shown: `guard` with the fact `guard` `missing` for a pull request of a repository in `a38.guard_removed` (audit `pr.auto_merge` `waiting`)
+  - Meaning: no gate has posted `agent/approval` on the head, because the phase-3 addendum of ADR-871 is not done yet: the rest of section 8 step 2 (follow-up 7: the App's active webhook and its permission Variables read), a DEV platform device that runs as the central executor and reads the webhook feed (ADR-538 P2, #1028) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device).
+  - Remedy: an operator finishes the steps of the ADR-871 phase-3 addendum named above.
+    Until then a person merges after checking the review comments and light checks of the head.
 - Shown: `guard`, `review2`, `checks`, `migrations`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do

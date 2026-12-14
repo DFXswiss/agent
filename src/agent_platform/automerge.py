@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from agent_platform import pulls, tasks
+from agent_platform import pulls, tasks, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -110,6 +110,7 @@ def pr_auto_merge(
         raise unverified("response_invalid")
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, link.get("org_id"), task),
         "wg_id": link["wg_id"],
         "repo": link["repo"],
         "number": link["number"],

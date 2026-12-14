@@ -14,7 +14,8 @@
 //   links one; this only reads.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { formatEventTime, localTimeZone } from '../../core/i18n/format';
+import { logTime } from '../../core/calm/time';
+import { localTimeZone } from '../../core/i18n/format';
 import { parsePullAddress, type PullRef } from '../../core/pulls/address';
 import { lookupPull, type PullLookup } from '../../core/pulls/responsible';
 import type { I18n } from '../../core/i18n';
@@ -31,6 +32,7 @@ import { useNow } from '../countdown/useNow';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useTaskTitle } from './hooks';
+import { useKeyedText } from '../work/TaskName';
 import { ResponsibleAnswer } from './Responsible';
 
 type Status =
@@ -39,6 +41,8 @@ type Status =
 function TaskTitle({ org, task, own }: { readonly org: string; readonly task: string; readonly own: boolean }) {
   const { t } = useI18n();
   const title = useTaskTitle(task);
+  // work management on: the task's key before its title (ADR-906 section 2; WM-06)
+  const named = useKeyedText(task, title.status === 'verified' ? title.text : t('pulls.task.untitled'));
   if (own) {
     return (
       <span className="font-medium" data-testid="pulls.involved.own">
@@ -52,7 +56,7 @@ function TaskTitle({ org, task, own }: { readonly org: string; readonly task: st
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.involved.task-link"
     >
-      {title.status === 'verified' ? title.text : t('pulls.task.untitled')}
+      {named}
     </Link>
   );
 }
@@ -101,7 +105,8 @@ function Found({
 }) {
   const { t, locale } = useI18n();
   const now = useNow(false);
-  const time = (at: string) => formatEventTime(Date.parse(at), { locale, timeZone: localTimeZone(), now });
+  // the times of a log, without milliseconds (ADR-796 C7)
+  const time = (at: string) => logTime(Date.parse(at), { locale, timeZone: localTimeZone(), now });
   const { tasks, unverified, truncated } = found;
   return (
     <section
@@ -223,7 +228,8 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
     lookup.kind === 'ready' ? { kind: 'ready', found: lookup.found.involvement } : (lookup as Status);
   return (
     <form
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+      // the form stands in the disclosure "Who worked on a pull request?" of the landing page, which names it (ADR-796)
+      className="flex flex-col gap-2"
       aria-label={t('pulls.involved.lookup')}
       onSubmit={(event) => {
         event.preventDefault();
@@ -233,7 +239,6 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
       }}
       data-testid="pulls.involved.lookup"
     >
-      <h2 className="font-semibold">{t('pulls.involved.lookup')}</h2>
       <input
         className="min-h-11 w-full min-w-0 rounded border border-gray-300 px-2"
         aria-label={t('pulls.link.label')}

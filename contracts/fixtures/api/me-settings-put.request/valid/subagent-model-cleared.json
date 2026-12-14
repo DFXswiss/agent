@@ -1,0 +1,6 @@
+{
+  "model_access": "subscription",
+  "model_id": "claude-opus-5-5",
+  "locale": "de",
+  "subagent_model_id": null
+}

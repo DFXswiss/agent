@@ -60,6 +60,23 @@ def test_decisions_outside_the_contract_are_retried(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_refusal_with_a_code_of_a_newer_hub_ends_the_operation_at_once(rig: Rig) -> None:
+    """The incident of 2026-12-14: a hub with ADR-983 refused the runners without it with `label_forbidden`, a code
+    their parser did not know; they retried the answer as invalid until every `github.update_pull_request` expired as
+    `hub_unreachable` ten minutes later. The refusal is the hub's decision: it ends the operation with the first
+    answer."""
+
+    async def body(env: Any) -> None:
+        kit_, sid = await ready(env)
+        kit_.hub.raw[:] = [{"state": "rejected", "error_code": "code_of_a_newer_hub"}]
+        op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert (op.state, op.error_code) == ("rejected", "upstream_error")
+        assert len(kit_.hub.requests) == 1
+        assert not any("decision_invalid" in line for line in kit_.lines)
+
+    run(rig, body)
+
+
 def test_ten_minutes_without_a_decision_expire_the_operation(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, sid = await ready(env)
@@ -168,6 +185,7 @@ def test_an_unknown_type_with_a_well_formed_name_is_sent_as_is() -> None:
 
 
 UUID = "01930005-0000-7000-8000-000000000001"
+BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_hours": 24, "holder_seq": 1}
 
 
 @pytest.mark.parametrize(
@@ -188,6 +206,18 @@ UUID = "01930005-0000-7000-8000-000000000001"
         ),
         ({"state": "denied", "error_code": "limit_exceeded"}, Decision("denied", error_code="limit_exceeded")),
         ({"state": "rejected", "error_code": "params_invalid"}, Decision("rejected", error_code="params_invalid")),
+        # a code of a newer hub this runner does not know: still the hub's refusal (the incident of 2026-12-14)
+        ({"state": "rejected", "error_code": "code_of_a_newer_hub"}, Decision("rejected", error_code="upstream_error")),
+        ({"state": "denied", "error_code": "code_of_a_newer_hub"}, Decision("denied", error_code="upstream_error")),
+        # ADR-1106: the booking order of mac.request and of the holder's mac.release
+        (
+            {"state": "accepted", "mac_booking": BOOKED},
+            Decision("accepted", mac_booking=BOOKED),
+        ),
+        (
+            {"state": "accepted", "mac_booking": {"booking_id": UUID}},
+            Decision("accepted", mac_booking={"booking_id": UUID}),
+        ),
     ],
 )
 def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
@@ -211,7 +241,20 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "duplicate", "duplicate_of": UUID, "original": {"state": "succeeded", "result_event_id": 1}},
         {"state": "denied"},
         {"state": "denied", "error_code": "Bad"},
+        {"state": "denied", "error_code": 7},
+        {"state": "rejected", "error_code": "x" * 65},
         {"state": "rejected", "error_code": "x", "duplicate_of": UUID},
+        {"state": "accepted", "mac_booking": "x"},
+        {"state": "accepted", "mac_booking": {"booking_id": 1}},
+        {"state": "accepted", "mac_booking": {"booking_id": "nope"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "more": 1}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "ends_at": 1}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "ends_at": "tomorrow"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": 23}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": True}},
+        {"state": "accepted", "mac_booking": {key: value for key, value in BOOKED.items() if key != "holder_seq"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": 0}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": True}},
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:
@@ -221,6 +264,15 @@ def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> Non
 
 def test_refused_is_its_own_decision_state() -> None:
     assert register.REFUSED not in register.STATES
+
+
+def test_the_hub_books_macs_only_with_its_section() -> None:
+    """ADR-1106: the runner names the duration of a mac.request only towards a hub whose desired state carries
+    `mac_bookings` (the switch `mac_booking` is on there)."""
+    assert register.hub_books_macs({"mac_bookings": []})
+    assert not register.hub_books_macs({"mac_bookings": None})
+    assert not register.hub_books_macs({})
+    assert not register.hub_books_macs(None)
 
 
 def test_a_stored_registration_is_sent_again_after_a_restart(rig: Rig) -> None:

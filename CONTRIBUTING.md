@@ -33,11 +33,17 @@ The review does not change files.
   No task order, ADR, runbook or review grants an exception; only the owner changes the rule.
   What contradicts it today (KONZEPT part D) is being removed and is no permission: never set it up on a device and never extend it.
   All private keys and the whole key management lie centrally (those that open content at the central executor; the hub application stays blind), never on a runner device; the key a device signs in with is none of them as long as it only shows that it is a device of the platform, opens nothing and can be re-issued at any time without loss ([A25](docs/platform/KONZEPT.md#a-25)).
+  Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
-- **A customer orders CPU cores and RAM, nothing else** ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
-  Both are freely chosen for every VM, a CI run included, and the VM has exactly these values.
-  Never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
+- **A customer orders a VM in packages of 1, 2, 4, 8 or 12 CPU cores, nothing else** ([KONZEPT E-84](docs/platform/KONZEPT.md#e-84), changing [E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
+  A Lima VM the hub hands out has a size of the class table of its device (`contracts/vm/packages.json`, one table per class);
+  the class sold, M6, has N packages of 1 core and 2 GiB RAM, offered only as N = 1, 2, 4, 8 or 12: 2N GiB RAM, except that 12 cores get all the device's VM memory, and 15N GiB disk given free with the cores,
+  never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
+  Every request for a VM states the number of CPU cores N, the only size input; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
+  Never offer a size other than the sizes of the class table, never keep a list of sizes outside the catalogue, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding, fallback or default for a request),
+  never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
 - **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.
@@ -83,6 +89,16 @@ The review does not change files.
   The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
 - Add or update tests in the same change.
+- **Switching a feature on or off is a one-line change**: a rule of the owner, in the owner's words: „schalter änderungen müssen mit einer zeile code vorgenommen werden können!“
+  Switching a feature on or off in an environment is a change of exactly one line of code: the line of that switch for that environment in its versioned configuration file (`src/agent_hub/features.json`).
+  Nothing else changes with it: no test, fixture, contract, snapshot or document.
+  Switching the same feature in several environments together is one such line per environment and nothing more.
+  Tests check the mechanism of the switches (the form of the file, behaviour with switches they set themselves), never the shipped value of a real switch.
+  Every hub of the test process reads the test file of `tests/platform/feature_switches.py` instead of the shipped one, and the hubs of the end-to-end suites run with every feature on (`scripts/hub_test_server.py`, `e2e/platform/orchestrator/services.py`).
+  `tests/platform/test_feature_switch_pins.py` fails on a test that reads the shipped file or serves a hub process of its own, except the form test of the file and the two tests of the entry point `python -m agent_hub`, which assert nothing that depends on a switch.
+  The approval gate's switch per environment (`environments` in `src/agent_runner/github/approval-policy.json`) follows the same rule, and the same guard fails on a test that reads it outside the form test of that file.
+  Documents, comments and examples name the switch and point to the configuration file; they do not state which environment has it on or off.
+  A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull request of its own.
 - **Markdown: one sentence per line** ([ADR-1040](docs/platform/adr/1040-one-sentence-per-line.md)).
   Every Markdown prose line holds at most one sentence, and no line is longer than 400 characters.
   A table holds short facts only (no cell over 120 characters or with more than one sentence); a table of prose is a list with one entry per row.
@@ -130,13 +146,14 @@ The review does not change files.
   The script holds no `${{` at all: every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name ever becomes code.
   The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case);
   such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close. (4) heavy suites never start automatically, only by hand (see "Heavy test suites (manual start only)" below);
-  (5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its runs the same way; the deploy workflows keep their serialization.
+  (5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
   A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created before this rule,
   until `develop` is merged into it once.
-  A heavy suite's canceller job also cancels on a push to develop, staging or main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's canceller job leaves these three branches alone (a group of its own, `<name>-none-<run id>`), because their push runs are the light checks themselves.
+  On a push to develop, staging or main no canceller job cancels anything: every canceller job, light or heavy, gives it a group of its own (`<name>-none-<run id>`), because the push runs of these branches are the light checks themselves and a heavy suite a person started there runs to its end and reports on the commit it started on.
+  The newer light push run of such a branch still replaces the older one in its own group (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the older one on the same branch.
   On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
   each newer commit that leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter would match.
   Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
@@ -180,9 +197,14 @@ The review does not change files.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without blocking defects.
   A heavy suite that did not run is no missing check: it runs only by hand.
   The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
+  Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
+  The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
+  the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
   only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).
+  It merges the same way, without a setting or a mode, a pull request whose every changed file falls in a class of the trusted `.github/auto-merge.json` (Markdown-only or tests-only, ADR-695 addendum of 2026-12-14).
+  A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   An agent never merges and never switches auto-merge on; it may switch it off.
 - **A test or a review you started yourself runs to the end.**
@@ -229,6 +251,13 @@ Wenn das heute nicht der Fall ist, dann ist das ein Bug."
   The encryption design is never weakened for this rule: a case that only a change of what is stored sealed could fix is named in the pull request for the owner to decide.
 - Reviews refuse a change that breaks the rule.
   `web/tests/core/database-truth.test.ts` fails on a module-level cache of hub answers in `web/src/core`; extend it when a new form appears.
+
+## Every page within 100 ms
+
+Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
+A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the check of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
+A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
+A pull request never removes a page from `HELD`.
 
 ## Complete test coverage is mandatory
 
@@ -289,7 +318,8 @@ pytest -m timing
 Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
 whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
 Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
-Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of that branch cancels it.
+Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
+On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
@@ -306,7 +336,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in twenty-eight shards with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.
@@ -435,12 +465,40 @@ A retry reuses the existing draft.
 
 ## Pull request text
 
+This section is the single binding rule for the title and text of every pull request of this repository.
+The platform reads the lines below from this file on the base branch and refuses a title or text that breaks them: on `github.create_pull_request` and `github.update_pull_request`, on `github.merge` and on auto-merge, also for a text edited on GitHub ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), refusal codes `comment_rules=<codes>`).
+Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)).
+
 Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
+`EN:` comes first, `DE:` is optional; each label stands alone on its own line, once, also for a single sentence.
+
+Required sections: `Production impact` and `Depends on`, visible after the summary in every pull request that is not Markdown-only, each once and at most six sentences or lines.
+The check accepts exactly these headings, in either order: `Production impact`, and `Depends on` or `Depends on / conflicts with`; as a Markdown heading (`## Production impact`), in bold, or as the name followed by `:` and its text.
+A section must have text.
+No other heading may be visible after the first section.
+
+Required lines: each section answers the lines of the pull request template [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md), whose names are those of the team's pull request template.
+Lines of `Production impact`: `Running processes`, `Customers and partners`, `Data changes`, `Deploy concerns`, `Who has to act after the merge`.
+Lines of `Depends on`: `Companion PRs`, `PRs touching the same files or functions`, `Merge order`.
+Each line is a list item `- <name>: <answer>` in its section (`-`, `*` or `+`; the name may be in bold or in `_..._`), shown exactly once there, with its answer after the colon on the same line.
+When nothing follows the colon, the answer may follow as the item's sub-item or continuation lines, up to the next item at the same level.
+Only such an item of a required line counts no line of the section's limit; its sub-items count instead, and every other item that ends in a colon counts as before.
+No answer: nothing after the colon, an HTML comment (the template's placeholder), another tag, only punctuation, `TODO`, `TBD`, `TBA` or `n/a`; an autolink such as `<https://github.com/o/r/pull/12>` is an answer.
+An answer that starts with a bare negative - `none`, `nope`, `no`, `nothing`, `nobody`, `not applicable`, `not needed`, `nein`, `kein`, `keine`, `keiner` or `nichts`, also behind punctuation, emphasis or inside inline code (`(none)`, `_none_`, `- none`, `` `none` ``) - gives its reason in at least three more words, for example `none - no process reads the table`.
+Further lines may follow the required ones within the limit of six sentences or lines per section.
+The refusal codes are `section_line_missing`, `section_line_repeated`, `section_line_empty` and `section_line_none_reason`, each naming every line it concerns.
+
+Markdown-only: a pull request whose changed files all end with `.md` shows the single line `Production impact: none — docs only` after the summary instead (`-` or `–` in place of `—` is accepted); `Depends on` is optional there.
+The docs-only line stands for the lines of `Production impact`; a `Depends on` that a Markdown-only pull request shows answers its lines like any other.
+The changed files are those of the pull request on GitHub (for a new pull request GitHub's comparison of its base with its head branch); a pull request without a changed file, or with a file list GitHub cut, is not Markdown-only.
+A pull request with 500 or more changed files is not Markdown-only either and shows both sections (the guard's ceiling of a file list it trusts).
+A pull request that changes any other file must not claim `none — docs only`.
+
 Details go in `<details>`.
 
-After the summary the sections `Production impact` and `Depends on` may be visible, each once and at most six sentences or lines (ADR-702).
+Exempt: the release pull requests of the release automation (`develop` -> `staging` and `staging` -> `main`, from this repository's own branch, opened by the release bot).
 
 Commit messages: a short English sentence ending with a period.
 No session-id prefix on commits.

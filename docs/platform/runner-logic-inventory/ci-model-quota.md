@@ -150,7 +150,7 @@
 
 ### MQ-08  When a queued check starts: local capacity and local queue order
 - where: `src/agent_runner/ci/controller.py` `Controller._start` (814), `Controller.advance` (770-784); `src/agent_runner/ci/area.py` `Area.capacity` (352), `Area._run` (439)
-- names: `agent_runner.ci.controller:Controller._start`, `agent_runner.ci.area:Area.capacity`, `agent_runner.ci.area:Area._run`, `agent_runner.ci.area:REFUSALS`
+- names: `agent_runner.ci.controller:Controller._start`, `agent_runner.ci.area:Area.capacity`, `agent_runner.ci.area:Area._run`
 - kind: admit, schedule, measure-decide, elect
 - decides: a check starts when `WorkVms.can_start(size, kind=CI)` says a CI VM fits now, in the insertion order of the controller's heads and their checks; always on the device where the controller is installed.
 - inputs: the device's own admission state, the in-memory order of heads.
@@ -165,7 +165,7 @@
 - where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
 - names: `agent_runner.ci.area:Area.check`, `agent_runner.ci.area:KEEP_S`, `agent_runner.ci.area:Area.checks`, `agent_runner.ci.controller:Controller._follow`
 - kind: local-state, retry-policy
-- decides: a second request with the same key joins a check for 3600 s unless it was superseded; after a runner restart every check is gone and ends `error runner_restarted`, never repeated.
+- decides: a second request with the same key joins a check for 3600 s unless it was superseded; after a runner restart every check is gone and ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command.
 - inputs: memory of the area.
 - hub knows today: the outcome only.
 - two devices differ: not shared at all; a restart of one device loses all running CI work and turns statuses red.
@@ -451,7 +451,7 @@
 - risk: high
 
 ### MQ-31  Pricing of usage
-- where: `src/agent_runner/model/usage.py` `usage_item` (151), `COST_BASIS` (82); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+- where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
 - names: `agent_runner.model.usage:usage_item`, `agent_runner.model.usage:COST_BASIS`, `agent_runner.model.catalog:Catalog.list_cost_micro_usd`, `agent_runner.model.catalog:PRICED_TOKENS`
 - kind: estimate
 - decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
@@ -648,7 +648,7 @@
 - risk: low
 
 ### MQ-46  Which subscription and origin a request is booked to
-- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (195-246)
+- where: `src/agent_runner/model/served.py` `subscription` (88), `_own_access` (66); `src/agent_runner/model/usage.py` `handle` (198-256)
 - names: `agent_runner.model.served:subscription`, `agent_runner.model.served:_own_access`, `agent_runner.model.served:_pooled`, `agent_runner.model.usage:handle`
 - kind: estimate, fallback
 - decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item, with fallbacks for sessions without binding or label.

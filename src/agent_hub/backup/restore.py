@@ -11,7 +11,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
 2. `owner`, `lock`: the login role owns the database and is no superuser; the advisory lock of `migrate` and an
    `ACCESS EXCLUSIVE` lock on every hub table, so neither a migration nor a running hub writes meanwhile;
 3. `schema`: the tables of the target are those the export rules know, and the target's applied migrations equal
-   those named by every file;
+   those named by every file - or a file lacks `agent_hub.storage.history.ARCHIVES_RESTORED_BY` alone (a file written
+   while the drop of #1133 stood, on DEV or STG: it simply has no archive rows, ADR-111 addendum 2026-12-14);
 4. `file`: every file is in the writer's form (each line re-serialises to its own bytes; members, order and value
    forms as written; header, rows in table order, trailer), its `sha256` and row count match, its rows are consistent
    with its header (the org's log head, the platform-log and audit heads);
@@ -97,9 +98,11 @@ from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.blocks import blocks, size_sql
 from agent_hub.db.migrate import MIGRATE_LOCK, OWNER_VARIABLE, WRITER_VARIABLE
+from agent_hub.db.migration_files import stem_of
 from agent_hub.log.entries import entry_hash
 from agent_hub.log.platform import PlatformState, verify_platform_log
 from agent_hub.log.verify import VerifiedLog, verify_log
+from agent_hub.storage.history import ARCHIVES_RESTORED_BY
 
 Connection = psycopg.Connection[Any]
 Row = dict[str, Any]
@@ -869,8 +872,18 @@ def _lock(connection: Connection, lock_timeout_ms: int) -> None:
 
 
 def _check_schema(connection: Connection, files: Sequence[ExportFile]) -> None:
-    applied = [row[0] for row in connection.execute("SELECT checksum FROM hub.schema_version ORDER BY version")]
-    if any(parsed.header["schema"] != applied for parsed in files):
+    """Every file names the target's applied migrations, by checksum in version order. A file may also lack
+    `ARCHIVES_RESTORED_BY` alone: written while the drop of #1133 stood (DEV, STG), it holds no row of the six archives
+    that migration creates again and is the target's schema otherwise (ADR-111 addendum 2026-12-14)."""
+    rows = connection.execute("SELECT version, name, checksum FROM hub.schema_version ORDER BY version").fetchall()
+    applied = [str(checksum) for _version, _name, checksum in rows]
+    before = [
+        str(checksum) for version, name, checksum in rows if stem_of(int(version), str(name)) != ARCHIVES_RESTORED_BY
+    ]
+    for parsed in files:
+        schema = parsed.header["schema"]
+        if schema == applied or (before != applied and schema == before):
+            continue
         raise RestoreFailed("schema")
 
 

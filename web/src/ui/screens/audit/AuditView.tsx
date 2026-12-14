@@ -42,6 +42,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { useWorkTasksOf } from '../../work/hooks';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { knownPersonName, NoName, personName } from '../../names/names';
@@ -452,6 +453,9 @@ function AuditRows(props: {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `tasksKey` names the tasks
   }, [app, org, tasksKey]);
+  // a row names its task by its key while work management is on (ADR-906 section 2; WM-06): the names of the org and
+  // the rows of its tasks, also of a task no list has loaded
+  useWorkTasksOf(useMemo(() => tasks.map((ref) => ({ org, task: ref.task })), [org, tasks]));
   // the main agents named as actors: their names (and titles, for an automatic name) read with one selector
   const agentTasks = useMemo(() => agentTasksOf(rows, actors), [rows, actors]);
   const agentTasksKey = agentTasks.map((ref) => `${ref.wg}/${ref.task}`).join(' ');

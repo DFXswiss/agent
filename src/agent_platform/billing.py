@@ -3,9 +3,13 @@
 
 - `billing --org`: `GET /v1/orgs/{org}/billing`: the balance, whether the credit is used up (`exhausted`) and whether
   billing is active (a price list is in force), the customer prices the hub computed for that list
-  (`price_list.customer`: per million tokens after the factor of the platform access, per VM hour without the
-  `default` size), the credit history and the consumption per day and per workgroup of the last 30 days, each row
-  with the hub's `total_micro_usd`.
+  (`price_list.customer`: per million tokens after the factor of the platform access, per package of 1 CPU core,
+  2 GiB RAM and 15 GiB disk and hour, RAM and disk included, `package_usd_per_hour`, and the hour of a dedicated Mac,
+  `mac_usd_per_hour`, the price of `mac_packages` packages, both as the hub derived them; an older list's per-size
+  hours without the `default` size still show as history), the credit history and the consumption per day and per
+  workgroup of the last 30 days, each row with the hub's `total_micro_usd`. A credit of kind `referral` (ADR-1104)
+  names the referred customers as `referral_invite_ids`: the platform user invitations the reader's organization
+  created.
 - `task charges --task`: `GET /v1/tasks/{task}/charges`: the charges of the task per session (model tokens and VM
   runtime) and the total.
 
@@ -25,6 +29,7 @@ import math
 from collections.abc import Callable
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.eventio import uuid_argument
@@ -95,22 +100,37 @@ def _hourly(row: dict[str, Any]) -> dict[str, Any] | None:
     return None if not isinstance(row.get("size"), str) or usd is None else {"size": row["size"], "usd_per_hour": usd}
 
 
-def customer_prices(customer: object) -> dict[str, list[dict[str, Any]]]:
+def customer_prices(customer: object) -> dict[str, Any]:
     """The customer prices the hub computed for the price list in force (`price_list.customer`, `customerPrices` of
-    the web): USD per million tokens per model, USD per VM hour per size; malformed rows are left out."""
+    the web): USD per million tokens per model; the runtime price of one package of 1 CPU core, 2 GiB RAM and 15 GiB
+    disk per hour, RAM and disk included (`per_package_hour`, price list key `runtime.per_package_hour`, owner rule
+    of 2026-12-14; null for a list without it); the hour of a dedicated Mac (`mac_usd_per_hour`, the price of
+    `mac_packages` packages - both as the hub derived them, null when it names none) and the hourly rows the hub names
+    besides them (the per-size prices of an older list, history); malformed rows are left out. Nothing is computed
+    here (rule E-58): every figure is the hub's."""
     found = _record(customer)
-    return {"token_prices": _rows(found.get("tokens"), _token_price), "hourly": _rows(found.get("hourly"), _hourly)}
+    packages = found.get("mac_packages")
+    return {
+        "token_prices": _rows(found.get("tokens"), _token_price),
+        "package_usd_per_hour": number(found.get("per_package_hour")),
+        "mac_usd_per_hour": number(found.get("mac_usd_per_hour")),
+        "mac_packages": packages if type(packages) is int and packages > 0 else None,
+        "hourly": _rows(found.get("hourly"), _hourly),
+    }
 
 
 def _credit(row: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(row.get("at"), str) or not isinstance(row.get("kind"), str):
         return None
+    invites = _record(row.get("referral")).get("invite_ids")
+    named = [invite for invite in invites if isinstance(invite, str)] if isinstance(invites, list) else []
     return {
         "at": row["at"],
         "kind": row["kind"],
         "amount_micro_usd": number(row.get("amount_micro_usd")),
         "balance_micro_usd": number(row.get("balance_micro_usd")),
         "reason": row["reason"] if isinstance(row.get("reason"), str) else None,
+        **({"referral_invite_ids": named} if named else {}),
     }
 
 
@@ -153,7 +173,7 @@ def _billing(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _charges(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return task_charges(account, args.task)
+    return weblinks.first(account, args.task, lambda: task_charges(account, args.task))
 
 
 def register(tree: Tree) -> None:

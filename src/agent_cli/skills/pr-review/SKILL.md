@@ -107,6 +107,15 @@ They do not remove the task.
 The sentence is a
 reminder, not proof that the lane obeyed it.
 
+A later head that only merged the base or only changed Markdown since the last
+reviewed head gets one reduced pass instead of two full runs
+([Reduced review of a later head](../../../../docs/a38.md#reduced-review-of-a-later-head)).
+`agent a38 review-scope` names the class and writes that pass's prompt: the
+earlier verdict stands, and the pass reads what the merges changed in the
+files of the pull request and in the files they import directly together
+with the text of the Markdown-only commits on that line, or the changed text.
+A behaviour the merge changed in those files is a finding.
+
 In a repository that adopts A38 (it has `.github/a38.json` on its default
 branch, whether its guard workflow judges A38 or, as in `DFXswiss/agent`, the
 approval gate of agent.dfx.swiss does), both dimensions of both stages also judge the change against
@@ -116,6 +125,12 @@ declared deviations, complete tests of every function the change adds or
 changes, real tests instead of fake tests, a self-contained pull request, and
 every bug found reported.
 A violation is a finding.
+The title and text of the pull request, as they stand on GitHub at the reviewed
+head, are part of the change: a title or text that breaks the repository's
+binding rule (`CONTRIBUTING.md`, "Pull request text" where it states one: the
+title prefix, the labeled summary, the sections `Production impact` and
+`Depends on`, or `Production impact: none — docs only` for a Markdown-only
+pull request) is a finding of both stages.
 The prompt of each lane
 contains this sentence as well:
 `Check this pull request against the pull request quality rules of A38 (docs/a38.md in DFXswiss/agent).`

@@ -5,8 +5,11 @@ Amends ADR-052 §4 and §6, ADR-081 §2 to §5, ADR-090 §3,
 ADR-091 §3b, ADR-092 §5, ADR-538 §3, ADR-641 §2 and §6, ADR-703 §1, ADR-775 §3 and ADR-788 §1, §3, §4 and §5;
 section 12 lists each part.
 Built in the six steps of section 14, all of them built.
+Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): section 5 - the model of `child_model` is
+the request's, else the task owner's setting for subagents, else the task's, else the owner's default.
 Amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026): §2 - the
 access order of the provider families `openai` and `google` is the route `relay` only.
+Amended by the guest change OWN-REFUSAL (`contracts/changes/OWN-REFUSAL.md`, 2026-12-14): §6, §10, decision h of §13 and step 5 of §14 - a `usage` record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`) is no answer of the provider, so it becomes no `access_observation` and brings no quota read forward.
 
 - [KONZEPT](../KONZEPT.md): [E-73](../KONZEPT.md#e-73), [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-66](../KONZEPT.md#e-66), [E-61](../KONZEPT.md#e-61), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -54,6 +57,7 @@ Hub ihnen vorgibt.“
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)), and the
   runner trusts only the sealed use of a subscription ([ADR-090](090-every-subscription-logged-in-centrally.md) §3).
   Neither changes.
+  (Rule E-83 of 2026-12-14 lets the hub read the pull requests of the core repositories itself, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md); it changes nothing for subscriptions.)
 
 ## Decision
 
@@ -247,6 +251,19 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   (section 11), and `child_model` then names the model of that binding - required whenever it names a model, so
   also the owner's default the ordered kind runs and the model of the binding taken over from the parent; no model
   when the ordered kind (a subscription, an API key) does not run the decided one.
+
+  *Amended 2026-12-11 by [ADR-1032](1032-a-personal-model-for-subagents.md) sections 2, 3 and 6: the model the hub
+  decides the child's access for is the request's, else the model of the task owner's setting for subagents
+  (`settings.subagent_model_id`, read once when the child is created and kept as
+  `hub.session.subagent_setting_model`; not on a task handled by `orchestrator`, ADR-1012 §4), else the task's - the
+  request's and the task's required when a person chose them, the setting's always -, else the owner's default.
+  For a
+  model of the setting `child_model` also carries `source: "subagent_setting"`, so the runner can tell the parent
+  where the model came from when no access serves it.
+  While the requesting device has not announced `model.access_order`, a `subagent.request` whose child would take the
+  setting is denied with `model_not_allowed`, and a child placed on another device goes only to a device that
+  announced it (the rule of the task's model, ADR-641 amendment 2026-12-12): such a runner gets no `child_model` and
+  would start the child on another model.*
 - **The runner checks, and never chooses** (ADR-090 §3).
   For an order of `source` `shared` it opens **only the ordered
   record** - today it opens every record of the list (`operator.refresh_shared`); this gets stricter: besides the
@@ -273,6 +290,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   `model_not_in_plan` (as strings; with `model_not_in_plan` also `model`, the model the access refused - the hub must
   know which model an access does not cover).
   It marks nothing and moves nothing.
+  Amended 2026-12-14 (guest change OWN-REFUSAL): a record the gateway answered itself (`gateway_refusal`) is no observation of the provider and is sent as no `access_observation`.
   A **success** needs no item of its
   own: the `usage` item of an answered request (output tokens) of a session is the success that ends a streak of the
   access the session runs on.
@@ -294,6 +312,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
   new version of the record.
+  A `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
   (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the
@@ -460,6 +479,7 @@ forward, with the limits the read had before (one per access per 60 s, the wait 
 its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
 The architecture test allows this module by name and holds it to measurement: it imports the access keys only,
 writes no outbox item itself and holds no SQL.
+Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
 
 An architecture test, `tests/platform/test_runner_decides_nothing.py`, in the style of
 `tests/platform/test_text_only.py` and the import-boundary tests, fails when one of these names or a ranking over
@@ -597,6 +617,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
   - Applied: Not yet: the hub orders no read.
     The runner still reads at once after a `429`, as measurement: the device that measures the access brings the next poll of that access forward (at most once per access per 60 s, never before the wait the usage endpoint demanded after its own `429`, repeated until answered or 900 s passed) and sends the reading with the items of the polls (`quota`, `operator_quota`).
     It marks nothing; the hub decides on the reading it is sent and on the observations.
+    Amended 2026-12-14 (guest change OWN-REFUSAL): the gateway's own `429` of the daily budget (`gateway_refusal`) brings no read forward.
 - i
   - Question: Should the hub decide again at the moment a session resumes or continues?
   - Applied: Not built: a resume and a continuation provision the session's current order and do not ask the hub.
@@ -769,6 +790,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    its reason, and a planted choice - also one in `sessions/start.py` - proves the scan.
    The module that measures
    after a `429` is allowed by name with its reason and held to measurement (section 10).
+   Amended 2026-12-14 (guest change OWN-REFUSAL): `quota/after_limit.py` brings a quota read forward only after a `429` of the provider, never after the gateway's own `429` of the daily budget (`gateway_refusal`).
    **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
    explanation on the session and the remaining documents are step 6.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.

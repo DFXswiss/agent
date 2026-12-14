@@ -29,7 +29,7 @@ def _load() -> ModuleType:
 
 
 PLAN = _load()
-SHARDS = PLAN.affected_tests.SHARDS
+SHARDS = PLAN.affected_tests.whole_suite_shards(REPO_ROOT)
 FULL: dict[str, Any] = {
     "targets": ["tests/platform"],
     "shards": SHARDS,
@@ -99,12 +99,25 @@ def test_the_command_reads_the_change_against_the_target_branch(
     # every event but a pull request (a manual run, ADR-854) runs every suite in full, with the whole gate
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, root) == 0
-    assert capsys.readouterr().out == (
-        f"targets=tests/platform\nshards={SHARDS}\nshard_list={json.dumps(list(range(1, SHARDS + 1)))}\ncover=\n"
-        "guest_linux=true\n"
-    )
-    # the whole suite in as many shards as its measured seconds need (scripts/affected_tests.py, SHARD_SECONDS)
-    assert SHARDS == 28
+    assert capsys.readouterr().out == "targets=tests/platform\nshards=1\nshard_list=[1]\ncover=\nguest_linux=true\n"
+    # the whole suite in as many shards as its measured seconds need (scripts/affected_tests.py, SHARD_SECONDS),
+    # computed on every run: test files a shard cannot hold any more raise the count without a change of the scripts
+    more = int(PLAN.affected_tests.SHARD_SECONDS // PLAN.affected_tests.SHARD_PLUGIN.DEFAULT_SECONDS) + 1
+    for index in range(more):
+        (root / f"tests/platform/test_new_{index}.py").write_text("")
+    assert PLAN.main(["platform"], push, root) == 0
+    assert "shards=2\nshard_list=[1, 2]\n" in capsys.readouterr().out
+    for index in range(more):
+        (root / f"tests/platform/test_new_{index}.py").unlink()
+    # a test file no shard count can split runs in a shard of its own, and the log of `plan` names it
+    table = {"files": {"test_top.py": PLAN.affected_tests.SHARD_SECONDS + 1}}
+    (root / "tests/platform/shard_seconds.json").write_text(json.dumps(table), encoding="utf-8")
+    assert PLAN.main(["platform"], push, root) == 0
+    out, err = capsys.readouterr()
+    assert "shards=1\n" in out
+    top = PLAN.affected_tests.SHARD_SECONDS + 1
+    assert err.startswith(f"tests/platform/test_top.py holds {top:g} measured worker-seconds")
+    (root / "tests/platform/shard_seconds.json").unlink()
     # a pull request the selection cannot narrow runs everything, with the whole coverage gate
     (root / "pyproject.toml").write_text("")
     _git(root, "add", ".")

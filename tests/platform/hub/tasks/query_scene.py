@@ -51,6 +51,8 @@ ROW_KEYS = (
     "color",
     "epic_id",
     "key",
+    # the two estimates and the time spent of a task (ADR-906 section 9, WM-16b), likewise
+    "time",
 )
 ATTENTION_KEYS = ("overview", "situation")
 
@@ -110,8 +112,8 @@ def _workflows(desk: Desk, scene: dict[str, Any]) -> None:
 
 def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
     """Create the scene - `{topics, workflows?, resolutions?, tasks: [{task_id, set, times: [created, updated],
-    closed?, micros?, status_at?, status_micros?}], links}` - in the test hub and answer the hub's rows of the
-    workgroup, oldest first."""
+    closed?, micros?, status_at?, status_micros?}], links, worklogs?: [{task_id, seconds, voided?}]}` - in the test
+    hub and answer the hub's rows of the workgroup, oldest first."""
     writer = desk.scene.writer
     for topic in scene["topics"]:
         _ok(
@@ -140,6 +142,14 @@ def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
         link = f"0193a000-0000-7000-8000-0000000002{index:02d}"
         body = {"link_id": link, "to_task_id": target, "kind": kind}
         _ok(writer.browser.post(f"/v1/tasks/{source}/links", json=body))
+    for index, item in enumerate(scene.get("worklogs", [])):
+        # the work logs of the scene (ADR-906 section 9), the remaining estimate left as the scene sets it; a voided
+        # one counts nowhere
+        worklog = f"0193a000-0000-7000-8000-0000000005{index:02d}"
+        body = {"worklog_id": worklog, "started_at": "2026-11-20T08:00:00.000Z", "seconds": item["seconds"]}
+        _ok(writer.browser.post(f"/v1/tasks/{item['task_id']}/worklogs", json={**body, "adjust": "leave"}))
+        if item.get("voided"):
+            _ok(writer.browser.post(f"/v1/tasks/{item['task_id']}/worklogs/{worklog}/void", json={}))
     for item in scene["tasks"]:
         # the table holds microseconds, the rows the hub answers milliseconds: `micros` are the microseconds a stored
         # time has beyond the millisecond of the file (created, last activity, closed)

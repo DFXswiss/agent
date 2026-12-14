@@ -1,6 +1,7 @@
 # ADR-1010: Cost monitoring - who causes which costs, and of what kind
 
 Status: Accepted (2026-12-12, the owner's order of the same day)
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): for a price list priced per package, the rate of a VM hour is the VM's cores × `per_package_hour` and that of a dedicated Mac hour `mac_packages` (12) × `per_package_hour`; the rates per size name stay for stored history.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-70](../KONZEPT.md#e-70), [E-66](../KONZEPT.md#e-66), [E-50](../KONZEPT.md#e-50), [E-75](../KONZEPT.md#e-75)
 - Deviates from DESIGN.md: no
@@ -304,7 +305,7 @@ The amounts priced with them are the same for every member.
 
 ### 6. The feature switch
 
-`cost_monitoring` in `src/agent_hub/features.json` (ADR-906 §11): on in `dev` and `local`, off in `stg` and `prd`.
+`cost_monitoring` in `src/agent_hub/features.json` (ADR-906 §11), one line per environment.
 While it is off the hub is built without both routes (their paths answer like unknown paths), the web client leaves the
 routes `/o/:org/costs…` out of its router and hides the navigation entry, and the agent tool's `costs` commands ask
 `GET /v1/config` first and end as `hub_refused` with `reason` `cost_monitoring_off`.

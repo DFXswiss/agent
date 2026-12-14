@@ -106,7 +106,7 @@ NEXT: dict[str, str] = {
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
         "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
-        "organization of the user."
+        "organization of the account."
     ),
     # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
@@ -131,6 +131,12 @@ NEXT: dict[str, str] = {
         'connect` (token on stdin) or in the web (settings "Telegram").'
     ),
     "invalid_argument": "Check the command line (`agent-platform <command> --help`).",
+    # VM packages (owner rule of 2026-12-14, `agent_platform.vmsize`): `message` is the fixed sentence of the package
+    # catalogue (`contracts/vm/packages.json`) with the reason, `reason` names why
+    "vm_size_invalid": (
+        "The VM size was refused: `message` lists the sizes on offer and `reason` says why. Give one of the listed "
+        "numbers of CPU cores."
+    ),
     "sign_in_failed": (
         "The sign-in at the mailbox's provider did not finish (`reason`); nothing was stored. Run `agent-platform "
         "mailbox signin` again."
@@ -420,6 +426,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
     ),
+    ("no_device", "central_unavailable"): (
+        "No central executor of the platform takes model access yet (ADR-1027, ADR-538): nothing was sealed or sent; "
+        "run the command again once the platform runs one."
+    ),
+    ("hub_refused", "device_not_assigned"): (
+        "A central executor the hub named does not verify against the platform log (its certificate, its "
+        "certification or its key): nothing was sealed or sent; run the command again later and tell the operator."
+    ),
     ("hub_refused", "hub_outdated"): (
         "The hub does not support this yet (custom fields, labels, saved views, links or the import of ADR-455); "
         "nothing was changed. Run the command again once the platform is updated."
@@ -607,6 +621,38 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`task mention` names one to twenty members and takes exactly one of `--event` (a text you wrote already) "
         "and `--text` (a prompt to send now); nothing was sent."
     ),
+    ("hub_refused", "worklog_limit"): (
+        "The task has as many live work logs as the platform allows (2000): nothing was logged. Void a log you no "
+        "longer need with `agent-platform task worklogs --task <task_id> --void <worklog_id>`, then log again."
+    ),
+    ("hub_refused", "worklog_voided"): (
+        "That work log was voided or corrected already; nothing was changed. List the live logs with "
+        "`agent-platform task worklogs --task <task_id>` and name one of them."
+    ),
+    ("hub_refused", "worklog_not_yours"): (
+        "You may log, correct and void only your own work on a task you may write; another person's work needs an "
+        "admin of the organization. Nothing was changed."
+    ),
+    ("invalid_argument", "duration_invalid"): (
+        "A time is written like `2w 3d 4h 30m` (a day is 8 hours, a week 5 days) or as a number of minutes; nothing "
+        "was changed."
+    ),
+    ("invalid_argument", "duration_out_of_range"): (
+        "A work log is 1 minute to 168 hours (604800 seconds; `4w 1d` in the units of 8-hour days and 5-day weeks), "
+        "an estimate 0 to 999999999 seconds; nothing was changed."
+    ),
+    ("invalid_argument", "adjust_twice"): (
+        "`--remaining` sets the remaining estimate and `--leave` leaves it: name at most one of them; nothing was "
+        "logged."
+    ),
+    ("invalid_argument", "note_length"): ("A note of a work log has 1 to 500 characters; nothing was logged."),
+    ("invalid_argument", "started_invalid"): (
+        "`--started` is a time like `2026-12-14T08:00:00.000Z` (UTC, with milliseconds); nothing was logged."
+    ),
+    ("invalid_argument", "remaining_without_void"): (
+        "`task worklogs --remaining` goes only with `--void`; to set an estimate use `agent-platform task estimate "
+        "--task <task_id> --remaining <time>`."
+    ),
     ("invalid_argument", "preference_unknown"): (
         "`--set` takes `KEY=on` or `KEY=off` with a key that `agent-platform notifications settings` lists; nothing "
         "was changed."
@@ -713,8 +759,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "you read; make a task a monitor with `task mode on --task <task_id> --mode monitor`."
     ),
     ("hub_refused", "monitor_off"): (
-        "The task's mode `monitor` is off, so its monitor takes no change: switch the mode on again with `task mode on "
-        "--task <task_id> --mode monitor`, or leave it off."
+        "The task's monitor is off, so it takes no change: either the mode `monitor` is off - switch it on again with "
+        "`task mode on --task <task_id> --mode monitor` - or the task is closed - reopen the task first."
     ),
     ("hub_refused", "paused_only"): (
         "The hosted orchestrator only pauses and resumes a monitor (`task pause --task <task_id>` / `task resume "

@@ -110,6 +110,8 @@ TABLES = {
         "last_session_at",
         # 0044 (HOT-38, ADR-112): the task a VM of a test workgroup was made for
         "dedicated_task_id",
+        # 20261214120001_vm_disk (ADR-1085 D3): the disk of the VM, for the device's disk sum
+        "disk_gib",
     ],
     "session": [
         "id",
@@ -423,6 +425,8 @@ TABLES = {
         "impossible_vm_id",
         "checkpoint_refs",  # 20261212201800_checkpoint_references (ADR-072 addendum 2026-12-12)
         "archive_state",
+        "turn_ended",  # 20261214122509_checkpoint_turn_ended
+        "due_seq",  # 20261214134542_checkpoint_request_seq
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [
@@ -476,6 +480,7 @@ TABLES = {
         "ended_at",
         "result",
         "resources",  # 0056 (ADR-390): the size the run got and why
+        "cpus",  # 20261214120000_vm_size_cores: the cores of the run's VM
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [
@@ -526,6 +531,24 @@ TABLES = {
     "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "owed", "updated_at"],
     "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
     "telegram_notice": ["owner_id", "user_id", "sent_at"],
+    # the questions the Telegram bridge sent as a poll or as answer buttons (ADR-993, 20261211193735_telegram_question)
+    "telegram_question": [
+        "owner_id",
+        "chat_id",
+        "message_id",
+        "session_id",
+        "draft_id",
+        "bot_id",
+        "kind",
+        "poll_id",
+        "sent_date",
+        "texts_ct",
+        "answer_update",
+        "closed",
+        "close_attempts",
+        "created_at",
+        "updated_at",
+    ],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)

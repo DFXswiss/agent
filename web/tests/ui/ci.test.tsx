@@ -253,6 +253,32 @@ describe('task tab CI', () => {
     expect(viewer.querySelector('script, b, a')).toBeNull();
   });
 
+  it('says that the hub keeps no full log of a check since the ADR-080 addendum, without a viewer', async () => {
+    const w = await logWorld();
+    show(w.t);
+    act(() =>
+      putEvents(w.t.store, w.t.wg, [
+        entry(
+          w.t,
+          body({
+            state: 'failed',
+            check_id: CHECK_ID,
+            job_id: JOB_ID,
+            started_at: '2026-12-06T12:00:20.000Z',
+            ended_at: '2026-12-06T12:02:25.000Z',
+            duration_ms: 125_000,
+            exit_code: 1,
+            log: { bytes: 2048, kept: 'nowhere' },
+          }),
+        ),
+      ]),
+    );
+    const note = await screen.findByTestId('log.not-kept');
+    expect(note).toHaveAttribute('data-kept', 'nowhere');
+    expect(note).toHaveTextContent('Full log not kept by the hub (2 KiB of output)');
+    expect(screen.queryByTestId('log.open')).toBeNull();
+  });
+
   it('opens the memory and CPU timeline of an ended check on its row (JOB-TIMELINE)', async () => {
     const { t } = await logWorld();
     t.client.on('GET /v1/monitoring/job', () => {

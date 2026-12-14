@@ -44,10 +44,11 @@ registration runs in one transaction:
      `task_orchestrator` (only the creation of a hosted orchestrator gives the one, to its task, ADR-320 section 3,
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
-   - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected`
-     (`label_forbidden`) when its registration names no `label_ci` (fail closed: the hub never sees the parameters)
-     or when its facts say the labels would add `ci` while the target does not carry it and no defect-free Review 1
-     names the pull request's current head - before anything is forwarded to a device;
+   - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
+     `params_invalid` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
+     code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
+     target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
+     forwarded to a device;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -80,7 +81,8 @@ registration runs in one transaction:
    which it then runs on -, ADR-1012 section 4)
    and answers its ID, and when the registration named a `child_profile`, or the requesting session is an
    orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
-   effective profile (`child_profile`, null for every right); `child_elsewhere: true` when the hub placed
+   effective profile (`child_profile`, null for every right, in the device's form, `profiles.device_state.device_json`);
+   `child_elsewhere: true` when the hub placed
    the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
@@ -90,16 +92,25 @@ registration runs in one transaction:
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
    while the hub made no decision) -, and with it `child_model` `{model_id, required}`: the model the hub decided that
-   access for - the registration's, else the task's, both required, else the owner's default -, so the child's runner
-   starts it on that model and as a required one where the hub says so, also when the request named none (ADR-641
-   section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first (`409
-   peer_outdated`, nothing stored).
+   access for - the registration's, else the model of the task owner's setting for subagents (ADR-1032, then with
+   `source` `subagent_setting`), else the task's, all three required, else the owner's default -, so the child's
+   runner starts it on that model and as a required one where the hub says so, also when the request named none
+   (ADR-641 section 2). A `subagent.request` naming a `github_identity` passes the feature gate of the org first
+   (`409 peer_outdated`, nothing stored). One whose child would take the subagent setting follows the rule of the
+   task's model above: while the requesting device has not announced `model.access_order` it is `denied` with
+   `model_not_allowed`, no child is created, and a child placed elsewhere goes only to a device that announced it
+   (`agent_hub.operations.children.child_device`, ADR-1032 section 6).
 
-5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
-   with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
-   answers the stored decision although the copy was released -, the devices with room are computed before the audit
-   lock, and an accepted run is booked on one of them under it and answered with `handed_to`; otherwise the copy is
-   released (kept, never deleted: KONZEPT E-66) and the run starts on the session's device.
+5a. A `test.run` runs on the session's device: the hub hands no run to another device and takes no copy of a
+   workspace (ADR-631, addendum of 2026-12-12); a registration that names `workspace_copy` (a runner before it) is
+   refused `400 request_invalid` like any unknown field.
+
+5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
+   (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in
+   another device's stock, or whose booking still waits for the `mac.request` that created it, is `rejected`
+   (`workvm_unavailable`, asked again) before the decision is written; otherwise the accepted
+   operation books the workgroup's Mac, takes it for the session or releases the session's hold, and the answer names
+   the order (`mac_booking`), also on a repetition.
 
 6. The task's attention record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
@@ -126,13 +137,14 @@ from agent_hub.auth.fields import B64u32, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
-from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS, announced
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
-from agent_hub.handover import runs
+from agent_hub.macbooking import registration as mac_registration
+from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
@@ -153,7 +165,7 @@ from agent_hub.outbox.bodies import OperationErrorCode, Time
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
-from agent_hub.profiles.device_state import for_device
+from agent_hub.profiles.device_state import device_json
 from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
@@ -184,14 +196,6 @@ class DedupeRequest(Strict):
     tag: B64u32
 
 
-class WorkspaceCopy(Strict):
-    """The sealed copy of the workspace a `test.run` of a device short of room is handed over with (ADR-631 section
-    8): the object of kind `workspace` and the RAM of the run's VM."""
-
-    object_id: Uuid7
-    memory_mib: Annotated[int, Field(ge=1, le=runs.MEMORY_MAX_MIB)]
-
-
 class RegistrationRequest(Strict):
     """Body of `POST /v1/device/operations` (`contracts/api/device-operations.request.json`)."""
 
@@ -216,19 +220,21 @@ class RegistrationRequest(Strict):
     """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
     milestone_link: milestone_ops.MilestoneLink | None = None
     """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
-    workspace_copy: WorkspaceCopy | None = None
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
+    mac_booking: mac_registration.MacFacts | None = None
+    """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
 
     def check_form(self) -> None:
-        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); a workspace copy
-        only with a `test.run` that passed (`agent_hub.handover.runs`); `label_ci` only with `local_check: "passed"`
-        (the contract's `oneOf`)."""
+        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` only with
+        `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
+        `mac.request` that passed."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
-        runs.check_form(self.type, self.local_check, self.workspace_copy is not None)
+        if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
+            raise HubError("request_invalid", detail={"pointers": ["/mac_booking"]})
 
 
 @dataclass
@@ -306,11 +312,13 @@ def _answer(
     with_profile: bool = False,
     with_access: bool = False,
     lookups: bool = False,
+    tools: bool = False,
 ) -> dict[str, Any]:
     """The response body of a decision; `child_profile` (the child's effective profile) only for a registration that
     named one (an older runner never does and would not know the field), as the device gets it
-    (`profiles.device_state.for_device`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4 - a runner
-    stores this answer and starts the child with it before the next desired state), `child_access` (the child's access
+    (`profiles.device_state.device_json`: `lookups`, whether it announced `orchestrator.lookups`, ADR-912 §4, and
+    `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
+    before the next desired state), `child_access` (the child's access
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders."""
     body: dict[str, Any] = {"state": state}
@@ -333,7 +341,7 @@ def _answer(
             body["child_elsewhere"] = True
         if with_profile:
             found = profiles.effective(connection, child)
-            body["child_profile"] = None if found is None else for_device(found, lookups).as_json()
+            body["child_profile"] = None if found is None else device_json(found, lookups=lookups, tools=tools)
         if with_access:
             body["child_access"] = access.orders(connection, [child]).get(str(child))
             # the model that order was decided for: the child starts on it, required where the hub says so
@@ -448,6 +456,7 @@ def _replay(
         with_profile=_with_profile(connection, request),
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
+        tools=announced(connection, row[11], PROFILE_TOOLS),
     )
     captured = requests.request_task(connection, operation)
     if captured is not None:
@@ -455,9 +464,10 @@ def _replay(
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
-    handed = runs.handed_to(connection, operation)
-    if handed is not None:
-        body["handed_to"] = str(handed)
+    if decision[0] == "accepted" and request.type in mac_registration.TYPES:
+        kept = mac_registration.replayed(connection, request.type, operation)
+        if kept is not None:
+            body["mac_booking"] = kept
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered
@@ -530,15 +540,13 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden`,
-    None when both pass."""
+    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden` or
+    `params_invalid` (`labels.refusal`), None when both pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    if labels.refused(request.type, request.label_ci):
-        return labels.CODE
-    return None
+    return labels.refusal(request.type, request.label_ci)
 
 
 def _refusal(
@@ -665,8 +673,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
-        # ADR-1027 section 13 (detail `subagents`): a further program runs no subagent yet - refused before any device
-        # is asked, never a child that would fail at its guest
+        # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
+        # is asked, never a child that would fail at its guest; the first and the second program run them (the
+        # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
+        # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
     if held is None or request.child_model is None:
         return None
@@ -727,12 +737,20 @@ def _child_placement(
     capacity_move: bool,
 ) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
-    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model is
-    refused (`CHILD_MODEL_REFUSAL`); every other decision unchanged, without a device."""
+    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model, or
+    would not start it on the model of its owner's setting for subagents, is refused (`CHILD_MODEL_REFUSAL`); every
+    other decision unchanged, without a device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
-    device = children.child_device(connection, task, parent, now, capacity_move=capacity_move)
+    device = children.child_device(
+        connection,
+        task,
+        parent,
+        now,
+        capacity_move=capacity_move,
+        requested_model=_requested(connection, task, parent, request)["requested_model"],
+    )
     if device is None:
         return "denied", CHILD_MODEL_REFUSAL, None
     return state, error_code, device
@@ -780,6 +798,82 @@ def _write_decision(
     return executor
 
 
+def _mac_decision(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    device: UUID,
+    *,
+    decision: tuple[str, str | None],
+    switches: Switches,
+    now: datetime,
+) -> tuple[str, str | None, mac_store.Session | None]:
+    """Step 5c (ADR-1106, `agent_hub.macbooking.registration`): the decision, refused `workvm_unavailable` for a
+    `mac.request` whose workgroup's booked box is in another device's stock or whose booking is pending on the request
+    that created it (`registration.refusal`), with the session whose registration
+    decides a booking (`registration.applies`); None for every other registration and every refused one."""
+    state, error_code = decision
+    if state != "accepted" or not mac_registration.applies(connection, request.type, device, switches):
+        return state, error_code, None
+    session = mac_store.Session(
+        id=UUID(request.session_id), task_id=task.id, wg_id=task.wg_id, org_id=task.org_id, device_id=device
+    )
+    refused = mac_registration.refusal(connection, session, request.type, now)
+    return ("rejected", refused, None) if refused is not None else (state, error_code, session)
+
+
+@dataclass(frozen=True)
+class _Accepted:
+    """What the work of an accepted operation reads (`_answer_work`)."""
+
+    accepted: bool
+    parent: Parent
+    person: UUID | None
+    booking: mac_store.Session | None
+    operation: UUID
+
+
+def _answer_work(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    decided: _Accepted,
+    *,
+    now: datetime,
+    switches: Switches,
+) -> None:
+    """The work an accepted operation does in its registration: a `person.request` captures its task, a `milestone.*`
+    answers its work, and a `mac.request` or `mac.release` whose registration decides a booking (step 5c, ADR-1106)
+    answers its order (`mac_booking`)."""
+    _answer_person_request(
+        connection,
+        outcome,
+        request,
+        task,
+        accepted=decided.accepted,
+        parent=decided.parent,
+        now=now,
+        switches=switches,
+    )
+    _answer_milestone(
+        connection,
+        outcome,
+        request,
+        task,
+        accepted=decided.accepted,
+        parent=decided.parent,
+        person=decided.person,
+        now=now,
+    )
+    if decided.accepted and decided.booking is not None:
+        ordered = mac_registration.order(
+            connection, request.type, decided.booking, operation=decided.operation, facts=request.mac_booking, now=now
+        )
+        if ordered is not None:
+            outcome.body["mac_booking"] = ordered
+
+
 def _announce_executor(outcome: Outcome, executor: UUID | None) -> None:
     """A routed operation's answer names its executor, which gets the hint `reconcile` after the commit."""
     if executor is not None:
@@ -797,36 +891,20 @@ def register(
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     capacity_move: bool = False,
-    handover: runs.Gate = runs.OFF,
     switches: Switches = OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); `capacity_move` is the gate
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
-    start on another device (`agent_hub.operations.children`); `handover` is the same gate with the scheduler's
-    presence window, under which a `test.run` with `workspace_copy` may be handed to a device with room
-    (`agent_hub.handover.runs`). `switches` are the hub's features: the types of a feature that is off are unknown (H3),
-    and with `work_management` on, the task an accepted `person.request` captures gets its watchers
+    start on another device (`agent_hub.operations.children`). `switches` are the hub's features: the types
+    of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
+    `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
         raise _invalid("/requested_at")
     session = _session(connection, UUID(request.session_id), device)
-    copy = request.workspace_copy
-    # ADR-631 section 1: the room is computed before the audit lock; only the bookings are read again under it
-    found = (
-        None
-        if copy is None
-        else runs.plan(
-            connection,
-            handover,
-            runs.task_row(connection, session.task_id),
-            device,
-            memory_mib=copy.memory_mib,
-            now=now,
-        )
-    )
     events = [request.params_event]
     created: dict[str, str] = {}
     if request.type == PERSON_REQUEST and request.person_request is not None and request.local_check == "passed":
@@ -859,10 +937,6 @@ def register(
     ).fetchone()
     if inserted is None:
         return _replay(connection, request, stored.id, session, now)
-    if copy is not None:
-        # only a new operation checks its copy: a repeated registration finds it released once the run was decided
-        # (`runs.hand`) or ended, and answers with the stored decision; a refusal here rolls the insert back
-        runs.check_copy(connection, device, UUID(request.session_id), copy.object_id)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
@@ -883,6 +957,9 @@ def register(
         features=switches,
     )
     duplicate_of = None if held is None else held.operation_id
+    state, error_code, booking = _mac_decision(
+        connection, request, task, device, decision=(state, error_code), switches=switches, now=now
+    )
     state, error_code, device_of_child = _child_placement(
         connection, request, task, parent, (state, error_code), now=now, capacity_move=capacity_move
     )
@@ -954,19 +1031,17 @@ def register(
         with_profile=_with_profile(connection, request),
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
+        tools=announced(connection, device, PROFILE_TOOLS),
     )
     _announce_executor(outcome, executor)
-    if copy is not None:
-        handed = runs.hand(
-            connection, operation, state, found, object_id=copy.object_id, memory_mib=copy.memory_mib, now=now
-        )
-        if handed is not None:
-            outcome.body["handed_to"] = str(handed)
-    _answer_person_request(
-        connection, outcome, request, task, accepted=state == "accepted", parent=parent, now=now, switches=switches
-    )
-    _answer_milestone(
-        connection, outcome, request, task, accepted=state == "accepted", parent=parent, person=person, now=now
+    _answer_work(
+        connection,
+        outcome,
+        request,
+        task,
+        _Accepted(accepted=state == "accepted", parent=parent, person=person, booking=booking, operation=operation),
+        now=now,
+        switches=switches,
     )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     attention.refresh(connection, task.id, now, outcome.effects)

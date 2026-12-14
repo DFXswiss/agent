@@ -25,6 +25,7 @@ from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.eventio import seal
 from agent_platform.state import Home
 from agent_runner.crypto.log.state import ORG
+from tests.platform import feature_switches
 from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 from tests.platform.hub.conftest import HubDatabase
 
@@ -42,12 +43,9 @@ OFF = {
 
 @pytest.fixture
 def real_off(migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[RealHub]:
-    """The real hub in an environment where the versioned file has work management off (`stg`)."""
-
-    def staging(_hub_url: str, path: Path = features.PATH) -> features.Switches:
-        return features.load(path).of("stg")
-
-    monkeypatch.setattr(features, "switches", staging)
+    """The real hub with every feature off, work management included (`feature_switches.all_off`, whatever the shipped
+    file says)."""
+    monkeypatch.setattr(features, "switches", feature_switches.all_off)
     with real_hub(migrated_db, tmp_path) as served:
         yield served
 
@@ -55,8 +53,10 @@ def real_off(migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.Monke
 def _setup(real: RealHub) -> tuple[Person, str, str]:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     return ada, org, wg
 
 

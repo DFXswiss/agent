@@ -30,7 +30,12 @@ import { useAppEnv } from '../shell/context';
 const BUTTON = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 const FIELD = 'min-h-11 rounded border border-gray-400 px-3';
 
-const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = { waiting: 'warn', merging: 'busy', merged: 'good', stopped: 'bad' };
+const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = {
+  waiting: 'warn',
+  merging: 'busy',
+  merged: 'good',
+  stopped: 'bad',
+};
 
 /** Whether the row shows the line (module comment). */
 export const shownLine = (autoMerge: AutoMerge): boolean =>
@@ -184,14 +189,25 @@ function Settings({ link }: { readonly link: PullLink }) {
   );
 }
 
-/** The line and, for writers, the settings of a link whose pull request is known (module comment). */
-export function AutoMergeBlock({ link, writer }: { readonly link: PullLink; readonly writer: boolean }) {
+/** The line and, for writers, the settings of a link whose pull request is known (module comment); `part` names one
+ *  of them (the calm row shows the line on its second line and the settings in its details, ADR-796). */
+export function AutoMergeBlock({
+  link,
+  writer,
+  part,
+}: {
+  readonly link: PullLink;
+  readonly writer: boolean;
+  readonly part?: 'line' | 'settings';
+}) {
   const { t } = useI18n();
   const autoMerge = link.autoMerge;
   return (
     <>
-      {autoMerge !== undefined && shownLine(autoMerge) && <AutoMergeLine autoMerge={autoMerge} />}
-      {writer && link.pull !== null && link.outcome === null && (
+      {part !== 'settings' && autoMerge !== undefined && shownLine(autoMerge) && (
+        <AutoMergeLine autoMerge={autoMerge} />
+      )}
+      {part !== 'line' && writer && link.pull !== null && link.outcome === null && (
         <Disclosure summary={t('pulls.auto-merge.open')} testId="pulls.auto-merge.settings">
           <Settings link={link} />
         </Disclosure>

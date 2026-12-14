@@ -55,6 +55,14 @@ A missed reuse is a defect unless the pull request names the element and the dif
 A hard requirement, or a contradiction of `CONTRIBUTING.md`, stays a defect even when the pull request discusses it.
 Zero defects means no such violation remains.
 
+## The pull request text
+
+Both review runs read the title and text of the pull request as they stand on GitHub at the reviewed head.
+A title or text that breaks the rule in `CONTRIBUTING.md` ("Pull request text", read at the base revision) is a defect of the pull request, as a defect of its diff is.
+That includes a title without the session prefix, a summary over its bound or without its `EN:` label, a missing, empty or repeated `Production impact` or `Depends on` in a pull request that is not Markdown-only, a Markdown-only pull request without `Production impact: none — docs only`, and visible text after the sections outside `<details>`.
+It also includes a line of the pull request template that a section does not show once as `- <name>: <answer>`, a line without an answer or with the template's placeholder, and a `none` without a reason of at least three words.
+The finding names the part and the fix; the release pull requests of the release automation are exempt, as `CONTRIBUTING.md` says.
+
 ## Every view in one place (web client)
 
 This is a hard rule of the owner ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61)).
@@ -279,9 +287,15 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   The key a
   device signs in with is none, as long as it opens nothing and can be re-issued without loss, nor are keys that are created inside a VM and
   end with it (A25).
-- A change offers a VM larger than fits on an M6 Mac mini with 32 GB of RAM, adds a fixed size in place of freely
-  chosen CPU cores and RAM, or lets a customer choose the hardware (E-79, [KONZEPT](docs/platform/KONZEPT.md#e-79)).
-- A change records an exception to E-62, E-76, E-78 or E-79, weakens their text, adds an entry to `SERVICES` or
+- A change offers a VM size other than the sizes of the class table (class M6, the class sold: 1, 2, 4, 8 or 12 CPU cores,
+  2 GiB RAM per core and all the device's VM memory at 12; class M5: 1, 2, 4, 8 or 16), keeps a list of sizes outside `contracts/vm/packages.json`, takes
+  a size input other than the number of cores (a size name, a free RAM or disk value, a rounding, fallback or default
+  for a request), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
+  32 GB of RAM, or lets a customer choose the hardware (E-84 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-84),
+  [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
+  Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085
+  names.
+- A change records an exception to E-62, E-76, E-78, E-79 or E-84, weakens their text, adds an entry to `SERVICES` or
   `DEVIATIONS` of `tests/platform/test_runner_only_hosts_vms.py` or removes one from its `RULE_TEXTS`.
   Only the owner
   changes these rules.
@@ -321,6 +335,15 @@ Each of these is a defect:
 
 Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
 the inventory, which move a decision to the hub and shrink the allow-list.
+
+## Switching a feature on or off is a one-line change
+
+The rule of the same name in [CONTRIBUTING.md](CONTRIBUTING.md) and rule 6 of the [A38 pull request quality rules](docs/a38.md#pull-request-quality-rules) hold.
+Each of these is a defect:
+
+- An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
+- A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
+- A document, comment or example the pull request adds or changes states which environment has a switch on or off.
 
 ## Test coverage
 

@@ -49,6 +49,14 @@ EXCEPTIONS = {
     "mcp": "a server on stdin and stdout for a chat program (test_mcp, test_realhub_mcp)",
     "install-connector": "writes the connector into the chat program's configuration of this computer (test_mcp)",
     "passkey add": "opens the user's browser for the new passkey (test_security)",
+    "mailbox signin": "opens the user's browser for the sign-in at the mail provider and waits for its answer "
+    "(test_mailsignin)",
+    "workflow save": "reads the admin's workflow file of this computer (test_workflows_realhub)",
+    "task move": "names a status of a workflow of its own, which no topic of the prepared account uses: under the "
+    "built-in default workflow every status name is unknown (test_workflows_realhub)",
+    "host on": "serves the laptop bridge until it is switched off (test_hostbridge_realhub)",
+    "vault telegram": "signs in at Telegram on this computer with the app's ID, the phone number and the code Telegram "
+    "sends (test_vault_telegram)",
     "github connect": "would take the token of the GitHub CLI logged in on the computer of the test (test_devicereq)",
     "subscriptions add-many": "reads the user's file of subscriptions and mailboxes (test_subscriptions_parallel)",
     "optimize adopt": "takes the answer of a process analysis task, which this account has none of (test_optimize)",
@@ -56,8 +64,14 @@ EXCEPTIONS = {
     "its hub requests through the relay (test_telegram_prompt, guest orchestrator test_telegram)",
 }
 # Commands whose example runs for an agent alone, with its one organization and workgroup put in: without `--org` and
-# `--wg` the window commands take the account's only organization, and the account of the other examples is in several.
-ALONE = ("window install", "window new")
+# `--wg` the window commands and the milestone commands that name a milestone take the account's only organization
+# (ADR-1049), and the account of the other examples is in several.
+ALONE = (
+    *("window install", "window new"),
+    *("milestone show", "milestone edit", "milestone close", "milestone link-pr", "milestone unlink-pr"),
+    *("milestone link-task", "milestone unlink-task", "milestone item add", "milestone item done"),
+    "milestone item remove",
+)
 # Commands that change the account for the ones after them: run in this order at the end.
 LAST = ("task view delete", "task close", "wg archive", "member remove", "org leave", "agents revoke", "recover")
 # Commands whose example changes what the examples after it name: the example that puts it back, run right after it.
@@ -108,8 +122,8 @@ CHOICE = re.compile(r"\[([^\[\]]*\s\|\s[^\[\]]*)\]|(?<![<\w-])[\w-]+(?:\|[\w-]+)
 
 def variants(example: str) -> list[str]:
     """The example with its optional parts, once with each alternative of its choices (the n-th run takes the n-th
-    alternative of every choice, or its last)."""
-    text = re.sub(r"\s\.\.\.(?=\]|$)", "", example)
+    alternative of every choice, or its last). A repeatable argument (`<owner/name>...`, `[--tag X ...]`) runs once."""
+    text = re.sub(r"(?:\s|(?<=>))\.\.\.(?=\]|\s|$)", "", example)
     choices = [
         (match.group(1) or match.group(0)).split(" | " if match.group(1) else "|") for match in CHOICE.finditer(text)
     ]
@@ -220,8 +234,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
     recovery code to `recover`."""
     ada, ada_id = alone(real, "Ada")
     bob, bob_id = alone(real, "Bob")
-    org = str(run_ok(ada, "org", "create", "--name", "Acme")["org_id"])
-    wg = str(run_ok(ada, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(run_ok(ada, "org", "create", "--session-vm-cpus", "4", "--name", "Acme")["org_id"])
+    wg = str(run_ok(ada, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     device, _seq = real.fleet.platform_device()
     real.fleet.platform.post({"type": "org_platform_access", "org": org, "granted": True})
     run_ok(ada, "device", "assign", "--wg", wg)
@@ -229,6 +243,8 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
     entry = run_ok(ada, "whiteboard", "add", "--org", org, "--wg", wg, "--text", "A note")
     invited = run_ok(ada, "org", "invite", "--org", org)
     assert run_ok(bob, "org", "join", stdin=str(invited["invite_link"]))["org_id"] == org
+    # the second member reads the workgroup, as a watcher another person adds must (`task watchers --add`, ADR-906 §9)
+    run_ok(ada, "wg", "grant", "--wg", wg, "--user", bob_id, "--access", "read")
     second = run_ok(ada, "org", "invite", "--org", org)
     # a direct message of the second member to the account's own user (`message read`, `message reply`; ADR-1050)
     message = run_ok(bob, "message", "send", "--org", org, "--to", ada_id, "--text", "Can you look at the login bug?")
@@ -261,6 +277,9 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<next_before>": "1",
         "<owner>": "octo-org",  # a pull request address: https://github.com/<owner>/<name>/pull/<n>
         "<n>": "7",
+        "<owner/name>": "octo-org/demo",  # a repository of the overview (ADR-1035): not watched, refused on the merits
+        "<time>": "2026-12-01T00:00:00.000Z",  # `repo overview --since`: the hub's time form
+        "<YYYY-MM-DD>": "2027-03-31",  # `milestone create --target`, `milestone edit --target`: a day (ADR-1049)
         "<seq>": "0",
         "<account_code>": str(run_ok(bob, "status")["account_code"]),
         "<agent_id>": str(uuid7()),

@@ -18,7 +18,10 @@
   of the registration answer: the task's model as a required model, the model of the binding it takes over from its
   parent, ADR-791, or the owner's default) - when nothing of the answer is remembered any more, the model its entry
   of the device state names (`listed_model`) -, and only without either the model its parent runs on; a child whose
-  order names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). The
+  order names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). When the
+  hub named the model of such a child as the one of the task owner's setting for subagents (`child_model.source`,
+  ADR-1032 section 3), its `subagent.request` fails with a sentence that names the model, the setting and the two
+  ways on (`orders.setting_failure`), instead of answering the ID of a session that failed. The
   request amender
   (`amend`, `session_request.py`) gives it the initial prompt `"Purpose: <purpose>\\n\\n<prompt>"` (prompt ID =
   operation ID) with the child's sender line (ADR-083 section 1, `prompts.speaker.for_child`: written by the parent
@@ -109,7 +112,7 @@ from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import listed
 from agent_runner.sessions import records
-from agent_runner.sessions.desired import Desired, desired_sessions
+from agent_runner.sessions.desired import Desired, desired_sessions, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
@@ -215,6 +218,8 @@ def child_desired(
     model_id: object = None,
     order: orders.Order | None = None,
     decided: orders.ChildModel | None = None,
+    *,
+    vm_cpus: int | None = None,
 ) -> Desired:
     """The child's start as the session start needs it. The hub lists the child only with a later desired state;
     its model access is the access order the registration answer named for it (`order`: `child_access`, ADR-818
@@ -222,10 +227,13 @@ def child_desired(
     without an order gets no access (`access_order_missing`). The model is the requested one - then required: the
     hub decided the access for it (`child_model` of the registration), and the runner's check refuses an ordered
     access that does not serve it (`Desired.model_required`) -, else the model the hub decided the child's access
-    for (`decided`: `child_model` of the registration answer, `orders.model_pref`): the task's model as a required
-    model (ADR-641 section 2: every session of the task runs it, also a subagent that names none), or the owner's
-    default as a preference. Only without either - an answer that names no model - it is the model its parent runs
-    on, a preference. The access preference only fills the entry: the parent's recorded access."""
+    for (`decided`: `child_model` of the registration answer, `orders.model_pref`): the model of the task owner's
+    setting for subagents as a required model (ADR-1032 section 2: before the task's), else the task's model as a
+    required model (ADR-641 section 2: every session of the task runs it, also a subagent that names none, while
+    that setting is null), or the owner's default as a preference. Only without any of them - an answer that names
+    no model - it is the model its parent runs on, a preference. The access preference only fills the entry: the
+    parent's recorded access. `vm_cpus` is the size of a new VM of the child: the hub's `vm_cpus` of the entries of
+    its workgroup (`desired.workgroup_cpus`)."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     model, required = orders.model_pref(decided, parent.model_id)
@@ -242,6 +250,7 @@ def child_desired(
         owner_id=parent.owner_id,
         model_access_pref=parent.model_access,
         model_id_pref=model,
+        vm_cpus=vm_cpus,
         model_required=required,
         access=order,
     )
@@ -364,7 +373,9 @@ class Subagents:
         order = orders.remembered(self.env.context, child)
         decided = orders.remembered_model(self.env.context, child)
         requested = ctx.params.get("model_id")
-        desired = child_desired(parent, child, requested, order, decided)
+        desired = child_desired(
+            parent, child, requested, order, decided, vm_cpus=workgroup_cpus(self.env.desired, parent.wg_id)
+        )
         if decided is None and not (isinstance(requested, str) and requested):
             # no model of the registration answer is remembered, and the request names none: the model of the
             # child's entry when the device state lists it, never silently the parent's (`listed_model`)
@@ -390,6 +401,14 @@ class Subagents:
             await self.forget_started(child)
         self.line(f"started child_session_id={child} parent_session_id={parent.id} operation_id={op.id}")
         self.wake()
+        async with store_session(self.env.db) as conn:
+            started = await records.get(conn, child)
+        unserved = orders.setting_failure(decided, order, None if started is None else started.state)
+        if unserved is not None:
+            # the hub named the model as the one of the owner's setting for subagents and ordered no access for it:
+            # the parent learns where the model came from and what to do (ADR-1032 section 3)
+            self.line(f"setting_model_unserved child_session_id={child} operation_id={op.id}")
+            raise OperationFailed("upstream_error", message=unserved)
         return {"session_id": child}
 
     async def forget_started(self, child: str) -> None:

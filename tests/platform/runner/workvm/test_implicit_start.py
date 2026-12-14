@@ -37,7 +37,7 @@ THIRD = "0193000a-0000-7000-8000-0000000000a7"
 """A second main session of the task (no parent)."""
 FOURTH = "0193000a-0000-7000-8000-0000000000a8"
 """A third main session of the task."""
-EXEC = {"command": "true", "sync": "none"}
+EXEC = {"command": "true", "sync": "none", "cpus": 4}  # a call that may start a VM names its cores (`vm_size`)
 STARTED_AT = "2026-11-23T10:00:00.000Z"
 DID_NOT_START = "No work VM could be obtained: The work VM did not start."
 
@@ -151,7 +151,10 @@ def test_calls_during_the_start_answer_starting_promptly_and_join_it(
         elapsed = time.monotonic() - begun
         while gate.waiting == 0:  # the start reached the clone
             await asyncio.sleep(0.01)
-        answers = [first, await vms.call(None, session(THIRD), "workvm_browse", {"url": "https://example.test/"})]
+        answers = [
+            first,
+            await vms.call(None, session(THIRD), "workvm_browse", {"cpus": 4, "url": "https://example.test/"}),
+        ]
         refused = []
         others = (("workvm_output", {"job_id": "j-000000000000"}), ("workvm_sync", {"direction": "to_vm"}))
         for tool, arguments in others:
@@ -243,10 +246,9 @@ def test_status_reports_a_start_that_waits_in_the_queue(world: World, monkeypatc
             "workvm_id": answer["workvm_id"],
             "state": "starting",
             "scope": "task",
-            "size": "standard",
             "cpus": 4,
             "memory_mib": 8192,
-            "disk_gib": 50,
+            "disk_gib": 60,
             "created_at": STARTED_AT,
             "last_used_at": STARTED_AT,
             "started_at": STARTED_AT,
@@ -293,7 +295,7 @@ def test_a_session_with_its_own_vm_is_not_held_by_the_start_of_the_task_vm(
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
         await current_guest_vm(vms)
-        own = await vms.request(session(THIRD), {"scope": "session"})
+        own = await vms.request(session(THIRD), {"cpus": 4, "scope": "session"})
         vms.deps.base_for = gate.base_for
         starting = await vms.call(None, session(), "workvm_exec", EXEC)
         ran = await vms.call(None, session(THIRD), "workvm_exec", EXEC)
@@ -422,7 +424,7 @@ def test_a_vm_obtained_by_request_clears_a_kept_failure(world: World, monkeypatc
         await current_guest_vm(vms)
         await fail_unobserved(world, vms, session())
         kept = ("task", TASK) in vms.start_failed
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         cleared = ("task", TASK) not in vms.start_failed
         await vms.release(session(), {})
         monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 10.0)
@@ -470,12 +472,12 @@ def test_a_request_clears_only_the_failure_of_the_scope_that_gets_the_vm(
         await current_guest_vm(vms)
         await fail_unobserved(world, vms, session())
         failed = vms.start_failed[key]
-        await vms.request(session(), {"scope": "session"})
+        await vms.request(session(), {"cpus": 4, "scope": "session"})
         kept = key in vms.start_failed
-        await vms.request(session(THIRD), {})
+        await vms.request(session(THIRD), {"cpus": 4})
         cleared = key not in vms.start_failed
         vms.start_failed[key] = failed  # kept again while the task VM exists
-        result = await vms.request(session(THIRD), {})
+        result = await vms.request(session(THIRD), {"cpus": 4})
         return kept, cleared, result["created"], key in vms.start_failed
 
     assert world.run(body) == (True, True, False, False)
@@ -753,15 +755,38 @@ def test_a_restart_forgets_the_start(world: World) -> None:
 
 def test_the_join_wait_fits_the_guest_budget() -> None:
     now = time.monotonic()
-    assert manager_module._join_seconds("workvm_exec", {}, now) == pytest.approx(15.0, abs=0.5)
-    assert manager_module._join_seconds("workvm_exec", {"wait_seconds": 0}, now) == pytest.approx(2.0, abs=0.5)
-    assert manager_module._join_seconds("workvm_browse", {}, now) == pytest.approx(15.0, abs=0.5)
-    assert manager_module._join_seconds("workvm_browse", {}, now - 30) == 0.0
+    assert manager_module._join_seconds(
+        "workvm_exec",
+        {
+            "cpus": 4,
+        },
+        now,
+    ) == pytest.approx(15.0, abs=0.5)
+    assert manager_module._join_seconds("workvm_exec", {"cpus": 4, "wait_seconds": 0}, now) == pytest.approx(
+        2.0, abs=0.5
+    )
+    assert manager_module._join_seconds(
+        "workvm_browse",
+        {
+            "cpus": 4,
+        },
+        now,
+    ) == pytest.approx(15.0, abs=0.5)
+    assert (
+        manager_module._join_seconds(
+            "workvm_browse",
+            {
+                "cpus": 4,
+            },
+            now - 30,
+        )
+        == 0.0
+    )
 
 
 def test_the_queue_position_of_a_start(world: World) -> None:
     async def body(vms: WorkVms) -> list[int | None]:
-        start = Starting(vms._starting(session(), "task", "wvm-0000000b"))
+        start = Starting(vms._starting(session(), "task", "wvm-0000000b", 4))
         found = [vms._queue_position(start)]
         start.ticket = "gone"
         found.append(vms._queue_position(start))
@@ -782,7 +807,7 @@ def test_the_scope_of_an_implicit_start() -> None:
 
 def test_every_phase_of_a_cold_start_is_logged_and_counted(world: World) -> None:
     async def body(vms: WorkVms) -> manager_module.StartTimes:
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         return vms.start_times
 
     times = world.run(body)
@@ -806,7 +831,7 @@ def test_a_start_from_the_warm_pool_is_counted_without_clone(world: World) -> No
 
     async def body(vms: WorkVms) -> manager_module.StartTimes:
         assert await vms.pool_pass() == 1
-        await vms.request(session(), {})
+        await vms.request(session(), {"cpus": 4})
         return vms.start_times
 
     times = world.run(body)

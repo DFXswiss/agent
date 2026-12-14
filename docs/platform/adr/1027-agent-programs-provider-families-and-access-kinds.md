@@ -16,9 +16,7 @@ except the window (section "Amendment (2026-12-14, pull request #1069)").
 Statements above that it changes for
 `openai` carry the marker "Amended 2026-12-14 for `openai`": the Summary, decision 1 of section 1, sections 3, 6, 7
 and 9, rows c and d of section 12, section 13, the first alternative and the second consequence.
-It widens the open
-deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai`, resting on the owner's decision as the owner's
-instruction of 14.12.2026 reads it (amendment, point 2).
+It widens the open deviation of rule [E-62](../KONZEPT.md#e-62) to the family `openai` by decision A of 14.12.2026, which the owner's orchestrator chose and reported, with the owner's words „entscheide das selbst“, in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), limited until ADR-538 P6 and bound by four conditions (amendment, point 2; recorded with pull request #1176).
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -44,9 +42,9 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
   Pull request #1027 replaces it; section 10 lists what
   was carried over.
 - On 2026-12-12 the owner decided the seven points of the next section.
-  They are rule
-  [E-81](../KONZEPT.md#e-81) of part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
-  wording, [part D](../KONZEPT.md#teil-d--pflege) rule 4).
+  They are rule [E-81](../KONZEPT.md#e-81) of
+  [part B](../KONZEPT.md#teil-b--regeln-und-entscheide-des-auftraggebers), which amends
+  [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its wording, [part D](../KONZEPT.md#teil-d--pflege) rule 4).
 
 ## Decision
 
@@ -93,7 +91,7 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
 ### 2. Identifiers (the specification the code follows)
 
 - Name: Feature switch
-  - Values: `multi_agent` in `src/agent_hub/features.json`: `dev` true, `local` true, `stg` false, `prd` false
+  - Values: `multi_agent` in `src/agent_hub/features.json`, one line per environment
 - Name: `agent_program`
   - Values: `claude-code`, `codex-app-server`, `antigravity-cli`
 - Name: Device runtime feature
@@ -232,6 +230,11 @@ Every other triple is refused (`400 request_invalid`).
   The guest refuses the same starts with the same cause should one come.
   *Amended 2026-12-14 for
   `openai` (amendment, point 1): this holds for the third program only.*
+  Amended 2026-12-14 (owner decision 14.12.2026, pull request #1072): these three refusals hold only for the third
+  program (`antigravity-cli`).
+  A task pinned to the second program (`codex-app-server`) runs subagents (a new session
+  of the same program at depth + 1, `combinations.FULL_PROGRAMS`), sessions with a rights profile and the successor
+  that restores a checkpoint like a task of the first program (section 13).
 - **No fallback.**
   When the combination cannot run, the session fails with `combination_unavailable` and its `detail`:
   `feature_off` (the switch `multi_agent` is off), `credential` (the owner has no record of the pinned kind for the
@@ -304,7 +307,7 @@ Every other triple is refused (`400 request_invalid`).
 
 ### 8. The feature switch
 
-`multi_agent` in `src/agent_hub/features.json` (`dev` true, `local` true, `stg` false, `prd` false).
+`multi_agent` in `src/agent_hub/features.json` (one line per environment).
 Off: everything
 behaves as before this decision: a request that names a combination other than `claude-code` with `claude` or
 `openrouter` is refused with `409 combination_unavailable` `feature_off` (never silently changed), a task of such a
@@ -401,7 +404,7 @@ A request that names another program for such a task is `400
 request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is never pinned at all.
 A workgroup
 default of another program does not apply to a captured task, an analysis or a window: it takes `claude-code` with
-the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.first_program`).
+the creator's current access (section 5) and the program's default model (`agent_hub.agents.defaults.within`).
 A session of a task pinned to another program never becomes the main
 orchestrator (`409 orchestrator_unavailable`, reason `program`).
 
@@ -413,6 +416,30 @@ from its checkpoint - the successor after a device failure or after a move off a
 `restore`).
 The hub refuses them before any device is asked (section 6); a follow-up session on the same device that
 resumes nothing is not affected.
+
+Amended 2026-12-14 (owner decision 14.12.2026, pull request #1072): the second agent program runs exactly like the
+first.
+What this section limits holds now as follows:
+
+- **Captured tasks and analyses** run the first and the second program (`combinations.FULL_PROGRAMS`); the third
+  program they name is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives
+  them the first program with the creator's current access (`agent_hub.agents.defaults.within`).
+- **The main orchestrator**: a session of a task pinned to the first or the second program may become it; the second
+  program's configuration carries the orchestrator's second MCP server while its session is the claimed orchestrator.
+  Only a task pinned to the third program keeps the reason `program`.
+- **Subagents, rights profiles, restore and the failover successor** run in tasks of the first and the second
+  program: a subagent is a new session of the task's program at depth + 1, a rights profile narrows the second
+  program's platform tools exactly as the first program's `--disallowedTools`, and the checkpoint of a session of the
+  second program is the rollout of its thread, sealed, restored and continued (`thread/resume`) through the same path
+  as the first program's checkpoint (`agent_kind` `codex-app-server`; it is restored only into a session of the same
+  program).
+  The details `subagents`, `profile` and `restore` remain only for the third program.
+- **A window of the agent tool** (`start: true`) runs only the first program, the one with a terminal frontend:
+  another known program it names is `409 combination_unavailable` with the reason `terminal_window` (follow-up #1074),
+  and a workgroup default of another program gives it the first program.
+- **The hosted orchestrator** keeps the first program: it is never pinned and runs on its owner's subscriptions.
+- A task handled by an orchestrator session runs only the first program (the owner's decision of 2026-12-13,
+  ADR-1012 section 1); another program it names is `400 request_invalid` at `/agent_program`.
 
 ## Sources
 
@@ -640,16 +667,20 @@ only; the third program (`antigravity-cli`, family `google`) keeps every section
    **This widens the open deviation of rule [E-62](../KONZEPT.md#e-62)
    ([open deviations](../KONZEPT.md#d-offen)) to the family `openai`**: two new credential kinds are opened by runner
    devices and handed to the guest's gateway, and the OpenAI login and renewal run on the first program's paths.
-   Under
-   [E-78](../KONZEPT.md#e-78) point 8 only the owner may widen an open deviation; the widening rests on the owner's
-   decision of 14.12.2026 as the owner's instruction of that day reads it.
-   The owner's wording is only the German
-   sentence quoted above.
-   The instruction of 14.12.2026, which the platform verified as sent by the owner through the
-   owner's own agent, reads that sentence as follows (that agent's reading, in neutral words): "keep security parity:
-   a key of the second program is handled exactly like a credential of the first program is handled today" (recorded as the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78)).
-   The widened deviation ends for both programs with the same package
-   P6 of ADR-538, not earlier and not later.
+   Under [E-78](../KONZEPT.md#e-78) point 8 only the owner may widen an open deviation.
+   **Decision A (amended 2026-12-14):** the instruction of 14.12.2026 (10:05 UTC) was verified by the platform as the owner's instruction, sent through the owner's orchestrator.
+   It reports the owner's words „entscheide das selbst“ and, in the same text, the orchestrator's choice of decision A with its four conditions.
+   So the party that reports the delegation is the party that made the choice, the orchestrator; the owner sent that instruction (platform-verified).
+   Decision A: runner devices may open `openai_api_key` and `openai_subscription` on the direct path exactly as they open the first program's credentials.
+   This replaces decision 1 of 12.12.2026 ("never through a runner device") for the family `openai` and holds only until package P6 of ADR-538, which ends it for both programs.
+   It widens the E-62 deviation; four conditions bind it:
+   1. every protection of the first program's credentials applies to these records as well, proven by the same tests, extended to them;
+   2. this record (and the addendum of 2026-12-14 to [E-78](../KONZEPT.md#e-78));
+   3. DEV first; staging and production only through the normal release path, with `multi_agent` off there until the acceptance on DEV passed;
+   4. nothing else of the security model changes; if decision A would weaken a property the first program has today, the work stops and reports it.
+
+   The owner's earlier instruction of 14.12.2026 (06:39 UTC) says verbatim: "If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it."
+   Condition 4 of the instruction of decision A (10:05 UTC) implements that clause.
 3. **The OpenAI subscription is allowed.**
    A ChatGPT plan login (`openai` / `subscription`) is allowed like a Claude
    subscription.

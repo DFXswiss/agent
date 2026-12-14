@@ -221,6 +221,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "combination_fixed",
                         "combination_unavailable",
+                        "vm_size_invalid",
                     ],
                 }
             ],
@@ -327,8 +328,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}, {"type": "null"}],
             "workvm_id": [{"type": "string", "pattern": "^wvm-[0-9a-f]{8}$"}, {"type": "null"}],
             "job_id": [{"type": "string", "pattern": "^j-[0-9a-f]{12}$"}, {"type": "null"}],
+            "cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
         },
-        "required": ["stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id"],
+        "required": ["stage", "event", "basis", "reason", "result", "duration_ms", "workvm_id"],
     },
     "cloudflare.pages": {
         "properties": {
@@ -480,10 +482,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "credit.changed": {
         "properties": {
-            "kind": [{"type": "string", "enum": ["start", "grant", "set", "manual"]}],
+            "kind": [{"type": "string", "enum": ["start", "grant", "set", "manual", "purchase", "referral"]}],
             "amount_micro_usd": [{"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}],
             "balance_micro_usd": [{"type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991}],
             "actor": [{"type": "string", "enum": ["operator", "database", "hub"]}],
+            "sources": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
         },
         "required": ["kind", "amount_micro_usd", "balance_micro_usd", "actor"],
     },
@@ -524,6 +527,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "dfx_keys": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
         },
         "required": ["kind", "state_before", "vms", "requests", "dfx_keys"],
+    },
+    "device.vm_class": {
+        "properties": {
+            "vm_class": [{"type": "string", "pattern": "^[A-Z][A-Z0-9]{0,15}$"}],
+            "previous": [{"type": "string", "pattern": "^[A-Z][A-Z0-9]{0,15}$"}, {"type": "null"}],
+        },
+        "required": ["vm_class", "previous"],
     },
     "device_request.answered": {
         "properties": {
@@ -699,6 +709,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.key",
                         "milestone.profile",
                         "milestone.item",
+                        "task.worklog",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -1064,6 +1075,46 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "logql_sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
         },
         "required": ["operation_id", "owner_id", "attempt", "outcome"],
+    },
+    "mac_booking.assign": {
+        "properties": {
+            "booking_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["booking_id", "session_id"],
+    },
+    "mac_booking.book": {
+        "properties": {
+            "booking_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "hours": [{"type": "integer", "minimum": 24, "maximum": 168}],
+        },
+        "required": ["booking_id", "session_id", "hours"],
+    },
+    "mac_booking.end": {
+        "properties": {
+            "booking_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "minimum_until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["booking_id", "minimum_until"],
     },
     "mail.confirm": {
         "properties": {
@@ -1546,6 +1597,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1612,6 +1664,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1678,6 +1731,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1744,6 +1798,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1810,6 +1865,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1876,6 +1932,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -1942,6 +1999,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -2008,6 +2066,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -2074,6 +2133,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "device_short",
                         "host_offline",
                         "label_forbidden",
+                        "vm_size_invalid",
                     ],
                 },
                 {"type": "null"},
@@ -2236,6 +2296,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "conflict",
                         "combination_fixed",
                         "combination_unavailable",
+                        "vm_size_invalid",
                     ],
                 }
             ],
@@ -2324,9 +2385,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped"]}],
+            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting"]}],
             "attempt": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
             ],
             "reason": [
                 {
@@ -2385,6 +2447,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "protected": [{"type": "boolean"}],
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
+            "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
         },
         "required": ["epoch", "event", "attempt", "reason", "code"],
     },
@@ -2457,6 +2520,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["epoch", "role"],
+    },
+    "pr.assignee": {
+        "properties": {
+            "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "assignee_id": [
+                {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["epoch", "assignee_id"],
     },
     "pr.linked": {
         "properties": {
@@ -2835,6 +2911,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.queue": {"properties": {}, "required": []},
     "read.task.transitions": {"properties": {}, "required": []},
     "read.task.watchers": {"properties": {}, "required": []},
+    "read.task.worklogs": {"properties": {}, "required": []},
     "read.user.identity": {"properties": {}, "required": []},
     "read.user.lookup": {"properties": {}, "required": []},
     "read.vault.item": {"properties": {}, "required": []},
@@ -2848,6 +2925,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.device_candidates": {"properties": {}, "required": []},
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
+    "read.workgroup.mac_booking": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
@@ -3399,6 +3477,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "model_access": [{"type": "string", "enum": ["auto", "subscription", "api_key", "platform"]}],
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
+            "subagent_model_id": [
+                {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"},
+                {"type": "null"},
+            ],
             "locale": [{"type": "string", "enum": ["de", "en"]}],
             "own_to_dfx": [{"type": "boolean"}],
             "operator_to_platform": [{"type": "boolean"}],
@@ -3437,6 +3519,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.key",
                         "milestone.profile",
                         "milestone.item",
+                        "task.worklog",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -3563,6 +3646,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "key_number": [{"type": "integer", "minimum": 1, "maximum": 999999999}, {"type": "null"}],
+            "estimate_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "remaining_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
         },
         "required": [],
     },
@@ -3719,6 +3804,47 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "source": [{"type": "string", "enum": ["manual", "creator", "assignee", "mention", "rule"]}],
         },
         "required": ["user_id", "source"],
+    },
+    "task.worklog": {
+        "properties": {
+            "worklog_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "started_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 60, "maximum": 604800}],
+            "replaces_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "replaced_seconds": [{"type": "integer", "minimum": 60, "maximum": 604800}],
+            "remaining_before": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "remaining_after": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+        },
+        "required": ["worklog_id", "user_id", "started_at", "seconds", "remaining_before", "remaining_after"],
+    },
+    "task.worklog_void": {
+        "properties": {
+            "worklog_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "seconds": [{"type": "integer", "minimum": 60, "maximum": 604800}],
+            "remaining_before": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "remaining_after": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+        },
+        "required": ["worklog_id", "user_id", "seconds", "remaining_before", "remaining_after"],
     },
     "telegram.status": {
         "properties": {
@@ -4034,6 +4160,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}, {"type": "null"}],
             "vm_per_task": [{"type": "boolean"}],
+            "session_vm_cpus": [{"type": "integer", "minimum": 1, "maximum": 16}],
         },
         "required": ["device_id", "vm_id"],
     },

@@ -20,6 +20,7 @@ import { BUTTON, PRIMARY } from './DevicePicker';
 import { LoginFlow } from './LoginFlow';
 import { Mailbox } from './Mailbox';
 import { ModelAccess } from './ModelAccess';
+import '../../../../core/i18n/lazy/credentials';
 
 export function CredentialsSection() {
   const { app } = useAppEnv();

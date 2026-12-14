@@ -8,8 +8,10 @@ verified bodies (with the time of their event) and gives:
 
 - **test runs**, the newest state of each run: requested at (its start once the VM was ready, `started_at`, minus the
   wait), waiting until its VM was ready (`ready_ms`), run time (`duration_ms`; while it runs, the time since its start),
-  result (`state`; an `error` with reason `vm_lost` is `lost`) and the size it reserved (cores and MiB of the size,
-  from the hub's `sizes`; null for a size it does not name). A run still waiting for its VM has no event yet: it
+  result (`state`; an `error` with reason `vm_lost` is `lost`) and the size it reserved: the cores and MiB of a run
+  of the VM packages (1 core, 2 GiB RAM and 15 GiB disk each, owner rules of 2026-12-14), for a run written before
+  them the cores and MiB of its old size name from the hub's `sizes` (history; null for a size it does not name;
+  `size` names the old name, null for a run of the packages). A run still waiting for its VM has no event yet: it
   appears once its VM is ready;
 - **jobs**, the newest state of each job: a work VM's waiting time is the time from its request (`requested_at` of its
   state, before any wait in the capacity queue; from an older runner the earliest `started_at`) to its `created` state
@@ -47,6 +49,15 @@ def _counts(results: Iterable[str]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def _capacity(run: Mapping[str, Any], sizes: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The cores and MiB a test run reserved: its own `cpus` and `memory_mib` (a run of the VM packages), else the
+    hub's figures of its old size name (history), else None."""
+    if isinstance(run.get("cpus"), int) and isinstance(run.get("memory_mib"), int):
+        return {"cpus": run["cpus"], "memory_mib": run["memory_mib"]}
+    capacity = sizes.get(str(run.get("size")))
+    return capacity if isinstance(capacity, dict) else None
+
+
 def test_runs(
     items: Iterable[tuple[str, Mapping[str, Any]]], now: int, sizes: Mapping[str, Any]
 ) -> list[dict[str, Any]]:
@@ -55,7 +66,7 @@ def test_runs(
     `sizes`: the hub's cores and MiB of each size."""
     rows = []
     for run in _latest(items, "run_id").values():
-        capacity = sizes.get(str(run["size"]))
+        capacity = _capacity(run, sizes)
         lost = run["state"] == "error" and run["reason"] == "vm_lost"
         started = _ms(run["started_at"])
         ran = max(0, now - started) if run["state"] == "running" else int(run["duration_ms"])
@@ -66,9 +77,9 @@ def test_runs(
                 "waiting_ms": int(run["ready_ms"]),
                 "run_ms": ran,
                 "result": LOST if lost else run["state"],
-                "size": run["size"],
-                "cpus": capacity["cpus"] if isinstance(capacity, dict) else None,
-                "memory_mib": capacity["memory_mib"] if isinstance(capacity, dict) else None,
+                "size": run.get("size"),
+                "cpus": capacity["cpus"] if capacity is not None else None,
+                "memory_mib": capacity["memory_mib"] if capacity is not None else None,
             }
         )
     return sorted(rows, key=lambda row: (row["requested_at_ms"], row["run_id"]), reverse=True)
@@ -87,7 +98,7 @@ def vm_waits(states: Iterable[tuple[str, Mapping[str, Any]]], now: int) -> dict[
             {"requested": asked, "ready": None, "since": None, "ended": None, "up_ms": 0},
         )
         vm["requested"] = min(vm["requested"], asked)
-        vm.update(size=state["size"], cpus=int(state["cpus"]), memory_mib=int(state["memory_mib"]))
+        vm.update(size=state.get("size"), cpus=int(state["cpus"]), memory_mib=int(state["memory_mib"]))
         if state["state"] == "created":
             vm["ready"] = _ms(ts) if vm["ready"] is None else vm["ready"]
             vm["since"] = _ms(ts) if vm["since"] is None else vm["since"]

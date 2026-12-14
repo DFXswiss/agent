@@ -117,7 +117,7 @@ a reply takes its organization and its other person from the verified message on
 
 ### 6. Feature switch
 
-Every route of this ADR belongs to the feature `direct_messages` (on in `dev` and `local`, off in `stg` and `prd`).
+Every route of this ADR belongs to the feature `direct_messages` (`src/agent_hub/features.json`).
 While it is off the routes do not exist (`404 not_found`, like any unknown path), the agent tool and its MCP tool refuse
 before they send anything (`hub_refused`, reason `direct_messages_off`) and the web client offers nothing
 (`featureOn(config, "direct_messages")`).
@@ -143,8 +143,7 @@ that element is reused as it is.
 - `src/agent_hub/features.py`: `DIRECT_MESSAGES = "direct_messages"`, in `FEATURES`.
   No entry in `KIND_FEATURES` (the
   message is no sealed event kind).
-- `src/agent_hub/features.json`: `"direct_messages": {"environments": {"dev": true, "stg": false, "prd": false,
-  "local": true}}`.
+- `src/agent_hub/features.json`: the switch `direct_messages`, one line per environment.
 - `GET /v1/config` publishes it: `features.direct_messages` (bool).
   In `contracts/api/config.response.json` it is
   optional, because a hub older than the feature does not send it; a client reads its absence as off.
@@ -378,4 +377,4 @@ Not visible: the text, `DMK`.
 
 - Two members of an organization write to each other end-to-end encrypted; the hub stores and counts, but cannot read.
 - A message stays readable for exactly the readers it was sealed for.
-- Behind the switch; on in DEV only.
+- Behind the switch `direct_messages`.

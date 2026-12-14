@@ -12,6 +12,7 @@
 | `GET /v1/tasks/{task}/logs/{object}`, `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` (KOR-43) | `task:read` |
 | `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, `GET /v1/workgroups/{wg}/pr-links` | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-links`, `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | `wg:write` |
+| `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` (`store.set_assignee`) | `task:write` |
 | `POST /v1/device/pr-involvement` (ADR-650, `agent_hub.contexts.involvement`) | `device:session` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
@@ -84,7 +85,9 @@ class ChunkRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     session_id: Uuid7
     ct: str
-    kind: Literal["context", "log", "workspace"] = "context"
+    kind: Literal["context"] = "context"
+    """Only a checkpoint: the hub stores no log and no workspace copy (owner decision of 2026-12-12, ADR-080 and
+    ADR-631 addenda); `log` and `workspace` are refused `400 request_invalid` at `/kind`."""
     size: int | None = Field(default=None, ge=1, le=MAX_SAFE)
     """The sealed bytes of the whole object (its manifest's `size`): an object declared above its limit is refused at
     its first chunk (`store.put_chunk`)."""
@@ -121,6 +124,7 @@ class WatchItem(BaseModel):
     notice: Notice | None = None
     auto_merge: ReportModel | None = None
     reason: watch.DeviceReason | None = None
+    text: list[watch.TextCode] | None = Field(default=None, max_length=len(watch.TEXT_CODES))
 
 
 class WatchRequest(BaseModel):
@@ -145,6 +149,14 @@ class LinkRequest(BaseModel):
     tag: Tag
     sealed: Sealed
     task_id: Uuid7
+
+
+class AssigneeRequest(BaseModel):
+    """Body of `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`: the responsible person of the link, null for
+    the responsible person of its task (`store.set_assignee`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    assignee_id: Uuid7 | None
 
 
 DeviceRole = Literal[
@@ -198,8 +210,6 @@ def _limits(context: HubContext) -> store.Limits:
         max_object_bytes=config.context_max_object_bytes,
         org_bytes=config.context_org_bytes,
         keep=config.context_keep,
-        log_org_bytes=config.log_org_bytes,
-        log_max_object_bytes=config.log_max_object_bytes,
     )
 
 
@@ -245,7 +255,6 @@ async def put_chunk(
                 ct=ct,
                 now=now,
                 limits=limits,
-                kind=body.kind,
                 size=body.size,
             ),
         )
@@ -263,7 +272,7 @@ def _record_refusal(context: HubContext, device: UUID, refused: store.QuotaRefus
 @router.post("/v1/device/contexts/{object}/commit", auth="device", right="device:session")
 async def post_commit(context: Context, principal: ActiveDevice, object: str, body: CommitRequest) -> dict[str, Any]:
     object_id = path_id(object)
-    now, keep, log_keep = context.clock(), context.config.context_keep, context.config.log_keep
+    now, keep = context.clock(), context.config.context_keep
     return await _device_work(
         context,
         principal,
@@ -276,7 +285,6 @@ async def post_commit(context: Context, principal: ActiveDevice, object: str, bo
             sig=body.sig,
             now=now,
             keep=keep,
-            log_keep=log_keep,
         ),
     )
 
@@ -287,7 +295,7 @@ async def get_object(context: Context, principal: ActiveDevice, object: str) -> 
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: store.get_object(connection, view, object_id, device),
+        lambda connection, view, _device: store.get_object(connection, view, object_id),
         read=True,
     )
 
@@ -303,7 +311,7 @@ async def get_chunk(context: Context, principal: ActiveDevice, object: str, inde
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: store.get_chunk(connection, view, object_id, number, device),
+        lambda connection, view, _device: store.get_chunk(connection, view, object_id, number),
         read=True,
     )
 
@@ -370,6 +378,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             item.notice,
             None if item.auto_merge is None else item.auto_merge.report(),
             item.reason,
+            None if item.text is None else tuple(item.text),
         )
         for item in body.items
     ]
@@ -578,6 +587,25 @@ async def delete_pr_link(
     user = cast(UUID, principal.principal_id)
     await asyncio.to_thread(_unlink, context, user, _link_path(wg, epoch, tag), context.clock())
     return {"deleted": True}
+
+
+def _assign(
+    context: HubContext, user: UUID, link: tuple[UUID, int, str], assignee: UUID | None, now: datetime
+) -> dict[str, Any]:
+    wg, epoch, tag = link
+    with transaction(context.pool) as connection:
+        # the right a task's person is changed with (`PUT /v1/tasks/{task}/fields`): `task:write` in its workgroup
+        rights.require(connection, user, rights.TASK_WRITE, wg_id=wg, write=True)
+        return store.set_assignee(connection, user, wg, epoch=epoch, tag=tag, assignee=assignee, now=now)
+
+
+@router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee", auth="browser", right="task:write")
+async def put_pr_link_assignee(
+    context: Context, principal: CurrentPrincipal, wg: str, epoch: str, tag: str, *, body: AssigneeRequest
+) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    assignee = None if body.assignee_id is None else UUID(body.assignee_id)
+    return await asyncio.to_thread(_assign, context, user, _link_path(wg, epoch, tag), assignee, context.clock())
 
 
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------

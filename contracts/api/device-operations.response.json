@@ -20,21 +20,17 @@
         "child_profile": {
           "anyOf": [
             {
-              "$ref": "../common.json#/$defs/agent_profile"
+              "$ref": "../common.json#/$defs/device_agent_profile"
             },
             {
               "type": "null"
             }
           ],
-          "description": "the child's effective profile (ADR-094 section 3), only when the registration named child_profile"
+          "description": "the child's effective profile (ADR-094 section 3) in the device's form (device_agent_profile: its fields beyond agent_profile only to a runner that announced profile.tools), only when the registration named child_profile or the requesting session is an orchestrator session (ADR-1012 section 2)"
         },
         "request_task_id": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "person.request (ADR-351): the task the hub captured for the person"
-        },
-        "handed_to": {
-          "$ref": "../common.json#/$defs/uuid",
-          "description": "test.run with workspace_copy (ADR-631 section 8): the device with room the hub handed the run to; it runs there and reports the operation, the session's device does not run it. Absent: the run starts on the session's device as today (the hub released the copy: kept, KONZEPT E-66)"
         },
         "child_elsewhere": {
           "type": "boolean",
@@ -64,11 +60,18 @@
                   "type": "null"
                 }
               ],
-              "description": "the model the child runs: once the order bound the child (an order with an access, ADR-791, ADR-818 section 11) the model of its binding - the model the access was decided for (the registration's child_model, else the task's, else the model of the binding it takes over from its parent, else the owner's default) when the catalog of the ordered kind allows it, else the default of that kind (the platform default for DFX access, null for a subscription or an API key); while the order bound nothing (no access) the model the registration named, else the task's, else the owner's default, null when none of them names one"
+              "description": "the model the child runs: once the order bound the child (an order with an access, ADR-791, ADR-818 section 11) the model of its binding - the model the access was decided for (the registration's child_model, else the model of the task owner's setting for subagents (ADR-1032), else the task's, else the model of the binding it takes over from its parent, else the owner's default) when the catalog of the ordered kind allows it, else the default of that kind (the platform default for DFX access, null for a subscription or an API key); while the order bound nothing (no access) the model the registration named, else the subagent setting's, else the task's, else the owner's default, null when none of them names one"
             },
             "required": {
               "type": "boolean",
-              "description": "the model is a required model: true for the model of the child's binding (also the owner's default or the parent's bound model, once the order bound the child to it), false when that binding names no model (model_id null); for a child the order bound nothing for (ADR-641 section 2) true for the registration's or the task's model, false for the owner's default, a preference"
+              "description": "the model is a required model: true for the model of the child's binding (also the owner's default or the parent's bound model, once the order bound the child to it), false when that binding names no model (model_id null); for a child the order bound nothing for (ADR-641 section 2) true for the registration's, the subagent setting's or the task's model, false for the owner's default, a preference"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "subagent_setting"
+              ],
+              "description": "ADR-1032: where the model came from when the request named none and the task owner's setting for subagents (settings.subagent_model_id) named it - a required model, before the task's model and the owner's default. Absent for every other model. The runner fails the subagent.request of such a child that no model access serves with a sentence that names the setting"
             }
           },
           "required": [
@@ -114,6 +117,51 @@
               },
               "required": [
                 "error"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "mac_booking": {
+          "description": "mac.request and mac.release while the hub decides bookings (switch mac_booking, a device that announced mac.booking; ADR-1106): the booking order the runner carries out - for mac.request the workgroup's booking the session now holds (booking_id), its end (ends_at, never before the end of its minimum period) and its minimum period in hours and the number of this assignment (holder_seq); for mac.release of the session that holds the booked Mac only booking_id. Absent: no booking decision, the Mac is ordered per task or session (ADR-325)",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "booking_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "ends_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "minimum_hours": {
+                  "type": "integer",
+                  "minimum": 24,
+                  "maximum": 10080
+                },
+                "holder_seq": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "booking_id",
+                "ends_at",
+                "minimum_hours",
+                "holder_seq"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "booking_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "booking_id"
               ],
               "additionalProperties": false
             }

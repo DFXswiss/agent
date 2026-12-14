@@ -70,7 +70,7 @@ VAULT = [{"item": ITEM, "name": "TOKEN"}, {"item": ITEM, "name": "KEY_FILE", "as
 
 
 async def exec_with(vms: WorkVms, vault: list[dict[str, Any]], **extra: Any) -> dict[str, Any]:
-    arguments = {"command": "./deploy.sh", "sync": "none", "vault": vault, **extra}
+    arguments = {"cpus": 4, "command": "./deploy.sh", "sync": "none", "vault": vault, **extra}
     return await vms.call(ENV, session(), "workvm_exec", arguments)
 
 
@@ -100,7 +100,9 @@ def test_the_items_reach_the_vm_only_in_the_job_spec(world: World, placed: list[
 
 def test_a_job_without_items_asks_nothing(world: World, placed: list[Any]) -> None:
     world.scripts["./deploy.sh"] = (b"ok\n", "exited", 0)
-    world.run(lambda vms: vms.call(ENV, session(), "workvm_exec", {"command": "./deploy.sh", "sync": "none"}))
+    world.run(
+        lambda vms: vms.call(ENV, session(), "workvm_exec", {"cpus": 4, "command": "./deploy.sh", "sync": "none"})
+    )
     assert placed == []
     assert "vault" not in world.started[0]
     assert "version" not in [command for _vm, command in world.shell_calls]
@@ -212,14 +214,11 @@ def run_ctx(params: dict[str, Any]) -> OperationContext:
 
 
 def runs(vms: WorkVms) -> testrun.TestRuns:
-    async def captured(*_args: Any) -> dict[str, Any] | None:
-        return None
-
     store = testrun.Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log)
-    return testrun.TestRuns(workvms=vms, store=store, capture=captured, capture_spool=None, poll_seconds=0.0)
+    return testrun.TestRuns(workvms=vms, store=store, poll_seconds=0.0)
 
 
-RUN = {"kind": "integration", "command": "npm test", "vault": [{"item": ITEM, "name": "REGISTRY_TOKEN"}]}
+RUN = {"cpus": 4, "kind": "integration", "command": "npm test", "vault": [{"item": ITEM, "name": "REGISTRY_TOKEN"}]}
 
 
 @pytest.fixture
@@ -324,7 +323,7 @@ def test_a_run_vm_of_an_older_work_image_ends_the_run_with_its_own_reason(
 
 def test_a_test_run_without_items_asks_nothing(world: World, placed: list[Any], steps: list[str]) -> None:
     world.scripts["npm test"] = (b"1 passed\n", "exited", 0)
-    result = world.run(lambda vms: runs(vms).execute(run_ctx({"kind": "unit", "command": "npm test"})))
+    result = world.run(lambda vms: runs(vms).execute(run_ctx({"cpus": 4, "kind": "unit", "command": "npm test"})))
     assert (result["state"], steps, placed) == ("passed", ["obtain"], [])
     assert "vault" not in world.started[0]
 
@@ -337,7 +336,9 @@ def test_a_dedicated_mac_takes_no_item() -> None:
 
     async def body() -> CallFailed:
         with pytest.raises(CallFailed) as failed:
-            await mac_manager.Macs.call(macs, ENV, session(), "workvm_exec", {"command": "true", "vault": VAULT})
+            await mac_manager.Macs.call(
+                macs, ENV, session(), "workvm_exec", {"cpus": 4, "command": "true", "vault": VAULT}
+            )
         return failed.value
 
     failed = asyncio.run(body())

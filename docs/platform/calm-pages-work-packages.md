@@ -421,7 +421,7 @@ Routes: `/settings`, `/settings/preferences`, `/settings/connections`, `/subscri
   `sections/org-skills/` (WP-3) and `sections/subscription-logins/` (#796),
   `web/src/ui/screens/platform-invites/`; catalogs `catalog/settings` (it also holds the title of the page
   "Organization skills" of WP-3), `catalog/passkeys`, `catalog/push`, `catalog/github`, `catalog/mailboxes`,
-  `catalog/credentials`, `lazy/platform-invites`, `catalog/platform-invitesnav`, `lazy/account`, `lazy/agents`,
+  `lazy/credentials`, `catalog/credentials-shell`, `lazy/platform-invites`, `catalog/platform-invitesnav`, `lazy/account`, `lazy/agents`,
   `lazy/pushview`, `lazy/mailbox`, `lazy/model`, `lazy/login-check`, `lazy/requests`, `lazy/telegram-bot`; specs `web/e2e/settings.spec.ts`, `passkeys.spec.ts`, `recovery-code.spec.ts`,
   `platform-invites.spec.ts`, `invite-platform.spec.ts`, `web/e2e/volume/settings.spec.ts`,
   `platform-invites.spec.ts` there, and the unit tests of these screens.
@@ -472,6 +472,7 @@ Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/pulls`, `/o/:o
 
 ### `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
 
+- **Converted:** both routes are landing pages that meet the criteria and are off the allow-list; their full lists are the sub-pages `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all` in the sub-page shell ([spec/06-web.md §5.6](spec/06-web.md#56-pull-requests-and-fix-conflicts-kor-48-adr-084)).
 - **Defects (measured, both alike):** 15 screens and 123 buttons; the list begins at 754 px, below the form "link a
   pull request"; a select field lists every task of the workgroup with raw first lines of prompts as titles; each
   pull request stacks state, conflict, several lines of migration findings, verdict, account and buttons; the
@@ -552,8 +553,8 @@ None of them holds a list of data, so C3, C4 and C5 rarely apply; C2, C10, C11 a
   - Target: the link leads to `/` without a sign-in and into the app with one
 
 - **Files:** `web/src/ui/screens/landing/`, `login/`, `invite/`, `recover/`, `connect/`, `security/`, `notfound/`,
-  `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `catalog/recover`,
-  `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
+  `errors/`; catalogs `lazy/landing`, `lazy/connect`, `catalog/login`, `catalog/invite`, `lazy/recover`,
+  `catalog/recover-shell`, `lazy/security`, `catalog/securitynav`, `catalog/notfound`, `catalog/error-pages`; specs `web/e2e/landing.spec.ts`, `login.spec.ts`,
   `invite-agent.spec.ts`, `recover.spec.ts`, `connect.spec.ts`, `security.spec.ts`, `notfound.spec.ts`,
   `errors.spec.ts`, `web/e2e/volume/anonymous.spec.ts`, `security.spec.ts` and `unlock.spec.ts` there, and the unit
   tests of these screens.
@@ -692,7 +693,7 @@ packages change one file:
   - Waits for: #796
   - Parallel with: the other page packages
 - Package: WP-6
-  - Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/pulls`, `/o/:org/w/:wg/pulls`, `/o/:org/whiteboard`, `/o/:org/w/:wg/whiteboard`, `/support`, `/support/:org/:wg`, `/support/:org/:wg/:task`
+  - Routes: `/notifications`, `/orchestrator`, `/community`, `/o/:org/whiteboard`, `/o/:org/w/:wg/whiteboard`, `/support`, `/support/:org/:wg`, `/support/:org/:wg/:task` (the pull-request pages are converted, last row)
   - Waits for: #796
   - Parallel with: the other page packages
 - Package: WP-7
@@ -709,6 +710,10 @@ packages change one file:
   - Parallel with: –
 - Package: converted (WP-1)
   - Routes: `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` and their sub-pages `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`
+  - Waits for: –
+  - Parallel with: –
+- Package: converted (WP-6, the pull requests)
+  - Routes: `/o/:org/pulls`, `/o/:org/w/:wg/pulls` and their sub-pages `/o/:org/pulls/all`, `/o/:org/w/:wg/pulls/all`
   - Waits for: –
   - Parallel with: –
 

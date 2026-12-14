@@ -26,7 +26,7 @@ NOW = "2026-12-12T12:00:00.000Z"
 
 @pytest.fixture(autouse=True)
 def switched_on(hub: HubFake) -> None:
-    """The hub of `dev` and `local`: the overview is on (a test that needs it off sets its own `features`)."""
+    """A hub with the overview on, set by the test (a test that needs it off sets its own `features`)."""
     hub.features = {"work_management": True, "repo_overview": True}
 
 
@@ -165,8 +165,10 @@ def test_the_overview_prints_every_repository_from_one_read(tool: Tool, hub: Hub
         "review": "approved",
         "updated_at": NOW,
         "url": "https://github.com/Example-Org/Backend/pull/1",
-        "task": living,
+        # the pull request's task with the link of its page (`agent_platform.weblinks`)
+        "task": {**living, "url": f"{hub.origin}/o/{org}/t/{living['id']}"},
     }
+    assert first["pulls"][1]["task"] is None  # a pull request without a task names none
     # filters of what the hub sent, the asked fields, one repository, a summary, the release pull requests
     code, shown = tool.run("repo", "overview", "--org", org, "--class", "draft", "--fields", "number,author")
     assert shown["repos"][0]["pulls"] == [{"number": 2, "author": "other"}]

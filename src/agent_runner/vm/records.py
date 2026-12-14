@@ -39,9 +39,10 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
+from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir, write_new_file
-from agent_runner.vm.capacity import Candidate
+from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB, Candidate
 
 COLUMNS = (
     "id, lima_name, golden_version, wg_id::text AS wg_id, org_id::text AS org_id, state, control_token_hash, cpus,"
@@ -168,14 +169,31 @@ async def insert(
     created_at: datetime,
     org_id: str | None = None,
     wg_id: str | None = None,
+    disk_gib: int | None = None,
 ) -> VmRow:
-    """Insert a row; an ID or Lima name that exists already raises `vm_exists`."""
+    """Insert a row with its disk (`disk_gib`: the disk of its cores on the device's class, ADR-1085 D3; None: the
+    package's 15 GiB per core) for the disk sum of the device (`disk_promised`); an ID or Lima name that exists already
+    raises `vm_exists`."""
+    disk_gib = vm_size.disk_gib(cpus) if disk_gib is None else disk_gib
     try:
         rows = await _rows(
             db,
             "INSERT INTO runner.vm (id, lima_name, golden_version, org_id, wg_id, state, control_token_hash, cpus,"
-            " memory_mib, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING " + COLUMNS,
-            (vm_id, lima_name, golden_version, org_id, wg_id, state, token_sha256, cpus, memory_mib, created_at),
+            " memory_mib, disk_gib, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING "
+            + COLUMNS,
+            (
+                vm_id,
+                lima_name,
+                golden_version,
+                org_id,
+                wg_id,
+                state,
+                token_sha256,
+                cpus,
+                memory_mib,
+                disk_gib,
+                created_at,
+            ),
         )
     except psycopg.errors.UniqueViolation:
         raise RunnerError("vm_exists") from None
@@ -229,6 +247,18 @@ async def take_pool(
 async def slot_rows(db: Any) -> list[tuple[str, int]]:
     rows = await _rows(db, "SELECT state, memory_mib FROM runner.vm WHERE state <> 'deleted'")
     return [(row["state"], int(row["memory_mib"])) for row in rows]
+
+
+async def disk_promised(db: Any) -> int:
+    """GiB of disk the workgroup VMs of the device hold: every row that is not deleted - in the pool, assigning,
+    running, stopping or stopped (a stopped VM keeps its disk) - with its `disk_gib`, a row from before the packages
+    with `LEGACY_VM_DISK_GIB` (`vm.capacity.disk_room_gib`, ADR-1085 D3)."""
+    rows = await _rows(
+        db,
+        "SELECT coalesce(sum(coalesce(disk_gib, %s)), 0) AS gib FROM runner.vm WHERE state <> 'deleted'",
+        (LEGACY_VM_DISK_GIB,),
+    )
+    return int(rows[0]["gib"])
 
 
 _USAGE = """
