@@ -190,7 +190,7 @@ def check_model(connection: Connection, task_id: UUID, catalog: ModelCatalog, mo
     pointer `/model_id`); a task that is not pinned and clearing the model always pass."""
     pinned = of_task(connection, task_id)
     if pinned is None:
-        # a model of a relayed family only for a task pinned to it (`agent_hub.models.allowed.check_task`)
+        # a model of a further program's family only for a task pinned to it (`agent_hub.models.allowed.check_task`)
         if model_id is not None and not catalog.offered(model_id):
             raise HubError("params_invalid", detail={"pointers": ["/model_id"]})
         return

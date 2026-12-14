@@ -193,7 +193,8 @@ export interface Milestone {
 }
 
 /** Why a subscription does not recover without further use (the hub's `held`, ADR-091 section 3d as of 2026-12-12):
- *  the provider refused it (a new login is needed), or it is not usable without any known end. */
+ *  the provider refused it (a new login is needed, unless for a further record whose block is not confirmed a reading
+ *  or an answered request shows its current version works), or it is not usable without any known end. */
 export type HeldReason = 'blocked' | 'unknown_release';
 export const HELD_REASONS: readonly HeldReason[] = ['blocked', 'unknown_release'];
 

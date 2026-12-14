@@ -2087,6 +2087,9 @@
   "src/agent_hub/macbooking/routes.py": {
    "MAX_HOURS": "setting"
   },
+  "src/agent_hub/macbooking/store.py": {
+   "HOLDERS_MAX": "page"
+  },
   "src/agent_hub/worklogs/store.py": {
    "ESTIMATE_MAX": "integer",
    "LIST_MAX": "page",

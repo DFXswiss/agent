@@ -141,6 +141,8 @@ What they cost:
 - Comments and reviews: about 200 such deliveries an hour, one read each of about 1.5 points, 300 points.
 - Merge state after pushes to a base: one batched query of 50 pull requests costs about 1 point; 30 pushes to bases an hour with retries cost about 300 points.
 - Together 1,800 + 960 + 300 + 300 = 3,360 points per hour at a busy hour, 67 % of the bound; at 120 pushes an hour 4,320 points (86 %), where the guard below stretches the reconciliation.
+- The stages of merged pull requests (the job `glance.stages` of TASK-GLANCE, `agent_hub.glance.check`) use the same installation: one pass every 150 seconds with at most 5 pull requests of at most 5 queries of about 1 point, at most 600 points per hour, so 3,960 (79 %) at a busy hour and 4,920 (98 %) at 120 pushes.
+  The job runs only while the guard is `ok`: below 1,000 remaining points and while throttled it sends nothing, so it never takes the points the stretched reconciliation saves.
 
 The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
 
@@ -328,4 +330,5 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - A change at GitHub is in the hub's database within seconds while webhooks are delivered, and within about 65 seconds without them.
 - The hub holds a GitHub App key that reads the code of the installed repositories; its loss lets a reader read those repositories until the key is revoked at GitHub.
 - About 3,360 of at least 5,000 GraphQL points per hour of the App's installation are used at a busy hour of 60 pushes (section 3); CI deliveries cost no point.
+  The stage check of TASK-GLANCE adds at most 600 points per hour and only while at least 1,000 points remain (section 3).
 - Seven small tables more; their size shows in `agent_hub_table_bytes`.

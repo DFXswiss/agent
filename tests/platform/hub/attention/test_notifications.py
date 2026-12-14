@@ -1,8 +1,8 @@
 """U-HUB-attention (notifications): `task.attention` once per occasion to the task owner, workgroup-wide causes once
 per owner, workgroup and reason while unread, a further occasion of a task only once the previous notification of
 that task was read, nothing for a stuck failed task (`task.failed` covers it), no `task.failed` for a failed task that
-needs a decision, and no `task.idle` for a task that needs a decision
-(03-api.md section 4.9, ADR-076 section 5; KOR-39)."""
+needs a decision other than an open question, and no `task.idle` for a task that needs a decision
+(03-api.md section 4.9, ADR-076 section 5 and addendum 2026-12-14; KOR-39)."""
 
 from __future__ import annotations
 
@@ -87,6 +87,22 @@ def test_a_failed_task_notifies_once_either_failed_or_needing_a_decision(situati
         (situation.scene.writer.id, situation.desk.wg, credit, f"needs_decision:credit_empty:{record.seq}")
     ]
     assert [row[2] for row in _notifications(situation, rules.TASK_FAILED)] == [stuck]
+
+
+def test_a_failed_task_with_an_open_question_still_notifies_the_failure(situation: Situation) -> None:
+    """Review 1 of #1229 (ADR-076 addendum 2026-12-14): the record keeps the question after the failure, and the owner,
+    told of the question when it opened, still learns that the session failed."""
+    task, session = situation.working()
+    situation.ask(session)
+    situation.step(session, "idle")
+    record = situation.record(task)
+    assert record is not None
+    situation.step(session, "failed", "oom")
+    assert situation.kind(task) == ("needs_decision", "question")
+    assert _notifications(situation) == [
+        (situation.scene.writer.id, situation.desk.wg, task, f"needs_decision:question:{record.seq}")
+    ]
+    assert [row[2] for row in _notifications(situation, rules.TASK_FAILED)] == [task]
 
 
 def test_workgroup_wide_causes_notify_once_while_unread(situation: Situation) -> None:

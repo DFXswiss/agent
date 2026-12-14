@@ -1470,6 +1470,10 @@
       "group": "read"
     },
     {
+      "action": "read.task.glance",
+      "group": "read"
+    },
+    {
       "action": "read.monitors",
       "group": "read"
     },

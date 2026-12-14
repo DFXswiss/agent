@@ -33,10 +33,13 @@ last live-channel connection (`agent_hub.device.features`):
   place of a platform device, also when no device was preferred. A device of an organization that would be preferred
   keeps its place (the recorded exception of ADR-538 section 6 until D-538-1). Without such an executor nothing
   changes.
-- `model_access` (ADR-1027, rule E-62): the check and the subscription login of the model-access records that never go
-  through a runner device (`model.check`, `model.login`) - only the rows of central executors that take device
-  requests, online first; `preferred` the first online one, else null (the hub refuses such a request to any other
-  device, `agent_hub.requests.store.require_central`).
+- `model_access` (ADR-1027, rule E-62): the check of the model-access records that never go through a runner device
+  (`model.check`) and the subscription login of the family `google` - only the rows of central executors that take
+  device requests, online first; `preferred` the first online one, else null (the hub refuses such a request to any
+  other device, `agent_hub.requests.store.require_central`, and refuses a `model.login` at all until the owner
+  decides). The second agent program's subscription login (the request kind `program.login`) takes
+  `subscription_login` like the first program's `claude.login` (the owner decision of 2026-12-14): the central
+  executor where one exists, else a runner device.
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.
@@ -63,8 +66,8 @@ REQUEST = "request"
 PULL_STATUS = "pull_status"
 CREDENTIAL_CHECK = "credential_check"
 MODEL_ACCESS = "model_access"
-"""The check and the subscription login of the model-access records only the central executor opens (`model.check`,
-`model.login`; ADR-1027): served by central executors only (`choose`)."""
+"""The check and the third program's subscription login of the model-access records only the central executor opens
+(`model.check`, `model.login`; ADR-1027): served by central executors only (`choose`)."""
 CAPABILITIES = (GITHUB_SIGN_IN, GITHUB_OAUTH_APP, SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN)
 PURPOSES = frozenset({REQUEST, PULL_STATUS, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
 CENTRAL_PURPOSES = frozenset({PULL_STATUS, CREDENTIAL_CHECK, *CAPABILITIES})
