@@ -1760,8 +1760,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
   - Status: offen
   - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
-- ID: E-84
-  - Ref: [E-84](../KONZEPT.md#e-84)
+- ID: E-85
+  - Ref: [E-85](../KONZEPT.md#e-85)
   - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
   - Status: gebaut
   - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)

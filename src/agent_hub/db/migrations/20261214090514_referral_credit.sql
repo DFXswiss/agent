@@ -2,7 +2,7 @@
 -- requires: 0001_hub
 -- requires: 0014_billing
 --
--- Rule E-84 (ADR-1104, 12-billing.md section 11): whoever brought a customer to the platform receives 10 % of every
+-- Rule E-85 (ADR-1104, 12-billing.md section 11): whoever brought a customer to the platform receives 10 % of every
 -- VM charge of that customer that purchased credit paid, as platform credit, without a time limit.
 -- It uses `hub.invite`, `hub.org` and `hub.refuse_change()` of `0001_hub` and `hub.credit_entry` and
 -- `hub.credit_account` of `0014_billing`.

@@ -669,7 +669,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** präzisiert [Idee 47](#k-idee-47) („nach Aufladung“ = nach einer Gutschrift des Betreibers) und
   [Idee 46](#k-idee-46); die Ergänzung beantwortet die offene Frage F1 aus
   [ADR-079](adr/079-no-approval-as-precondition.md) (Startguthaben statt Freigabe): kein Startguthaben.
-  Ergänzt durch [E-84](#e-84) (Empfehlungsguthaben; gekauftes Guthaben trägt der Betreiber als Art `purchase` ein).
+  Ergänzt durch [E-85](#e-85) (Empfehlungsguthaben; gekauftes Guthaben trägt der Betreiber als Art `purchase` ein).
 - **Umsetzung:** gebaut – [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) (KOR-31); die Einstellung
   Startguthaben bleibt 0 (Voreinstellung), vor dem Einschalten der Abrechnung verteilt der Betreiber Guthaben an die
   bestehenden Organisationen ([Runbook](runbooks/credit.md), DOC-05).
@@ -3613,9 +3613,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
 - **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
 
-<a id="e-84"></a>
+<a id="e-85"></a>
 
-### E-84 – Wer einen Kunden bringt, erhält 10 % von dessen Umsatz als Guthaben, unbefristet
+### E-85 – Wer einen Kunden bringt, erhält 10 % von dessen Umsatz als Guthaben, unbefristet
 
 - **Datum:** 2026-12-14
 - **Regel:** Wer einen Kunden auf die Plattform gebracht hat, erhält 10 % jedes Umsatzes dieses Kunden, ohne zeitliche Grenze, als Guthaben der Plattform ([E-14](#e-14)), nie als Geld.

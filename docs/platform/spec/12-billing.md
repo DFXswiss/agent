@@ -261,7 +261,7 @@ sessions on own access there are never touched.
   `at, org_id, kind, amount_micro_usd, chf_per_usd, fx_day, amount_micro_chf, reference`).
 - Users see USD only: no CHF in the web, in the user APIs or in the device state.
 
-## 11. Referral credit (rule E-84, ADR-1104)
+## 11. Referral credit (rule E-85, ADR-1104)
 Whoever brought a customer to the platform receives `RATE_PERCENT` (10) % of the part of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit (`agent_hub.billing.referral`).
 Behind the feature switch `referral` (`src/agent_hub/features.json`).
 

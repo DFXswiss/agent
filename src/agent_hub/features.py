@@ -72,7 +72,7 @@ MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
 REFERRAL = "referral"
-"""Referral credit (ADR-1104, rule E-84): the settle records what a referred customer's VM charges earn for the
+"""Referral credit (ADR-1104, rule E-85): the settle records what a referred customer's VM charges earn for the
 referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
 and other credit of every organization are recorded whatever the switch: a period switched on later must already know
 them."""

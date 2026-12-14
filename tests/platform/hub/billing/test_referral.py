@@ -1,4 +1,4 @@
-"""U-HUB-billing (referral credit, rule E-84, ADR-1104, 12-billing.md section 11): 10 % of the purchased part of every
+"""U-HUB-billing (referral credit, rule E-85, ADR-1104, 12-billing.md section 11): 10 % of the purchased part of every
 VM charge of a referred organization, earned once per source and booked by the referrer's own settle as one entry per
 UTC day, rounding the running sum; a purchase that pays earning runtime deficit earns too; nothing for token charges or
 token deficit, for charges covered by operator or referral credit (no loop, also along a chain), while the feature is

@@ -1,4 +1,4 @@
-"""Referral credit (rule E-84, ADR-1104, 12-billing.md section 11).
+"""Referral credit (rule E-85, ADR-1104, 12-billing.md section 11).
 
 Whoever brought a customer to the platform receives `RATE_PERCENT` % of every VM charge of that customer that
 purchased credit paid, as platform credit (rule E-14), without a time limit; never as money.
@@ -50,7 +50,7 @@ import psycopg
 Connection = psycopg.Connection[Any]
 RATE_PERCENT = 10
 """The share of the purchased part of a VM charge the referrer receives, in percent (owner decision of 2026-12-14,
-rule E-84; pinned by `tests/platform/hub/billing/test_referral.py`)."""
+rule E-85; pinned by `tests/platform/hub/billing/test_referral.py`)."""
 EARNING_KINDS = frozenset({"runtime"})
 """The charge kinds that earn referral credit: VM runtime (session, work, test, browser and CI VMs and the dedicated
 Mac); tokens do not (module docstring)."""
