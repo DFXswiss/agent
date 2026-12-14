@@ -42,6 +42,7 @@ def booking(**changes: Any) -> dict[str, Any]:
                 "reason": None,
             }
         ],
+        "holders_truncated": False,
     }
     found.update(changes)
     return found

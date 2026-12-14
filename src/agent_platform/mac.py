@@ -176,6 +176,7 @@ BOOKING_KEYS = frozenset(
         "ended_by",
         "minimum_charged",
         "holders",
+        "holders_truncated",
     }
 )
 

@@ -468,6 +468,85 @@ def test_the_view_of_a_booking(bill: Bill, ops: Ops) -> None:
     )
     assert [holder["session_id"] for holder in found["holders"]] == [session]
     assert found["holders"][0]["unassigned_at"] is None
+    assert found["holders_truncated"] is False
+
+
+def test_the_view_lists_the_newest_holders_up_to_the_cap(bill: Bill, ops: Ops) -> None:
+    """ADR-086 section 2: the view lists the newest `HOLDERS_MAX` holders, oldest first, with the current one among
+    them; `holders_truncated` says that older ones exist."""
+    scene(bill)
+    task, session = bill.meter.session()
+    operation, _answer = ask(ops, session)
+    ops.finish(operation)
+    wg = UUID(bill.meter.desk.wg)
+    (booking_id,) = bill.rows("SELECT id FROM hub.mac_booking")[0]
+
+    def add_holders(up_to: int) -> None:
+        """Moves of the Mac by a member up to `up_to` holders: every row ends `moved`, the newest stays open."""
+        (last,) = bill.rows("SELECT max(seq) FROM hub.mac_booking_holder")[0]
+        now = bill.hub.clock()
+        bill.execute(
+            "UPDATE hub.mac_booking_holder SET unassigned_at = %s, reason = 'moved' WHERE unassigned_at IS NULL", now
+        )
+        for seq in range(last + 1, up_to + 1):
+            bill.execute(
+                "INSERT INTO hub.mac_booking_holder (id, booking_id, seq, session_id, task_id, assigned_by,"
+                " assigned_at, unassigned_at, reason) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                new_id(),
+                booking_id,
+                seq,
+                session,
+                task,
+                bill.scene.writer.id,
+                now + timedelta(seconds=seq),
+                None if seq == up_to else now + timedelta(seconds=seq + 1),
+                None if seq == up_to else "moved",
+            )
+
+    def shown() -> tuple[list[str], bool]:
+        with bill.hub.pool.connection() as connection:
+            live = store.live(connection, wg, bill.hub.clock())
+            assert live is not None
+            found = store.view(connection, live)
+        return [holder["assigned_at"] for holder in found["holders"]], found["holders_truncated"]
+
+    def assigned(first: int, last: int) -> list[str]:
+        rows = bill.rows(
+            "SELECT assigned_at FROM hub.mac_booking_holder WHERE seq BETWEEN %s AND %s ORDER BY seq", first, last
+        )
+        return [format_time(row[0]) for row in rows]
+
+    add_holders(store.HOLDERS_MAX)
+    assert shown() == (assigned(1, store.HOLDERS_MAX), False)
+    add_holders(store.HOLDERS_MAX + 5)
+    listed, truncated = shown()
+    assert (listed, truncated) == (assigned(6, store.HOLDERS_MAX + 5), True)
+    # the current holder is the newest and listed last
+    open_rows = bill.rows("SELECT assigned_at FROM hub.mac_booking_holder WHERE unassigned_at IS NULL")
+    assert listed[-1] == format_time(open_rows[0][0])
+    # the members' read carries the same cap and flag
+    answer = bill.scene.writer.browser.get(f"/v1/workgroups/{wg}/mac-booking").json()["booking"]
+    assert (len(answer["holders"]), answer["holders_truncated"]) == (store.HOLDERS_MAX, True)
+    # the database hands over one row more than the cap, never every holder
+    with bill.hub.pool.connection() as connection:
+        fetched = Fetched(connection)
+        store.holders(cast(store.Connection, fetched), booking_id)
+    assert fetched.rows == store.HOLDERS_MAX + 1
+
+
+class Fetched:
+    """A connection that counts the rows its statement handed over."""
+
+    def __init__(self, connection: Any) -> None:
+        self.connection, self.rows, self.found = connection, 0, list[Any]()
+
+    def execute(self, query: str, params: Any) -> Fetched:
+        self.found = self.connection.execute(query, params).fetchall()
+        self.rows = len(self.found)
+        return self
+
+    def fetchall(self) -> list[Any]:
+        return list(self.found)
 
 
 def test_members_read_the_booking_and_end_it_only_after_the_minimum(bill: Bill, ops: Ops) -> None:

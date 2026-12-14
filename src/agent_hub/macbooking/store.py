@@ -46,6 +46,10 @@ COLUMNS = (
     " minimum_until, ends_at, ended_at, ended_by, minimum_charged"
 )
 HOLDER_COLUMNS = "id, seq, session_id, task_id, operation_id, assigned_by, assigned_at, unassigned_at, reason"
+HOLDERS_MAX = 100
+"""The most holders the members' view of a booking lists (ADR-086 section 2): the newest, the current one among
+them (each assignment ends the one before it, so the open row is the newest); `holders_truncated` says that older
+ones exist."""
 
 
 class OtherWorkgroup(Exception):
@@ -159,12 +163,13 @@ def pending_request(booking: Booking) -> bool:
     return booking.state == "pending" and booking.operation_id is not None
 
 
-def holders(connection: Connection, booking_id: UUID) -> list[Holder]:
-    """Every holder of the booking, oldest first."""
+def holders(connection: Connection, booking_id: UUID, limit: int = HOLDERS_MAX) -> tuple[list[Holder], bool]:
+    """The newest `limit` holders of the booking, oldest first, and whether older ones exist."""
     rows = connection.execute(
-        f"SELECT {HOLDER_COLUMNS} FROM hub.mac_booking_holder WHERE booking_id = %s ORDER BY seq", (booking_id,)
+        f"SELECT {HOLDER_COLUMNS} FROM hub.mac_booking_holder WHERE booking_id = %s ORDER BY seq DESC LIMIT %s",
+        (booking_id, limit + 1),
     ).fetchall()
-    return [Holder(*row) for row in rows]
+    return [Holder(*row) for row in reversed(rows[:limit])], len(rows) > limit
 
 
 def holder(connection: Connection, booking_id: UUID) -> Holder | None:
@@ -411,7 +416,8 @@ def agents(connection: Connection, wg_id: UUID, booking: Booking | None) -> list
 
 
 def view(connection: Connection, booking: Booking) -> dict[str, Any]:
-    """A booking as its members read it (`GET /v1/workgroups/{wg}/mac-booking`)."""
+    """A booking as its members read it (`GET /v1/workgroups/{wg}/mac-booking`): at most `HOLDERS_MAX` holders."""
+    shown, truncated = holders(connection, booking.id)
     return {
         "booking_id": str(booking.id),
         "state": booking.state,
@@ -434,6 +440,7 @@ def view(connection: Connection, booking: Booking) -> dict[str, Any]:
                 "unassigned_at": None if found.unassigned_at is None else format_time(found.unassigned_at),
                 "reason": found.reason,
             }
-            for found in holders(connection, booking.id)
+            for found in shown
         ],
+        "holders_truncated": truncated,
     }
