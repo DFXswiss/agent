@@ -1,0 +1,577 @@
+"""A dedicated Mac booked by a workgroup (ADR-1106; 17-dedicated-mac.md section 2a) against a migrated store and the
+doubles of the box and the erase: the runner carries out the hub's booking order - a box for the booking, held by one
+session of the workgroup, moved to another session of it without a new minimum period and without an erase, never to
+another workgroup -, keeps it through idleness and the end of its holder, and ends it at the booking's end only."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import itertools
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import psycopg
+import pytest
+
+from agent_runner.errors import RunnerError
+from agent_runner.github import snapshot
+from agent_runner.mac import billing_vms, reconcile, records
+from agent_runner.mac.manager import OTHER_WORKGROUP, RELEASING, TIMEOUT, Macs, Settings
+from agent_runner.operations.extensions import OperationFailed
+from agent_runner.store.migrate import migrate
+from agent_runner.store.pool import open_pool
+from agent_runner.subagents import guest_features
+from agent_runner.workvm.manager import CallFailed
+
+from ..workvm.kit import CHILD, ORG, SESSION, START, TASK, TASK_B, Job, session
+from .kit import MacWorld
+
+PURPOSE = {"purpose": "Build the iOS app with Xcode"}
+BOOKING = "0193000a-0000-7000-8000-0000000000c1"
+OTHER_BOOKING = "0193000a-0000-7000-8000-0000000000c2"
+OTHER_WG = "0193000a-0000-7000-8000-0000000000c3"
+OTHER_ORG = "0193000a-0000-7000-8000-0000000000c4"
+SECOND = "0193000a-0000-7000-8000-0000000000c5"
+"""A main session of another task of the same workgroup."""
+
+
+@pytest.fixture
+def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MacWorld:
+    assert migrate(runner_dsn).status == "applied"
+    created = MacWorld(dsn=runner_dsn, tmp=tmp_path)
+
+    async def guest_for(env: Any, local: Any) -> Any:
+        return created.guest()
+
+    monkeypatch.setattr(snapshot, "guest_for", guest_for)
+    return created
+
+
+SEQ = itertools.count(1)
+"""The hub numbers every assignment of a booking; each order of these tests is a new one."""
+
+
+def stamp(at: datetime) -> str:
+    return at.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def order(booking: str = BOOKING, *, ends_in: timedelta = timedelta(hours=1), hours: int = 24) -> dict[str, Any]:
+    return {"booking_id": booking, "ends_at": stamp(START + ends_in), "minimum_hours": hours, "holder_seq": next(SEQ)}
+
+
+def entry(holder: str | None, seq: int | None, **changes: Any) -> dict[str, Any]:
+    """An entry of the device state's `mac_bookings` (a member's booking: the hub names its holder and number)."""
+    return {
+        "booking_id": BOOKING,
+        "wg_id": session().wg_id,
+        "minimum_hours": 24,
+        "minimum_until": stamp(START + timedelta(hours=24)),
+        "ends_at": stamp(START + timedelta(hours=48)),
+        "holder_session_id": holder,
+        "holder_seq": seq,
+        **changes,
+    }
+
+
+def second() -> Any:
+    """The session of another task of the same workgroup."""
+    return session(SECOND, task_id=TASK_B)
+
+
+def stranger() -> Any:
+    """A session of another workgroup and organization."""
+    return dataclasses.replace(session(CHILD, task_id=TASK_B), wg_id=OTHER_WG, org_id=OTHER_ORG)
+
+
+async def book(macs: Macs, local: Any = None, ordered: dict[str, Any] | None = None) -> dict[str, Any]:
+    return await macs.request(local or session(), PURPOSE, triggered_by=ORG, order=ordered or order())
+
+
+def rows(world: MacWorld) -> list[dict[str, Any]]:
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        cursor = conn.execute(
+            "SELECT id, scope, state, release_reason, booking_id::text, minimum_until, until,"
+            " holder_session_id::text, holder_task_id::text, task_id::text FROM runner.mac ORDER BY created_at, id"
+        )
+        names = ("id", "scope", "state", "reason", "booking", "minimum_until", "until", "holder", "holder_task", "task")
+        return [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
+
+
+def test_a_booking_gets_a_box_held_by_the_session_for_the_minimum_period(world: MacWorld) -> None:
+    world.add("mini-01")
+    result = world.run(book)
+    assert (result["created"], result["scope"], result["box"]) == (True, "workgroup", "mini-01")
+    # the request asked for one hour; the booking lasts its minimum period of 24 hours
+    assert result["until"] == "2026-11-24T10:00:00.000Z"
+    [row] = rows(world)
+    assert (row["scope"], row["state"], row["booking"], row["holder"], row["holder_task"]) == (
+        "workgroup",
+        "assigned",
+        BOOKING,
+        SESSION,
+        TASK,
+    )
+    assert row["minimum_until"] == START + timedelta(hours=24)
+    [assigned] = world.states()
+    assert (assigned["state"], assigned["scope"], assigned["box"]) == ("assigned", "workgroup", "mini-01")
+
+
+def test_a_longer_booking_ends_at_its_end(world: MacWorld) -> None:
+    world.add("mini-01")
+    result = world.run(lambda macs: book(macs, ordered=order(ends_in=timedelta(hours=30))))
+    assert result["until"] == "2026-11-24T16:00:00.000Z"
+
+
+def test_a_move_keeps_the_box_its_files_and_the_minimum_and_ends_the_jobs_of_the_previous_holder(
+    world: MacWorld,
+) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+
+    async def body(macs: Macs) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        first = await book(macs)
+        world.helper.jobs["j-00000000000a"] = Job(command="sleep 100")
+        await macs.call("env", session(), "workvm_output", {"job_id": "j-00000000000a", "wait_seconds": 0})
+        world.now += timedelta(hours=5)
+        moved = await book(macs, second(), order(ends_in=timedelta(hours=6)))
+        status = await macs.call("env", second(), "workvm_status", {})
+        return first, moved, status
+
+    first, moved, status = world.run(body)
+    assert (moved["created"], moved["mac_id"], moved["box"], moved["account"]) == (
+        False,
+        first["mac_id"],
+        "mini-01",
+        first["account"],
+    )
+    # no new minimum period: the booking still ends 24 hours after its start, not 24 hours after the move
+    assert moved["until"] == first["until"] == "2026-11-24T10:00:00.000Z"
+    assert status["mac"]["mac_id"] == first["mac_id"]
+    # not erased: the box stays assigned with the account and /workspace of the workgroup
+    assert world.box_rows()["mini-01"]["state"] == "assigned"
+    assert world.erasers["mdm"].started == []
+    assert world.boxes["mini-01"].workspace is True
+    assert [job.state for job in world.helper.jobs.values()] == ["killed"]
+    [row] = rows(world)
+    assert (row["holder"], row["holder_task"], row["task"]) == (SECOND, TASK_B, TASK)
+    states = [(body["state"], body["reason"]) for body in world.states()]
+    assert states == [("assigned", None), ("released", "moved"), ("assigned", "moved")]
+    assert any(line.startswith(f"runner.mac moved mac_id={first['mac_id']}") for line in world.logs)
+
+
+def test_the_previous_holder_no_longer_reaches_the_mac(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> None:
+        await book(macs)
+        await book(macs, second())
+        await macs.call("env", session(), "workvm_exec", {"command": "true"})
+
+    with pytest.raises(CallFailed) as caught:
+        world.run(body)
+    assert caught.value.error == "not_found"
+
+
+def test_the_same_holder_extends_without_an_event(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> dict[str, Any]:
+        await book(macs)
+        world.now += timedelta(hours=20)
+        return await book(macs, ordered=order(ends_in=timedelta(hours=30)))
+
+    again = world.run(body)
+    assert (again["created"], again["until"]) == (False, "2026-11-24T16:00:00.000Z")
+    assert [body["state"] for body in world.states()] == ["assigned"]
+
+
+def test_release_by_the_holder_keeps_the_booking_without_a_holder(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> list[dict[str, Any]]:
+        made = await book(macs)
+        found = [
+            await macs.release(second(), {}, order={"booking_id": BOOKING}),
+            await macs.release(session(), {}, order={"booking_id": OTHER_BOOKING}),
+            await macs.release(session(), {}, order={"booking_id": BOOKING}),
+            await macs.release(session(), {}, order={"booking_id": BOOKING}),
+        ]
+        again = await book(macs, second())
+        assert again["mac_id"] == made["mac_id"]
+        return found
+
+    answers = world.run(body)
+    assert [answer["released"] for answer in answers] == [False, False, True, False]
+    [row] = rows(world)
+    assert (row["state"], row["holder"]) == ("assigned", SECOND)
+    assert world.erasers["mdm"].started == []
+
+
+def test_a_booked_mac_never_goes_to_another_workgroup(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.settings = Settings(idle_seconds=600, queue_seconds=30, lost_seconds=60)
+
+    async def body(macs: Macs) -> tuple[Exception, Any, Exception]:
+        made = await book(macs)
+        # an order that names the booking of another workgroup (the hub never sends it; the runner checks anyway)
+        with pytest.raises(OperationFailed) as named:
+            await book(macs, stranger())
+        handed = await records.set_holder(
+            macs.deps.db, made["mac_id"], wg_id=OTHER_WG, session_id=CHILD, task_id=TASK_B, at=world.now
+        )
+        # a booking of the other workgroup waits for a free box and never gets the booked one
+        with pytest.raises(OperationFailed) as waited:
+            await book(macs, stranger(), order(OTHER_BOOKING))
+        return named.value, handed, waited.value
+
+    named, handed, waited = world.run(body)
+    assert (cast(OperationFailed, named).code, cast(OperationFailed, named).message) == (
+        "rights_denied",
+        OTHER_WORKGROUP,
+    )
+    assert handed is None
+    assert (cast(OperationFailed, waited).code, cast(OperationFailed, waited).message) == ("timeout", TIMEOUT)
+    [row] = rows(world)
+    assert (row["holder"], row["booking"]) == (SESSION, BOOKING)
+
+
+def test_a_booking_without_stock_or_credit(world: MacWorld) -> None:
+    with pytest.raises(OperationFailed) as caught:
+        world.run(book)
+    assert caught.value.code == "workvm_unavailable"
+    world.add("mini-01")
+    world.exhausted.add(ORG)
+    with pytest.raises(OperationFailed) as refused:
+        world.run(book)
+    assert refused.value.code == "credit_exhausted"
+
+
+def test_a_booking_is_not_ended_by_idleness_or_by_credit_within_its_minimum(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> list[list[str]]:
+        await book(macs)
+        world.now += timedelta(hours=3)
+        world.exhausted.add(ORG)
+        idle = await macs.idle_pass()
+        world.now += timedelta(hours=22)
+        after = await macs.idle_pass()
+        return [idle, after]
+
+    idle, after = world.run(body)
+    assert idle == []
+    assert len(after) == 1
+    [row] = rows(world)
+    assert (row["state"], row["reason"]) == ("released", "credit_exhausted")
+
+
+def test_a_booking_ends_at_its_end_and_only_then_the_box_is_erased(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> list[list[str]]:
+        await book(macs)
+        world.now += timedelta(hours=23)
+        before = await macs.idle_pass()
+        world.now += timedelta(hours=1)
+        return [before, await macs.idle_pass()]
+
+    before, ended = world.run(body)
+    assert before == []
+    assert len(ended) == 1
+    assert rows(world)[0]["reason"] == "expired"
+    assert world.erasers["mdm"].started == ["mini-01"]
+
+
+def test_a_lost_box_ends_the_booked_mac(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> list[list[str]]:
+        await book(macs)
+        world.dead.add("mini-01")
+        first = await macs.idle_pass()
+        world.now += timedelta(seconds=61)
+        return [first, await macs.idle_pass()]
+
+    first, ended = world.run(body)
+    assert first == []
+    assert len(ended) == 1
+    assert rows(world)[0]["reason"] == "failed"
+
+
+def test_the_end_of_the_holder_session_or_task_only_lets_the_mac_go(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.session_row(SESSION, TASK)
+    world.session_row(SECOND, TASK_B)
+
+    async def body(macs: Macs) -> list[tuple[str | None, str]]:
+        found = []
+        await book(macs)
+        await macs.session_ended(session())
+        found.append((rows(world)[0]["holder"], rows(world)[0]["state"]))
+        await book(macs, second())
+        await macs.close_task(TASK)  # the task that booked it: the booking belongs to the workgroup
+        found.append((rows(world)[0]["holder"], rows(world)[0]["state"]))
+        await macs.close_task(TASK_B)
+        found.append((rows(world)[0]["holder"], rows(world)[0]["state"]))
+        return found
+
+    assert world.run(body) == [(None, "assigned"), (SECOND, "assigned"), (None, "assigned")]
+    assert [(body["state"], body["reason"]) for body in world.states()][-1] == ("released", "task_closed")
+    assert world.erasers["mdm"].started == []
+
+
+def test_reconcile_after_a_restart_lets_an_inactive_holder_go(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.session_row(SECOND, TASK_B)
+
+    async def body(macs: Macs) -> None:
+        await book(macs)
+        await macs.reconcile()  # the holder SESSION is not active on this device
+        await book(macs, second())
+        await macs.reconcile()
+
+    world.run(body)
+    [row] = rows(world)
+    assert (row["state"], row["holder"]) == ("assigned", SECOND)
+
+
+def test_the_meter_charges_the_holder_else_the_session_that_booked(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> list[tuple[str, ...]]:
+        await book(macs)
+        held = await _metered(world)
+        await book(macs, second())
+        moved = await _metered(world)
+        await macs.release(second(), {}, order={"booking_id": BOOKING})
+        return [held, moved, await _metered(world)]
+
+    assert world.run(body) == [(SESSION,), (SECOND,), (SESSION,)]
+
+
+async def _metered(world: MacWorld) -> tuple[str, ...]:
+    db = await open_pool(world.dsn)
+    try:
+        async with db.connection() as conn:
+            [found] = await billing_vms.macs(None, conn)
+    finally:
+        await db.close()
+    return tuple(found.sessions)
+
+
+def test_the_reconcile_step_ends_a_booked_mac_at_the_booking_end_never_before_its_minimum(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    held: dict[str, Macs] = {}
+
+    async def body(macs: Macs) -> list[Any]:
+        held["macs"] = macs
+        monkeypatch.setattr(reconcile, "existing", lambda context: held["macs"])
+        await book(macs, ordered=order(ends_in=timedelta(hours=40)))
+        await macs.request(session(), PURPOSE, triggered_by=ORG)  # a task Mac of ADR-325 is not touched
+        found = []
+
+        async def step(desired: Any) -> None:
+            await reconcile.step(cast(Any, SimpleNamespace(context=None, desired=desired)))
+            found.append(booked(world)["until"])
+
+        await step({})  # the hub decides no bookings: nothing changes
+        await step({"mac_bookings": [entry(None, None, ends_at="2026-11-24T20:00:00.000Z"), 7, {}]})
+        await step({"mac_bookings": [entry(None, None, ends_at="2026-11-23T12:00:00.000Z")]})
+        await step({"mac_bookings": [entry(None, None, ends_at="not a time")]})
+        found.append(await macs.idle_pass())
+        world.now += timedelta(hours=30)
+        found.append(len(await macs.idle_pass()))
+        return found
+
+    found = world.run(body)
+    day = START + timedelta(hours=24)
+    assert found == [
+        START + timedelta(hours=40),
+        START + timedelta(hours=34),
+        day,  # an earlier end is never before the end of the minimum period
+        day,  # not a time: the booking counts as no longer listed, and ends with its minimum period
+        [],
+        2,  # after it, the next pass ends it (and the task Mac of ADR-325, whose 240 minutes passed)
+    ]
+    [task_mac] = [row for row in rows(world) if row["booking"] is None]
+    assert task_mac["until"] == START + timedelta(minutes=240)
+    assert reconcile.booking_ends({"mac_bookings": "x"}) is None
+
+
+def test_the_device_state_books_a_box_for_a_members_booking_and_moves_it_by_number(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.session_row(SESSION, TASK)
+    world.session_row(SECOND, TASK_B)
+
+    async def body(macs: Macs) -> list[tuple[str | None, int]]:
+        found = []
+
+        async def follow(item: dict[str, Any]) -> None:
+            await macs.follow(item)
+            [row] = rows(world)
+            [(seq,)] = _holder_seq(world)
+            found.append((row["holder"], seq))
+
+        await follow(entry(SESSION, 1))  # a box for the booking, held by the agent the member booked it for
+        await follow(entry(SESSION, 1))  # the same order again changes nothing
+        await follow(entry(SECOND, 2))  # a member gave it to another agent
+        await follow(entry(SESSION, 1))  # a stale order never moves it back
+        await follow(entry(SESSION, 3, wg_id=OTHER_WG))  # the holder is no session of the booking's workgroup
+        await follow(entry(CHILD, 4))  # no session of this device
+        await follow(entry(None, None))  # nobody holds it
+        return found
+
+    found = world.run(body)
+    assert found == [(SESSION, 1), (SESSION, 1), (SECOND, 2), (SECOND, 2), (SECOND, 2), (SECOND, 2), (SECOND, 2)]
+    [row] = rows(world)
+    assert (row["scope"], row["state"], row["booking"], row["minimum_until"]) == (
+        "workgroup",
+        "assigned",
+        BOOKING,
+        START + timedelta(hours=24),
+    )
+    assert row["until"] == START + timedelta(hours=48)
+    assert world.box_rows()["mini-02"]["state"] == "free"
+    assert [(body["state"], body["reason"]) for body in world.states()] == [
+        ("assigned", None),
+        ("released", "moved"),
+        ("assigned", "moved"),
+    ]
+
+
+def test_the_device_state_books_nothing_without_a_free_box_or_credit(world: MacWorld) -> None:
+    world.session_row(SESSION, TASK)
+
+    async def body(macs: Macs) -> None:
+        await macs.follow(entry(SESSION, 1))  # no box: it waits for the next desired state, never blocks
+        world.add("mini-01")
+        world.exhausted.add(ORG)
+        await macs.follow(entry(SESSION, 1))
+
+    world.run(body)
+    assert rows(world) == []
+
+
+def test_a_guest_before_the_booking_reads_a_booked_mac_as_one_of_its_task(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("mini-01")
+    current = {"value": True}
+
+    async def current_guest(_db: Any, _vm: Any, version: Any = None) -> bool:
+        return current["value"] if version is guest_features.MAC_BOOKING else True
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+
+    async def body(macs: Macs) -> list[str]:
+        await book(macs)
+        found = [(await macs.call("env", session(), "workvm_status", {}))["mac"]["scope"]]
+        current["value"] = False  # a guest without the change ADR-1106 knows no scope `workgroup`
+        found.append((await macs.call("env", session(), "workvm_status", {}))["mac"]["scope"])
+        return found
+
+    assert world.run(body) == ["workgroup", "task"]
+
+
+def _holder_seq(world: MacWorld) -> list[tuple[int]]:
+    with psycopg.connect(world.dsn, autocommit=True) as conn:
+        return [(int(row[0]),) for row in conn.execute("SELECT holder_seq FROM runner.mac").fetchall()]
+
+
+def booked(world: MacWorld) -> dict[str, Any]:
+    [found] = [row for row in rows(world) if row["booking"] is not None]
+    return found
+
+
+def test_two_sessions_of_the_workgroup_asking_at_once_share_one_box(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+
+    async def body(macs: Macs) -> list[dict[str, Any]]:
+        first = await book(macs)
+        return [first, *await asyncio.gather(book(macs, second()), book(macs))]
+
+    first, *rest = world.run(body)
+    assert {item["mac_id"] for item in rest} == {first["mac_id"]}
+    assert world.box_rows()["mini-02"]["state"] == "free"
+
+
+def test_calls_of_a_mac_being_released_are_refused(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> None:
+        made = await book(macs)
+        await records.set_mac(macs.deps.db, made["mac_id"], state="releasing")
+        await book(macs, second())
+
+    with pytest.raises(OperationFailed) as caught:
+        world.run(body)
+    assert caught.value.code == "timeout"
+
+
+def test_a_session_holds_one_booked_mac_at_most(world: MacWorld) -> None:
+    world.add("mini-01")
+    world.add("mini-02")
+    world.add("mini-03")
+
+    async def body(macs: Macs) -> tuple[OperationFailed, RunnerError]:
+        await book(macs)
+        # a second booking for the same session: the database rule refuses the allocation, the box stays free
+        with pytest.raises(OperationFailed) as twice:
+            await book(macs, ordered=order(OTHER_BOOKING))
+        other = await book(macs, second(), order(OTHER_BOOKING))
+        with pytest.raises(RunnerError) as held:
+            await records.set_holder(
+                macs.deps.db, other["mac_id"], wg_id=session().wg_id, session_id=SESSION, task_id=TASK, at=world.now
+            )
+        return twice.value, held.value
+
+    twice, held = world.run(body)
+    assert twice.code == "timeout"
+    assert held.code == "mac_exists"
+    assert sorted(row["state"] for row in world.box_rows().values()) == ["assigned", "assigned", "free"]
+
+
+def test_a_hold_that_cannot_be_taken_and_an_unhold_without_holder(
+    world: MacWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.add("mini-01")
+
+    async def nobody(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def body(macs: Macs) -> OperationFailed:
+        made = await book(macs)
+        await macs.release(session(), {}, order={"booking_id": BOOKING})
+        released = await records.mac(macs.deps.db, made["mac_id"])
+        assert released is not None
+        await macs._unhold(released, reason="released")  # nobody holds it: nothing happens
+        monkeypatch.setattr(records, "set_holder", nobody)
+        with pytest.raises(OperationFailed) as caught:
+            await book(macs, second())
+        return caught.value
+
+    caught = world.run(body)
+    assert (caught.code, caught.message) == ("timeout", RELEASING)
+    assert [body["reason"] for body in world.states()].count("released") == 1
+
+
+def test_a_holder_with_a_running_job_on_an_unreachable_box_settles_it_lost(world: MacWorld) -> None:
+    world.add("mini-01")
+
+    async def body(macs: Macs) -> None:
+        await book(macs)
+        world.helper.jobs["j-00000000000a"] = Job(command="sleep 100")
+        world.dead.add("mini-01")
+        await macs.release(session(), {}, order={"booking_id": BOOKING})
+
+    world.run(body)
+    assert any(line.startswith("runner.mac hand_over_kill_failed") for line in world.logs)
+    assert rows(world)[0]["holder"] is None
