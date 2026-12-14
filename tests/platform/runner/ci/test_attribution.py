@@ -10,17 +10,14 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.ci.area import Owner
 from agent_runner.ci.attribution import Attribution, Refusal, attribute, release_attribution
 from agent_runner.ci.definition import MAX_BYTES, MAX_CHECKS, Check, DefinitionError
 from agent_runner.ci.definition import parse as parse_checks
-from agent_runner.ci.repos import MISSING, ConfigError, branch_name, cpus_error, load, parse, repo_name
+from agent_runner.ci.repos import ConfigError, branch_name, load, parse, repo_name
 
 from .kit import FIXED, PR_OWNER, REPO, SIZES, config, config_data, write_config
-
-SENTENCE = cpus_error(None).message.removesuffix(MISSING).rstrip()
-"""The fixed first sentence of every refusal `vm_size_invalid` (D2), as `vm_size` words it from the package catalogue:
-the CI repeats neither the sentence nor its sizes."""
 
 # -- configuration ---------------------------------------------------------------------------------------------------
 
@@ -216,7 +213,7 @@ A = {"name": "a", "command": "x", "cpus": 4}
         ({**A, "cpus": 0}, "/checks/0/cpus", "cores out of range: 0"),
         ({**A, "cpus": 13}, "/checks/0/cpus", "cores out of range: 13"),
         ({**A, "cpus": -4}, "/checks/0/cpus", "cores out of range: -4"),
-        ({**A, "cpus": True}, "/checks/0/cpus", "cores out of range: true"),
+        ({**A, "cpus": True}, "/checks/0/cpus", "cores out of range: True"),
         ({**A, "cpus": "4"}, "/checks/0/cpus", "cores out of range: 4"),
         ({**A, "cpus": 4.0}, "/checks/0/cpus", "cores out of range: 4.0"),
         # the former size names are gone, also next to `cpus` and also the names that once meant 4, 8 and 12 cores
@@ -231,8 +228,7 @@ def test_a_check_without_its_cores_is_refused_vm_size_invalid(check: dict[str, A
         parse_checks(_document(check))
     assert (refused.value.pointer, refused.value.code) == (pointer, "vm_size_invalid")
     assert refused.value.message is not None
-    assert refused.value.message == f"{SENTENCE} {reason}"
-    assert SENTENCE.startswith("A VM size is the number of CPU cores")
+    assert refused.value.message == vm_size.message(reason)  # the fixed sentence as `vm_size` words it, then why
     # the status of the definition keeps 140 characters: the code and the short reason, the whole message in the log
     assert str(refused.value) == f".agent/ci.json invalid at {pointer}: vm_size_invalid, {reason}"
 

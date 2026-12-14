@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.ci import install
 from agent_runner.ci.controller import _parser, main
 from agent_runner.ci.install import (
@@ -34,7 +35,7 @@ from agent_runner.ci.install import (
     plan_uninstall,
     repository_option,
 )
-from agent_runner.ci.repos import MISSING, cpus_error, parse
+from agent_runner.ci.repos import parse
 from agent_runner.workvm import firewall
 
 from .kit import FIXED_SESSION, FIXED_TASK, ORG, REPO, SIZES, WG
@@ -773,8 +774,7 @@ def test_the_former_size_option_is_refused_vm_size_invalid(name: str) -> None:
     with pytest.raises(InstallFailed) as refused:
         repository_option(REPOSITORY + f",size={name}")
     assert refused.value.code == "vm_size_invalid"
-    sentence = cpus_error(None).message.removesuffix(MISSING).rstrip()  # as `vm_size` words it
-    assert refused.value.detail == f"size=: {sentence} size names are gone: {name}"
+    assert refused.value.detail == f"size=: {vm_size.message(f'size names are gone: {name}')}"
 
 
 @pytest.mark.parametrize("cpus", SIZES)
@@ -799,7 +799,7 @@ def test_a_build_cpus_option_out_of_range_is_refused_vm_size_invalid(option: str
     with pytest.raises(InstallFailed) as refused:
         repository_option(REPOSITORY + option)
     assert refused.value.code == "vm_size_invalid"
-    assert refused.value.detail.endswith(reason)
+    assert refused.value.detail == f"build_cpus=: {vm_size.message(reason)}"
 
 
 def test_install_writes_and_changes_the_release_rules() -> None:

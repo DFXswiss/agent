@@ -85,7 +85,7 @@ from typing import Any
 
 from agent_runner import vm_size
 
-SIZE_CODE = "vm_size_invalid"
+SIZE_CODE = vm_size.CODE
 """The code of every refused VM size (D2)."""
 STATUS_MODES = ("checks", "both", "aggregate")
 STATUS_DEFAULT = "both"
@@ -138,60 +138,19 @@ class ConfigError(Exception):
         self.message = message
 
 
-MISSING = "cores missing"
-"""The reason of D2 for no cores."""
-
-
-class CpusInvalid(Exception):
-    """A VM size the CI refuses (D2): `message` is the fixed sentence of `vm_size`, then the short `reason`. The CI
-    words neither the sentence nor the sizes itself: both come from `vm_size`, which reads the package catalogue
-    `contracts/vm/packages.json`."""
-
-    code = SIZE_CODE
-
-    def __init__(self, message: str, reason: str) -> None:
-        super().__init__(message)
-        self.message = message
-        self.reason = reason
-
-
-def _refusal(error: Exception) -> CpusInvalid:
-    """`vm_size`'s refusal as the CI's: its message, and its reason (the attribute, else the end of the message after
-    the fixed sentence)."""
-    message = str(getattr(error, "message", None) or error)
-    reason = getattr(error, "reason", None)
-    if not isinstance(reason, str):
-        reason = message.removeprefix(_sentence()).strip()
-    return CpusInvalid(message, reason)
-
-
-def _sentence() -> str:
-    """The fixed sentence of D2 as `vm_size` words it: its refusal of no cores without that reason."""
-    try:
-        vm_size.check(None)
-    except Exception as error:
-        if getattr(error, "code", None) != SIZE_CODE:
-            raise
-        return str(getattr(error, "message", None) or error).removesuffix(MISSING).rstrip()
-    raise AssertionError("vm_size took no cores")  # pragma: no cover - D1: a request without cores is refused
+CpusInvalid = vm_size.VmSizeInvalid
+"""A VM size the CI refuses (D2): `vm_size`'s own error, with its `code`, `message` (the fixed sentence, then the
+reason) and `reason`; the CI words neither the sentence nor the sizes itself."""
 
 
 def cpus_of(value: object) -> int:
     """`value` as the cores of a CI VM (D1): one of the sizes of `vm_size`; else `CpusInvalid`."""
-    try:
-        return vm_size.check(value)
-    except Exception as error:
-        if getattr(error, "code", None) != SIZE_CODE:
-            raise
-        raise _refusal(error) from None
+    return vm_size.cpus(value)
 
 
 def names_gone(name: object) -> CpusInvalid:
-    """The refusal of a size name where the cores are asked for (D2, `size names are gone: <name>`; a value that is no
-    text as JSON), with the fixed sentence of `vm_size`."""
-    shown = name if isinstance(name, str) else json.dumps(name, default=str)
-    reason = f"size names are gone: {shown}"
-    return CpusInvalid(f"{_sentence()} {reason}", reason)
+    """The refusal of a size name where the cores are asked for (D2, `size names are gone: <name>`)."""
+    return CpusInvalid(vm_size.name_gone(name))
 
 
 def old_cpus(name: object) -> int | None:
@@ -200,9 +159,7 @@ def old_cpus(name: object) -> int | None:
         return None
     try:
         return vm_size.from_old_name(name)
-    except Exception as error:
-        if getattr(error, "code", None) != SIZE_CODE and not isinstance(error, (KeyError, ValueError)):
-            raise
+    except CpusInvalid:
         return None
 
 
@@ -378,18 +335,9 @@ def _build_cpus(data: Mapping[str, Any], pointer: str, needed: bool, warnings: l
         warnings.append(f"{pointer}/build_size {data['build_size']} read as build_cpus {cpus}; write build_cpus")
         return cpus
     if needed:
-        missing = cpus_error(None)
+        missing = CpusInvalid(vm_size.CORES_MISSING)
         raise ConfigError(f"{pointer}/build_cpus", SIZE_CODE, missing.message)
     return None
-
-
-def cpus_error(value: object) -> CpusInvalid:
-    """The refusal `cpus_of` raises for `value` (which it refuses)."""
-    try:
-        cpus_of(value)
-    except CpusInvalid as error:
-        return error
-    raise AssertionError("a refused value was taken")  # pragma: no cover - only called with refused values
 
 
 def _repository(data: object, pointer: str, warnings: list[str]) -> Repository:

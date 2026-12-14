@@ -9,17 +9,16 @@ from typing import Any
 
 import pytest
 
+from agent_runner import vm_size
 from agent_runner.ci.build import BUILDKIT_IMAGE, IMAGE_PATH, command
 from agent_runner.ci.repos import (
     BUILD_MAX_BYTES_DEFAULT,
-    MISSING,
     PRODUCTION_CODE,
     REGISTRY,
     Build,
     ConfigError,
     build_of,
     builds_of,
-    cpus_error,
     parse,
 )
 
@@ -151,7 +150,7 @@ def test_a_build_without_its_cores_is_refused_vm_size_invalid(
         parse(_repository(**changes))
     assert (refused.value.pointer, refused.value.code) == (pointer, "vm_size_invalid")
     assert refused.value.message is not None
-    assert refused.value.message == f"{cpus_error(None).message.removesuffix(MISSING).rstrip()} {reason}"
+    assert refused.value.message == vm_size.message(reason)
 
 
 @pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])

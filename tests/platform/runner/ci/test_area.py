@@ -539,7 +539,10 @@ def test_a_ci_vm_is_admitted_as_kind_ci_and_metered_for_the_owner(world: World, 
         assert (await area.workvms.deps.admission.active())[CI] == 1
         async with area.db.connection() as conn:
             metered = await work_vms(None, conn)
-        assert [(m.vm_kind, m.size, m.sessions) for m in metered] == [("ci", "standard", (PR_SESSION,))]
+        # metered by the cores the check named and the catalogue's RAM and disk, no size name
+        assert [(m.vm_kind, m.size, m.capacity, m.sessions) for m in metered] == [
+            ("ci", None, vm_size.catalogue()[4], (PR_SESSION,))
+        ]
         assert (await area.handle("vms", {}))["vms"] == [{"workvm_id": vm.id, "state": "running"}]
         assert await area.handle("cancel", {"check_id": check_id, "reason": "superseded"}) == {}
         answer = await _ended(area, check_id)
