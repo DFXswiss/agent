@@ -22,7 +22,8 @@ import pytest
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, merge_base, pulls, watch
+from agent_runner.github import keeper, merge_base, pull_text, pulls, text_rules, watch
+from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.sync.http import HubTransportError
@@ -1270,10 +1271,10 @@ def test_the_rules_of_bases_no_round_asks_for_any_more_are_dropped(
         await also_assign(r, hub, sid, 2)  # pull request 2 targets the base `feature`
         kept = watch.memory(r.ok.kit.session_env.context)
         assert await watch.run_once(deliverer) == 2
-        assert set(kept.rules) == {(REPO, "main"), (REPO, "feature")}
+        assert {key[:2] for key in kept.rules} == {(REPO, "main"), (REPO, "feature")}
         hub.items = hub.items[:1]  # the next tick watches pull request 1 only
         assert await watch.run_once(deliverer) == 1
-        assert set(kept.rules) == {(REPO, "main")}
+        assert {key[:2] for key in kept.rules} == {(REPO, "main")}
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
@@ -1287,10 +1288,99 @@ def test_a_rule_whose_read_is_pending_is_kept_when_pruned() -> None:
         done.set_result((None, "digest"))
         asked.set_result((None, "digest"))
         kept = watch.Memory()
-        kept.rules = {("o/r", "a"): ("1", done), ("o/r", "b"): ("2", pending), ("o/r", "c"): ("3", asked)}
-        kept.rules_asked = {("o/r", "c")}
+        kept.rules = {
+            ("o/r", "a", "k"): ("1", done),
+            ("o/r", "b", "k"): ("2", pending),
+            ("o/r", "c", "k"): ("3", asked),
+        }
+        kept.rules_asked = {("o/r", "c", "k")}
         watch._prune_rules(kept)
-        assert set(kept.rules) == {("o/r", "b"), ("o/r", "c")}
+        assert set(kept.rules) == {("o/r", "b", "k"), ("o/r", "c", "k")}
         pending.cancel()
+
+    asyncio.run(check())
+
+
+def test_a_rule_read_that_fails_otherwise_ends_every_round_that_waits_for_it(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1156: a shared read of the rule that fails with something other than a `GitHubError` still
+    resolves for every round that waits for it: the tick ends, both pull requests of the base stay unjudged, and the
+    next round reads the rule again and judges them."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    read = pull_text.rule_with_digest
+    calls: list[str] = []
+    waits = asyncio.Event()
+    shield = asyncio.shield
+
+    kept: list[watch.Memory] = []
+
+    def waiting(future: Any) -> Any:
+        if kept and any(future is reading for _tip, reading in kept[0].rules.values()):
+            waits.set()  # another round waits for the rule's read in flight
+        return shield(future)
+
+    async def failing(client: Any, repo: str, ref: str | None) -> Any:
+        calls.append(str(ref))
+        if len(calls) == 1:
+            await asyncio.wait_for(waits.wait(), 10)  # the other round of the base waits for this read
+            raise RuntimeError("the read broke")
+        return await read(client, repo, ref)
+
+    monkeypatch.setattr(pull_text, "rule_with_digest", failing)
+    monkeypatch.setattr(asyncio, "shield", waiting)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await also_assign(r, hub, sid, 2)
+        kept.append(watch.memory(r.ok.kit.session_env.context))
+        assert await asyncio.wait_for(watch.run_once(deliverer), 60) == 2  # the tick ends
+        assert calls == ["main"]  # one read, shared
+        assert ["text" in report for report in hub.reports[-2:]] == [False, False]  # both unjudged
+        assert await asyncio.wait_for(watch.run_once(deliverer), 60) == 2
+        assert calls == ["main", "main"]  # read again, and judged
+        assert [report["text"] for report in hub.reports[-2:]] == [["summary_missing", "title_prefix"]] * 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_rule_read_is_shared_per_identity_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1156: rounds with the same identity share one read of a base's rule; a round with another identity
+    reads with its own, so a read the first identity may not make never holds the other's round back."""
+    reads: list[str] = []
+    first = asyncio.Event()
+
+    async def rule(client: Any, repo: str, ref: str | None) -> tuple[Any, str]:
+        reads.append(client.cache_key)
+        if client.cache_key == "denied":
+            await first.wait()
+            raise GitHubError("forbidden", status=403)
+        return text_rules.TEAM, "digest"
+
+    monkeypatch.setattr(pull_text, "rule_with_digest", rule)
+    denied, allowed = SimpleNamespace(cache_key="denied"), SimpleNamespace(cache_key="allowed")
+
+    async def check() -> None:
+        kept = watch.Memory()
+        tip = "a" * 40
+        asked = [
+            asyncio.create_task(watch._rule_of(kept, client, REPO, "main", tip))  # type: ignore[arg-type]
+            for client in (denied, denied, allowed, allowed)
+        ]
+        await asyncio.sleep(0)
+        first.set()
+        done = await asyncio.gather(*asked, return_exceptions=True)
+        assert [type(item).__name__ for item in done] == ["GitHubError", "GitHubError", "tuple", "tuple"]
+        assert sorted(reads) == ["allowed", "denied"]  # one read per identity, shared within it
+        assert set(kept.rules) == {(REPO, "main", "allowed")}  # the failed read is dropped: read again next round
 
     asyncio.run(check())

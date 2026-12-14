@@ -134,10 +134,12 @@ differently on the same tip was never told.
    `_text_round`): the round judges the title and text of every open pull request it read under the binding rule of
    its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base branch, the
    title, the text or the rule's content changed (`Memory.texts`, `_text_key`), so a text edited on GitHub outside the
-   platform and a rule changed on the base are judged in the next round. The rule is read once per base branch and tip
-   for all pull requests of that base (`_rule_of`, `Memory.rules`; the tip as `_deliver` reads it, `merge_base._tip`,
-   from the round's batch, never the pull request's `base.sha`, which GitHub does not move with the branch): a move of
-   the base costs that one shared read per base (`CONTRIBUTING.md` in GitHub's order), and the changed files of a pull
+   platform and a rule changed on the base are judged in the next round. The rule is read once per base branch, tip and
+   identity for all pull requests of that base read with that identity (`_rule_of`, `Memory.rules`; the tip as
+   `_deliver` reads it, `merge_base._tip`, from the round's batch, never the pull request's `base.sha`, which GitHub
+   does not move with the branch; a read that fails in any way ends every round waiting for it, unjudged): a move of
+   the base costs that one shared read per base and identity (`CONTRIBUTING.md` in GitHub's order), and the changed
+   files of a pull
    request are read again only when the rule or the pull request changed (ADR-809 section 3). The round reports the
    codes with the link (`text`, empty when the text keeps the rule; absent when the tip, the rule or the changed files
    did not read). The hub keeps them in its pull request state. A text that breaks the rule is handed to the link's
@@ -315,12 +317,12 @@ class Memory:
     text_told: dict[tuple[str, str, int], str] = field(default_factory=dict)
     """Candidate key -> the pull request's own text key and the codes whose notice was handed to the session (step 9):
     told once per text and verdict."""
-    rules: dict[tuple[str, str], tuple[str, asyncio.Future[tuple[Any, str]]]] = field(default_factory=dict)
-    """(repository in lower case, base branch) -> (the base's tip, the read of its rule and digest) (`_rule_of`): one
-    read per base and tip for all its pull requests; only the newest tip per base is kept, and only for the bases a
-    round of the last tick asked for (`rules_asked`, `_prune_rules`), so it never grows with the bases the daemon ever
-    watched."""
-    rules_asked: set[tuple[str, str]] = field(default_factory=set)
+    rules: dict[tuple[str, str, str], tuple[str, asyncio.Future[tuple[Any, str]]]] = field(default_factory=dict)
+    """(repository in lower case, base branch, the client's `cache_key`) -> (the base's tip, the read of its rule and
+    digest) (`_rule_of`): one read per base, tip and identity for all its pull requests; only the newest tip per key is
+    kept, and only for the keys a round of the last tick asked for (`rules_asked`, `_prune_rules`), so it never grows
+    with the bases the daemon ever watched."""
+    rules_asked: set[tuple[str, str, str]] = field(default_factory=set)
     """The keys of `rules` the rounds of the current tick asked for (`_rule_of`)."""
 
 
@@ -1203,13 +1205,16 @@ def _text_key(pull: dict[str, Any], rule_digest: str) -> str:
 
 
 async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str, tip: str) -> tuple[Any, str]:
-    """The rule of `repo` on `base_ref` and its digest (`pull_text.rule_with_digest`), read once per base branch and
-    tip and shared by every pull request of that base the rounds judge (`Memory.rules`; the rounds run at the same time,
-    so the others wait for the one read): a move of the base costs the rule's read once per base, never a read per pull
-    request. Only the newest tip per base is kept; a read that fails is dropped, so the next round reads again, and is
-    raised to every round that waits for it (`GitHubError`). The read acts with the identity of the round that asked
-    first: every pull request of a base reads the same file."""
-    key = (repo.lower(), base_ref)
+    """The rule of `repo` on `base_ref` and its digest (`pull_text.rule_with_digest`), read once per base branch, tip
+    and identity and shared by every pull request of that base the rounds judge with that identity (`Memory.rules`,
+    keyed with the client's `cache_key`; the rounds run at the same time, so the others wait for the one read): a move
+    of the base costs the rule's read once per base and identity, never a read per pull request. A round with another
+    identity reads with its own, so a read one identity may not make never holds back a round of another. Only the
+    newest tip per key is kept. The read is resolved on every way out (as `pullbatch.Batch.facts`): a read that fails
+    is dropped, so the next round reads again, and every round that waits gets a `GitHubError` - the read's own, or
+    `unreachable` for any other failure or a cancellation, which the reading round raises as it is - so no round ever
+    waits for a read that never ends."""
+    key = (repo.lower(), base_ref, client.cache_key)
     kept.rules_asked.add(key)
     known = kept.rules.get(key)
     if known is not None and known[0] == tip:
@@ -1218,9 +1223,10 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     kept.rules[key] = (tip, reading)
     try:
         found = await pull_text.rule_with_digest(client, repo, base_ref)
-    except GitHubError as error:
+    except BaseException as error:
         kept.rules.pop(key, None)  # the next round reads again (a newer read in flight is then only read once more)
-        reading.set_exception(error)
+        failed = error if isinstance(error, GitHubError) else GitHubError("unreachable", cause=type(error).__name__)
+        reading.set_exception(failed)
         reading.exception()  # every round that waits gets it raised; nobody must retrieve it
         raise
     reading.set_result(found)
@@ -1242,7 +1248,7 @@ async def _text_round(
     try:
         # the base branch's current tip, as `_deliver` reads it (from the round's batch, no request of its own); the
         # pull request's `base.sha` stays where its head was last pushed and never shows a rule changed on the base.
-        # The rule is read once per base and tip for every pull request of that base (`_rule_of`), and the kept
+        # The rule is read once per base, tip and identity for the pull requests of that base (`_rule_of`), and the kept
         # judgement is keyed on the rule's content, not the tip: a base that moves without changing the rule costs that
         # one shared read per base and no read per pull request (no changed files, ADR-809 section 3)
         base_tip = await merge_base._tip(client, link.repo, str(base_ref))
