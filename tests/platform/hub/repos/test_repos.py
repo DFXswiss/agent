@@ -11,6 +11,10 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
+from agent_hub.device import signals as device_signals
+from agent_hub.registry import SIGNAL_SUBSCRIBERS, discover
+from agent_hub.repos import signals as repo_signals
 from agent_hub.repos import store
 from agent_hub.stream import publish
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
@@ -233,6 +237,34 @@ def test_an_entry_without_a_reader_says_so(desk: Desk) -> None:
     )
     assert _read_errors(desk) == (["no_reader"], ["no_reader"])
     assert desk.fleet.rows("SELECT read_error FROM hub.repo_watch WHERE id = %s", watch) == [("github_not_connected",)]
+
+
+def _presence(device: str, online: int) -> None:
+    signals.emit("device.presence", device_id=UUID(device), online=online)
+    repo_signals.wait()
+
+
+def test_a_reader_that_comes_or_goes_reloads_the_open_pages(desk: Desk, published: publish.MemoryPublisher) -> None:
+    # `no_reader` depends on the presence of the central executors: every change of it (a connection, its end, the
+    # expiry of a stopped heartbeat - all announced as `device.presence`) sends the frame of every watched workgroup
+    device_signals.bind(desk.hub.app.state.hub)
+    added(desk)
+    device = reader(desk)
+    other, _ = desk.fleet.platform_device()  # announced nothing and holds no certificate
+    published.clear()
+    _presence(device.id, 0)
+    assert [(item.audience.kind, item.data) for item in frames(published, "repo_overview")] == [
+        ("org", {"org_id": desk.scene.org, "wg_id": desk.scene.wg})
+    ]
+    published.clear()
+    _presence(device.id, 1)
+    assert len(frames(published, "repo_overview")) == 1
+    # a device that can be no reader changes nothing
+    published.clear()
+    _presence(other.id, 0)
+    _presence(desk.scene.device.id, 0)
+    assert frames(published, "repo_overview") == []
+    assert list(dict(discover(SIGNAL_SUBSCRIBERS))["repos"]["device.presence"]) == [repo_signals.on_presence]
 
 
 # -- the report --------------------------------------------------------------------------------------------------------

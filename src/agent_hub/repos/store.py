@@ -242,6 +242,21 @@ def reader_of(connection: Connection, org: UUID, root_key: bytes, now: datetime,
     return None if row is None else cast(UUID, row[0])
 
 
+def may_read(connection: Connection, device: UUID, root_key: bytes) -> bool:
+    """`device` is a valid central executor that announced `FEATURE`: its presence decides whether an organization has
+    a reader (`reader_of`; the frames of `agent_hub.repos.signals`)."""
+    row = connection.execute("SELECT %s = ANY(features) FROM hub.device WHERE id = %s", (FEATURE, device)).fetchone()
+    return row is not None and bool(row[0]) and central.is_executor(connection, device, root_key)
+
+
+def watched_wgs(connection: Connection) -> list[tuple[UUID, UUID]]:
+    """The organization and workgroup of every workgroup with an active watched entry, in order."""
+    rows = connection.execute(
+        "SELECT DISTINCT org_id, wg_id FROM hub.repo_watch WHERE removed_at IS NULL ORDER BY org_id, wg_id"
+    ).fetchall()
+    return [(cast(UUID, row[0]), cast(UUID, row[1])) for row in rows]
+
+
 def _open_pulls(connection: Connection, watch_ids: Sequence[UUID]) -> dict[UUID, list[dict[str, Any]]]:
     found: dict[UUID, list[dict[str, Any]]] = {watch: [] for watch in watch_ids}
     if not watch_ids:
