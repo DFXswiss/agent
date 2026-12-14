@@ -4,6 +4,8 @@
 booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules a schema cannot express, in this order
 (the first failing step gives the code):
 
+0. the size of a VM `workvm.request` and `test.run` start (`SIZED`, `_size_check`): a size name `size` or `cpus`
+   outside 1-12 is `vm_size_invalid` with the fixed sentence of `agent_runner.vm_size` and the reason;
 1. type known (`unknown_type`), parameters (`params_invalid` with every JSON pointer, at most 32): required and
    unknown keys, types, lengths in code points, `repo`, branch rules (`refs/heads/` removed first), `ref` (branch or
    tag name or 7-64 hex SHA), full SHAs, PR numbers, single-line title, model ID syntax, label names, pages, the
@@ -56,6 +58,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_runner import vm_size
 from agent_runner.dfxdebug import dto
 from agent_runner.loki import window
 from agent_runner.mail import rules as mail_rules
@@ -132,6 +135,10 @@ def _range(low: int, high: int) -> Rule:
 
 def _one_of(*values: str) -> Rule:
     return lambda value: isinstance(value, str) and value in values
+
+
+_cpus = _range(vm_size.MIN_CPUS, vm_size.MAX_CPUS)
+"""The cores of a VM (`agent_runner.vm_size`); `_size_check` refuses other values as `vm_size_invalid` first."""
 
 
 def _co_authors(value: object) -> bool:
@@ -540,9 +547,10 @@ TYPES: Mapping[str, TypeRules] = {
     # docs/platform/spec/13-work-vm.md section 2 (ADR-059)
     "workvm.request": TypeRules(
         {
-            "size": _one_of("standard", "large", "xlarge"),
+            # the cores of the VM, 1 to 12 (RAM twice the cores in GiB; `_size_check`, `agent_runner.vm_size`)
+            "cpus": _cpus,
             "scope": _one_of("task", "session"),
-            # the command the VM is for: its script's resource declaration decides the size (ADR-390)
+            # the command the VM is for: its script's resource declaration may name the cores (ADR-390)
             "command": _text(1, 65536),
             "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
         },
@@ -556,7 +564,7 @@ TYPES: Mapping[str, TypeRules] = {
             "command": _text(1, 65536),
             "cwd": lambda value: isinstance(value, str) and _CWD_RE.fullmatch(value) is not None,
             "timeout_seconds": _range(1, 86400),
-            "size": _one_of("standard", "large", "xlarge"),
+            "cpus": _cpus,
             # vault items of the run (ADR-904 stage S1c, `vaultuse.vm`)
             "vault": _vault_items,
         },
@@ -817,6 +825,21 @@ def _schema(op_type: str, params: Mapping[str, Any]) -> None:
         )
 
 
+SIZED = frozenset({"workvm.request", "test.run"})
+"""The operation types that start a VM of the size they name (`cpus`, `agent_runner.vm_size`)."""
+
+
+def _size_check(params: Mapping[str, Any]) -> None:
+    """A size name (`size`) or cores (`cpus`) outside 1-12 are `vm_size_invalid` with the fixed sentence of
+    `vm_size` and the reason, before every other check. A request that names no `cpus` passes here: its command's
+    resource declaration may name them, and the executor refuses it when none does (`vm_size_invalid`)."""
+    try:
+        vm_size.requested(params)
+    except vm_size.VmSizeInvalid as error:
+        name = "size" if "size" in params else "cpus"
+        raise CheckFailed(error.code, pointers=[_pointer(name)], message=error.message) from None
+
+
 def _paths_check(params: Mapping[str, Any]) -> None:
     paths = params.get("paths", [])
     bad = [f"/params/paths/{index}" for index, path in enumerate(paths) if not rules.path_valid(path)]
@@ -931,6 +954,8 @@ def effective(op_type: str, params: Mapping[str, Any], settings: WorkgroupSettin
 def check(request: CheckRequest) -> dict[str, Any]:
     """The effective parameters of a request that passes every formal check; `CheckFailed` otherwise."""
     op_type, params, settings = request.op_type, request.params, request.settings
+    if op_type in SIZED:
+        _size_check(params)
     _schema(op_type, params)
     if op_type == "github.commit":
         _commit_check(params)

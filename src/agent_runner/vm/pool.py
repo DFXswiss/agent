@@ -1,6 +1,7 @@
 """Warm pool and clone provisioning (docs/platform/spec/05-runner.md sections 3.2, 3.3, 4.5; ADR-009).
 
-`Provisioner.create(golden, pool=...)` makes one VM from the ready golden:
+`Provisioner.create(golden, pool=..., cpus=N)` makes one VM of N cores and `2048 * N` MiB RAM
+(`agent_runner.vm_size`; a pool VM has the pool's `VM_POOL_CPUS`) from the ready golden:
 
 1. `limactl clone --tty=false --set .cpus=N --set .memory="XGiB" [--set <self-test provisioning>] <golden>
    <prefix>arp-<8 hex>` (APFS clone, ~0.05 s). The Lima name and the `vm-<8 hex>` ID are independent random values.
@@ -38,9 +39,10 @@ deletion took it; neither has a row, and the startup reconciliation deletes it b
 
 `Pool` keeps `POOL_SIZE` (fixed 1 on every device, `agent_runner.config.POOL_SIZE`, ADR-009 addendum) neutral running
 clones: `refill()` (asynchronous, at most 2 clones in parallel, only while a slot is free, never on the hot path),
-`take(...)` (hot path: the oldest pool VM of the ready golden and of the current size, `POST /v1/assign`, row
-`assigning` -> `running`) and `purge(...)` (pool VMs of a retired golden or of another size than `VM_CPUS` /
-`VM_MEMORY_MIB` are deleted, so the pool follows the current size, HOT-32).
+`take(...)` (hot path: the oldest pool VM of the ready golden, only for a placement whose `vm_cpus` are the pool's
+`VM_POOL_CPUS` - another size is cloned fresh -, `POST /v1/assign`, row `assigning` -> `running`) and `purge(...)`
+(pool VMs of a retired golden or of another size than `VM_POOL_CPUS` are deleted, so the pool follows the setting,
+HOT-32).
 
 `VmEnv` bundles every collaborator (Lima, store, settings, token files, guest client factory, clocks, random
 sources, the `vm_state` sink, the log, the usage of other runner areas and the host facts of the capacity report), so
@@ -63,6 +65,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_runner import vm_size
 from agent_runner.admission import SESSION, Admission
 from agent_runner.config import POOL_SIZE, Config
 from agent_runner.errors import RunnerError
@@ -189,7 +192,9 @@ def format_time(value: datetime) -> str:
 @dataclass(frozen=True)
 class VmSettings:
     cpus: int
+    """The cores of a pool VM (`VM_POOL_CPUS`); a new workgroup VM has the `vm_cpus` of its placement."""
     memory_mib: int
+    """The RAM of a pool VM: twice its cores in GiB (`agent_runner.vm_size`)."""
     disk_gib: int
     memory_reserve_mib: int | None
     """The host reserve when set; None: the rule of every device (`capacity.host_reserve_mib`)."""
@@ -204,8 +209,8 @@ class VmSettings:
     @classmethod
     def from_config(cls, config: Config) -> VmSettings:
         return cls(
-            cpus=config.vm_cpus,
-            memory_mib=config.vm_memory_mib,
+            cpus=config.vm_pool_cpus,
+            memory_mib=config.vm_pool_memory_mib,
             disk_gib=config.vm_disk_gib,
             pool_size=config.pool_size,
             memory_reserve_mib=config.memory_reserve_mib,
@@ -214,9 +219,15 @@ class VmSettings:
         )
 
     def current_size(self, row: VmRow) -> bool:
-        """True when the VM has the size of a new VM (HOT-32: a VM of an older size keeps its sessions, takes no new
-        one and stops when its last session ended; a pool VM of an older size is replaced)."""
-        return (row.cpus, row.memory_mib) == (self.cpus, self.memory_mib)
+        """True when the VM has the pool's size (`VM_POOL_CPUS`; HOT-32: a pool VM of an older size is replaced)."""
+        return has_size(row, self.cpus)
+
+
+def has_size(row: VmRow, cpus: int) -> bool:
+    """True when the VM has `cpus` cores and the RAM of that many packages (`agent_runner.vm_size`): the size a new
+    workgroup VM of a placement with `vm_cpus` = `cpus` gets (HOT-32: a VM of another size keeps its sessions and takes
+    no new task)."""
+    return (row.cpus, row.memory_mib) == (cpus, vm_size.memory_mib(cpus))
 
 
 @dataclass
@@ -548,8 +559,10 @@ class Provisioner:
         token: str,
         pool: bool,
         before_clone: Callable[[str], Awaitable[None]] | None = None,
+        cpus: int | None = None,
     ) -> str:
-        """Provision a VM; returns its Lima name. Retries once under a new name, then `vm_start_failed`.
+        """Provision a VM of `cpus` cores (RAM twice the cores in GiB; None: the pool's `VM_POOL_CPUS`); returns its
+        Lima name. Retries once under a new name, then `vm_start_failed`.
 
         `before_clone(name)` runs before each clone (the hot path records the name in the row first, so the row
         always names the instance that may exist).
@@ -564,7 +577,9 @@ class Provisioner:
                 await before_clone(name)
             guard = env.guard(name)
             try:
-                await self._provision(golden, name, token, pool=pool, guard=guard)
+                await self._provision(
+                    golden, name, token, pool=pool, guard=guard, cpus=env.settings.cpus if cpus is None else cpus
+                )
             except (RunnerError, OSError) as exc:
                 env.start_failures += 1
                 code = exc.code if isinstance(exc, RunnerError) else "vm_files"
@@ -584,7 +599,9 @@ class Provisioner:
             return name
         raise RunnerError("vm_start_failed")
 
-    async def _provision(self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock) -> None:
+    async def _provision(
+        self, golden: GoldenRef, name: str, token: str, *, pool: bool, guard: threading.Lock, cpus: int
+    ) -> None:
         env = self.env
 
         def locked(call: Callable[..., Any]) -> Callable[..., Any]:
@@ -594,7 +611,7 @@ class Provisioner:
 
             return run
 
-        sets = [f".cpus = {env.settings.cpus}", f'.memory = "{memory_gib(env.settings.memory_mib)}GiB"']
+        sets = [f".cpus = {cpus}", f'.memory = "{memory_gib(vm_size.memory_mib(cpus))}GiB"']
         if pool:
             sets.append(SELFTEST_SET)
         await env.blocking(locked(env.lima.clone), golden.lima_name, name, sets=sets)
@@ -748,14 +765,17 @@ class Pool:
         env.log("vm.pool_filled", {"vm_id": row.id, "lima_name": row.lima_name})
         return row
 
-    async def take(self, golden: GoldenRef, org_id: str, wg_id: str) -> VmRow | None:
-        """Hot path: assign the oldest pool VM of `golden` and of the current size to the workgroup; None when the pool
-        has none.
+    async def take(self, golden: GoldenRef, org_id: str, wg_id: str, cpus: int | None = None) -> VmRow | None:
+        """Hot path: assign the oldest pool VM of `golden` and of the pool's size to the workgroup; None when the pool
+        has none, or when the placement asks for another size (`cpus`, the hub's `vm_cpus`, not the pool's
+        `VM_POOL_CPUS`: such a VM is cloned fresh).
 
         A pool VM that refuses the assignment or does not answer is deleted and the next one is tried, and so is one
         that booted with another operator-root value than the device's now (`VmEnv.operator_root_stale`).
         """
         env = self.env
+        if cpus is not None and cpus != env.settings.cpus:
+            return None
         while True:
             size = (env.settings.cpus, env.settings.memory_mib)
             row = await records.take_pool(env.db, golden.version, org_id, wg_id, env.now(), size=size)

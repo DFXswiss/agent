@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Literal, TypedDict
 from urllib.parse import urlsplit
 
+from agent_runner import vm_size
 from agent_runner.encoding import b64u_decode
 from agent_runner.errors import RunnerError
 
@@ -42,6 +43,16 @@ setting (ADR-009 addendum of 2026-11-26)."""
 RETIRED_NAMES = ("POOL_SIZE",)
 """Former settings that are no longer read: a set one is accepted (no `config_invalid`, so an old `runner.env` or plist
 still starts), listed in `Config.ignored` and reported once at the daemon's start."""
+TRANSLATED_NAMES = ("VM_CPUS", "VM_MEMORY_MIB", "WORKVM_MAX_SIZE")
+"""Former size settings that are read once more and translated into the sizes in cores (`agent_runner.vm_size`):
+`VM_CPUS` with `VM_MEMORY_MIB` into `VM_POOL_CPUS` when the RAM is exactly twice the cores in GiB and the cores are
+1-12 (else `config_invalid` `VM_CPUS:vm_size_invalid`), `WORKVM_MAX_SIZE` into `WORKVM_MAX_CPUS` by the former names
+(`standard` 4, `large` 8, `xlarge` 12). Each one set is listed in `Config.translated` and reported once at the daemon's
+start (`runner.config_translated`); `environment` writes only the new names. Old and new name together are
+`config_invalid`."""
+VM_SIZE_INVALID = "vm_size_invalid"
+"""The suffix of the `config_invalid` name of a size setting that is no package (`VM_CPUS:vm_size_invalid`); the
+sentence of `agent_runner.vm_size.SENTENCE` explains it (a `RunnerError` carries no free text)."""
 
 # Every name of section 1.3 plus VM_PREFIX (ADR-027 section 7). A variable with the prefix that is not listed is
 # refused, so a typo never silently falls back to a default.
@@ -49,8 +60,7 @@ NAMES = (
     "HOME",
     "HUB_URL",
     "PLATFORM_ROOT_KEY",
-    "VM_CPUS",
-    "VM_MEMORY_MIB",
+    "VM_POOL_CPUS",
     "VM_DISK_GIB",
     "MEMORY_RESERVE_MIB",
     "VM_LOAD_MAX_PERCENT",
@@ -87,7 +97,7 @@ NAMES = (
     "OPERATOR_GITHUB_ORG",
     # Work VMs (docs/platform/spec/13-work-vm.md, ADR-059)
     "WORKVM_SLOTS_SELF",
-    "WORKVM_MAX_SIZE",
+    "WORKVM_MAX_CPUS",
     "WORKVM_IDLE_SECONDS",
     "WORKVM_KEEP_STOPPED_SECONDS",
     "CPU_LOAD_MAX_PERCENT",
@@ -141,10 +151,9 @@ a context export."""
 
 # name: (default, minimum, maximum)
 _INTEGERS: dict[str, tuple[int, int, int]] = {
-    # the size of a new workgroup VM until the customer orders it (KONZEPT E-79, an open deviation); a change
-    # applies to new VMs only, a running VM keeps its size and its sessions
-    "VM_CPUS": (4, 1, 256),
-    "VM_MEMORY_MIB": (8192, 1024, 4_194_304),
+    # the cores of the session-VM warm pool and of the golden image (RAM twice the cores in GiB, `vm_size`); the size
+    # of a new workgroup VM is the hub's `vm_cpus` of its placement, a running VM keeps its size
+    "VM_POOL_CPUS": (4, 1, 12),
     "VM_DISK_GIB": (20, 5, 65_536),
     # a running workgroup VM takes one more session while its load per vCPU is at most this (`vm.room`)
     "VM_LOAD_MAX_PERCENT": (85, 10, 100),
@@ -155,6 +164,8 @@ _INTEGERS: dict[str, tuple[int, int, int]] = {
     # ADR-059 addendum 4: an idle work VM is stopped (slot and RAM free, disk kept), a stopped one deleted later.
     "WORKVM_IDLE_SECONDS": (600, 60, 604_800),
     "WORKVM_KEEP_STOPPED_SECONDS": (86_400, 600, 2_592_000),
+    # the cores of the largest work VM of the device (`agent_runner.vm_size`)
+    "WORKVM_MAX_CPUS": (8, 1, 12),
     "WORKVM_POOL_SIZE": (1, 0, 16),
     "WORKVM_DISK_QUOTA_GIB": (0, 0, 1_000_000),
     "WORKVM_QUEUE_SECONDS": (900, 0, 86_400),
@@ -194,7 +205,6 @@ _OPTIONAL_INTEGERS: dict[str, tuple[int, int]] = {
     # the server's max_connections (`store.pool.open_store`)
     "STORE_CONNECTIONS": (8, 1000),
 }
-WORKVM_SIZES = ("standard", "large", "xlarge")
 _URL_DEFAULTS = {
     "GITHUB_API_URL": "https://api.github.com",
     "GITHUB_WEB_URL": "https://github.com",
@@ -225,8 +235,8 @@ class Config:
     home: Path
     hub_url: str | None
     platform_root_key: str | None
-    vm_cpus: int
-    vm_memory_mib: int
+    vm_pool_cpus: int
+    """`VM_POOL_CPUS`: the cores of the session-VM warm pool and of the golden image (1-12, `agent_runner.vm_size`)."""
     vm_disk_gib: int
     memory_reserve_mib: int | None
     """The host reserve when set; None: the host's base need on every device (`vm.capacity.host_reserve_mib`)."""
@@ -325,7 +335,8 @@ class Config:
         return self.home / "tmp"
 
     workvm_slots_self: bool = False
-    workvm_max_size: str = "large"
+    workvm_max_cpus: int = 8
+    """`WORKVM_MAX_CPUS`: the cores of the largest work VM of the device (1-12)."""
     workvm_idle_seconds: int = 600
     workvm_keep_stopped_seconds: int = 86_400
     workvm_pool_size: int = 1
@@ -363,6 +374,8 @@ class Config:
     hermetic end-to-end topology)."""
     ignored: tuple[str, ...] = ()
     """Retired settings (`RETIRED_NAMES`) that were set anyway; their values are not read."""
+    translated: tuple[str, ...] = ()
+    """Former size settings (`TRANSLATED_NAMES`) that were set and translated into the sizes in cores."""
     test_pool_empty: bool = False
     """`TEST_POOL_EMPTY=1`, only together with `TEST_MODE=1`: the pool is held empty so the E2E suite can measure the
     clone path (E2E-07, PERF-02). Never a production setting: without test mode it is `config_invalid`."""
@@ -377,6 +390,11 @@ class Config:
     def pool_size(self) -> int:
         """The warm pool of this runner: the fixed `POOL_SIZE` (0 only while a test holds it empty)."""
         return 0 if self.test_pool_empty else POOL_SIZE
+
+    @property
+    def vm_pool_memory_mib(self) -> int:
+        """The RAM of a session-VM pool VM: twice its cores in GiB (`agent_runner.vm_size`)."""
+        return vm_size.memory_mib(self.vm_pool_cpus)
 
     @property
     def contexts_dir(self) -> Path:
@@ -407,10 +425,12 @@ def load_config(
     """
     check_platform(platform)
     for key in sorted(env):
-        if key.startswith(PREFIX) and key[len(PREFIX) :] not in (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS):
+        known = (*NAMES, *RETIRED_NAMES, *REMOVED_CAPACITY_SETTINGS, *TRANSLATED_NAMES)
+        if key.startswith(PREFIX) and key[len(PREFIX) :] not in known:
             raise RunnerError("config_invalid", key[len(PREFIX) :])
     retired = tuple(sorted(name for name in REMOVED_CAPACITY_SETTINGS if PREFIX + name in env))
     ignored = tuple(name for name in RETIRED_NAMES if PREFIX + name in env)
+    translated = tuple(name for name in TRANSLATED_NAMES if PREFIX + name in env)
 
     def raw(name: str) -> str:
         return env.get(PREFIX + name, "")
@@ -457,8 +477,7 @@ def load_config(
         home=_home(raw("HOME") or DEFAULT_HOME, expand_user),
         hub_url=hub_url,
         platform_root_key=root_key,
-        vm_cpus=integers["VM_CPUS"],
-        vm_memory_mib=integers["VM_MEMORY_MIB"],
+        vm_pool_cpus=_pool_cpus(raw, integers["VM_POOL_CPUS"]),
         vm_disk_gib=integers["VM_DISK_GIB"],
         memory_reserve_mib=chosen["MEMORY_RESERVE_MIB"],
         vm_load_max_percent=integers["VM_LOAD_MAX_PERCENT"],
@@ -527,6 +546,7 @@ def load_config(
         ),
         mac_operators=_user_ids(raw("MAC_OPERATORS"), "MAC_OPERATORS"),
         ignored=ignored,
+        translated=translated,
         test_pool_empty=test_pool_empty,
         guest_operator_root=operator_root_raw == "on",
         guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
@@ -554,9 +574,42 @@ def _relay(raw: Callable[[str], str], device_kind: str | None, test_mode: bool) 
     return {"relay_url": _url(url, "RELAY_URL", test_mode).rstrip("/"), "relay_listen": (host, int(port))}
 
 
+def _pool_cpus(raw: Callable[[str], str], cpus: int) -> int:
+    """`VM_POOL_CPUS`, or the former `VM_CPUS` / `VM_MEMORY_MIB` translated (`TRANSLATED_NAMES`): taken when the RAM
+    (default 8192) is exactly twice the cores (default 4) in GiB and the cores are 1-12, else `config_invalid`
+    `<name>:vm_size_invalid`. A former setting next to `VM_POOL_CPUS` is `config_invalid` `VM_CPUS`."""
+    old_cpus, old_memory = raw("VM_CPUS"), raw("VM_MEMORY_MIB")
+    if not old_cpus and not old_memory:
+        return cpus
+    if raw("VM_POOL_CPUS"):
+        raise RunnerError("config_invalid", "VM_CPUS" if old_cpus else "VM_MEMORY_MIB")
+    cores = _integer(old_cpus, "VM_CPUS", 4, 0, 999_999_999)  # a number: the package rule judges it below
+    memory = _integer(old_memory, "VM_MEMORY_MIB", 8192, 0, 999_999_999)
+    try:
+        vm_size.memory_of(vm_size.cpus(cores), memory)
+    except vm_size.VmSizeInvalid:
+        raise RunnerError("config_invalid", f"{'VM_CPUS' if old_cpus else 'VM_MEMORY_MIB'}:{VM_SIZE_INVALID}") from None
+    return cores
+
+
+def _max_cpus(raw: Callable[[str], str], cpus: int) -> int:
+    """`WORKVM_MAX_CPUS`, or the former `WORKVM_MAX_SIZE` translated by its name (`standard` 4, `large` 8, `xlarge`
+    12); another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`, both together `config_invalid`
+    `WORKVM_MAX_SIZE`."""
+    old = raw("WORKVM_MAX_SIZE")
+    if not old:
+        return cpus
+    if raw("WORKVM_MAX_CPUS"):
+        raise RunnerError("config_invalid", "WORKVM_MAX_SIZE")
+    try:
+        return vm_size.from_old_name(old)
+    except vm_size.VmSizeInvalid:
+        raise RunnerError("config_invalid", f"WORKVM_MAX_SIZE:{VM_SIZE_INVALID}") from None
+
+
 class _WorkVmSettings(TypedDict):
     workvm_slots_self: bool
-    workvm_max_size: str
+    workvm_max_cpus: int
     workvm_idle_seconds: int
     workvm_keep_stopped_seconds: int
     workvm_pool_size: int
@@ -576,13 +629,10 @@ def _workvm(
     slots_self = _flag(raw("WORKVM_SLOTS_SELF"), "WORKVM_SLOTS_SELF")
     if slots_self and not test_mode:
         raise RunnerError("config_invalid", "WORKVM_SLOTS_SELF")
-    max_size = raw("WORKVM_MAX_SIZE") or "large"
-    if max_size not in WORKVM_SIZES:
-        raise RunnerError("config_invalid", "WORKVM_MAX_SIZE")
     template = _optional(raw("WORKVM_TEMPLATE"), "WORKVM_TEMPLATE", require, lambda v: _file(v, "WORKVM_TEMPLATE"))
     return {
         "workvm_slots_self": slots_self,
-        "workvm_max_size": max_size,
+        "workvm_max_cpus": _max_cpus(raw, integers["WORKVM_MAX_CPUS"]),
         "workvm_idle_seconds": integers["WORKVM_IDLE_SECONDS"],
         "workvm_keep_stopped_seconds": integers["WORKVM_KEEP_STOPPED_SECONDS"],
         "workvm_pool_size": integers["WORKVM_POOL_SIZE"],
@@ -623,7 +673,6 @@ def environment(config: Config) -> dict[str, str]:
         "OPERATOR_GITHUB_TOKEN_FILE": config.operator_github_token_file,
         "OPERATOR_GITHUB_USERS": ",".join(sorted(config.operator_github_users)) or None,
         "OPERATOR_GITHUB_ORG": config.operator_github_org,
-        "WORKVM_MAX_SIZE": None if config.workvm_max_size == "large" else config.workvm_max_size,
         "WORKVM_TEMPLATE": config.workvm_template,
         "BROWSER_SEARCH_URL": config.browser_search_url or None,
         "MAC_MDM_COMMAND": config.mac_mdm_command,

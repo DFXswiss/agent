@@ -52,7 +52,9 @@ class WorkVm:
     org_id: str
     wg_id: str
     owner_id: str | None
-    size: str
+    size: str | None
+    """The former size name of a row from before the sizes in cores (`standard`, `large`, `xlarge`); None for every
+    new row: `cpus`, `memory_mib` and `disk_gib` are the VM's size (`agent_runner.vm_size`)."""
     cpus: int
     memory_mib: int
     disk_gib: int
@@ -192,7 +194,7 @@ async def parked(db: Any) -> dict[int, int]:
 
 
 async def disk_in_use(db: Any, pool_disk_gib: int) -> int:
-    """GiB of disk allocated to live work VMs plus `pool_disk_gib` per pool entry (pool entries are standard VMs)."""
+    """GiB of disk allocated to live work VMs plus `pool_disk_gib` per pool entry (all pool entries have one size)."""
     rows = await _rows(
         db,
         "SELECT (SELECT coalesce(sum(disk_gib), 0) FROM runner.workvm WHERE state <> 'deleted')"

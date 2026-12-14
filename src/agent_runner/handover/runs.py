@@ -152,17 +152,17 @@ async def copy_for(
 async def _copy(
     runs: Any, contexts: ContextEnv, *, env: Any, session: LocalSession, params: Mapping[str, Any]
 ) -> dict[str, Any] | None:
-    size = str(params.get("size", "standard"))
     async with bulkio.scratch_dir(runs.workvms.deps.scratch, session.task_id) as scratch:  # sealed (ADR-776 2b)
         exported, payload = scratch / "export.tar", scratch / "payload.tar"
         await runs.export(env, session, exported)
-        choice = await runs.choose(exported, params, size)
-        if await runs.workvms.can_start(choice.size):
+        choice = await runs.choose(exported, params)  # the run's cores (`vm_size_invalid` when nothing names them)
+        if await runs.workvms.can_start(choice.cpus):
             return None
         await bulkio.run(objects.pack, payload, {"params": dict(params)}, WORKSPACE_TAR, exported)
         owner = Owner(session.org_id, session.wg_id, session.task_id, session.id)
         object_id = await objects.upload(contexts, owner, payload)
-    return None if object_id is None else {"object_id": object_id, "memory_mib": runs.memory_mib(choice.size)}
+    # the RAM the receiving device must have room for: twice the run's cores in GiB (`vm_size`)
+    return None if object_id is None else {"object_id": object_id, "memory_mib": runs.memory_mib(choice.cpus)}
 
 
 async def fetch_export(contexts: ContextEnv, owner: Owner, object_id: str, exported: Path) -> dict[str, Any]:

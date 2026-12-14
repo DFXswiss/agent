@@ -1,8 +1,8 @@
 """Resource declarations of the scripts a work VM runs (13-work-vm.md section 2.1, ADR-390).
 
-The size of a work VM comes from the script itself: the script a job runs states how many CPUs and how much memory
-(and optionally disk) it needs, and the runner picks the smallest work VM size that gives it - for the implicit start
-of `workvm_exec`, for `workvm.request` with a `command` and for `test.run`.
+The size of a work VM is a number of CPU cores N, 1 to 12, with `2048 * N` MiB RAM (`agent_runner.vm_size`). The
+script a job runs may state its N itself - for the implicit start of `workvm_exec`, for `workvm.request` with a
+`command` and for `test.run`.
 
 **Declaration** - one line, the same in every language:
 
@@ -18,11 +18,14 @@ of `workvm_exec`, for `workvm.request` with a `command` and for `test.run`.
   starts with a tab, is no part of it). A declaration in the first `HEADER_LINES` lines whose comment block is not
   directly above a rule applies to every target without its own.
 
-`cpus` (1-256) and `memory` (`<n>MiB` or `<n>GiB`, at most 4 TiB) are required, `disk` (`<n>GiB`, at most 64 TiB) is
-optional; every key at most once, nothing else on the line. **Strict**: a declaration line that does not follow this
-format (also `agent-resources` without its colon, `agent-resources=` or in another casing), two declarations in one
-header or comment block, or an `agent-resources` entry of a `package.json` that is not
-a text in this format is an error that names the file and the line (`DeclarationError`); it is never ignored.
+`cpus` (1-12) is required; `memory` (`<n>MiB` or `<n>GiB`) is optional and, when given, exactly twice the cores in
+GiB; `disk` (`<n>GiB`) is optional and at most the disk of a VM of that many cores (`vm_size.disk_gib`); every key at
+most once, nothing else on the line. **Strict**: a declaration line that does not follow this format (also
+`agent-resources` without its colon, `agent-resources=` or in another casing), two declarations in one header or
+comment block, or an `agent-resources` entry of a `package.json` that is not a text in this format is an error that
+names the file and the line (`DeclarationError`); it is never ignored. A `cpus` outside 1-12 or a `memory` that is not
+twice the cores is the error `vm_size_invalid` (`DeclarationError.code`, the message of `vm_size`), any other the error
+`params_invalid`.
 
 **Resolution** (`declared`): the command of the job is split like the shell splits it (`_tokens`: quotes, lines,
 operators `;`, `&&`, `||`, `|`, `&` outside quotes, also written together, sub-shells, redirections dropped; a command
@@ -55,8 +58,9 @@ Anything else (a program on the PATH, inline code, a path outside `/workspace`) 
 with declarations need the largest value of each (`Need.merge`). Files are read from the session's workspace (the
 files `workvm_sync` mirrors into the VM's `/workspace`), not from the VM: a file only in the VM has no declaration.
 
-**Choice** (`choose`): the smallest size of `SIZE_ORDER` that gives every declared value; no declaration: `standard`,
-recorded and shown as such (`not_declared`); a declaration no size of the device can give fails (`TooLarge`).
+**Choice** (`choose`): the cores of the declaration and the cores the request names (`cpus`), the larger of both;
+`declared` when a declaration names them, else `not_declared`; neither is no choice (None: the caller refuses an
+implicit start with `vm_size_invalid`, there is no default size); more cores than the device gives fail (`TooLarge`).
 """
 
 from __future__ import annotations
@@ -68,6 +72,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from agent_runner import vm_size
+
 HEADER_LINES = 20
 """Lines of a file read for its declaration."""
 READ_LIMIT = 1024 * 1024
@@ -78,9 +84,6 @@ MAX_SOURCES = 16
 MESSAGE_LIMIT = 1024
 """Characters of a `resources` message and of a tool error sentence (`mcp/objects.json#/$defs/tool_error`)."""
 WORKSPACE = "/workspace"
-MAX_CPUS = 256
-MAX_MEMORY_MIB = 4 * 1024 * 1024
-MAX_DISK_GIB = 64 * 1024
 DECLARED = "declared"
 NOT_DECLARED = "not_declared"
 ENLARGED = "enlarged"
@@ -157,20 +160,25 @@ _PYTEST_CONFIGS = (
 
 
 class DeclarationError(Exception):
-    """A declaration that does not follow the format: the file and the line are named."""
+    """A declaration that does not follow the format: the file and the line are named. `code` is `vm_size_invalid`
+    for a size that is no package (cores outside 1-12, RAM not twice the cores), else `params_invalid`."""
 
-    def __init__(self, path: str, line: int, detail: str) -> None:
-        self.path, self.line, self.detail = path, line, detail
-        super().__init__(f"Invalid resource declaration in {path}:{line}: {detail}")
+    def __init__(self, path: str, line: int, detail: str, *, code: str = "params_invalid") -> None:
+        self.path, self.line, self.detail, self.code = path, line, detail, code
+        if code == vm_size.CODE:
+            super().__init__(f"{vm_size.message(detail)} Resource declaration {path}:{line}.")
+        else:
+            super().__init__(f"Invalid resource declaration in {path}:{line}: {detail}")
 
 
 class TooLarge(Exception):
-    """A declaration that no work VM size of the device can give."""
+    """A number of cores above the largest work VM of the device (`WORKVM_MAX_CPUS`)."""
 
 
 @dataclass(frozen=True)
 class Need:
-    """What the declarations of a job ask for; `sources` names each as `path:line`."""
+    """What the declarations of a job ask for; `sources` names each as `path:line`. `memory_mib` is always twice the
+    cores in GiB (`vm_size.memory_mib`)."""
 
     cpus: int
     memory_mib: int
@@ -186,10 +194,9 @@ class Need:
         )
 
     def text(self) -> str:
-        """The declaration as it is written (`cpus=8 memory=16GiB disk=100GiB`)."""
-        memory = f"{self.memory_mib // 1024}GiB" if self.memory_mib % 1024 == 0 else f"{self.memory_mib}MiB"
+        """The declaration as it is read (`cpus=8 memory=16GiB disk=100GiB`)."""
         disk = "" if self.disk_gib is None else f" disk={self.disk_gib}GiB"
-        return f"cpus={self.cpus} memory={memory}{disk}"
+        return f"cpus={self.cpus} memory={self.memory_mib // 1024}GiB{disk}"
 
     def body(self) -> dict[str, Any]:
         return {
@@ -202,30 +209,31 @@ class Need:
 
 @dataclass(frozen=True)
 class Choice:
-    """The size a job gets and why (`declared`, `not_declared`, `enlarged`), with the sentence shown for it."""
+    """The cores a job's VM has and why (`declared`, `not_declared`, `enlarged`), with the sentence shown for it.
+    `memory_mib` is the VM's RAM: twice the cores in GiB for every new VM (`vm_size.memory_mib`), the stored value of
+    an older VM a job runs on (`on_vm`)."""
 
-    size: str
+    cpus: int
     reason: str
     need: Need | None
-    cpus: int
     memory_mib: int
-    previous: str | None = None
-    """The size of the VM that was too small (`enlarged`)."""
+    previous: int | None = None
+    """The cores of the VM (or of the request) that was too small (`enlarged`)."""
 
     def message(self) -> str:
-        given = f"{self.size} {self.cpus} CPU / {_gib(self.memory_mib)} GiB"
+        given = vm_size.label(self.cpus, self.memory_mib)
         if self.need is None:
             return f"No resource declaration - {given}."
         declared = f"Resource declaration {', '.join(self.need.sources)}: {self.need.text()}"
         if self.reason == ENLARGED:
-            return f"{declared} - the {self.previous} work VM was too small; a {given} VM is used instead."
+            return f"{declared} - the {self.previous} CPU work VM was too small; a {given} VM is used instead."
         return f"{declared} - {given}."
 
     def body(self) -> dict[str, Any]:
         """The `resources` object of the contracts (`ops/objects.json#/$defs/workvm_resources`)."""
         return {
             "declared": None if self.need is None else self.need.body(),
-            "size": self.size,
+            "cpus": self.cpus,
             "reason": self.reason,
             "message": printable(self.message()),
         }
@@ -238,54 +246,65 @@ def printable(text: str) -> str:
     return cleaned if len(cleaned) <= MESSAGE_LIMIT else cleaned[: MESSAGE_LIMIT - 3] + "..."
 
 
-def _gib(memory_mib: int) -> str:
-    return str(memory_mib // 1024) if memory_mib % 1024 == 0 else f"{memory_mib / 1024:.1f}"
-
-
 # -- the format ------------------------------------------------------------------------------------------------------
 
 
 def parse(text: str, path: str, line: int) -> Need:
-    """The declaration text after `agent-resources:` (`cpus=8 memory=16GiB [disk=100GiB]`), strictly."""
-    values: dict[str, int] = {}
+    """The declaration text after `agent-resources:` (`cpus=8 [memory=16GiB] [disk=100GiB]`), strictly (module
+    docstring)."""
+    values: dict[str, tuple[int, str]] = {}
     items = text.split()
     if not items:
-        raise DeclarationError(path, line, "it names no value; write cpus=<n> memory=<n>GiB")
+        raise DeclarationError(path, line, "it names no value; write cpus=<n>")
     for item in items:
         match = _ITEM.fullmatch(item)
         if match is None:
             raise DeclarationError(path, line, f"'{item}' is not key=value (cpus=8, memory=16GiB, disk=100GiB)")
         key, digits, unit = match.group(1), match.group(2), match.group(3)
+        if key not in ("cpus", "memory", "disk"):
+            raise DeclarationError(path, line, f"unknown key {key} (allowed: cpus, memory, disk)")
         if len(digits.lstrip("0")) > _DIGITS:  # far above every bound; `int` refuses very long numbers
             raise DeclarationError(path, line, f"the number of {key} is too large")
-        number = int(digits)
         if key in values:
             raise DeclarationError(path, line, f"{key} is given twice")
-        values[key] = _value(key, number, unit, path, line)
-    for key in ("cpus", "memory"):
-        if key not in values:
-            raise DeclarationError(path, line, f"{key} is missing")
-    return Need(values["cpus"], values["memory"], values.get("disk"), (f"{path}:{line}",))
+        values[key] = (int(digits), unit)
+    if "cpus" not in values:
+        raise DeclarationError(path, line, vm_size.CORES_MISSING, code=vm_size.CODE)
+    cpus = _cpus(*values["cpus"], path, line)
+    if "memory" in values:
+        _memory(cpus, *values["memory"], path, line)
+    disk = None if "disk" not in values else _disk(cpus, *values["disk"], path, line)
+    return Need(cpus, vm_size.memory_mib(cpus), disk, (f"{path}:{line}",))
 
 
-def _value(key: str, number: int, unit: str, path: str, line: int) -> int:
-    """One checked value: cpus a count, memory in MiB, disk in GiB."""
-    if key == "cpus":
-        if unit or not 1 <= number <= MAX_CPUS:
-            raise DeclarationError(path, line, f"cpus must be a whole number from 1 to {MAX_CPUS}")
-        return number
-    if key == "memory":
-        if unit not in ("MiB", "GiB"):
-            raise DeclarationError(path, line, "memory needs the unit MiB or GiB (memory=16GiB)")
-        memory = number * 1024 if unit == "GiB" else number
-        if not 1 <= memory <= MAX_MEMORY_MIB:
-            raise DeclarationError(path, line, "memory must be from 1MiB to 4096GiB")
-        return memory
-    if key == "disk":
-        if unit != "GiB" or not 1 <= number <= MAX_DISK_GIB:
-            raise DeclarationError(path, line, f"disk must be from 1GiB to {MAX_DISK_GIB}GiB (disk=100GiB)")
-        return number
-    raise DeclarationError(path, line, f"unknown key {key} (allowed: cpus, memory, disk)")
+def _cpus(number: int, unit: str, path: str, line: int) -> int:
+    """The cores: a whole number from 1 to 12, else `vm_size_invalid`."""
+    if unit:
+        raise DeclarationError(path, line, "cpus is a whole number without a unit (cpus=8)")
+    try:
+        return vm_size.cpus(number)
+    except vm_size.VmSizeInvalid as error:
+        raise DeclarationError(path, line, error.reason, code=vm_size.CODE) from None
+
+
+def _memory(cpus: int, number: int, unit: str, path: str, line: int) -> None:
+    """A declared RAM: exactly twice the cores in GiB, else `vm_size_invalid`."""
+    if unit not in ("MiB", "GiB"):
+        raise DeclarationError(path, line, "memory needs the unit MiB or GiB (memory=16GiB)")
+    try:
+        vm_size.memory_of(cpus, number * 1024 if unit == "GiB" else number, f"{number}{unit}")
+    except vm_size.VmSizeInvalid as error:
+        raise DeclarationError(path, line, error.reason, code=vm_size.CODE) from None
+
+
+def _disk(cpus: int, number: int, unit: str, path: str, line: int) -> int:
+    """A declared disk in GiB: at most the disk of a VM of `cpus` cores (the disk follows the cores)."""
+    most = vm_size.disk_gib(cpus)
+    if unit != "GiB" or not 1 <= number <= most:
+        raise DeclarationError(
+            path, line, f"disk must be from 1GiB to {most}GiB, the disk of a VM of {cpus} cores (disk={most}GiB)"
+        )
+    return number
 
 
 def _declaration(raw: str) -> str | None:
@@ -922,47 +941,30 @@ async def declared(command: str, cwd: str, read: Read) -> Need | None:
 # -- the size --------------------------------------------------------------------------------------------------------
 
 
-def smallest(need: Need, sizes: Mapping[str, tuple[int, int, int]], order: Sequence[str]) -> str | None:
-    """The smallest size of `order` that gives every value of `need`, None when none does."""
-    for size in order:
-        cpus, memory_mib, disk_gib = sizes[size]
-        if cpus >= need.cpus and memory_mib >= need.memory_mib and disk_gib >= (need.disk_gib or 0):
-            return size
-    return None
-
-
-def choose(
-    need: Need | None,
-    sizes: Mapping[str, tuple[int, int, int]],
-    order: Sequence[str],
-    *,
-    max_size: str,
-    floor: str | None = None,
-) -> Choice:
-    """The size for `need` on a device whose largest size is `max_size`; at least `floor` (a size the caller asked for
-    or the VM it already has: never smaller). `TooLarge` when the device cannot give the declaration."""
-    allowed = list(order[: order.index(max_size) + 1])
-    base = floor or order[0]
-    if need is None:
-        cpus, memory_mib, _disk = sizes[base]
-        return Choice(base, NOT_DECLARED, None, cpus, memory_mib)
-    size = smallest(need, sizes, allowed)
-    if size is None:
-        cpus, memory_mib, disk_gib = sizes[allowed[-1]]
+def choose(need: Need | None, requested: int | None, *, max_cpus: int) -> Choice | None:
+    """The cores for `need` and the cores a request names (`requested`, already checked 1-12): the larger of both
+    (`declared` when a declaration names them, else `not_declared`); None when neither names any. `TooLarge` above
+    `max_cpus`, the largest work VM of the device."""
+    if need is None and requested is None:
+        return None
+    cpus = max(need.cpus if need is not None else 0, requested or 0)
+    if cpus > max_cpus:
+        asked = f"The resource declaration {', '.join(need.sources)} ({need.text()})" if need is not None else "It"
         raise TooLarge(
-            f"The resource declaration {', '.join(need.sources)} ({need.text()}) needs more than its largest work VM,"
-            f" {allowed[-1]} ({cpus} CPU / {_gib(memory_mib)} GiB / {disk_gib} GiB disk)."
+            f"{asked} needs {vm_size.label(cpus)}, more than the largest work VM of the device,"
+            f" {vm_size.label(max_cpus)}."
         )
-    if order.index(base) > order.index(size):
-        size = base
-    cpus, memory_mib, _disk = sizes[size]
-    return Choice(size, DECLARED, need, cpus, memory_mib)
+    choice = Choice(cpus, NOT_DECLARED if need is None else DECLARED, need, vm_size.memory_mib(cpus))
+    if need is not None and requested is not None and need.cpus > requested:
+        return enlarged(choice, requested)  # the request named fewer cores than the declaration
+    return choice
 
 
-def enlarged(choice: Choice, previous: str) -> Choice:
-    """`choice` as the replacement of a VM of size `previous` that was too small."""
-    return Choice(choice.size, ENLARGED, choice.need, choice.cpus, choice.memory_mib, previous)
+def on_vm(need: Need | None, cpus: int, memory_mib: int) -> Choice:
+    """What a job records that runs on a VM of `cpus` cores and `memory_mib` RAM (also an older VM)."""
+    return Choice(cpus, NOT_DECLARED if need is None else DECLARED, need, memory_mib)
 
 
-def larger(size: str, than: str, order: Sequence[str]) -> bool:
-    return order.index(size) > order.index(than)
+def enlarged(choice: Choice, previous: int) -> Choice:
+    """`choice` as the replacement of a VM (or a request) of `previous` cores that was too small."""
+    return Choice(choice.cpus, ENLARGED, choice.need, choice.memory_mib, previous)

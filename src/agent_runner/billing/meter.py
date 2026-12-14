@@ -17,6 +17,9 @@ and the interval is attributed:
 
 Towards a hub of `billing.api >= 2` every item of a VM with a known capacity carries it (`cpus`, `memory_mib`,
 `disk_gib`; `MeteredVm.capacity`): the workgroup VM's row and the device's VM disk, a work VM's row; a Mac has none.
+A VM sized in cores (`agent_runner.vm_size`: every workgroup VM and every new work VM) names no size in its items and
+always carries its capacity, whose `cpus` are its packages; only a Mac (`mac`) and a work VM of a stored former size
+name (`standard`, `large`, `xlarge`) name a `size`.
 
 Towards a hub whose device state has the section `prompt_queue` (ADR-083 section 2) every item carries
 `triggered_by`: the person whose instruction the runtime follows from - for a session VM the session's acting user at
@@ -52,7 +55,8 @@ from agent_runner.sessions.records import time_text
 TICK_S = 5.0
 MAX_ITEM_MS = 3_600_000
 HOLDING = frozenset({"agent_starting", "prompt_delivering", "working", "idle", "resuming", "stopping"})
-SESSION_SIZE = "session"
+SESSION_KIND = "session"
+"""The `vm_kind` of a workgroup VM; its items name no size (the sizes in cores, `agent_runner.vm_size`)."""
 
 
 @dataclass(frozen=True)
@@ -62,7 +66,10 @@ class MeteredVm:
 
     vm_id: str
     vm_kind: str
-    size: str
+    size: str | None
+    """A price-list name of the VM's size that is no number of cores (`mac`) or a stored former size name of a work VM
+    (`standard`, `large`, `xlarge`); None for every VM sized in cores (`agent_runner.vm_size`): its item names no size
+    and always carries its capacity, whose `cpus` are its packages."""
     sessions: tuple[str, ...]
     triggered_by: tuple[str | None, ...] = ()
     capacity: tuple[int, int, int | None] | None = None
@@ -123,7 +130,7 @@ async def session_vms(context: Any, conn: AsyncConnection[Any]) -> list[MeteredV
     for vm, holders in held.items():
         stamps = tuple([await acting.stamp(conn, holder) for holder in holders])
         sessions = tuple(holder.id for holder in holders)
-        found.append(MeteredVm(vm, SESSION_SIZE, SESSION_SIZE, sessions, stamps, sizes[vm]))
+        found.append(MeteredVm(vm, SESSION_KIND, None, sessions, stamps, sizes[vm]))
     return found
 
 
@@ -181,14 +188,15 @@ async def measure(
                     "session_id": session_id,
                     "vm_id": vm.vm_id,
                     "vm_kind": vm.vm_kind,
-                    "size": vm.size,
                     "from": time_text(begin.timestamp()),
                     "to": time_text(end.timestamp()),
                     "runtime_ms": share,
                 }
+                if vm.size is not None:
+                    item["size"] = vm.size
                 if triggered:
                     item["triggered_by"] = stamp
-                if capacity:
+                if capacity or vm.size is None:  # a VM sized in cores is known by its capacity alone
                     item |= _capacity(vm)
                 await outbox.enqueue(conn, "runtime", item)
                 written += 1

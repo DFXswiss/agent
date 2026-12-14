@@ -1,8 +1,9 @@
 """Work VMs and run VMs in the VM runtime meter (`<area>/billing_vms.py:VMS` of `agent_runner.billing.meter`, KOR-31;
 KOR-43, ADR-080 section 4; concept idea 46).
 
-Every `running` work VM of this device is billed to the second as `vm_kind` `work` with its size (`standard`, `large`,
-`xlarge` of the price list). Who bears the interval:
+Every `running` work VM of this device is billed to the second as `vm_kind` `work` with its capacity (cores, RAM and
+disk of its row; the cores are its packages, `agent_runner.vm_size`); only a row from before the sizes in cores still
+names its former size (`standard`, `large`, `xlarge`). Who bears the interval:
 
 - a **task VM** is shared by the task's sessions on this device in a holding state (`meter.HOLDING`: never
   `suspended`), split evenly like a workgroup VM; when none holds it, the session that requested it bears it;
@@ -47,7 +48,7 @@ async def work_vms(_context: Any, conn: AsyncConnection[Any]) -> list[MeteredVm]
         sessions = tuple(holders) if scope == "task" and holders else (str(own),)
         kind = CI_KIND if scope == CI_SCOPE else VM_KIND
         capacity = (int(cpus), int(memory), int(disk))
-        found.append(MeteredVm(str(vm_id), kind, str(size), sessions, capacity=capacity))
+        found.append(MeteredVm(str(vm_id), kind, None if size is None else str(size), sessions, capacity=capacity))
     return found
 
 

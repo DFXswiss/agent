@@ -466,6 +466,7 @@ TABLES = {
         "ended_at",
         "result",
         "resources",  # 0056 (ADR-390): the size the run got and why
+        "cpus",  # 20261214120000_vm_size_cores: the cores of the run's VM
     ],
     # 0028 (KOR-44, ADR-085): platform browser sessions
     "browser_session": [

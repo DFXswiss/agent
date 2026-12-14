@@ -21,7 +21,7 @@ at once through the areas' `RECLAIM` when a VM needs the room, so it counts as r
 but not for a speculative start (`room_now_mib`: the pool refill).
 
 The counters `vm_slots_total` and `vm_slots_free` of the heartbeat stay for the hub's placement (contract
-`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the default size (`VM_MEMORY_MIB`) the
+`common.json#/$defs/capacity`, no schema change): they now say how many VMs of the pool's size (`VM_POOL_CPUS`) the
 RAM above the reserve holds and how many fit into `room_mib` now - derived from the bytes, no number of their own.
 `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's warning (its metric and alert): less than
 10 % of the RAM above the reserve is free for a new VM - by the real room or by the promise room, whichever is smaller.

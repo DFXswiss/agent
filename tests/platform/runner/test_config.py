@@ -56,12 +56,12 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.home == runner_home
     assert cfg.hub_url == "http://127.0.0.1:9"
     assert cfg.platform_root_key == root_key
-    # one small size for every session VM; more need means more VMs (HOT-32)
+    # the session-VM pool and the golden have 4 packages (4 cores, 8 GiB); a new workgroup VM has its placement's size
     # a VM keeps 5 GiB of its 20 free (about 4 GiB writable by its sessions) or takes no session (ADR-539)
-    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 20, 5120)
+    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.vm_disk_free_min_mib) == (4, 8192, 20, 5120)
     assert config_module.VM_DISK_FREE_MIN_MIB_DEFAULT == 5120
     assert cfg.pool_size == 1
-    assert (cfg.ignored, cfg.test_pool_empty) == ((), False)
+    assert (cfg.ignored, cfg.test_pool_empty, cfg.translated) == ((), False, ())
     assert cfg.memory_reserve_mib is None  # the host's base need on every device (plus a share per VM)
     # no fixed number of sessions or VMs: the free resources decide (`vm.room`, ADR-075 addendum 2)
     assert (cfg.vm_load_max_percent, cfg.retired) == (85, ())
@@ -113,7 +113,8 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 71
+    # VM_CPUS and VM_MEMORY_MIB became VM_POOL_CPUS, WORKVM_MAX_SIZE became WORKVM_MAX_CPUS (the sizes in cores)
+    assert len(NAMES) == len(set(NAMES)) == 70
     assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
     assert {"DFX_KEY_MAX_KEYS", "DFX_KEY_MAX_USD_PER_DAY"} <= set(NAMES)  # the issuer's own bounds (ADR-081 section 7)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
@@ -248,8 +249,8 @@ def test_root_key_invalid(value: str, base: dict[str, str]) -> None:
 
 
 INTEGER_CASES = {
-    "VM_CPUS": (1, 256),
-    "VM_MEMORY_MIB": (1024, 4_194_304),
+    "VM_POOL_CPUS": (1, 12),
+    "WORKVM_MAX_CPUS": (1, 12),
     "VM_DISK_GIB": (5, 65_536),
     "MEMORY_RESERVE_MIB": (0, 4_194_304),
     "VM_LOAD_MAX_PERCENT": (10, 100),
@@ -674,8 +675,8 @@ def test_environment_round_trip_everything(base: dict[str, str], tmp_path: Path,
     catalog.write_text("{}", encoding="utf-8")
     base.update(
         {
-            "AGENT_RUNNER_VM_CPUS": "8",
-            "AGENT_RUNNER_VM_MEMORY_MIB": "16384",
+            "AGENT_RUNNER_VM_POOL_CPUS": "8",
+            "AGENT_RUNNER_WORKVM_MAX_CPUS": "12",
             "AGENT_RUNNER_VM_DISK_GIB": "40",
             "AGENT_RUNNER_MEMORY_RESERVE_MIB": "1024",
             "AGENT_RUNNER_VM_LOAD_MAX_PERCENT": "70",
@@ -738,10 +739,10 @@ def test_environment_leaves_the_login_automation_default_to_the_device_kind(base
     assert load(pinned, device_kind="platform").login_automation is False
 
 
-@pytest.mark.parametrize("name", ["VM_CPUS", "GITHUB_CLIENT_ID", "VM_PREFIX", "PLATFORM_ROOT_KEY"])
+@pytest.mark.parametrize("name", ["VM_POOL_CPUS", "GITHUB_CLIENT_ID", "VM_PREFIX", "PLATFORM_ROOT_KEY"])
 def test_trailing_newline_is_refused(name: str, base: dict[str, str]) -> None:
     values = {
-        "VM_CPUS": "4",
+        "VM_POOL_CPUS": "4",
         "GITHUB_CLIENT_ID": "Iv1.abc",
         "VM_PREFIX": "wp-",
         "PLATFORM_ROOT_KEY": base[PREFIX + "PLATFORM_ROOT_KEY"],
@@ -863,7 +864,7 @@ def test_operator_directory_checks(base: dict[str, str], operator_dir: Path, tmp
 def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     cfg = load(base)
     # ADR-059 addendum 4: no fixed number of work VMs; the free resources decide
-    assert (cfg.workvm_slots_self, cfg.workvm_max_size) == (False, "large")
+    assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (False, 8)
     assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
     assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
     assert cfg.workvm_keep_stopped_seconds == 86400  # ADR-059 addendum 4
@@ -879,7 +880,7 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
         {
             "AGENT_RUNNER_TEST_MODE": "1",
             "AGENT_RUNNER_WORKVM_SLOTS_SELF": "1",
-            "AGENT_RUNNER_WORKVM_MAX_SIZE": "xlarge",
+            "AGENT_RUNNER_WORKVM_MAX_CPUS": "12",
             "AGENT_RUNNER_WORKVM_IDLE_SECONDS": "900",
             "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "3600",
             "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "70",
@@ -889,7 +890,7 @@ def test_workvm_settings_round_trip(base: dict[str, str], tmp_path: Path) -> Non
         }
     )
     cfg = load(base)
-    assert (cfg.workvm_slots_self, cfg.workvm_max_size) == (True, "xlarge")
+    assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (True, 12)
     assert (cfg.workvm_idle_seconds, cfg.workvm_template, cfg.workvm_pool_size) == (900, template, 0)
     assert (cfg.workvm_disk_quota_gib, cfg.workvm_keep_stopped_seconds) == (500, 3600)
     assert cfg.cpu_load_max_percent == 70
@@ -905,10 +906,74 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
     production = {key: value for key, value in base.items() if key != "AGENT_RUNNER_TEST_MODE"}
     production["AGENT_RUNNER_HUB_URL"] = "https://hub.example"
     refused({**production, "AGENT_RUNNER_WORKVM_SLOTS_SELF": "1"}, "WORKVM_SLOTS_SELF")
-    refused({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "huge"}, "WORKVM_MAX_SIZE")
+    refused({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "13"}, "WORKVM_MAX_CPUS")
+    refused({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "0"}, "WORKVM_MAX_CPUS")
     refused({**base, "AGENT_RUNNER_WORKVM_POOL_SIZE": "17"}, "WORKVM_POOL_SIZE")
     refused({**base, "AGENT_RUNNER_WORKVM_KEEP_STOPPED_SECONDS": "599"}, "WORKVM_KEEP_STOPPED_SECONDS")
     refused({**base, "AGENT_RUNNER_CPU_LOAD_MAX_PERCENT": "9"}, "CPU_LOAD_MAX_PERCENT")
+
+
+@pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])
+def test_a_former_workvm_max_size_is_translated(base: dict[str, str], name: str, cpus: int) -> None:
+    """D7 of the sizes in cores: an old `WORKVM_MAX_SIZE` is read by its name, reported, and never written back."""
+    cfg = load({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": name})
+    assert (cfg.workvm_max_cpus, cfg.translated) == (cpus, ("WORKVM_MAX_SIZE",))
+    env = environment(cfg)
+    assert "AGENT_RUNNER_WORKVM_MAX_SIZE" not in env
+    assert env.get("AGENT_RUNNER_WORKVM_MAX_CPUS") == (None if cpus == 8 else str(cpus))
+
+
+def test_a_former_workvm_max_size_that_is_no_name_or_comes_with_the_new_one_is_refused(base: dict[str, str]) -> None:
+    refused({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "huge"}, "WORKVM_MAX_SIZE:vm_size_invalid")
+    both = {**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "large", "AGENT_RUNNER_WORKVM_MAX_CPUS": "8"}
+    refused(both, "WORKVM_MAX_SIZE")
+
+
+@pytest.mark.parametrize(
+    ("cpus", "memory", "pool"),
+    [("4", "8192", 4), ("1", "2048", 1), ("12", "24576", 12), ("", "8192", 4), ("4", "", 4), ("8", "16384", 8)],
+)
+def test_a_former_vm_size_that_is_a_package_is_translated(
+    base: dict[str, str], cpus: str, memory: str, pool: int
+) -> None:
+    """D6 of the sizes in cores: `VM_CPUS` / `VM_MEMORY_MIB` (defaults 4 / 8192) become `VM_POOL_CPUS` when the RAM
+    is exactly twice the cores in GiB and the cores are 1-12; a warning at every start until the setting is renamed."""
+    old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
+    cfg = load({**base, **{PREFIX + name: value for name, value in old.items()}})
+    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib) == (pool, 2048 * pool)
+    assert cfg.translated == tuple(old)
+    env = environment(cfg)
+    assert "AGENT_RUNNER_VM_CPUS" not in env
+    assert "AGENT_RUNNER_VM_MEMORY_MIB" not in env
+    assert env.get("AGENT_RUNNER_VM_POOL_CPUS") == (None if pool == 4 else str(pool))
+    assert load(env).vm_pool_cpus == pool
+
+
+@pytest.mark.parametrize(
+    ("cpus", "memory", "name"),
+    [
+        ("8", "", "VM_CPUS:vm_size_invalid"),  # 8 cores with the default 8192 MiB: not twice the cores
+        ("4", "16384", "VM_CPUS:vm_size_invalid"),
+        ("16", "32768", "VM_CPUS:vm_size_invalid"),  # 16 cores: more than 12
+        ("0", "", "VM_CPUS:vm_size_invalid"),
+        ("", "4096", "VM_MEMORY_MIB:vm_size_invalid"),  # the default 4 cores with 4 GiB
+        ("x", "", "VM_CPUS"),
+        ("", "x", "VM_MEMORY_MIB"),
+    ],
+)
+def test_a_former_vm_size_that_is_no_package_refuses_the_start(
+    base: dict[str, str], cpus: str, memory: str, name: str
+) -> None:
+    old = {name: value for name, value in (("VM_CPUS", cpus), ("VM_MEMORY_MIB", memory)) if value}
+    refused({**base, **{PREFIX + key: value for key, value in old.items()}}, name)
+
+
+def test_a_former_vm_size_next_to_the_new_setting_is_refused(base: dict[str, str]) -> None:
+    refused({**base, "AGENT_RUNNER_VM_POOL_CPUS": "4", "AGENT_RUNNER_VM_CPUS": "4"}, "VM_CPUS")
+    refused({**base, "AGENT_RUNNER_VM_POOL_CPUS": "4", "AGENT_RUNNER_VM_MEMORY_MIB": "8192"}, "VM_MEMORY_MIB")
+    assert config_module.TRANSLATED_NAMES == ("VM_CPUS", "VM_MEMORY_MIB", "WORKVM_MAX_SIZE")
+    assert "VM_CPUS" not in NAMES
+    assert "WORKVM_MAX_SIZE" not in NAMES
 
 
 def test_the_store_connections_are_a_setting_with_an_empty_default(base: dict[str, str]) -> None:

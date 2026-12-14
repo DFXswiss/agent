@@ -689,7 +689,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         found = compute(
             physical_mib=int(physical_memory_mib()),
             reserve_mib=config.memory_reserve_mib,
-            vm_memory_mib=config.vm_memory_mib,
+            vm_memory_mib=config.vm_pool_memory_mib,
             vms=await vm_records.slot_rows(db),
             other=Usage(vms=count, memory_mib=await records.memory_in_use(db)),
             measured_used_mib=await asyncio.to_thread(measured_used_mib),
@@ -701,7 +701,7 @@ def workvms_for(context: Any) -> WorkVms | None:
 
     settings = Settings(
         slots=count,
-        max_size=config.workvm_max_size,
+        max_cpus=config.workvm_max_cpus,
         idle_seconds=config.workvm_idle_seconds,
         queue_seconds=config.workvm_queue_seconds,
         ssh_port_base=config.workvm_ssh_port_base,

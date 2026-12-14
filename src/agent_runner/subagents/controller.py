@@ -109,7 +109,7 @@ from agent_runner.profiles import check as profile_check
 from agent_runner.prompts import speaker
 from agent_runner.prompts.resume import listed
 from agent_runner.sessions import records
-from agent_runner.sessions.desired import Desired, desired_sessions
+from agent_runner.sessions.desired import Desired, desired_sessions, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, session_event
 from agent_runner.sessions.extensions import InitialPrompt
@@ -215,6 +215,8 @@ def child_desired(
     model_id: object = None,
     order: orders.Order | None = None,
     decided: orders.ChildModel | None = None,
+    *,
+    vm_cpus: int | None = None,
 ) -> Desired:
     """The child's start as the session start needs it. The hub lists the child only with a later desired state;
     its model access is the access order the registration answer named for it (`order`: `child_access`, ADR-818
@@ -225,7 +227,8 @@ def child_desired(
     for (`decided`: `child_model` of the registration answer, `orders.model_pref`): the task's model as a required
     model (ADR-641 section 2: every session of the task runs it, also a subagent that names none), or the owner's
     default as a preference. Only without either - an answer that names no model - it is the model its parent runs
-    on, a preference. The access preference only fills the entry: the parent's recorded access."""
+    on, a preference. The access preference only fills the entry: the parent's recorded access. `vm_cpus` is the size
+    of a new VM of the child: the hub's `vm_cpus` of the entries of its workgroup (`desired.workgroup_cpus`)."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     model, required = orders.model_pref(decided, parent.model_id)
@@ -242,6 +245,7 @@ def child_desired(
         owner_id=parent.owner_id,
         model_access_pref=parent.model_access,
         model_id_pref=model,
+        vm_cpus=vm_cpus,
         model_required=required,
         access=order,
     )
@@ -364,7 +368,9 @@ class Subagents:
         order = orders.remembered(self.env.context, child)
         decided = orders.remembered_model(self.env.context, child)
         requested = ctx.params.get("model_id")
-        desired = child_desired(parent, child, requested, order, decided)
+        desired = child_desired(
+            parent, child, requested, order, decided, vm_cpus=workgroup_cpus(self.env.desired, parent.wg_id)
+        )
         if decided is None and not (isinstance(requested, str) and requested):
             # no model of the registration answer is remembered, and the request names none: the model of the
             # child's entry when the device state lists it, never silently the parent's (`listed_model`)

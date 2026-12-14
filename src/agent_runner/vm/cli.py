@@ -148,8 +148,8 @@ def cmd_build(args: argparse.Namespace, ctx: Any) -> int:
         result = builder.build(
             source,
             golden.BuildOptions(
-                cpus=config.vm_cpus,
-                memory_mib=config.vm_memory_mib,
+                cpus=config.vm_pool_cpus,  # the golden has the session-VM pool's size (`VM_POOL_CPUS`)
+                memory_mib=config.vm_pool_memory_mib,
                 disk_gib=config.vm_disk_gib,
                 claude_version=args.claude_version,
                 tag=args.tag,
