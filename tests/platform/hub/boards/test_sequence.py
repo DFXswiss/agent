@@ -109,9 +109,48 @@ def test_a_move_tells_nothing_of_a_task_of_another_workgroup(desk: Desk) -> None
     answer = move(desk, mover, after=anchor)
     assert answer.status_code == 200, answer.text
     low = rank_of(desk, anchor)
-    expected = rank.between(low, rank.ceiling(low)) + ranks.salt(UUID(mover))
+    top = rank.ceiling(low) or ""
+    (expected,) = ranks.with_salt([rank.between(low, top)], low, top, [UUID(mover)])
     assert rank_of(desk, mover) == expected == answer.json()["task"]["rank"]
     assert rank_of(desk, hidden) != expected
+
+
+def test_a_move_whose_rank_an_unseen_task_holds_takes_the_one_below(desk: Desk) -> None:
+    """The rank the anchor gives is held by a task of another workgroup (three digits of two IDs alike, set here by a
+    statement): the move narrows its gap below it and is answered 200, its task right after the anchor."""
+    hidden_wg = second_wg(desk)
+    mover = capture(desk)
+    anchor = capture(desk)
+    hidden = capture(desk, actor=desk.scene.admin, wg=hidden_wg)
+    low = rank_of(desk, anchor)
+    top = rank.ceiling(low) or ""
+    (taken,) = ranks.with_salt([rank.between(low, top)], low, top, [UUID(mover)])
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", taken, hidden)
+    answer = move(desk, mover, after=anchor)
+    assert answer.status_code == 200, answer.text
+    assert low < rank_of(desk, mover) < taken
+
+
+def _uuid_with(test: Any) -> UUID:
+    found = 0
+    while not test(ranks.salt(UUID(int=found))):
+        found += 1
+    return UUID(int=found)
+
+
+def test_a_salt_never_breaks_the_order_nor_makes_a_head() -> None:
+    late = _uuid_with(lambda value: value[0] > "5")
+    # `b` + salt would pass the next rank: the midpoint moves down towards the rank before it
+    assert ranks.with_salt(["b"], "a", "b5", [late]) == [rank.between("a", "b") + ranks.salt(late)]
+    early = _uuid_with(lambda value: value[0] < "5")
+    assert ranks.with_salt(["b"], "a", "b5", [early]) == ["b" + ranks.salt(early)]
+    head = _uuid_with(lambda value: value[-1] == "i")
+    (found,) = ranks.with_salt(["0000000a"], "00000001", "1", [head])  # `0000000a` + salt would be a head
+    assert not rank.insert_form(found)
+    assert "00000001" < found < "1"
+    assert found.endswith(ranks.salt(head))
+    # no salted rank fits within the longest rank: the midpoint stays as it is
+    assert ranks.with_salt(["x" * 39], "x" * 38 + "w", "z", [early]) == ["x" * 39]
 
 
 @switched_off

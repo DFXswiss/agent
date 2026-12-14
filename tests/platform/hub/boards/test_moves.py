@@ -164,7 +164,7 @@ def test_a_moved_task_that_keeps_its_rank_is_not_audited(desk: Desk) -> None:
     low = rank_of(desk, anchor)
     top = rank.limit(low, rank_of(desk, nxt))
     # a person's move: each midpoint followed by three digits of its task's own ID
-    planned = ranks.with_salt(rank.spread(low, top, 2), top, [UUID(mover), UUID(kept)])
+    planned = ranks.with_salt(rank.spread(low, top, 2), low, top, [UUID(mover), UUID(kept)])
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", planned[1], kept)
     response = rank_many(desk, [mover, kept], after=anchor)
     assert response.status_code == 200, response.text

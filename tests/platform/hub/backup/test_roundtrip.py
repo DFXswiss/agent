@@ -191,6 +191,15 @@ def test_a_task_created_on_a_restored_hub_stands_after_every_restored_task(
         found = connection.execute("SELECT rank FROM hub.task WHERE id = %s", (task,)).fetchone()
     assert found is not None
     assert all(str(found[0]) > other for other in restored_ranks)
+    # a move to the end - after the new task, the last one - is answered as well and stands last
+    with target_hub.pool.connection() as connection:
+        oldest = connection.execute(
+            "SELECT id FROM hub.task WHERE org_id = %s AND wg_id = %s ORDER BY rank LIMIT 1", (scene.org, scene.wg)
+        ).fetchone()
+    assert oldest is not None
+    moved = writer.put(f"/v1/tasks/{oldest[0]}/fields", json={"rank": {"after_task_id": task}})
+    assert moved.status_code == 200, moved.text
+    assert moved.json()["task"]["rank"] > str(found[0])
 
 
 def test_the_export_holds_the_checkpoint_and_the_whole_audit_chain(estate: Estate) -> None:

@@ -234,14 +234,24 @@ def salt(task: UUID) -> str:
     return rank.DIGITS[digest[0] % rank.BASE] + rank.DIGITS[digest[1] % rank.BASE] + rank.DIGITS[1:][digest[2] % 35]
 
 
-def with_salt(planned: Sequence[str], top: str, moved: Sequence[UUID]) -> list[str]:
-    """`planned` (ascending, below `top`) with each rank followed by the `salt` of its task where the order stays."""
+def _fitting(candidate: str, upper: str) -> bool:
+    return candidate < upper and len(candidate) <= rank.MAX and not rank.insert_form(candidate)
+
+
+def with_salt(planned: Sequence[str], low: str, top: str, moved: Sequence[UUID]) -> list[str]:
+    """`planned` (ascending, inside the gap `(low, top)`) with each rank followed by the `salt` of its task. Where the
+    salted rank would pass the next one - the midpoint is a prefix of it, as between two neighbouring heads - the
+    midpoint moves down towards the rank before it until the salted rank fits; where none fits within `MAX`, the rank
+    stays unsalted. The order is kept, and no salted rank is a head."""
     found: list[str] = []
     for index, (value, task) in enumerate(zip(planned, moved, strict=True)):
+        lower = found[-1] if found else low
         upper = planned[index + 1] if index + 1 < len(planned) else top
-        candidate = value + salt(task)
-        kept = candidate < upper and len(candidate) <= rank.MAX and not rank.insert_form(candidate)
-        found.append(candidate if kept else value)
+        middle = value
+        while not _fitting(middle + salt(task), upper) and len(middle) < rank.MAX:
+            middle = rank.between(lower, middle)
+        candidate = middle + salt(task)
+        found.append(candidate if _fitting(candidate, upper) else value)
     return found
 
 
@@ -271,7 +281,7 @@ def plan(
 
     def placed(upper: str) -> list[str]:
         found = fill(low, upper, count)
-        return with_salt(found, upper, moved) if salted else found
+        return with_salt(found, low, upper, moved) if salted else found
 
     ranks = placed(top)
     while _fits(ranks) and (taken := _taken(connection, org, ranks, moved)):
