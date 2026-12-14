@@ -361,6 +361,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("type_id", U),
         ("parent_id", U),
         ("color", T),
+        # the original and the remaining time estimate in seconds (ADR-906 section 9, migration
+        # 20261214072516_work_logs)
+        ("estimate_seconds", INT),
+        ("remaining_seconds", INT),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
@@ -498,6 +502,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("user_id", U),
         ("by_id", U),
         ("at", TS),
+    ],
+    # the work logs of a task (ADR-906 section 9, migration 20261214072516_work_logs): IDs, seconds and times; a log
+    # is voided or replaced, never changed or deleted (E-66)
+    "work_log": [
+        ("id", U),
+        ("org_id", U),
+        ("task_id", U),
+        ("user_id", U),
+        ("started_at", TS),
+        ("seconds", INT),
+        ("created_at", TS),
+        ("created_by", U),
+        ("voided_at", TS),
+        ("voided_by", U),
+        ("replaces_id", U),
     ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
@@ -2002,18 +2021,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("xact", BI),
     ],
 }
-ARCHIVED = (
-    "context_object",
-    "context_chunk",
-    "attachment_object",
-    "attachment_chunk",
-    "outbox_receipt",
-    "metric_sample",
-    "metric_rollup",
-    "request_nonce",
-)
-"""The bulk tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives):
-the live columns with their names and types after the order of removal and its time."""
+ARCHIVED = ("context_object", "attachment_object")
+"""The tables whose removed rows move to `<table>_removed` (rule E-66, migration 20261210092541_removed_archives): the
+live columns with their names and types after the order of removal and its time. The archives of the chunks, receipts,
+samples, rollups and nonces are dropped (owner's decision of 2026-12-14, migration
+20261214104832_drop_unneeded_archives): the schema has exactly the tables of `EXPECTED`, so none of them exists."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
@@ -2242,6 +2254,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_tree",),
             ("task_workflow_status",),
             ("vault_send_subject",),
+            ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             *((f"{table}_removed",) for table in ARCHIVED),
         ]
     )
@@ -2305,6 +2318,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # per event and person
         ("task_watcher", "task_id, user_id) WHERE (ended_at IS NULL"),
         ("task_mention", "event_id, user_id"),
+        # ADR-906 section 9, migration 20261214072516_work_logs: a log is replaced at most once
+        ("work_log", "replaces_id) WHERE (replaces_id IS NOT NULL"),
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
@@ -2407,6 +2422,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("task_watcher", "(task_id, since DESC, id DESC) WHERE (ended_at IS NULL)"),
         ("task_watcher", "(user_id, task_id)"),
         ("task_mention", "(task_id)"),
+        # ADR-906 section 9, migration 20261214072516_work_logs: the logs of a task newest first, and the live logs
+        # with their seconds for the sums
+        ("work_log", "(task_id, created_at DESC, id DESC)"),
+        ("work_log", "(task_id) INCLUDE (seconds) WHERE (voided_at IS NULL)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -2428,13 +2447,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("row_history", "(table_name, changed_at)"),
         ("row_history", "(sel_kind, sel_id)"),
         ("context_object_removed", "(org_id)"),
-        ("context_chunk_removed", "(object_id)"),
         ("attachment_object_removed", "(org_id)"),
-        ("attachment_chunk_removed", "(object_id)"),
-        ("outbox_receipt_removed", "(device_id)"),
-        ("metric_sample_removed", "(device_id)"),
-        ("metric_rollup_removed", "(device_id)"),
-        ("request_nonce_removed", "(owner_kind, owner_id)"),
         # the owner of a removed credential record for the history of its cascade children (`github_app`)
         (
             "row_history",
@@ -2800,6 +2813,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in (
             "task_pin",
             "task_watcher",
+            "work_log",
             "session_access",
             "access_limit",
             "vault_item",

@@ -53,3 +53,13 @@ the cause either.
 5. **Not changed.**
    `github.create_pull_request` keeps taking `head` as a branch name only (`<owner>:<branch>` is refused
    by the contract): the platform finds the fork itself, so the session never names it.
+6. **The pre-check of `github.merge_base` names its failed request as well.**
+   Observed: `github.merge_base` on a pull request of a private repository was refused on every attempt with `upstream_error` and the general sentence, while `github.checkout` and `github.get_pull_request` of the same repository worked.
+   Its four requests - the repository, the pull request, the base tip and the compare - ran inside `access.client`, which keeps neither the request nor GitHub's answer.
+   Each of them, with the checks of its answer, now ends a failure as `upstream_error` naming the method and path and GitHub's answer: `HTTP <status> (<kind>)`, the transport error and the time limit of 30 s for no answer, or "not a valid answer".
+   The message ends with the next step: request the operation again, and if it fails the same way, report the message to the maintainers of the platform.
+   One log line `runner.github merge_base_request_failed` names the operation, the request, the kind, the status and the cause, never a token or a body.
+   A `404` the pre-check names, a `403` with its next step (`reach.forbidden`), `401`, an organisation's SSO requirement and `rate_limited` keep their handling.
+   A `5xx` and no answer are named and logged too and stay held for GitHub that did not answer (HOT-52), since the pipeline holds by the client's note, not by the message.
+   The hold answers with its own sentences, so for those the log line names the request.
+   No new error code, so no contract change.

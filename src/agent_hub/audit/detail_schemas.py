@@ -699,6 +699,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.key",
                         "milestone.profile",
                         "milestone.item",
+                        "task.worklog",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2836,6 +2837,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.queue": {"properties": {}, "required": []},
     "read.task.transitions": {"properties": {}, "required": []},
     "read.task.watchers": {"properties": {}, "required": []},
+    "read.task.worklogs": {"properties": {}, "required": []},
     "read.user.identity": {"properties": {}, "required": []},
     "read.user.lookup": {"properties": {}, "required": []},
     "read.vault.item": {"properties": {}, "required": []},
@@ -3442,6 +3444,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.key",
                         "milestone.profile",
                         "milestone.item",
+                        "task.worklog",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -3568,6 +3571,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "key_number": [{"type": "integer", "minimum": 1, "maximum": 999999999}, {"type": "null"}],
+            "estimate_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "remaining_seconds": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
         },
         "required": [],
     },
@@ -3724,6 +3729,47 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "source": [{"type": "string", "enum": ["manual", "creator", "assignee", "mention", "rule"]}],
         },
         "required": ["user_id", "source"],
+    },
+    "task.worklog": {
+        "properties": {
+            "worklog_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "started_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
+                        "T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 60, "maximum": 604800}],
+            "replaces_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "replaced_seconds": [{"type": "integer", "minimum": 60, "maximum": 604800}],
+            "remaining_before": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "remaining_after": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+        },
+        "required": ["worklog_id", "user_id", "started_at", "seconds", "remaining_before", "remaining_after"],
+    },
+    "task.worklog_void": {
+        "properties": {
+            "worklog_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "user_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "seconds": [{"type": "integer", "minimum": 60, "maximum": 604800}],
+            "remaining_before": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+            "remaining_after": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
+        },
+        "required": ["worklog_id", "user_id", "seconds", "remaining_before", "remaining_after"],
     },
     "telegram.status": {
         "properties": {

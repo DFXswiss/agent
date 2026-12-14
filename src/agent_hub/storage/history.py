@@ -9,10 +9,13 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per
   update that changed a watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's
   arguments.
-- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
-  typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
-  they are and are moves now: a live table stays small for its readers, nothing is lost.
-- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
+- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the metadata of the checkpoints, logs and
+  attachments. Every deleted row moves to its typed twin `hub.<table>_removed` (same columns and types, `removed_seq`,
+  `removed_at`): what existed, never its content.
+- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class `deleted`
+  holds the bulk tables whose retention deletes again since the owner's decision of 2026-12-14 (KONZEPT E-66,
+  amendment of 2026-12-14; ADR-111 addendum 2026-12-14): the chunks, receipts, samples, rollups and nonces nothing
+  reads and nothing needs once their retention removed them. Migration `DROPPED_BY` dropped their archives.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
 catalog test (`tests/platform/hub/storage/test_history.py`) compares them with the migrated schema and the triggers,
@@ -371,6 +374,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_tree",
             ),
+            # the two time estimates (ADR-906 section 9): overwritten by the fields route and by a work log or its
+            # void that changes the remaining estimate; every overwrite is kept (20261214072516_work_logs)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("estimate_seconds", "remaining_seconds"),
+                events="UPDATE",
+                suffix="history_time",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -471,28 +483,69 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
 )
 """Pattern H: table -> its triggers of `hub.keep_row()` (module docstring)."""
 
-ARCHIVED: tuple[str, ...] = (
-    "context_object",
+ARCHIVED: tuple[str, ...] = ("context_object", "attachment_object")
+"""Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring): the metadata of what existed
+(IDs, owner, state, sizes, digest, times), no content, small."""
+
+DROPPED_BY = "20261214104832_drop_unneeded_archives"
+"""The migration that dropped the archives of the tables of class `deleted` (owner's decision of 2026-12-14)."""
+
+DELETED: tuple[str, ...] = (
     "context_chunk",
-    "attachment_object",
     "attachment_chunk",
     "outbox_receipt",
     "metric_sample",
     "metric_rollup",
     "request_nonce",
 )
-"""Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
+"""The tables whose archives `DROPPED_BY` dropped: their retention deletes without a copy (class `deleted`)."""
 
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """The append-only keep tables themselves."""
 
-CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept")
+CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept", "deleted")
 """Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
 the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
-it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row."""
+it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row, `deleted`
+deleted by the owner's decision of 2026-12-14: what the retention removes is read and needed by nothing (KONZEPT
+E-66, amendment of 2026-12-14)."""
+
+_OWNER_DECISION = "deleted by the owner's decision of 2026-12-14 (KONZEPT E-66 amendment, ADR-111 addendum 2026-12-14)"
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
+        "context_chunk": (
+            "deleted",
+            f"{_OWNER_DECISION}: the sealed chunks of a checkpoint, log or upload the retention removed (one checkpoint"
+            " per task at the commit of its successor, closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS 30, uploads"
+            " without a chunk for 6 h); no session restores from a removed checkpoint (context_missing), and"
+            " context_object_removed keeps what existed",
+        ),
+        "attachment_chunk": (
+            "deleted",
+            f"{_OWNER_DECISION}: the sealed chunks of an upload without a chunk for 6 h (attachments.expire); a removed"
+            " attachment stays unavailable, attachment_object_removed keeps what existed",
+        ),
+        "outbox_receipt": (
+            "deleted",
+            f"{_OWNER_DECISION}: a receipt 1 h below its device's position (outbox.prune_receipts); the resend check"
+            " reads only the live table, the item's effect is in its own rows",
+        ),
+        "metric_sample": (
+            "deleted",
+            f"{_OWNER_DECISION}: a raw sample older than 7 h (monitoring rollup pass), summed up in its 5-minute rollup"
+            " and, for a session or work VM, in metric_total before it goes",
+        ),
+        "metric_rollup": (
+            "deleted",
+            f"{_OWNER_DECISION}: a 5-minute rollup older than 90 days (monitoring rollup pass); the charts read"
+            " only the live table, the totals of a task are in metric_total (folded once per bucket, ADR-477)",
+        ),
+        "request_nonce": (
+            "deleted",
+            f"{_OWNER_DECISION}: a request nonce outside the replay window of 600 s (request_nonce.purge and every"
+            " insert); the replay check reads only the live table",
+        ),
         "push_key": ("3a", "the hub's private push key (ADR-456)"),
         "community_message": (
             "3b",
@@ -589,6 +642,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a repeated mention changes nothing (ON CONFLICT DO"
             " NOTHING; 20261211180947_work_watchers, watchers/mentions.py)",
+        ),
+        "work_log": (
+            "kept",
+            "never deleted or changed: a void sets voided_at and voided_by once, an edit adds the log that replaces it,"
+            " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
+            " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
         ),
         "telegram_bot_use": (
             "kept",

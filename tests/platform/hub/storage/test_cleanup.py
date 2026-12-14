@@ -74,7 +74,7 @@ def test_the_cleanup_removes_the_terminal_output_once_and_reports_it(store: Stor
     assert store.seqs(found["ended"]) == []
     # rule E-66: the checkpoints, receipts and samples are no phase - the run leaves them, and archives nothing
     assert kept_rows(store) == before_rows == (6, 6, 3, 3)
-    assert store.count("context_object_removed") == store.count("outbox_receipt_removed") == 0
+    assert store.count("context_object_removed") == store.count("attachment_object_removed") == 0
     lines = records(out)
     assert (list(lines[0]), list(lines[-1])) == (["before"], ["after"])
     assert [line["phase"] for line in lines[1:-1]] == ["terminal"]
