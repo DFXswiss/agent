@@ -58,7 +58,8 @@ free access:
 - an own record the session's device cannot open (no `CK`) is not usable now: tried again after `RECHECK` - a
   time of the next try, not a release, so a decision made again before it keeps it (`recheck`) and records nothing;
 - an own subscription that is used up without a known end (`quotas.own_release` answers a time that is not after
-  now) names no release: it is used up, and nothing waits until a time that has passed;
+  now) names no release: it is used up, and a session with nothing else waits until the time of its next try
+  (`recheck` after `limits.PROBE`, `Step.probe`) - never until a time that has passed, and never without access;
 - an own subscription its provider refused (`401`/`403`, a block the hub keeps since ADR-818 section 6) is no access
   only for the session that runs on it (`own_step`, `walk` with `on`, `_holds`): a start is tried on it as before,
   because the runner's walk kept such a block for token files only (`_unblocked`);
@@ -105,7 +106,9 @@ organization's credit is used up, and - for a first order that binds the session
 on - only a DFX access of that family: the bound session could never take one of the other family) - a main session
 on the skipped access with the earliest release, a child session not at all (`model_quota_exhausted`); without a
 release time, or when only an own record that does not open could be waited for, the session gets no access
-(`model_access_unavailable`).
+(`model_access_unavailable`). A subscription that serves the session but is used up, blocked or refused by the
+runner for a time nobody knows (`HELD`) has a release time for this rule: the time of its next try after
+`limits.PROBE` (`pool`, `own_step`), so such a session - a child as well - waits and is never failed for it.
 
 **Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
@@ -215,6 +218,11 @@ WAITED = frozenset({USED_UP, REFUSES_MODEL, DEFERRED})
 """The reasons with a release time a session without any other access waits for: a used-up subscription, one that
 refuses the session's model until the refusal's time has passed, and one that is deferred for new placements until
 its deferral ends."""
+HELD = (USED_UP, BLOCKED, RUNNER_REFUSED)
+"""The reasons of a subscription that exists and serves the session but cannot be used for a time nobody knows: used
+up without a known release, blocked by its provider until a new token or reading, refused by the runner of the device
+- in this order of preference. A session with nothing else waits for the next try (`pool`, `limits.PROBE`) instead
+of getting no access: a main session on the used-up one (it can start there and wait), a child session on any."""
 KEPT = (None, DEFERRED)
 """The reasons with which a session keeps the subscription it runs on (`Scope.keep`): none, and a deferral - that
 holds for new placements only and moves nobody (ADR-818 sections 3 and 6)."""
@@ -306,6 +314,9 @@ class Step:
     offered: bool = False
     lasting: bool = False
     """A `refused` own subscription is, besides the refusal, used up for a time nobody knows (no `until`)."""
+    probe: bool = False
+    """A `used_up` access whose release nobody knows: `until` is the time of the next try (`recheck`), no release -
+    nothing names it as the time the access is free again (`Reader.former`)."""
 
 
 @dataclass
@@ -735,7 +746,8 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     session that waits on it, `Scope.waits`) -, else
     the chosen candidate, else the one with the earliest known release - a used-up one, one that refuses the
     session's model until the refusal's time has passed (ADR-081 section 4 point 8: the session keeps its model and
-    waits), or a deferred one until its deferral ends (`WAITED`) -, else none; and every candidate for the log. The
+    waits), or a deferred one until its deferral ends (`WAITED`) -, else one that is held for a time nobody knows
+    (`HELD`) until the time of its next try, else none; and every candidate for the log. The
     lock of the
     audit chain is taken first: the transactions that place a session write audit rows before and after the decision,
     so the two locks are taken in one order everywhere and no two placements can wait for each other. Without
@@ -752,7 +764,17 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         return Step(FREE, chosen.source, chosen.key, offered=True), found
     waiting = [(item.until, item.key) for item in found if item.reason in WAITED and item.until is not None]
     if not waiting:
-        return Step(MISSING), found
+        # used up or limited without a known end: tried again after `limits.PROBE` - a wait, never no access (the
+        # outage of 2026-12-14: a used-up token file whose release was unknown failed every subagent on it)
+        held = sorted((HELD.index(item.reason), item.key) for item in found if item.reason in HELD)
+        if not held:
+            return Step(MISSING), found
+        retry = recheck(scope.now, limits.PROBE, scope.waiting)
+        first = next(item for item in found if item.key == held[0][1])
+        if first.reason != USED_UP:
+            # blocked or refused by the runner: nothing a session could start on, only a time to look again
+            return Step(UNUSABLE, until=retry), found
+        return Step(USED_UP, first.source, first.key, retry, probe=True), found
     until, key = min(waiting)
     first = next(item for item in found if item.key == key)
     return Step(USED_UP, first.source, first.key, until), found
@@ -1028,7 +1050,10 @@ def own_step(connection: Connection, facts: Facts, step: str, model: str | None 
         # its provider refused the record (`401`/`403`): no access, and no release time, until the record changes -
         # for the session that got the refusal; a start is tried on it (`_unblocked`)
         return Step(REFUSED, until=until, lasting=latest is not None and until is None)
-    return Step(FREE) if latest is None else Step(USED_UP, until=until)
+    # used up - for a time nobody knows: tried again after `limits.PROBE`, a wait and never no access
+    probe = until is None
+    retry = recheck(facts.now, limits.PROBE, facts.waiting) if probe else until
+    return Step(FREE) if latest is None else Step(USED_UP, until=retry, probe=probe)
 
 
 def platform_step(connection: Connection, facts: Facts) -> Step:
@@ -1175,7 +1200,8 @@ class Reader:
             return moves.Former(OPERATOR if pooled else kind, moves.UNUSABLE)
         if not pooled:
             step = self.seen.get(kind, Step(FREE))
-            why, until = STEP_WHY.get(step.state, moves.UNUSABLE), step.until
+            # the time of the next try of an access used up for an unknown time is no release (`Step.probe`)
+            why, until = STEP_WHY.get(step.state, moves.UNUSABLE), None if step.probe else step.until
         else:
             found = next((item for item in self.candidates if item.key == key), None)
             kind, until = OPERATOR, None if found is None else found.until

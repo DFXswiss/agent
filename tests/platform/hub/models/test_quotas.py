@@ -381,10 +381,12 @@ def test_the_quotas_of_an_org_with_own_and_operator_subscriptions(keys: Keys) ->
     assert files["max-01"] == ("exhausted", format_time(soon))
     # until the reset of the used-up window; a used-up window without a known reset leaves the release unknown, also
     # beside a used-up window with one
-    assert files["max-07"] == ("exhausted", format_time(later))
-    assert files["max-08"] == ("exhausted", None)
-    assert files["max-09"] == ("exhausted", None)
-    assert files["max-06"] == ("usable", None)
+    assert [files[label] for label in ("max-06", "max-07", "max-08", "max-09")] == [
+        ("usable", None),
+        ("exhausted", format_time(later)),
+        ("exhausted", None),
+        ("exhausted", None),
+    ]
     # what the page shows of each is the hub's (owner rule 2026-12-10): what is left of the fullest window and the time
     # it names - an exhausted one's release, else the reset of its fullest window
     entries = found["operator"]["subscriptions"]

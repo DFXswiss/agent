@@ -368,12 +368,14 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     assert _observe(keys, session, "403") == ("ok", None)
     assert _held(keys, record) == [("blocked", None, None)]
     assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", record) == [("1",)]
-    # the decision, the page and the picker: not usable, no known release
-    assert _current(keys, session)[1:6] == (
+    # the decision, the page and the picker: not usable, no known release - the session waits until the time of the
+    # next try (2026-12-14: no access only where nothing serves it)
+    current = _current(keys, session)
+    assert current[1:6] == (
         None,
         None,
         None,
-        None,
+        {"until": format_time(current[7] + limits.PROBE), "dfx_choice": False},
         {
             "trigger": "observation",
             "reason": access.UNAVAILABLE,
@@ -820,7 +822,8 @@ def test_the_state_of_a_subscription_is_its_strongest_limit(keys: Keys) -> None:
         assert marks(FABLE, keys.device.id) == {record: "refuses_model"}
     # the runner's refusal excludes the subscription for the sessions of that device
     keys.execute("UPDATE hub.access_limit SET ended_at = NULL")
-    assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
+    # ... and the session waits until the time of the next try: a refusal names no release, nothing to start on
+    assert _decide(keys, session, T0) == Order(wait_until=T0 + limits.PROBE, reason=access.UNAVAILABLE)
     assert _candidates(keys, session)[record]["reason"] == "runner_refused"
     other = _session(keys, keys.issuer)
     assert _decide(keys, other, T0) == Order("subscription", SHARED, record)
