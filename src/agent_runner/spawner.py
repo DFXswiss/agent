@@ -40,10 +40,13 @@ creation, start and stop (`store/cluster.py` `initdb`; `agent_cli.pg` `start_clu
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import errno
+import functools
 import os
 import shutil
 import subprocess
+import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -154,10 +157,36 @@ def run(argv: Sequence[str], **options: Any) -> subprocess.CompletedProcess[Any]
     return subprocess.run(command, executable=program, close_fds=False, check=check, **options)
 
 
+PREPARE_THREADS = 4
+"""Threads of the pool that prepares process starts (`start`): its work takes milliseconds, so a few suffice."""
+_prepare_pool: concurrent.futures.ThreadPoolExecutor | None = None
+_prepare_lock = threading.Lock()
+
+
+def prepare_pool() -> concurrent.futures.ThreadPoolExecutor:
+    """The runner's own pool for the preparation of process starts, never the event loop's default pool.
+
+    The default pool (`asyncio.to_thread`, at most `min(32, CPUs + 4)` threads) also runs the long blocking calls of
+    the runner - `limactl start` waits up to 600 s per attempt, `stop`, `clone`, `delete` and `list` minutes under load.
+    On 2026-12-14 the platform device held 15 work VMs in `starting` for up to 12 minutes with 22 free slots: while
+    those calls held every thread of the default pool, every `limactl shell` - the readiness probe of a booting VM, the
+    transfer and the polls of a CI check, every job of a session - waited for a thread to prepare its start. Here a
+    process start never waits behind such a call."""
+    global _prepare_pool  # noqa: PLW0603 - one pool per process, made on first use
+    with _prepare_lock:
+        if _prepare_pool is None:
+            _prepare_pool = concurrent.futures.ThreadPoolExecutor(
+                max_workers=PREPARE_THREADS, thread_name_prefix="spawn-prepare"
+            )
+        return _prepare_pool
+
+
 async def start(argv: Sequence[str], **options: Any) -> asyncio.subprocess.Process:
     """`asyncio.create_subprocess_exec(*argv, **options)` through `posix_spawn` (module docstring). The preparation
-    (the `PATH` search and the `/dev/fd` listing of `seal`) is file and descriptor work and runs in a worker thread,
-    never on the event loop."""
+    (the `PATH` search and the `/dev/fd` listing of `seal`) is file and descriptor work and runs in a worker thread of
+    its own pool (`prepare_pool`), never on the event loop and never behind a long blocking call of the default pool."""
     command = list(argv)
-    program = await asyncio.to_thread(prepare, command, options, START_OPTIONS)
+    program = await asyncio.get_running_loop().run_in_executor(
+        prepare_pool(), functools.partial(prepare, command, options, START_OPTIONS)
+    )
     return await asyncio.create_subprocess_exec(*command, executable=program, close_fds=False, **options)

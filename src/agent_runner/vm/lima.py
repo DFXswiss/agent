@@ -36,8 +36,11 @@ the message, because it may repeat argument values.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import contextlib
 import errno
+import functools
 import json
 import os
 import re
@@ -119,6 +122,39 @@ def starts_at_once(cpus: int | None = None) -> int:
 
 _START_GATE = threading.BoundedSemaphore(starts_at_once())
 """The one gate of the runner process: `limactl start` of every Lima home (workgroup VMs, every work VM slot)."""
+
+OTHER_CALLS_AT_ONCE = 32
+"""Threads for the `limactl` calls beside the starts the gate admits (stops, clones, deletes, lists and the starts that
+wait for the gate) - the default pool's own ceiling, now on top of the starts instead of shared with them."""
+_pool: concurrent.futures.ThreadPoolExecutor | None = None
+_pool_lock = threading.Lock()
+
+
+def calls_at_once(cpus: int | None = None) -> int:
+    """Threads of the pool of `limactl` calls (`blocking`): every start the gate admits (`starts_at_once`) and
+    `OTHER_CALLS_AT_ONCE` more."""
+    return starts_at_once(cpus) + OTHER_CALLS_AT_ONCE
+
+
+def _calls() -> concurrent.futures.ThreadPoolExecutor:
+    global _pool  # noqa: PLW0603 - one pool per process, made on first use
+    with _pool_lock:
+        if _pool is None:
+            _pool = concurrent.futures.ThreadPoolExecutor(max_workers=calls_at_once(), thread_name_prefix="limactl")
+        return _pool
+
+
+async def blocking[T](call: Callable[..., T], /, *args: Any, **keywords: Any) -> T:
+    """Run a blocking `Lima` call (or anything that waits for `limactl`) in the runner's own pool of `limactl` calls,
+    never in the event loop's default pool (`asyncio.to_thread`).
+
+    The default pool has at most `min(32, CPUs + 4)` threads - fewer than the starts the gate admits (one per CPU) - and
+    every other blocking step of the runner shares it. On 2026-12-14 the platform device (36 CPUs, 22 free slots) held
+    15 work VMs in `starting` for up to 12 minutes: starts of up to 600 s per attempt, stops and clones under load held
+    every thread, so the clone of the next start, the preparation of every process start and the other blocking steps
+    waited behind them. A cancelled caller stops waiting; a call that already runs ends by its own time limit."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_calls(), functools.partial(call, *args, **keywords))
 
 
 def start_reason(detail: str) -> str | None:

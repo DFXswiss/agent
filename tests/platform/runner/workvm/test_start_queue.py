@@ -7,7 +7,9 @@ back until it had fallen. These tests keep each part shut and keep the alarm of 
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import dataclasses
+import threading
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -80,6 +82,38 @@ def waits(world: World) -> int:
 
 def phases(world: World) -> list[str]:
     return [line for line in world.logs if line.startswith("runner.workvm start_phases")]
+
+
+# -- a start never waits for a thread of the event loop's default pool ----------------------------------------------
+
+
+def test_a_start_is_not_held_by_blocking_calls_in_the_default_pool(world: World) -> None:
+    """2026-12-14: the platform device held 15 work VMs in `starting` for up to 12 minutes with 22 free slots; long
+    `limactl` starts, stops and clones held every thread of the default pool, and the clone and start of the next VM
+    waited behind them. Here the only thread of the default pool is held for the whole start; the `limactl` calls run
+    in their own pool (`lima.blocking`). Red before: the clone waited for the held thread and the start ran into its
+    bound."""
+    world.settings = dataclasses.replace(world.settings, pool_size=0)
+
+    async def body(vms: WorkVms) -> list[Any]:
+        asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))
+        started, release = threading.Event(), threading.Event()
+
+        def hold() -> None:
+            started.set()
+            release.wait(30)
+
+        held = asyncio.ensure_future(asyncio.to_thread(hold))
+        while not started.is_set():  # the only thread of the default pool is taken before the request
+            await asyncio.sleep(0.01)
+        try:
+            created = await asyncio.wait_for(vms.request(of(TASK), {}), 10)
+        finally:
+            release.set()
+            await held
+        return [created["created"], sorted({operation for operation, _slot in world.calls} & {"clone", "start"})]
+
+    assert world.run(body) == [True, ["clone", "start"]]
 
 
 # -- the slot accounts never hold a request back while an idle VM could give way ------------------------------------
