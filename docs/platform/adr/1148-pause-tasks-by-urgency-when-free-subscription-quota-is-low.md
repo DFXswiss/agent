@@ -39,6 +39,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 3. The variant is the one the choice of the subscription uses for the session (`access._figure` with the model family of `Reader.model`, ADR-091 §3a): the second variant of the summary for a session whose model belongs to the family that variant counts, else `general`.
    The session draws on that quota, so the rule protects what the session uses.
 4. The figure is the hub's at the decision, read from the database; it carries the time of its oldest reading (`measured_at` of the headline).
+5. The figure is one per organization, whatever device a session runs on: the decision reads the verified platform state for it on every device (`Facts.verified`), so the operator's token files of a granted organization count also for a session on an organization's own device.
+   The state is read only when the rule needs a figure.
 
 ### 2. Which sessions it holds
 
@@ -46,18 +48,27 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 2. Not a subagent session: the runner never pauses one (ADR-081 §4 point 4); a running child ends its turn, its result waits for its held parent like every other prompt, and a held parent requests no new child.
 3. Not a session on the owner's own subscription or API key, not one on DFX access (credit pays it, ADR-062 §6) and not one in the relay form of ADR-1027: none of them draws on the organization's subscriptions.
 4. Not the hosted orchestrator (ADR-320), by the owner's decision: it is the person's control channel, through which a held task's urgency is raised.
+   The hub knows it by the organization that serves it (`access.pool_org`) or by its effective rights profile `orchestrator`.
 5. Not a session on a runner that does not carry out access orders (ADR-818 §7): nothing could hold it.
 6. Not a task of urgency `urgent`.
 7. The hold never moves a session to another access: a held session waits on the subscription the walk gave it, and never crosses to DFX access because of the hold.
 
 ### 3. When it holds and when it releases
 
-1. A session of §2 is held when the figure of §1 is below the threshold of its task's urgency: `low` 10 %, `normal` 6 %, `high` 3 % (`agent_hub.urgency.rule.THRESHOLDS`).
-2. A held session is released once the figure is at its threshold or above and the hold has lasted at least `HOLD_MIN` (15 minutes).
+1. A session of §2 is held when the figure of §1 is strictly below the threshold of its task's urgency: `low` 10 %, `normal` 6 %, `high` 3 % (`agent_hub.urgency.rule.THRESHOLDS`).
+2. A held session is released once the figure is at the threshold of the task's current urgency or above and the hold has lasted at least `HOLD_MIN` (15 minutes), with the cause `figure`.
    The threshold is the owner's literal one; the minimum hold stops a figure that moves around the threshold from pausing and continuing a session more often than every 15 minutes.
    The owner decided the 15 minutes of the minimum hold and of the next look (§4 point 2).
-3. It is released at once, whatever the minimum hold, when its task's urgency is raised to an urgency whose threshold the figure reaches (or to `urgent`), when the organization has no figure, when the switch is off, when the walk no longer gives it an access of §2 point 1, or when the walk gives it a wait of its own (a used-up access, ADR-081 §4 point 3).
-4. **Without a figure the rule holds nothing (fail open).**
+3. It is released at once, whatever the minimum hold, in these cases:
+   - its task's urgency was raised above the urgency it was held at and the figure reaches the threshold of the new urgency (cause `urgency`);
+   - its task's urgency is `urgent` (cause `urgency`): the hold ends without a figure being read;
+   - the organization has no figure (cause `no_figure`);
+   - the switch is off (cause `switch_off`);
+   - the session is no longer one of §2 point 1 for any reason - the walk gives it another access than the organization's subscriptions or none, or it is a hosted orchestrator, a subagent or on a runner that does not carry out orders (cause `access`);
+   - the walk gives it a wait of its own, a used-up access of ADR-081 §4 point 3 (cause `quota_wait`).
+4. A raise to an urgency whose threshold the figure is still below leaves the hold as it is: the row keeps the urgency and the threshold it was held at, and the hold ends by the figure, at the threshold of the task's current urgency, or by a later raise.
+   A lowered urgency ends no hold by itself; the figure must then reach the higher threshold of the lower urgency.
+5. **Without a figure the rule holds nothing (fail open).**
    No figure means no subscription of the organization has a reading with a figure (`org_figure` is None), and a measurement gap must never stop the platform.
    The pauses of ADR-081 still act at the real exhaustion of a subscription.
    A subscription that is not measured or does not verify is in no figure (ADR-091 §3, `summary._part`), so it cannot lower the figure by accident.
@@ -69,7 +80,8 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 2. `until` of a held order is the time of the hub's next look, not a release: `access.recheck(now, HOLD_NEXT, waiting)` with `HOLD_NEXT` 15 minutes, which keeps its time while it lies ahead, as for an access the device cannot open.
    No client shows it as a time the task continues.
 3. The rule is evaluated whenever the hub decides the access: at the placement of a main session, at every decision made again (ADR-818 §6), and within 60 s by `models.access_review` for every live session on a subscription of the organization.
-   It is evaluated at once when a task's urgency changes: the trigger `urgency`, from `PUT /v1/tasks/{task}/fields` through the step after a change of the task's fields (`agent_hub.tasks.fields.TASK_AFTER`).
+   It is evaluated at once when a task's urgency changes while the switch is on: the trigger `urgency`, from `PUT /v1/tasks/{task}/fields` through the step after a change of the task's fields (`agent_hub.urgency.task_fields`, extension point `agent_hub.tasks.fields.TASK_AFTER`), for the task's live main sessions placed on a device.
+   The periodic review judges the same without a lock first (`access.changes`) and decides only for a session whose order or hold would change.
 4. The decision is recorded like every decision (`hub.session_access`, `hub.access_decision` with the reason `urgency_hold`, the log line `access.chosen`).
 
 ### 5. How the hold reaches the device, and what waits
@@ -85,34 +97,41 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 ### 6. What the hub keeps
 
-1. `hub.urgency_hold`, one row per hold of a session: `id`, `session_id`, `task_id`, `org_id`, `urgency`, `threshold`, `variant`, `free_percent` and `measured_at` of the figure at the hold, `held_at`, and at its end `released_at`, `release_cause` and `release_percent`.
-   At most one open row per session (a unique index over `session_id` where `released_at` is null).
-2. The release causes: `figure` (back at the threshold), `urgency` (a raised urgency), `no_figure`, `switch_off`, `access` (no longer on the organization's subscriptions), `quota_wait` (a wait of its own) and `ended` (the session ended).
+1. `hub.urgency_hold` (hub migration `20261214121724_urgency_hold`), one row per hold of a session: `id`, `session_id`, `task_id`, `org_id` (plain IDs, no foreign key), `urgency` (`low`, `normal`, `high`), `threshold` (percent), `variant`, `free_percent` and `measured_at` of the figure at the hold, and `held_at`.
+   At its end the row gets `released_at`, `release_cause` and `release_percent` (the figure at the end, null where the hub read none).
+   At most one open row per session (the unique index `urgency_hold_open` over `session_id` where `released_at` is null).
+2. The release causes are those of §3: `figure`, `urgency`, `no_figure`, `switch_off`, `access` (every way the session leaves the rule's scope of §2), `quota_wait` and `ended` (the session ended).
 3. The rows are never deleted (rule E-66): the writer may select, insert and set the end of a row.
-   The job `urgency.sweep` ends the open holds of sessions that ended (cause `ended`).
-4. The hub writes and ends a hold in the transaction that records the order, under the task's row lock (`access.decide`).
+   The job `urgency.sweep` ends the open holds of sessions that ended every 60 s (cause `ended`, no figure), whatever the switch says.
+4. The hub writes and ends a hold in the transaction that records the order, under the task's row lock (`access.decide`), and before it writes the wait of the session and refreshes the task's attention record, so that record reads the hold as it is now.
+   A placement takes the task row its caller already holds.
 
 ### 7. Visible
 
-1. **Attention**: a held task is `blocked/urgency_hold` (ADR-076), its state word `paused`, its situation `paused` ("No agent", continues by itself), its next action `urgency` (raise the urgency), and the record carries no `wait_until`.
+1. **Attention**: a held task is `blocked/urgency_hold` (ADR-076), its state word `paused`, its situation `paused` ("No agent", continues by itself), its next action `urgency` (raise the urgency), with the session as its ref, and the record carries no `wait_until`.
    While its organization's credit is used up it is `needs_decision/credit_empty` instead (credit first).
+   This is rule 2a a of `agent_hub.attention.derive`, for a live main session with an open hold, and it comes before the quota wait of rule 2a b.
+   The session of a held order carries the hub's `wait_until` and the runner's `model_quota_exhausted`, and a wait of its own ends the hold (`quota_wait`), so a quota wait that is shown is never the hold's.
+   The hold is read for the record only while the switch is on.
    A change to the record is an occasion of ADR-076 §5 like every `blocked` record.
    By the owner's decision that existing notification of the attention record stays, and the rule has no notification of its own.
-2. **Task page**: `GET /v1/tasks/{task}` names the open hold (`urgency_hold`: the session, the urgency, the threshold, the variant, since when, and the figure now with its time, null without one).
+2. **Task page**: `GET /v1/tasks/{task}` names the open hold of a live session of the task (`urgency_hold`: the session, the urgency and the threshold it was held at, the variant, since when, and the organization's figure now in that variant `{free_percent, measured_at}`, null without one).
    The page shows one line beside the line of a model switch: paused because its organization's free subscription quota is below its threshold, the figure now, and that it continues by itself or when the urgency is raised.
-3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization of the caller, how many tasks the rule holds now and the figure of each variant as a plain number from 0 to 100, null without one (`urgency_holds`), with the thresholds.
+3. **"My subscriptions"**: `GET /v1/me/subscriptions/summary` names, per organization the caller is an active member of, how many tasks the rule holds now (live sessions with an open hold) and the figure of each variant as a plain number from 0 to 100, null without one (`urgency_holds`), with the thresholds.
    The page shows one line with the count per organization, each a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`, rule E-61: the list stays in its one place), and the thresholds; it shows no total over the organizations.
    By the owner's decision every member of the organization sees its figure, also one without the platform role `operator` whose figure includes the operator's token files: it is one percentage per variant, with no subscription, name or count of files in it.
-4. **Agent tool**: `agent-platform task show` prints the hold, `agent-platform subscriptions summary` the line of "My subscriptions", and the attention texts name the reason.
-5. A person lifts the hold of one task by raising its urgency (§3 point 3).
-6. While the switch `urgency_quota_pause` is off (`src/agent_hub/features.json`), the hub holds nothing and names nothing new: `urgency_hold` and `urgency_holds` are absent from the answers.
+4. **Agent tool** (`agent_platform.urgencyhold`): `agent-platform task show` gives the hold with its sentence and the command that always lifts it, `agent-platform task edit --task <id> --urgency urgent`; `agent-platform subscriptions summary` gives per organization, named by its ID, how many tasks are held, the figure of each variant and the thresholds; the attention texts name the reason.
+   The tool computes nothing and prints nothing of a field the hub does not name.
+5. A person lifts the hold of one task by raising its urgency (§3 point 3); `urgent` always lifts it.
+6. While the switch `urgency_quota_pause` is off (`src/agent_hub/features.json`), the hub holds nothing and names nothing new: `urgency_hold` and `urgency_holds` are absent from the answers, the attention record does not read a hold, and the textfile has no line of the rule.
 
 ### 8. Audit, log and monitoring
 
-1. Audit (actor `hub`, with the task and the session): `session.urgency_held` `{urgency, threshold, variant, free_percent}` and `session.urgency_released` `{cause, free_percent, held_seconds}`, the way the hub audits a move with `session.model_switched` (ADR-818 §6).
+1. Audit (actor `hub`, with the task, the session as its target): `session.urgency_held` `{urgency, threshold, variant, free_percent}` and `session.urgency_released` `{cause, free_percent, held_seconds}`, the way the hub audits a move with `session.model_switched` (ADR-818 §6).
+   The audit chain holds no fractions, so `threshold` is an integer and `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999), so a figure below its threshold never reads as the threshold; `free_percent` of a release is null where the hub read no figure.
    The continued turn keeps the audit `session.continued` of the runner (cause `model`, HOT-28).
-2. Log lines `urgency.held` and `urgency.released` (logger `agent_hub.scheduler`, beside `access.chosen`).
-3. The hub's textfile (08-monitoring.md section 3): `agent_hub_urgency_holds{urgency}` (gauge, the open holds of live sessions) and `agent_hub_urgency_holds_total{urgency}` (counter, every hold so far).
+2. Log lines `urgency.held`, `urgency.released` and `urgency.sweep` (logger `agent_hub.scheduler`, beside `access.chosen`).
+3. The hub's textfile (08-monitoring.md section 3): `agent_hub_urgency_holds{urgency}` (gauge, the open holds of live sessions) and `agent_hub_urgency_holds_total{urgency}` (counter, every hold so far), each with a line for `low`, `normal` and `high`, written only while the switch is on.
    No alert: a hold is the intended behaviour.
 
 ### 9. The switch
@@ -132,6 +151,9 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 3. **No push notification of a move that a change of urgency causes.**
    The step after a change of the task's fields gets no connection pool, so when the decision it makes moves a session to another access, the audit row `session.model_switched` is written but its notification `model.switched` is not published.
    A hold or a release alone is no move and is not affected.
+4. **A deferred subscription counts 0 %.**
+   A subscription the hub defers for a few minutes after a refusal of its provider counts 0 % in the hub's net free figure, as on the page "My subscriptions".
+   The rule uses that one figure unchanged (§1), so while an organization's only measured subscription is deferred its figure is 0 %, and the rule holds its tasks below `urgent`, for at least the minimum hold of §3 point 2.
 
 ## Alternatives considered
 
@@ -153,8 +175,9 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 ## Consequences
 
-- Hub migration `<UTC timestamp>_urgency_hold` (`python scripts/new_migration.py hub urgency_hold`): the table of §6, additive.
+- Hub migration `20261214121724_urgency_hold`: the table of §6, additive.
 - A new hub area `agent_hub.urgency` (`rule`, `store`, `task_fields`, `jobs`); `agent_hub.subscriptions.summary` gains `org_rows` and `org_figure`; `agent_hub.models.access` lays the hold over the walk and records it.
+- The agent tool reads the two fields in `agent_platform.urgencyhold`.
 - No change of the runner or the guest.
 - Contracts, with the change note `changes/URGENCY-HOLD.md`:
   - the attention reason `urgency_hold` and the next action `urgency` (`enums/attention.json`, `api/objects.json`);

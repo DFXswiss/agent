@@ -1252,8 +1252,11 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency.
-  Its words: "Paused – the organization's free subscription quota is below the threshold of this task's urgency; continues by itself" / "Pausiert – das freie Abo-Kontingent der Organisation liegt unter der Schwelle der Dringlichkeit dieser Aufgabe; geht von selbst weiter".
-  It offers "Raise urgency" / "Dringlichkeit erhöhen" (the hub's `next_action` `urgency`), which opens the task's urgency field (§5.2b) to a writer of the task; a higher urgency whose threshold the figure reaches releases the task at once.
+  Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
+  Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "The task continues by itself once the organization's free subscription quota is back at the threshold of its urgency." /
+  "Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer Dringlichkeit erreicht."
+  Its second sentence: "Raising its urgency on the task lifts the pause." / "Eine höhere Dringlichkeit in der Aufgabe hebt die Pause auf."
+  The urgency is raised in the task's fields (§5.2b), which the entry's title opens; a raise whose new threshold the figure reaches, and always a raise to `urgent`, releases the task at once.
   Users without write access see the entry without controls.
 - **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
   composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open

@@ -286,9 +286,13 @@ Size limits from `04-crypto.md` E8.
     exported with the org
     The `reason` `urgency_hold` names an order the urgency rule holds: it keeps the access the walk gave and waits until the hub's next look (ADR-1148 §4)
 - Table: `urgency_hold`
-  - Columns: `id` PK, `session_id`, `task_id`, `org_id`, `urgency` CHECK in (`low`,`normal`,`high`), `threshold`, `variant` CHECK in (`general`,`fable`), `free_percent`, `measured_at` NULL, `held_at`, `released_at` NULL, `release_cause` NULL CHECK in (`figure`,`urgency`,`no_figure`,`switch_off`,`access`,`quota_wait`,`ended`), `release_percent` NULL;
-    UNIQUE (`session_id`) WHERE `released_at` IS NULL; indexes (`org_id`) WHERE `released_at` IS NULL, (`task_id`,`held_at`) (the hub migration `*_urgency_hold` of `scripts/new_migration.py hub urgency_hold`)
-  - Notes: the holds of main sessions by the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §6; `agent_hub.urgency.store`): `threshold`, `variant`, `free_percent` and `measured_at` are those of the figure at the hold, `release_percent` the figure at its end (NULL without one);
+  - Columns: `id` PK, `session_id`, `task_id`, `org_id` (no FK), `urgency` CHECK in (`low`,`normal`,`high`), `threshold` real (0 < x ≤ 100), `variant` CHECK in (`general`,`fable`), `free_percent` real (0–100), `measured_at`, `held_at`,
+    `released_at` NULL (≥ `held_at`), `release_cause` NULL CHECK in (`figure`,`urgency`,`no_figure`,`switch_off`,`access`,`quota_wait`,`ended`), `release_percent` real NULL (0–100);
+    CHECK `released_at` and `release_cause` both NULL or both set, `release_percent` only with `released_at`;
+    UNIQUE index `urgency_hold_open` (`session_id`) WHERE `released_at` IS NULL; indexes `urgency_hold_org` (`org_id`) WHERE `released_at` IS NULL, `urgency_hold_task` (`task_id`,`held_at`); grants SELECT, INSERT, UPDATE (hub migration `20261214121724_urgency_hold`)
+  - Notes: the holds of main sessions by the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §6; `agent_hub.urgency.store`):
+    `urgency` and `threshold` are those the session was held at (a later raise that leaves the hold does not change them), `variant`, `free_percent` and `measured_at` those of the figure at the hold;
+    `release_percent` is the figure at its end (NULL where the hub read none: `no_figure`, `switch_off`, `access`, `quota_wait`, `urgency` by a raise to `urgent`, `ended`);
     written and ended in the transaction that records the session's order (`agent_hub.models.access.decide`), ended with `ended` by the job `urgency.sweep` for a session that ended; the writer may select, insert and set the end of a row, never delete (E-66); exported with the org
 - Table: `session_release` [AO]
   - Columns: (`session_id`,`seq`) PK, `kind` CHECK in (`requested`,`answered`,`cut`,`closed`), `at` (hub time of the change), `requested_at`, `target` NULL, `cut`, `event_id` NULL (CHECK `cut` = (`event_id` NOT NULL)), `need_mib` ≥ 0, `outcome` CHECK in (`releasing`,`cutting`,`busy`) NULL, `closed_at` NULL; no foreign key, the writer may only add rows (hub migration `0103_task_move_marks`)

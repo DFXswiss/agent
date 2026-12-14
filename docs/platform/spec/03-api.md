@@ -1038,8 +1038,8 @@ lifetimes from `created_at`.
 `GET /v1/tasks/{task}` adds `model_switch` (the newest audit row `session.model_switched`
 of the task with `at`, `session_id` and its detail, null without one), `GET /v1/sessions/{session}` adds
 `device_online` (the hub's presence of the session's device, null without one).
-While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), `GET /v1/tasks/{task}` also adds `urgency_hold`, the open hold of the task's main session by the urgency rule (ADR-1148 §7), null without one.
-It is `{session_id, urgency, threshold, variant, held_since, figure}`, where `figure` is `{free_percent, measured_at}` of the organization's figure now in the variant of the hold, null while the organization has none (`agent_hub.urgency.store.task_hold`).
+While the switch `urgency_quota_pause` is on (`src/agent_hub/features.json`), `GET /v1/tasks/{task}` also adds `urgency_hold`, the newest open hold of a live session of the task by the urgency rule (ADR-1148 §7), null without one.
+It is `{session_id, urgency, threshold, variant, held_since, figure}`: the urgency and the threshold the session was held at, and `figure` `{free_percent, measured_at}` of the organization's figure now in the variant of the hold, null while the organization has none (`agent_hub.urgency.store.task_hold`).
 While the switch is off the field is absent.
 
 Session rows (`GET /v1/tasks/{task}`, `GET /v1/sessions/{session}`, the `session` frame, the device API) carry `agent_path` (a subagent's
@@ -1081,6 +1081,8 @@ itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; 
 (normative).
 The record `blocked/urgency_hold` (ADR-1148 §7) carries no `wait_until`: its main session is held by the urgency rule while its organization's free subscription figure is below the threshold of the task's urgency, and it continues by itself; its `agent_state` and `situation` are `paused`, its `next_action` is `urgency` (raise the task's urgency).
 While the organization's credit is used up such a task is `needs_decision/credit_empty` instead (credit first, ADR-081 §4 point 6).
+Both have the main session as their ref and come before the quota wait (`blocked/quota_wait`, `needs_decision/quota_choice`): a live main session with an open hold gives one of them, whatever its `wait_until` and its reason `model_quota_exhausted` say (rule 2a a of `agent_hub.attention.derive`); the hold is read only while the switch `urgency_quota_pause` is on.
+A quota wait keeps `blocked/quota_wait` also while the organization's credit is used up (ADR-1148 §10 point 1).
 Every change is sent to the org's browsers as the stream frame `attention` (the `attention_row`) for
 users who read the task's workgroup; a refresh that changes nothing sends nothing.
 Only `needs_decision` and `blocked`
@@ -3893,7 +3895,8 @@ that obeys the orders sends neither the model-quota `session_wait` nor an audit 
 quota wait, `cause:"github_quota"`, and the continuation after a model error, `cause:"model_retry"`, stay the
 runner's).
 The hub also writes the audit rows of the urgency rule itself (ADR-1148 §8; actor `hub`, with the task and the session, no outbox item).
-`session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`; `free_percent` null without a figure).
+`session.urgency_held` `{urgency, threshold, variant, free_percent}` is written when it holds a main session, `session.urgency_released` `{cause, free_percent, held_seconds}` when it releases one (`cause`: `figure`, `urgency`, `no_figure`, `switch_off`, `access`, `quota_wait`, `ended`).
+The audit chain holds no fractions: `threshold` is an integer, `free_percent` is text with two decimals, cut off (`"5.99"` for 5.999, so a figure below its threshold never reads as the threshold), null in a release where the hub read no figure, and `held_seconds` an integer.
 The continued turn after a release keeps the runner's audit `session.continued` with the cause `model`.
 
 **Accepted for compatibility, no longer current** (ADR-818 §7 and §14 step 5: an old runner towards a new hub).
