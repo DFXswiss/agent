@@ -139,14 +139,12 @@ function GroupedRows({
   // a row moves only while it is shown, so its item is at hand; a move kept from before names a row the list may no
   // longer hold (`place`): the store's row then, else the words for a title not read yet
   const pendingId = useId();
-  const box = useRef<HTMLDivElement>(null);
   const drag = useDragDrop({
     targets: STATUSES,
     targetName: group.name,
     itemName: (task) => moveItemName(app.store.getState(), rows, task, t('tasks.title.loading')),
     onMove: statusWrite(app, rows),
     place,
-    focusFallback: (task) => rowOrList(box.current, task),
   });
   const homeOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
   // a row grouped by status is in one group: on its way it is shown at its drop place (`placeOf`)
@@ -181,13 +179,7 @@ function GroupedRows({
   const waitsIn =
     movable && drag.state.phase === 'pending' && group.collapsed.includes(drag.state.to) ? drag.state : null;
   return (
-    <div
-      ref={box}
-      tabIndex={-1}
-      className={`flex flex-col gap-3 ${LIST_FOCUS}`}
-      data-testid="tasks.groups"
-      data-group-by={group.by}
-    >
+    <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
       <UnresolvedOpeners rows={unresolved} />
       {movable && <Announcer drag={drag} testId="tasks.move.live" />}
       {groups.map(({ key, rows: members }) => {
@@ -286,8 +278,7 @@ const LIST_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:
  * Where the focus of a move goes when no control of the moved task is mounted (`focusFallback` of `useDragDrop`):
  * the link of the task's row in `list` when the list shows it, else the list itself - never the page's body.
  */
-function rowOrList(list: HTMLElement | null, task: string): HTMLElement | null {
-  if (list === null) return null;
+function rowOrList(list: HTMLElement, task: string): HTMLElement {
   return list.querySelector<HTMLElement>(`[data-task="${task}"] a[href]`) ?? list;
 }
 
@@ -318,7 +309,8 @@ function KeptMove({
     // nothing is moved from here (no handle, no menu): the write is the status groups' one
     onMove: statusWrite(app, rows),
     place,
-    focusFallback: (task) => rowOrList(list.current, task),
+    // the fallback acts after a step of the move, when the list it stands in is mounted
+    focusFallback: (task) => rowOrList(list.current!, task),
   });
   return (
     <>
