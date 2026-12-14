@@ -43,7 +43,7 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    ``Accept-Encoding: identity``; a provider that cannot be reached is ``502 api_error``.
 7. **Stream back unchanged** - status, body and the end-to-end headers; chunks of at most 64 KiB (``read1``), so
    server-sent events reach Claude Code as they arrive. ``UsageMeter`` reads the usage on the way.
-8. **Journal ``usage``** once per request after the response ended (also for refusals 4-6 and provider errors, and
+8. **Journal ``usage``** once per request after the response ended (also for refusals 3-6 and provider errors, and
    for a response that is dropped unread: ``Relay``; for a platform response the session stopped reading, the gateway
    reads the rest of the upstream answer through ``UsageMeter`` under the request's slot of step 2, so its final
    usage and cost still count: ``_drain``; the control process takes this record also when the session stopped

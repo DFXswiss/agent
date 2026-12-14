@@ -3140,6 +3140,7 @@ the feature `model.access_order`.
 - **Observations** (`model.orders.observed`): what the gateway observed of a request (`401`, `403`, `429`, `402`, a
   model not in the plan) goes to the hub as `access_observation` under the `seq` of the order the gateway holds; the
   runner marks nothing (no block, no deferral, no streak).
+  A record the gateway answered itself (`gateway_refusal`, §10.2) is no observation and goes to the hub as none.
 - **Moves, waits and their reports** (ADR-818 §6, step 4): the hub decides them and writes the session's wait and
   the audit `session.model_switched` itself.
   The runner sends no model-quota `session_wait` and no
@@ -3259,6 +3260,7 @@ What stays on the runner is execution, its own check, measurement and reporting:
   to the hub as `access_observation` (§10.1), and the hub blocks, defers and marks the access used up
   (`hub.access_limit`: the 60 s grace after a provisioning, one session against at most one subscription per 10 min,
   the deferral of 300 s for new placements only; ADR-818 §6).
+  A record the gateway answered itself (`gateway_refusal`, below) goes to the hub as none of them.
   A `429` carries the provider's `Retry-After` of the
   record (`retry_after`) to a hub with `model_fallback.api` 4: a wait longer than the hub's streak window marks the
   access used up until it ends, so the next continuation runs on the next access at once (FIX-02, 2026-12-11).
@@ -3585,6 +3587,7 @@ what the runner does: it carries the order out and reports facts.
   `402`, or with `refusal: "model_not_in_plan"`, goes to the hub as the outbox item `access_observation {session_id,
   seq, status, at}` (`model.orders.observed`; with `model_not_in_plan` also `model`); the quota polls (§10.6, §10.8)
   send their readings.
+  A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's `429`, §10.2) is no answer of the provider and goes to the hub as none.
   The streak of 3 `429` within 300 s, the mark of 900 s, the block after `401`/`403`, the
   deferral of 300 s, the 60 s grace after a provisioning, the week of a required model's family (ADR-641 §6), the
   6 h of a refused model and the 120 s of a `402` of a per-device DFX key are applied by the hub (`hub.access_limit`,
@@ -3596,6 +3599,7 @@ what the runner does: it carries the order out and reports facts.
   on the device `quota_poll_owners` names, a token file on its device - brings the next poll of the access forward
   and runs one round of the task `quota` at once, so the reading leaves with the items of the polls (`quota`,
   `operator_quota`).
+  The gateway's own `429` of the daily budget (`gateway_refusal`) is no limit of the provider and brings no read forward.
   At most one such read per access per 60 s, none before the wait the usage endpoint demanded
   after its own `429` (`max(Retry-After, 300 s)`) and none for a record whose token the endpoint refused; a read
   the endpoint did not answer is asked for again every 60 s until it answered, a request of the access succeeded or
