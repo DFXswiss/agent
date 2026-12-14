@@ -11,7 +11,7 @@ only (it names the key file of the GitHub App, never the key itself).
   "task_url": "https://agent.dfx.swiss/o/<org id>/t/{task_id}",
   "repositories": [
     {"repo": "example-org/example-repo", "installation_id": 1,
-     "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>", "size": "standard",
+     "org_id": "<uuid>", "wg_id": "<uuid>", "task_id": "<uuid>", "session_id": "<uuid>",
      "releases": [{"head": "develop", "base": "main"}]}
   ]
 }
@@ -33,7 +33,9 @@ only (it names the key file of the GitHub App, never the key itself).
   bears the checks of the release pull requests its `releases` name (whoever opened them) and carries the audit rows
   of pull requests that are not checked. The browser steps of `agent-ci setup` run only when the workgroup's settings
   name the same task in `fixed_tasks` (ADR-670).
-- `size` is the default work VM size of the repository's checks (`standard`, `large`, `xlarge`).
+- A VM size is the number of CPU cores (owner rule of 2026-12-14): every check of `.agent/ci.json` names its own `cpus`
+  (`definition.py`), so an entry names no size for its checks. The key `size` of an older configuration is ignored with
+  a warning (`CiConfig.warnings`, logged at the start), so a device keeps running.
 - `releases` (optional, extension of D-12 of 2026-12-06, spec 16 section 18.2): release rules `{"head", "base"}` of the
   repository. An open pull request whose head is a branch of the repository itself (GitHub's repository IDs of head and
   base are equal: no fork) with exactly that head and base branch is served whoever opened it, attributed to the fixed
@@ -55,8 +57,10 @@ only (it names the key file of the GitHub App, never the key itself).
   repository, and an image named by the rules of one repository only. A rule on `main` or `master` (any case), or on a
   name that is not the plain branch name and may resolve to another branch (first segment `refs`, `heads`, `tags` or
   `remotes`, as in `refs/heads/main`; a symbolic ref such as `HEAD`; any case), is refused with the code
-  `build_branch_production`: production is never built by this feature. `build_size` (default `large`),
-  `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
+  `build_branch_production`: production is never built by this feature. `build_cpus` (the cores of the build's VM,
+  1 to 12, RAM twice the cores in GiB; required once the entry has build rules, no default: missing or out of range is
+  `vm_size_invalid`; the key `build_size` of an older configuration is translated - `standard` 4, `large` 8, `xlarge`
+  12 - with a warning), `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
   `build_timeout_seconds` (default 3600, the bounds of a check's `timeout_seconds`) apply to every rule of the entry.
 - `registries` (required when an entry has build rules): `{"<host>": {"credential_file": "<absolute path>",
   "token_host": "<host>"}}`, the registry of the images (`REGISTRY`, Docker Hub's API host): the file of the registry
@@ -77,7 +81,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-SIZES = ("standard", "large", "xlarge")
+from agent_runner import vm_size
+
+SIZE_CODE = "vm_size_invalid"
+"""The code of every refused VM size (D2)."""
 STATUS_MODES = ("checks", "both", "aggregate")
 STATUS_DEFAULT = "both"
 REPORT_MODES = ("statuses", "check_runs", "both")
@@ -111,7 +118,6 @@ REGISTRY = "registry-1.docker.io"
 REGISTRY_TOKEN_HOST = "auth.docker.io"
 """The host of Docker Hub's token service, the realm of its `Bearer` challenge."""
 HOST = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
-BUILD_SIZE_DEFAULT = "large"
 BUILD_MAX_BYTES_DEFAULT = 8 * 1024**3
 BUILD_MAX_BYTES_RANGE = (1024**2, 64 * 1024**3)
 BUILD_TIMEOUT_DEFAULT, BUILD_TIMEOUT_MIN, BUILD_TIMEOUT_MAX = 3600, 60, 21600
@@ -119,10 +125,59 @@ BUILD_TIMEOUT_DEFAULT, BUILD_TIMEOUT_MIN, BUILD_TIMEOUT_MAX = 3600, 60, 21600
 
 
 class ConfigError(Exception):
-    def __init__(self, pointer: str, code: str | None = None) -> None:
-        super().__init__(f"ci configuration invalid at {pointer}" + ("" if code is None else f" ({code})"))
+    def __init__(self, pointer: str, code: str | None = None, message: str | None = None) -> None:
+        super().__init__(
+            f"ci configuration invalid at {pointer}"
+            + ("" if code is None else f" ({code})")
+            + ("" if message is None else f": {message}")
+        )
         self.pointer = pointer
         self.code = code
+        self.message = message
+
+
+class CpusInvalid(Exception):
+    """A VM size the CI refuses (D2): `message` starts with the fixed sentence of `vm_size` and ends with the reason."""
+
+    code = SIZE_CODE
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+    @property
+    def reason(self) -> str:
+        """The short reason after the fixed sentence (`cores missing`, `cores out of range: <v>`, ...)."""
+        head, sep, tail = self.message.partition("(cores/GiB). ")
+        return tail if sep else head
+
+
+def cpus_of(value: object) -> int:
+    """`value` as the cores of a CI VM (D1): an integer 1 to 12, RAM twice the cores in GiB; else `CpusInvalid`."""
+    try:
+        return vm_size.check(value)
+    except Exception as error:
+        if getattr(error, "code", None) != SIZE_CODE:
+            raise
+        raise CpusInvalid(str(getattr(error, "message", None) or error)) from None
+
+
+def names_gone(name: object) -> CpusInvalid:
+    """The refusal of a size name where the cores are asked for (D2, `size names are gone: <name>`)."""
+    return CpusInvalid(vm_size.invalid_message(f"size names are gone: {name}"))
+
+
+def old_cpus(name: object) -> int | None:
+    """The cores of an old size name of a device file (D4: `standard` 4, `large` 8, `xlarge` 12), None for any other
+    value."""
+    if not isinstance(name, str):
+        return None
+    try:
+        return vm_size.from_old_name(name)
+    except Exception as error:
+        if getattr(error, "code", None) != SIZE_CODE and not isinstance(error, (KeyError, ValueError)):
+            raise
+        return None
 
 
 def repo_name(value: object) -> str | None:
@@ -173,7 +228,6 @@ class Repository:
     wg_id: str
     task_id: str
     session_id: str
-    size: str = "standard"
     releases: tuple[tuple[str, str], ...] = ()
     """Release rules `(head branch, base branch)` (module docstring)."""
     statuses: str = STATUS_DEFAULT
@@ -182,7 +236,8 @@ class Repository:
     """How the results reach GitHub (`REPORT_MODES`, module docstring)."""
     builds: tuple[Build, ...] = ()
     """Build rules (module docstring, ADR-865)."""
-    build_size: str = BUILD_SIZE_DEFAULT
+    build_cpus: int | None = None
+    """The cores of a build's VM (module docstring); None only for an entry without build rules."""
     build_max_bytes: int = BUILD_MAX_BYTES_DEFAULT
     build_timeout_seconds: int = BUILD_TIMEOUT_DEFAULT
 
@@ -235,6 +290,9 @@ class CiConfig:
     app_id: int | None = None
     """The App's numeric ID (`app.app_id`, written by `agent-ci setup`); None in an older configuration, then the
     controller learns it from `GET /app` (`AppGitHub.app_slug`)."""
+    warnings: tuple[str, ...] = ()
+    """What `parse` translated or ignored of an older configuration (the size names, module docstring); the controller
+    logs each line at its start."""
 
     @property
     def image_dir(self) -> Path:
@@ -277,7 +335,38 @@ def _text(data: Mapping[str, Any], key: str, pointer: str, pattern: re.Pattern[s
     return value
 
 
-def _repository(data: object, pointer: str) -> Repository:
+def _build_cpus(data: Mapping[str, Any], pointer: str, needed: bool, warnings: list[str]) -> int | None:
+    """`build_cpus` of an entry (module docstring): required with build rules; an older `build_size` is translated
+    (D4) with a warning, any other value of it is `vm_size_invalid`."""
+    if "build_cpus" in data:
+        if "build_size" in data:
+            raise ConfigError(f"{pointer}/build_size", SIZE_CODE, names_gone(data["build_size"]).message)
+        try:
+            return cpus_of(data["build_cpus"])
+        except CpusInvalid as error:
+            raise ConfigError(f"{pointer}/build_cpus", SIZE_CODE, error.message) from None
+    if "build_size" in data:
+        cpus = old_cpus(data["build_size"])
+        if cpus is None:
+            raise ConfigError(f"{pointer}/build_size", SIZE_CODE, names_gone(data["build_size"]).message)
+        warnings.append(f"{pointer}/build_size {data['build_size']} read as build_cpus {cpus}; write build_cpus")
+        return cpus
+    if needed:
+        missing = cpus_error(None)
+        raise ConfigError(f"{pointer}/build_cpus", SIZE_CODE, missing.message)
+    return None
+
+
+def cpus_error(value: object) -> CpusInvalid:
+    """The refusal `cpus_of` raises for `value` (which it refuses)."""
+    try:
+        cpus_of(value)
+    except CpusInvalid as error:
+        return error
+    raise AssertionError("a refused value was taken")  # pragma: no cover - only called with refused values
+
+
+def _repository(data: object, pointer: str, warnings: list[str]) -> Repository:
     if not isinstance(data, dict):
         raise ConfigError(pointer)
     installation = data.get("installation_id")
@@ -285,9 +374,8 @@ def _repository(data: object, pointer: str) -> Repository:
         not isinstance(installation, int) or isinstance(installation, bool) or installation < 1
     ):
         raise ConfigError(f"{pointer}/installation_id")
-    size = data.get("size", "standard")
-    if size not in SIZES:
-        raise ConfigError(f"{pointer}/size")
+    if "size" in data:  # the repository's default size of its checks is gone: each check names its cores
+        warnings.append(f"{pointer}/size ignored: each check of .agent/ci.json names its cpus")
     repo = repo_name(data.get("repo"))
     if repo is None:
         raise ConfigError(f"{pointer}/repo")
@@ -299,9 +387,7 @@ def _repository(data: object, pointer: str) -> Repository:
     if reports not in REPORT_MODES:
         raise ConfigError(f"{pointer}/reports")
     builds = builds_of(data.get("builds", []), f"{pointer}/builds")
-    build_size = data.get("build_size", BUILD_SIZE_DEFAULT)
-    if build_size not in SIZES:
-        raise ConfigError(f"{pointer}/build_size")
+    build_cpus = _build_cpus(data, pointer, bool(builds), warnings)
     max_bytes = _bounded(data, "build_max_bytes", BUILD_MAX_BYTES_DEFAULT, BUILD_MAX_BYTES_RANGE, pointer)
     timeout = _bounded(
         data, "build_timeout_seconds", BUILD_TIMEOUT_DEFAULT, (BUILD_TIMEOUT_MIN, BUILD_TIMEOUT_MAX), pointer
@@ -313,12 +399,11 @@ def _repository(data: object, pointer: str) -> Repository:
         wg_id=_text(data, "wg_id", pointer, UUID),
         task_id=_text(data, "task_id", pointer, UUID),
         session_id=_text(data, "session_id", pointer, UUID),
-        size=size,
         releases=releases,
         statuses=str(statuses),
         reports=str(reports),
         builds=builds,
-        build_size=str(build_size),
+        build_cpus=build_cpus,
         build_max_bytes=max_bytes,
         build_timeout_seconds=timeout,
     )
@@ -442,7 +527,8 @@ def parse(data: object) -> CiConfig:
     entries = data.get("repositories")
     if not isinstance(entries, list) or not entries:
         raise ConfigError("/repositories")
-    repositories = tuple(_repository(entry, f"/repositories/{index}") for index, entry in enumerate(entries))
+    warnings: list[str] = []
+    repositories = tuple(_repository(entry, f"/repositories/{index}", warnings) for index, entry in enumerate(entries))
     for index, entry in enumerate(repositories):
         if any(other.key == entry.key for other in repositories[:index]):
             raise ConfigError(f"/repositories/{index}/repo")
@@ -467,6 +553,7 @@ def parse(data: object) -> CiConfig:
         registries=registries,
         images=images,
         app_id=app_id,
+        warnings=tuple(warnings),
     )
 
 

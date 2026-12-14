@@ -102,9 +102,10 @@ def test_the_definition_runs_every_suite_once_through_the_script() -> None:
     for check in checks:
         assert check.command == f"python3 -I scripts/agent_ci_check.py {check.name}"
         assert check.cwd == "."
-    sizes = {check.name: (check.size, check.timeout_seconds) for check in checks}
-    # the platform suite with every CPU of the largest size: its 1,100 test files and the coverage gate in one VM
-    assert sizes["platform"] == ("xlarge", 3600)
+    sizes = {check.name: (check.cpus, check.timeout_seconds) for check in checks}
+    # every check names its cores (owner rule of 2026-12-14: 1 to 12, RAM twice the cores in GiB); the platform suite
+    # takes the largest VM: its 1,100 test files and the coverage gate in one VM
+    assert sizes == {"platform": (12, 3600), "legacy": (8, 2400), "static": (4, 1800), "web": (8, 1800)}
 
 
 # --- the scope: the same rules as the workflows ---------------------------------------------------------------------

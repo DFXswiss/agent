@@ -20,7 +20,9 @@ from agent_runner.ci.repos import REGISTRY, parse
 from .oci import transport
 from .test_install import AREA, BASE, CONFIG, RECORD_DIR, REPOSITORY, FakeHost, _install, _options, _uninstall
 
-BUILDS = REPOSITORY + ",build=develop>example-org/example-api:beta,build=staging>example-org/example-api:stg"
+BUILDS = (
+    REPOSITORY + ",build=develop>example-org/example-api:beta,build=staging>example-org/example-api:stg,build_cpus=8"
+)
 TOKEN_FILE = BASE / "registry" / f"{REGISTRY}.json"
 USERNAME = "example-org"
 TOKEN = "dckr_oat_example"
@@ -32,6 +34,7 @@ def test_build_rules_as_options() -> None:
         {"branch": "develop", "image": "example-org/example-api", "tag": "beta"},
         {"branch": "staging", "image": "example-org/example-api", "tag": "stg"},
     ]
+    assert entry["build_cpus"] == 8
     assert "builds" not in repository_option(REPOSITORY)
     for bad in (
         REPOSITORY + ",build=develop",

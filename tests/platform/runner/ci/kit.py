@@ -39,7 +39,6 @@ def config_data(**changes: Any) -> dict[str, Any]:
                 "wg_id": WG,
                 "task_id": FIXED_TASK,
                 "session_id": FIXED_SESSION,
-                "size": "standard",
             }
         ],
     }

@@ -3,8 +3,8 @@ the checks run on the head's code, and the merge gate requires each of them (ste
 
 ```json
 {"checks": [
-  {"name": "lint", "kind": "light", "command": "make lint", "size": "standard", "timeout_seconds": 1800},
-  {"name": "unit", "kind": "heavy", "command": "pip install -e . && pytest", "cwd": "service", "timeout_seconds": 3600}
+  {"name": "lint", "kind": "light", "command": "make lint", "cpus": 4, "timeout_seconds": 1800},
+  {"name": "unit", "kind": "heavy", "command": "pip install -e . && pytest", "cwd": "service", "cpus": 8}
 ]}
 ```
 
@@ -12,7 +12,10 @@ the checks run on the head's code, and the merge gate requires each of them (ste
   `agent/<name>`.
 - `command`: 1-4096 characters, run with `bash -lc` as root in a fresh VM, in `/workspace/<cwd>` (the repository at
   the head of the pull request; `cwd` a relative path without `..`, default the root).
-- `size`: `standard`, `large` or `xlarge` (default: the repository's size of the configuration).
+- `cpus` (required, owner rule of 2026-12-14): the CPU cores of the check's VM, an integer 1 to 12; the VM gets twice
+  the cores in GiB of RAM. There is no default, neither here nor in the controller's configuration. A check without
+  `cpus`, with a value out of range, or with the former key `size` makes the document invalid with the code
+  `vm_size_invalid` (`DefinitionError.code`, its message `DefinitionError.message` as `vm_size` words it).
 - `timeout_seconds`: 60-21600 (default 3600), measured on the host.
 - `kind`: `light` or `heavy` (default `heavy`, the safe choice; the CI start rule of ADR-889). Light is format, lint,
   types, build and unit tests without a service, database, browser or Docker build, normally under about five
@@ -34,7 +37,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.ci.repos import SIZES
+from agent_runner.ci.repos import CpusInvalid, cpus_of, names_gone
 
 PATH = ".agent/ci.json"
 MAX_CHECKS = 20
@@ -53,16 +56,24 @@ KINDS = (LIGHT, HEAVY)
 
 
 class DefinitionError(Exception):
-    def __init__(self, pointer: str) -> None:
-        super().__init__(f"{PATH} invalid at {pointer or '/'}")
+    """A document that does not fit (module docstring). `str()` is what the commit status of the definition says: the
+    pointer and, for a refused VM size, the code and the short reason (a status keeps 140 characters); `message` is the
+    whole refusal of `vm_size` for the log."""
+
+    def __init__(self, pointer: str, refused: CpusInvalid | None = None) -> None:
+        text = f"{PATH} invalid at {pointer or '/'}"
+        super().__init__(text if refused is None else f"{text}: {refused.code}, {refused.reason}")
         self.pointer = pointer
+        self.code = None if refused is None else refused.code
+        self.message = None if refused is None else refused.message
 
 
 @dataclass(frozen=True)
 class Check:
     name: str
     command: str
-    size: str
+    cpus: int
+    """The CPU cores of the check's VM, 1 to 12 (module docstring)."""
     timeout_seconds: int
     cwd: str = "."
     kind: str = HEAVY
@@ -78,17 +89,25 @@ class Check:
         return self.kind != LIGHT
 
 
-def _check(data: object, pointer: str, default_size: str) -> Check:
-    if not isinstance(data, dict) or set(data) - {"name", "command", "size", "timeout_seconds", "cwd", "kind"}:
+def _cpus(data: dict[str, Any], pointer: str) -> int:
+    """The `cpus` of a check (module docstring): no default; the former `size` is refused, also next to `cpus`."""
+    if "size" in data:
+        raise DefinitionError(f"{pointer}/size", names_gone(data["size"]))
+    try:
+        return cpus_of(data.get("cpus"))
+    except CpusInvalid as refused:
+        raise DefinitionError(f"{pointer}/cpus", refused) from None
+
+
+def _check(data: object, pointer: str) -> Check:
+    if not isinstance(data, dict) or set(data) - {"name", "command", "cpus", "size", "timeout_seconds", "cwd", "kind"}:
         raise DefinitionError(pointer)
     name, command = data.get("name"), data.get("command")
     if not isinstance(name, str) or NAME.fullmatch(name) is None or name in RESERVED:
         raise DefinitionError(f"{pointer}/name")
     if not isinstance(command, str) or not 0 < len(command) <= COMMAND_MAX or "\x00" in command:
         raise DefinitionError(f"{pointer}/command")
-    size = data.get("size", default_size)
-    if size not in SIZES:
-        raise DefinitionError(f"{pointer}/size")
+    cpus = _cpus(data, pointer)
     timeout = data.get("timeout_seconds", TIMEOUT_DEFAULT)
     if not isinstance(timeout, int) or isinstance(timeout, bool) or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX:
         raise DefinitionError(f"{pointer}/timeout_seconds")
@@ -98,7 +117,7 @@ def _check(data: object, pointer: str, default_size: str) -> Check:
     kind = data.get("kind", HEAVY)
     if kind not in KINDS:
         raise DefinitionError(f"{pointer}/kind")
-    return Check(name, command, str(size), timeout, cwd, str(kind))
+    return Check(name, command, cpus, timeout, cwd, str(kind))
 
 
 def version_of(raw: bytes | None) -> str:
@@ -122,7 +141,7 @@ def version_in(description: str) -> str | None:
     return None if found is None else found.group(1)
 
 
-def parse(raw: bytes, default_size: str = "standard") -> tuple[Check, ...]:
+def parse(raw: bytes) -> tuple[Check, ...]:
     """The checks of the document `raw` (module docstring)."""
     if len(raw) > MAX_BYTES:
         raise DefinitionError("")
@@ -133,7 +152,7 @@ def parse(raw: bytes, default_size: str = "standard") -> tuple[Check, ...]:
     checks = data.get("checks") if isinstance(data, dict) else None
     if not isinstance(checks, list) or not 0 < len(checks) <= MAX_CHECKS:
         raise DefinitionError("/checks")
-    found = tuple(_check(item, f"/checks/{index}", default_size) for index, item in enumerate(checks))
+    found = tuple(_check(item, f"/checks/{index}") for index, item in enumerate(checks))
     for index, check in enumerate(found):
         if any(other.name == check.name for other in found[:index]):
             raise DefinitionError(f"/checks/{index}/name")
