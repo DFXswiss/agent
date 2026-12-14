@@ -1131,6 +1131,44 @@ describe('the page', () => {
     expect(shownReads(t, 'fable').length).toBeGreaterThanOrEqual(2);
   });
 
+  it('never shows a variant of an earlier read: an other answer that comes after the next read is left out', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await fullWorld();
+    const body = answer(NOW, GENERAL, FABLE);
+    // every read of the other variant waits until the test releases it, in the order of the reads
+    const others: ReturnType<typeof deferred<unknown>>[] = [];
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      if (!target.includes('variant=fable')) return body;
+      const held = deferred<unknown>();
+      others.push(held);
+      return held.promise;
+    });
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    await settle();
+    expect(others).toHaveLength(1);
+    // the next read (the refresh): its shown answer is there, its other read held as well
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await settle();
+    expect(others).toHaveLength(2);
+    // the other answer of the first read comes late: it is of an earlier read and is left out
+    await act(async () => others[0]!.resolve(body));
+    await settle();
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    // the switch's own read shows the variant
+    await settle();
+    for (const held of others.slice(1)) await act(async () => held.resolve(body));
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
+  });
+
   it('never shows a variant of an earlier read: after a refresh whose other read failed, the switch reads it', async () => {
     vi.useRealTimers();
     vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
