@@ -72,6 +72,22 @@
         "prd": true,
         "local": true
       }
+    },
+    "mac_booking": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "referral": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

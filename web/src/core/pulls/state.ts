@@ -6,6 +6,7 @@ import '../i18n/lazy/pulls';
 import {
   type AutoMerge,
   type LinkList,
+  type PullCounts,
   type PullLink,
   type PullsState,
   type PullStatus,
@@ -20,7 +21,7 @@ export function lastState(status: PullStatus | null): PullState | null {
   return status.status === 'ready' ? status.state : (status.last ?? null);
 }
 
-export type { LinkList, LinkListStatus, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
+export type { LinkList, LinkListStatus, PullCounts, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
 
 export const linkId = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
@@ -50,14 +51,16 @@ export function listFailed(store: Store, key: string, code: string): void {
   }));
 }
 
-/** A page of a list: the links enter `links`; the first page replaces the IDs, a further one appends. A link whose
- *  kept state changed supersedes the device answer of its pull request (`supersede`). */
+/** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts`, absent
+ *  from an older hub), a further one appends and keeps them. A link whose kept state changed supersedes the device
+ *  answer of its pull request (`supersede`). */
 export function listPage(
   store: Store,
   key: string,
   items: readonly PullLink[],
   nextCursor: string | null,
   first: boolean,
+  counts: PullCounts | null = null,
 ): void {
   store.update('pulls', (state) => {
     const links = { ...state.links };
@@ -68,12 +71,38 @@ export function listPage(
     }
     const before = first ? [] : linkList(state, key).ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
+    const kept = first ? counts : (linkList(state, key).counts ?? null);
     return {
       ...state,
       links,
       status,
-      lists: { ...state.lists, [key]: { ids, nextCursor, status: 'ready', code: null } },
+      lists: {
+        ...state.lists,
+        [key]: { ids, nextCursor, status: 'ready', code: null, ...(kept !== null && { counts: kept }) },
+      },
     };
+  });
+}
+
+/** The responsible person a member set for a link (null: the one of its task again) replaces the one it had; a link no
+ *  longer loaded stays out. */
+export function setLinkAssignee(store: Store, link: PullLink, assignee: string | null): void {
+  const id = idOf(link);
+  store.update('pulls', (state) => {
+    const known = state.links[id];
+    if (known === undefined) return state;
+    const { assigneeId: _old, ...rest } = known;
+    const changed: PullLink = assignee === null ? rest : { ...rest, assigneeId: assignee };
+    return { ...state, links: { ...state.links, [id]: changed } };
+  });
+}
+
+/** The hub's figures of a loaded list read anew (`core/pulls/links.ts` `refreshCounts`); a list not loaded stays out. */
+export function setListCounts(store: Store, key: string, counts: PullCounts): void {
+  store.update('pulls', (state) => {
+    const list = state.lists[key];
+    if (list === undefined) return state;
+    return { ...state, lists: { ...state.lists, [key]: { ...list, counts } } };
   });
 }
 

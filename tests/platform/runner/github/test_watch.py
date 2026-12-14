@@ -9,6 +9,7 @@ while it was idle or suspended, once per base tip; nothing reached the hub.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -21,7 +22,8 @@ import pytest
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto import prnotice
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import keeper, pulls, watch
+from agent_runner.github import keeper, merge_base, pull_text, pulls, text_rules, watch
+from agent_runner.github.client import GitHubError
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts.resume import RESUMED
 from agent_runner.sync.http import HubTransportError
@@ -942,3 +944,443 @@ def test_the_daemon_tick_runs_the_watch_before_the_keeper(monkeypatch: pytest.Mo
     context = SimpleNamespace(stopping=stopping, host=SimpleNamespace(sleep=nap), log=None)
     asyncio.run(tasks.run_keeper(context))
     assert order == ["watch", "keeper", "moved"]
+
+
+RULES = (Path(__file__).resolve().parents[4] / "CONTRIBUTING.md").read_text("utf-8")
+KEPT = "EN:\nThe feature.\n\n## Production impact\n\nNone.\n\n## Depends on\n\nNothing.\n"
+
+
+def test_a_pull_request_text_edited_outside_the_platform_is_marked_and_told(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner decision of 2026-12-14 (ADR-702 amendment): the watch judges the text of every linked pull request under
+    the repository's written rule, reports the codes to the hub (`text`) and tells the session once per text; an edit
+    on GitHub is judged in the next round."""
+    github = start_github(world=world())
+    advance(github, "main", {"CONTRIBUTING.md": RULES})  # the base states the rule
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        pull = repo(github).pulls[1]
+        pull.title, pull.body = "01a27446 - Feature", KEPT
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == []
+        assert files.prompts == []
+        # a person removes the sections on GitHub
+        pull.body = "EN:\nThe feature."
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["section_missing"]
+        [(to, _id, text, line)] = files.prompts
+        assert (to, line) == (sid, keeper.LINE)
+        assert "pull request octo-org/hello#1 breaks the binding rule" in text
+        assert "comment_rules=section_missing" in text
+        assert "github.update_pull_request" in text
+        # marked again, told once per text
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["section_missing"]
+        assert len(files.prompts) == 1
+        # a title edited on GitHub as well: a new text, told again
+        pull.title = "Feature"
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["section_missing", "title_prefix"]
+        assert len(files.prompts) == 2
+        # fixed: it keeps the rule again
+        pull.title, pull.body = "01a27446 - Feature", KEPT
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == []
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_repository_without_a_written_rule_reports_no_text(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1
+        assert "text" not in hub.reports[-1]
+        assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_pull_request_with_more_files_than_the_ceiling_is_judged(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1142: 500 or more changed files are no read failure: the text is judged as a code change."""
+    github = start_github(world=world(**{f"src/many/f{n}.py": "x\n" for n in range(501)}))
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        pull = repo(github).pulls[1]
+        pull.title, pull.body = "01a27446 - Feature", KEPT
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_rule_changed_on_the_base_is_applied_in_the_next_round(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1142: the kept judgement of an unchanged pull request is keyed on the base branch's current tip, so
+    a rule the base took since is reported and told in the next round, as `github.merge` would refuse it. The pull
+    request's own `base.sha` stays where it was, as GitHub keeps it and the double now renders it (#1156: it does not
+    move with the base branch), so only the branch's tip can show the change."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1
+        assert "text" not in hub.reports[-1]  # no written rule yet
+        await watch.run_once(deliverer)
+        assert "text" not in hub.reports[-1]  # kept: nothing is judged again while nothing changed
+        named = repo(github).pulls[1].base_sha
+        tip = advance(github, "main", {"CONTRIBUTING.md": RULES})  # the pull request itself stays as it is
+        await watch.run_once(deliverer)
+        assert repo(github).pulls[1].base_sha == named != tip  # it still names the old base commit, as on GitHub
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert "comment_rules=summary_missing,title_prefix" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize(
+    "unread",
+    [
+        # the base branch's tip: no batch answer (GraphQL fails), and its REST read answers 502
+        (
+            {"route": "POST /graphql", "kind": "error", "status": 502, "times": 100},
+            {"route": "GET /repos/{owner}/{repo}/git/ref/{ref}", "kind": "error", "status": 502, "times": 100},
+        ),
+        # the rule: the repository's CONTRIBUTING.md answers 503
+        ({"route": "GET /repos/{owner}/{repo}/contents/{path}", "kind": "error", "status": 503, "times": 100},),
+        # the changed files of the pull request (Markdown-only or not) answer 504
+        ({"route": "GET /repos/{owner}/{repo}/pulls/{number}/files", "kind": "error", "status": 504, "times": 100},),
+    ],
+    ids=["base_tip", "rule", "files"],
+)
+def test_a_text_that_cannot_be_judged_is_not_reported_and_not_told(
+    store_dsn: str,
+    start_github: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    unread: tuple[dict[str, Any], ...],
+) -> None:
+    """Review 1 of #1156: when the base branch's tip, the rule or the changed files do not read, the round does not
+    judge the text: its report item carries no `text` (the hub keeps the codes it stored) and no notice is handed for
+    the new text. The base moves first, so its rule is read again (it is read once per base and tip,
+    `watch._rule_of`)."""
+    github = start_github(world=world())
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]  # judged and told once
+        assert len(files.prompts) == 1
+        repo(github).pulls[1].body = "EN:\nAn edit on GitHub."  # a new text: judged and told again once it reads
+        advance(github, "main", {"docs/later.md": "later\n"})  # the base moves: its rule is read again
+        github.faults(*unread)
+        assert await watch.run_once(deliverer) == 1
+        report = hub.reports[-1]
+        assert report["state"] == "clean"  # the merge state is read and reported as always
+        assert "text" not in report  # not judged: the hub keeps the codes it stored
+        assert len(files.prompts) == 1  # and no notice for the text it could not judge
+        failed = {
+            "GET /repos/{owner}/{repo}/git/ref/{ref}": "/git/ref/heads/main",
+            "GET /repos/{owner}/{repo}/contents/{path}": "/contents/",
+            "GET /repos/{owner}/{repo}/pulls/{number}/files": "/pulls/1/files",
+        }
+        route = unread[-1]["route"]
+        assert any(failed[route] in path for path in github.paths())
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize("blocked", ["waiting_prompt", "held_lock"])
+def test_a_notice_the_session_cannot_take_now_is_handed_in_a_later_round(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: str
+) -> None:
+    """Review 1 of #1156: when the round finds a text that breaks the rule but the session cannot take the notice now -
+    a person's prompt waits for it, or the deliverer's lock of the session is held (`_hand` answers False) - the report
+    still carries the codes, nothing is handed and the text counts as untold; the next round with nothing in the way
+    hands the notice, exactly once."""
+    github = start_github(world=world())
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        kept = watch.memory(r.ok.kit.session_env.context)
+        if blocked == "waiting_prompt":
+            deliverer.wanted.add(sid)  # a person's prompt waits for the session: it comes first
+        else:
+            await deliverer.lock(sid).acquire()  # another delivery holds the session's lock
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]  # judged and reported all the same
+        assert files.prompts == []  # not handed
+        assert kept.text_told == {}  # still untold
+        if blocked == "waiting_prompt":
+            deliverer.wanted.discard(sid)
+        else:
+            deliverer.lock(sid).release()
+        assert await watch.run_once(deliverer) == 1
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert "comment_rules=summary_missing,title_prefix" in text
+        assert len(kept.text_told) == 1
+        assert await watch.run_once(deliverer) == 1
+        assert len(files.prompts) == 1  # handed exactly once
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_pull_request_read_without_its_base_or_its_text_is_not_judged(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Step 9 judges only a read that names its base branch and carries its title and text (a batch answer without
+    them): otherwise nothing is read, kept or reported."""
+    context = SimpleNamespace()
+    deliverer = SimpleNamespace(env=SimpleNamespace(context=context))
+    link = watch.Link(WG, 1, "t" * 43, TASK, "session", REPO, 1, None, b"", b"")
+    tips: list[str] = []
+
+    async def tip(_client: Any, _repo: str, branch: str) -> str:
+        tips.append(branch)
+        return "a" * 40
+
+    monkeypatch.setattr(merge_base, "_tip", tip)
+
+    async def judged(pull: dict[str, Any]) -> list[str] | None:
+        found = watch.Found(watch.CLEAN)
+        await watch._text_round(deliverer, None, None, link, pull=pull, found=found)  # type: ignore[arg-type]
+        return found.text_codes
+
+    assert asyncio.run(judged({"title": "T", "body": None, "base": {}})) is None
+    assert tips == []  # no base branch: no read at all
+    assert asyncio.run(judged({"base": {"ref": "main"}, "head": {"sha": "b" * 40}})) is None
+    assert tips == []  # a read without title and text: not judged, and neither the tip nor the rule is read
+    assert watch.memory(context).texts == {}
+
+
+async def also_assign(r: R10, hub: Hub, sid: str, number: int) -> None:
+    """The hub assigns pull request `number` to the session too (a person's link), next to the items `assign` set."""
+    key = await wg_key(r)
+    origin = "user:01930005-0000-7000-8000-0000000000aa"
+    tag = crypto.pr_link_tag(crypto.pr_link_key(key), REPO, number)
+    sealed = crypto.seal_pr_link(
+        crypto.pr_link_body_key(key), wg_id=WG, epoch=1, tag=tag, task_id=TASK, origin=origin, repo=REPO, number=number
+    )
+    hub.items.append({**hub.items[0], "tag": tag, "sealed": sealed, "origin": origin, "state": None, "told_key": None})
+
+
+def test_a_base_that_moves_without_changing_the_rule_reads_the_rule_once_and_tells_nothing_again(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1156: commits on the base that leave the rule alone neither tell a text again (once per text and
+    verdict) nor cost a read per pull request: the rule is read once per base and tip for all its pull requests, and
+    no pull request's changed files are read again (ADR-809 section 3); the reports keep the codes."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    codes = ["summary_missing", "title_prefix"]
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await also_assign(r, hub, sid, 2)
+        assert await watch.run_once(deliverer) == 2
+        assert [report["text"] for report in hub.reports[-2:]] == [codes, codes]
+        # both notices go to one session: one round may find its lock held by the other's hand-over, so the second
+        # is handed in the next round (`_hand` False, covered above); then each text is told once
+        assert await watch.run_once(deliverer) == 2
+        assert len(files.prompts) == 2  # each pull request's text told once
+        for n in range(3):  # three commits on the base that leave the rule alone
+            advance(github, "main", {f"docs/unrelated{n}.md": f"{n}\n"})
+            seen = len(github.paths())
+            assert await watch.run_once(deliverer) == 2
+            paths = github.paths()[seen:]
+            assert [report["text"] for report in hub.reports[-2:]] == [codes, codes]
+            assert len(files.prompts) == 2  # nothing told again
+            contents = [path for path in paths if "/contents/" in path]
+            assert sorted(contents) == [
+                f"GET /repos/{REPO}/contents/.github/CONTRIBUTING.md",
+                f"GET /repos/{REPO}/contents/CONTRIBUTING.md",
+            ]  # the rule: one read for the base, shared by both pull requests
+            assert not [path for path in paths if path.endswith("/files")]  # no pull request's files
+        await watch.run_once(deliverer)  # the base did not move: not even the rule is read
+        assert len(files.prompts) == 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_the_rules_of_bases_no_round_asks_for_any_more_are_dropped(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1156: `Memory.rules` keeps only the bases the rounds of the last tick asked for, so it never grows
+    with the bases the daemon ever watched: a pull request on another base that is no longer watched takes its base's
+    entry with it at the end of the next tick."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "feature", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await also_assign(r, hub, sid, 2)  # pull request 2 targets the base `feature`
+        kept = watch.memory(r.ok.kit.session_env.context)
+        assert await watch.run_once(deliverer) == 2
+        assert {key[:2] for key in kept.rules} == {(REPO, "main"), (REPO, "feature")}
+        hub.items = hub.items[:1]  # the next tick watches pull request 1 only
+        assert await watch.run_once(deliverer) == 1
+        assert {key[:2] for key in kept.rules} == {(REPO, "main")}
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_rule_whose_read_is_pending_is_kept_when_pruned() -> None:
+    """`_prune_rules` drops a done read no round asked for and keeps one a round asked for, or one still pending."""
+
+    async def check() -> None:
+        loop = asyncio.get_running_loop()
+        done, pending, asked = loop.create_future(), loop.create_future(), loop.create_future()
+        done.set_result((None, "digest"))
+        asked.set_result((None, "digest"))
+        kept = watch.Memory()
+        kept.rules = {
+            ("o/r", "a", "k"): ("1", done),
+            ("o/r", "b", "k"): ("2", pending),
+            ("o/r", "c", "k"): ("3", asked),
+        }
+        kept.rules_asked = {("o/r", "c", "k")}
+        watch._prune_rules(kept)
+        assert set(kept.rules) == {("o/r", "b", "k"), ("o/r", "c", "k")}
+        pending.cancel()
+
+    asyncio.run(check())
+
+
+def test_a_rule_read_that_fails_otherwise_ends_every_round_that_waits_for_it(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1156: a shared read of the rule that fails with something other than a `GitHubError` still
+    resolves for every round that waits for it: the tick ends, both pull requests of the base stay unjudged, and the
+    next round reads the rule again and judges them."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+    read = pull_text.rule_with_digest
+    calls: list[str] = []
+    waits = asyncio.Event()
+    shield = asyncio.shield
+
+    kept: list[watch.Memory] = []
+
+    def waiting(future: Any) -> Any:
+        if kept and any(future is reading for _tip, reading in kept[0].rules.values()):
+            waits.set()  # another round waits for the rule's read in flight
+        return shield(future)
+
+    async def failing(client: Any, repo: str, ref: str | None) -> Any:
+        calls.append(str(ref))
+        if len(calls) == 1:
+            await asyncio.wait_for(waits.wait(), 10)  # the other round of the base waits for this read
+            raise RuntimeError("the read broke")
+        return await read(client, repo, ref)
+
+    monkeypatch.setattr(pull_text, "rule_with_digest", failing)
+    monkeypatch.setattr(asyncio, "shield", waiting)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        await also_assign(r, hub, sid, 2)
+        kept.append(watch.memory(r.ok.kit.session_env.context))
+        assert await asyncio.wait_for(watch.run_once(deliverer), 60) == 2  # the tick ends
+        assert calls == ["main"]  # one read, shared
+        assert ["text" in report for report in hub.reports[-2:]] == [False, False]  # both unjudged
+        assert await asyncio.wait_for(watch.run_once(deliverer), 60) == 2
+        assert calls == ["main", "main"]  # read again, and judged
+        assert [report["text"] for report in hub.reports[-2:]] == [["summary_missing", "title_prefix"]] * 2
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_rule_read_is_shared_per_identity_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1156: rounds with the same identity share one read of a base's rule; a round with another identity
+    reads with its own, so a read the first identity may not make never holds the other's round back."""
+    reads: list[str] = []
+    first = asyncio.Event()
+
+    async def rule(client: Any, repo: str, ref: str | None) -> tuple[Any, str]:
+        reads.append(client.cache_key)
+        if client.cache_key == "denied":
+            await first.wait()
+            raise GitHubError("forbidden", status=403)
+        return text_rules.TEAM, "digest"
+
+    monkeypatch.setattr(pull_text, "rule_with_digest", rule)
+    denied, allowed = SimpleNamespace(cache_key="denied"), SimpleNamespace(cache_key="allowed")
+
+    async def check() -> None:
+        kept = watch.Memory()
+        tip = "a" * 40
+        asked = [
+            asyncio.create_task(watch._rule_of(kept, client, REPO, "main", tip))  # type: ignore[arg-type]
+            for client in (denied, denied, allowed, allowed)
+        ]
+        await asyncio.sleep(0)
+        first.set()
+        done = await asyncio.gather(*asked, return_exceptions=True)
+        assert [type(item).__name__ for item in done] == ["GitHubError", "GitHubError", "tuple", "tuple"]
+        assert sorted(reads) == ["allowed", "denied"]  # one read per identity, shared within it
+        assert set(kept.rules) == {(REPO, "main", "allowed")}  # the failed read is dropped: read again next round
+
+    asyncio.run(check())

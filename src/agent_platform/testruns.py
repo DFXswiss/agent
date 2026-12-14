@@ -16,9 +16,13 @@ in the session's chat and its log viewer; the work VM panel's own list of runs i
   pressure, with the hub's cores per point and summary of peak, missed points and OOM kill; null when the hub has
   none, `run_memory`). A job ID
   (`j-…`) shows a work VM job of a `workvm.run` event (key `job`) with its memory timeline the same way;
-- `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task
-  (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12). The manifest must
-  verify with the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
+- `test log RUN_ID [--offset N] [--limit N] [--output FILE]`: the run's log, an encrypted object of the task the hub
+  stored before 2026-12-12 (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 04-crypto.md section 4.12).
+  Since then the hub stores no full log (ADR-080, addendum): a log reference without an object (`{bytes, kept}`) is
+  `not_found` with the reason `log_not_kept`, where it is kept (`machine`: in the run's work VM or on its Mac while that
+  lives, read with `workvm_output`; `nowhere`) and its size - the run's `tail` reaches only the session with the
+  operation's answer (`test show` names it only for an event written before 2026-12-12). The manifest must verify with
+  the device that wrote the event and name exactly what the decrypted event names: `ref` the run (or
   work VM job), `object` the log, org, workgroup, task, session and the sizes; otherwise the log is refused
   (`hub_refused`, `reason`). A window of the kept bytes is printed as text (chunks of `runlog.CHUNK_BYTES` bytes, only
   those of the window are fetched); `--output` writes the whole kept log to a file chunk by chunk and checks it
@@ -302,6 +306,8 @@ def _target(account: Account, ident: str, session: str | None, task: str | None)
     ref = body.get("log")
     if ref is None:
         raise PlatformError("not_found", run_id=ident, reason="no_log")
+    if "object_id" not in ref:  # the hub keeps no full log (ADR-080, addendum of 2026-12-12)
+        raise PlatformError("not_found", run_id=ident, reason="log_not_kept", kept=ref["kept"], bytes=ref["bytes"])
     return found, _manifest(account, found, ident, event, ref), int(ref["bytes"])
 
 
@@ -455,7 +461,8 @@ def register(tree: Tree) -> None:
         group,
         "log",
         _log,
-        "the complete output of a test run or work VM job, decrypted: a window of it or the whole log into a file",
+        "the complete output of a test run or work VM job the hub stored before 2026-12-12, decrypted: a window of it "
+        "or the whole log into a file; a newer run or job names only the size and where its output stays",
         example="agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]",
         words="testprotokoll protokoll logdatei ausgabe herunterladen test log download output file",
     )

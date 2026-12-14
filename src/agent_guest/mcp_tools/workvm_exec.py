@@ -19,8 +19,8 @@ TOOL = _forward.workvm_tool(
     "Run a shell command as root in your own Ubuntu work VM: full internet through the platform, install anything "
     "(apt, pip, npm, ...), build, start services and containers, and run the tests of a private repository (lint, "
     "prettier, unit and integration tests; a public repository's tests run on GitHub Actions, never in a work VM): "
-    "the command's program name, its exit code, the size of its output and, for a long output, its log are kept and "
-    "visible to the user; the output itself reaches only you. Obtains a "
+    "the command's program name, its exit code, the size of its output and, for a long output, where it stays (the "
+    "work VM, while it lives) are kept and visible to the user; the output itself reaches only you. Obtains a "
     "work VM automatically if you have none (it is temporary: torn down when released, after 30 minutes idle or "
     "when the session ends); while it is still starting, which can take minutes, the answer is state starting and "
     "nothing ran: call again in a minute or follow the start with workvm_status. The workspace is mirrored to "
@@ -38,5 +38,8 @@ TOOL = _forward.workvm_tool(
     "command gets an SSH agent connection (SSH_AUTH_SOCK) that signs with them while it runs; the keys never enter "
     "the VM. For an own VM of a subagent use request_operation type workvm.request. "
     'With target "mac" the command runs on your dedicated Mac instead (a whole Mac mini with Xcode, ordered with '
-    "request_operation type mac.request; the workvm_* tools take the same target).",
+    "request_operation type mac.request; the workvm_* tools take the same target). Where your workgroup books "
+    "Macs, mac.request takes the workgroup's Mac for you (booked for at least 24 hours, charged for at least 24 "
+    "hours; another agent of the workgroup loses it and its running jobs, the files stay) and mac.release gives it "
+    "back to the workgroup without ending the booking.",
 )

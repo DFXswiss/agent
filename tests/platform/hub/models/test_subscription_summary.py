@@ -462,7 +462,28 @@ def _owner_requests(actor: Actor) -> Json:
     response = _summary(actor)
     assert response.status_code == 200, response.text
     found: Json = response.json()["owner_requests"]
+    # an answer of one variant (SUB-VARIANT) names the same ones
+    for name in ("general", "fable"):
+        assert _summary(actor, variant=name).json()["owner_requests"] == found
     return found
+
+
+def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys) -> None:
+    """SUB-VARIANT: `variant` computes one variant of the switch "Fable", the same as in the answer with both; any other
+    value is refused. `owner_requests` is in every answer, the same for both variants."""
+    writer = keys.bill.meter.scene.writer
+    query = _scene(keys)
+    both = _summary(writer, **query).json()
+    general = _summary(writer, **query, variant="general").json()
+    fable = _summary(writer, **query, variant="fable").json()
+    requests = both["owner_requests"]
+    assert general == {"at": both["at"], "owner_requests": requests, "general": both["general"], "fable": None}
+    assert fable == {"at": both["at"], "owner_requests": requests, "general": None, "fable": both["fable"]}
+    refused = writer.browser.get(
+        "/v1/me/subscriptions/summary", params={"variant": "both"}, extensions={"contract": False}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "request_invalid"
 
 
 def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys: Keys) -> None:

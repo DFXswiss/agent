@@ -1126,6 +1126,27 @@
       "owner": "ADR-695"
     },
     {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee",
+      "name": "workgroup-pr-link-assignee-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "epoch": "q_epoch",
+        "tag": "b64u_32"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-pr-link-assignee-put.request.json",
+      "response": "api/workgroup-pr-link-assignee-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "PR-AGE-RESPONSIBLE"
+    },
+    {
       "method": "GET",
       "path": "/v1/tasks/{task}/operations",
       "name": "task-operations",
@@ -3202,6 +3223,82 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-695"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workgroups/{wg}/mac-booking",
+      "name": "workgroup-mac-booking",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-mac-booking.request.json",
+      "response": "api/workgroup-mac-booking.response.json",
+      "read_resource": "workgroup.mac_booking",
+      "streaming": false,
+      "owner": "ADR-1106"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/mac-booking",
+      "name": "workgroup-mac-booking-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-mac-booking-post.request.json",
+      "response": "api/workgroup-mac-booking-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1106"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/mac-booking/holder",
+      "name": "workgroup-mac-booking-holder",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-mac-booking-holder.request.json",
+      "response": "api/workgroup-mac-booking-holder.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1106"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/mac-booking/end",
+      "name": "workgroup-mac-booking-end",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-mac-booking-end.request.json",
+      "response": "api/workgroup-mac-booking-end.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1106"
     },
     {
       "method": "POST",
@@ -5611,78 +5708,6 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-650"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/device/ci-handovers",
-      "name": "device-ci-handovers-post",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:session"
-      ],
-      "path_params": {},
-      "request_kind": "body",
-      "request": "api/device-ci-handovers-post.request.json",
-      "response": "api/device-ci-handovers-post.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-631"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/device/ci-handovers/room",
-      "name": "device-ci-handovers-room",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:session"
-      ],
-      "path_params": {},
-      "request_kind": "body",
-      "request": "api/device-ci-handovers-room.request.json",
-      "response": "api/device-ci-handovers-room.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-631"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/device/ci-handovers/{handover}/report",
-      "name": "device-ci-handover-report",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:session"
-      ],
-      "path_params": {
-        "handover": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/device-ci-handover-report.request.json",
-      "response": "api/device-ci-handover-report.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-631"
-    },
-    {
-      "method": "POST",
-      "path": "/v1/device/ci-handovers/{handover}/cancel",
-      "name": "device-ci-handover-cancel",
-      "section": "6.1",
-      "auth": "device",
-      "rights": [
-        "device:session"
-      ],
-      "path_params": {
-        "handover": "uuid"
-      },
-      "request_kind": "body",
-      "request": "api/device-ci-handover-cancel.request.json",
-      "response": "api/device-ci-handover-cancel.response.json",
-      "read_resource": null,
-      "streaming": false,
-      "owner": "ADR-631"
     },
     {
       "method": "GET",

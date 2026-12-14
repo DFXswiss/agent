@@ -14,6 +14,7 @@ import contextlib
 import hashlib
 import http.client
 import http.server
+import inspect
 import ipaddress
 import itertools
 import json
@@ -39,10 +40,14 @@ from websockets.sync.server import Server, ServerConnection, serve
 from agent_platform import eventio, hostbridge, hostchrome, hostgate
 from agent_platform.hostchrome import Unavailable
 from agent_platform.state import Home
+from agent_platform.wsclient import open_blocking
 from tests.platform.tool.test_hostbridge import TASK, FakeAccount, fresh, view
 
 Json = dict[str, Any]
 BROWSER_PATH = "/devtools/browser/0b7c6f3e-test"
+NO_PROXY: dict[str, Any] = {"proxy": None} if "proxy" in inspect.signature(connect).parameters else {}
+"""The tests' own protocol connections (as the owner) never go through a proxy of the environment (websockets 15 and
+later read one); the bridge's own client uses none (`agent_platform.wsclient.open_blocking`)."""
 
 
 @pytest.fixture
@@ -2035,7 +2040,7 @@ def _pages(user_home: Path) -> set[str]:
 def _activate(user_home: Path, target: str) -> None:
     """What the owner's switch to a tab does: `Target.activateTarget` through the browser's developer endpoint."""
     port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
-    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **NO_PROXY) as owner:
         owner.send(json.dumps({"id": 1, "method": "Target.activateTarget", "params": {"targetId": target}}))
         owner.recv(timeout=5.0)
 
@@ -3435,7 +3440,7 @@ def test_a_connection_lost_while_a_document_is_paused_leaves_nothing_running_in_
     dropped: list[str] = []
 
     def dropping(url: str, **options: Any) -> Any:
-        connection = connect(url, **options)
+        connection = open_blocking(url, **options)
         if dropped:  # the bridge's next connection works
             return connection
         receive = connection.recv
@@ -3447,7 +3452,7 @@ def test_a_connection_lost_while_a_document_is_paused_leaves_nothing_running_in_
                 connection.close()
             return raw
 
-        connection.recv = recv
+        connection.recv = recv  # type: ignore[method-assign]
         return connection
 
     _Pages.ticks.clear()
@@ -4107,7 +4112,7 @@ def test_a_frame_that_moves_to_a_site_the_tab_shows_loads_its_page_in_the_real_c
 def _window_state(user_home: Path, target: str) -> str:
     """The state of the window of a tab of the real Chromium (`normal`, `fullscreen`, ...), from its own endpoint."""
     port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
-    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **NO_PROXY) as owner:
         owner.send(json.dumps({"id": 1, "method": "Browser.getWindowForTarget", "params": {"targetId": target}}))
         return str(json.loads(owner.recv(timeout=5.0))["result"]["bounds"]["windowState"])
 
@@ -4127,10 +4132,20 @@ def test_a_page_takes_no_fullscreen_and_no_lock_in_a_windowed_chrome(
     assert _window_state(user_home, target) == "normal"
 
 
-OWNER_MARGIN = 0.1
+OWNER_MARGIN = 0.75
 """How much later than the same page opened with nothing paused (measured in the same test) an owner's tab opened
 while an operation runs may ask its site first (Review 2 of #1044 at 3ffb8b6, defect 1; Review 1 pass 22 at b6b1699:
-relative, since the page's own load time depends on the machine)."""
+relative, since the page's own load time depends on the machine). It covers the bridge's own work for a new tab
+(attach, resume, the paused request) on a slow runner under coverage - 0.29 s on a hosted runner (platform-runner run
+49291998056), where 0.1 failed - and stays well below every stall it guards against: a bridge that does not read while
+it waits holds the tab for most of `OWNER_SETTLE` (`type`), 3 s (`first own lookup`) or 12 s (`navigate`)."""
+OWNER_SETTLE = 2.0
+"""The settling waits of a `type` in this test, longer than `hostchrome.SETTLE_SECONDS` (0.5 s), so a bridge that
+sleeps through them would hold the owner's new tab far longer than `OWNER_MARGIN` instead of about as long."""
+OWNER_OPEN = 1.0
+"""When the owner's new tab opens into a `type` of this test: inside its first settling wait (`OWNER_SETTLE`), not
+0.15 s into it, before that wait - then a sleeping bridge held it only about `STILL_SECONDS` and escaped the margin in
+some runs (Review 2 of #1171 at 002ab9b)."""
 OWNER_GAP = 0.3
 """The longest pause an owner's tab already open may make in asking its site every 50 ms while an operation runs."""
 
@@ -4154,7 +4169,7 @@ def _open_owner_tab(user_home: Path, url: str) -> float:
     another program of the owner's would: when it was asked for."""
     port, path = (user_home / hostchrome.ACTIVE_PORT).read_text().split("\n")[:2]
     asked = time.monotonic()
-    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **hostchrome.NO_PROXY) as owner:
+    with connect(f"ws://127.0.0.1:{port}{path}", origin=None, **NO_PROXY) as owner:
         made = {"id": 1, "method": "Target.createTarget", "params": {"url": url, "newWindow": True}}
         owner.send(json.dumps(made))
         assert "targetId" in json.loads(owner.recv(timeout=5.0))["result"]
@@ -4190,7 +4205,8 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
     names whose lookups take 3 s each for about 12 s, and a tab already open paused as long. Now the bridge keeps
     reading while it waits and resolves names in threads of its own, at most `RESOLVE_SECONDS` each (a name not resolved
     by then fails its request): the new tab asks its site within `OWNER_MARGIN` of the same page opened with nothing
-    paused (measured just before), the open one never
+    paused (measured just before; in the `type` it opens `OWNER_OPEN` into it, inside the first of its settling waits,
+    which are lengthened to `OWNER_SETTLE`), the open one never
     pauses longer than `OWNER_GAP`, and the `navigate` ends without waiting for the four lookups. Review 1 pass 21 at
     0cb6abb: the first lookup of this computer's own addresses (`first own lookup`: 3 s, reached when the four names
     resolve to a public address at once) ran in place while the requests were paused - an owner's tab opened 0.5 s into
@@ -4211,6 +4227,8 @@ def test_the_owners_tabs_run_on_while_the_bridge_is_busy_in_the_real_chrome(
         page = operate(home, user_home, "host.browser.navigate", {"url": base.replace("/start", "/handled")})
         params: Json = {"target": _ref(page["snapshot"], '- textbox "Alpha"'), "text": "x", "submit": True}
         op_type = "host.browser.type"
+        patch.setattr(hostchrome, "SETTLE_SECONDS", OWNER_SETTLE)  # a stall far above `OWNER_MARGIN`
+        delay = OWNER_OPEN  # inside the first settling wait, not before it
     else:
         params = {"url": base.replace("/start", "/names-of-slow-lookups"), "snapshot": False}
         op_type = "host.browser.navigate"

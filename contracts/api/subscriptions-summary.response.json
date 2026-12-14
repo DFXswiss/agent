@@ -33,10 +33,26 @@
       "additionalProperties": false
     },
     "general": {
-      "$ref": "#/$defs/variant"
+      "description": "Null only when the request asked for `variant=fable` (SUB-VARIANT).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/variant"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "fable": {
-      "$ref": "#/$defs/variant"
+      "description": "Null only when the request asked for `variant=general` (SUB-VARIANT).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/variant"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

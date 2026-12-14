@@ -41,8 +41,12 @@ reads no history. A device list serves it as `load` (`load_json`, with the two f
 
 A chosen device (`Pin`, ADR-075 section 6, placed by a platform operator, rule E-78 point 6) is a preference among the
 candidates while it is one (`Inputs.preferred`, `agent_hub.scheduler.core.choose`), never the only candidate; a chosen
-VM that is no longer a live VM there counts as not chosen. Without any candidate the decision is `no_device`, or
-`platform_access_required` when the org has no access to the operator's devices and no device of its own.
+VM that is no longer a live VM there counts as not chosen. Without a chosen device and while the switch `mac_booking` is
+on (the switches a caller passes, else those the app bound, `bind`), the device that steers the workgroup's booked
+dedicated Mac (ADR-1106, `agent_hub.macbooking.store.device_of_live`) is that preference, so the workgroup's sessions
+start where every one of them can take the Mac. Without any candidate the decision is
+`no_device`, or `platform_access_required` when the org has no access to the operator's devices and no device of its
+own.
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
@@ -78,7 +82,8 @@ from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAV
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import TASK_MODEL, outdated_devices
-from agent_hub.features import MULTI_AGENT
+from agent_hub.features import MAC_BOOKING, MULTI_AGENT, Switches
+from agent_hub.macbooking import store as mac_store
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import (
@@ -97,6 +102,16 @@ from agent_hub.scheduler.core import (
 )
 
 Connection = psycopg.Connection[Any]
+_bound: dict[str, bool] = {"mac_booking": False}
+
+
+def bind(switches: Switches) -> None:
+    """Keep whether this hub process serves the booking of a dedicated Mac (ADR-1106): only then is the device of a
+    workgroup's live booking the preference of `inputs`. The app binds its switches when it is built
+    (`agent_hub.app.create_app`); code that runs without an app places as a hub with the switch off."""
+    _bound["mac_booking"] = switches.enabled(MAC_BOOKING)
+
+
 OCCUPYING = (
     "requested",
     "vm_assigning",
@@ -359,14 +374,22 @@ def inputs(
     owner: UUID | str | None = None,
     task: UUID | str | None = None,
     runtime: str | None = None,
+    switches: Switches | None = None,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
-    devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet)."""
+    devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet);
+    `switches` the hub's feature switches (absent: those the app bound, `bind`)."""
     found = with_owner(connection, candidates(connection, wg_id, now, online_seconds), owner)
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
         return Inputs([], None, needed)
+    booking_on = _bound["mac_booking"] if switches is None else switches.enabled(MAC_BOOKING)
+    if pin is None and booking_on:
+        # ADR-1106: while the workgroup books a dedicated Mac, its sessions start on the device that steers the box,
+        # so every agent of the workgroup can take the Mac (a preference like a chosen device, never the only one)
+        booked = mac_store.device_of_live(connection, wg_id, now)
+        pin = None if booked is None else Pin(booked, None)
     kept, preferred = pinned(kept, pin)
     return Inputs(kept, preferred)
 
@@ -398,11 +421,11 @@ def elsewhere(
     device short of room (ADR-631 section 1). A task chosen onto the source moves as well (rule E-78 point 6).
     `session`: the candidates take a session of the task, so only the devices that run its program count (`runtime_of`;
     without a candidate left `Inputs.runtime` names the feature of a task that needs one: no other device runs its
-    program, which the failover sweep reports); false for a test run or CI check handed off the device
-    (`agent_hub.handover.target`), which runs no agent program.
+    program, which the failover sweep reports); false for a placement that runs no agent program (the test runs and
+    CI checks once handed off the device; none is handed since the ADR-631 addendum of 2026-12-12).
     `model`: a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the
-    test runs and CI checks handed to another device (`agent_hub.handover.target`), which never run the task's
-    model."""
+    test runs and CI checks once handed to another device, which never ran the task's model (no run is handed since
+    the ADR-631 addendum of 2026-12-12)."""
     found = for_model(
         connection,
         inputs(

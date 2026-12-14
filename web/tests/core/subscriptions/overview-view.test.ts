@@ -106,7 +106,7 @@ function page() {
       }),
     ),
   );
-  return { found: entries(rows, summary.general), variant: summary.general, asking: summary.asking };
+  return { found: entries(rows, summary.general!), variant: summary.general!, asking: summary.asking };
 }
 
 describe('the rows of the overview', () => {
@@ -212,8 +212,8 @@ describe('the figures of the overview', () => {
 
   it('has neither a total nor a count without the sections', () => {
     const summary = parseSummary(answer(NOW, variant(NOW, [account('a')])));
-    const found = entries([row('a')], summary.general);
-    expect(overviewCounts(found, summary.general, summary.asking)).toEqual({
+    const found = entries([row('a')], summary.general!);
+    expect(overviewCounts(found, summary.general!, summary.asking)).toEqual({
       all: 1,
       workspace: null,
       view: 0,

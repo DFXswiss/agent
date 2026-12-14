@@ -139,7 +139,9 @@
       "/o/:org/milestones/:milestone/edit",
       "/o/:org/milestones/:milestone/prs",
       "/o/:org/milestones/:milestone/tasks",
-      "/o/:org/milestones/:milestone/items"
+      "/o/:org/milestones/:milestone/items",
+      "/monitors",
+      "/monitors/all"
     ]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],

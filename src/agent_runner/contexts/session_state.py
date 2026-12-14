@@ -4,14 +4,16 @@ review KOR-33 nos. 15 and 16).
 In the journal page's transaction, for main sessions:
 
 - `idle`, `suspended`, `stopped`, `failed`: a checkpoint becomes due (`store.mark_due`) and the export loop is woken
-  (the guest keeps the directories after an end, so the export still works);
-- `prompt_accepted`: the start of a turn (the guest's report of an accepted prompt, `agent_guest.prompts`, for both
-  agent programs; the runner records it as `working`) starts the periodic interval anew (`store.working_since`) -
-  after a checkpoint that was taken, the time the session sat idle is no working time; else a session idle for longer
-  than the interval got a periodic checkpoint seconds into its next turn and a second one at its end (two checkpoints
-  per turn end). A guest `working` record is no turn's start: the guest repeats its current state when the Claude
-  session ID changes in the middle of a turn (`agent_guest.transcript`), and that must not push back the periodic
-  checkpoint of a long turn;
+  (the guest keeps the directories after an end, so the export still works); the turn is marked ended
+  (`store.turn_ended`);
+- `prompt_accepted` (the guest's report of an accepted prompt, `agent_guest.prompts`, for both agent programs; the
+  runner records it as `working`): when it opens a turn - the turn before ended - it starts the periodic interval
+  anew (`store.working_since`): after a checkpoint that was taken, the time the session sat idle is no working time;
+  else a session idle for longer than the interval got a periodic checkpoint seconds into its next turn and a second
+  one at its end (two checkpoints per turn end). A prompt accepted inside an open turn (text typed into the pane while
+  the session works) moves nothing, or each one would push the periodic checkpoint of a long turn back. A guest
+  `working` record is no turn's start either: the guest repeats its current state when the Claude session ID changes
+  in the middle of a turn (`agent_guest.transcript`);
 - the restore part (`restore.observe`): `agent_starting` of a session that starts from a checkpoint sends its audit
   row `session.context_restored` (only now: the guest accepted the restore and the agent starts); `working`, `idle`
   or `suspended` closes its start window; `failed` with `agent_start_failed`/`sandbox_failed` inside that window
@@ -56,6 +58,7 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         wg_id=session.wg_id,
         at=at,
     )
+    await store.turn_ended(conn, session.id)
     found = existing(env.context)
     if found is not None:
         found.wake.set()

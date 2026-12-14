@@ -22,5 +22,6 @@ The hub names that need itself, once for every client (owner rule 2026-12-10: no
   The field is optional in the schema: an answer of an older hub has none, and the web client then takes the rows whose status asks their owner, as before.
   A web client of an older release does not read the field: its figure and its list stay the rows whose status asks their owner, with at most three of them in the open and the others in the closed list.
   An agent tool of an older release does not read it either.
+  The answer carries `owner_requests` also when the request asked for one variant (`variant`, SUB-VARIANT), the same as in the answer with both.
 
 The fixture `fixtures/api/subscriptions-summary.response/valid/fixed-readings.json` holds no held subscription; the hub's test writes it again with `owner_requests`, which names none of its subscriptions.

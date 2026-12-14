@@ -62,12 +62,13 @@ where its sample or one of its `thresholds` changes), null for a step in which n
 in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
 transaction (`read`) and computes afterwards (`compute`).
 
-**Requests** (`owner_requests`, once for both variants): the keys of the subscriptions that ask the caller to act
-(`owner_keys`) and their number, the figure "Action needed" of the page and its list "Waiting for your login or check";
-the tile "Needs a decision" counts by the same rule (`owner_requests`).
+**Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
+subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
+its list "Waiting for your login or check"; the tile "Needs a decision" counts by the same rule (`owner_requests`).
 
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
-left for Fable counts). Times are those of the hub's clock (`at`).
+left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is computed and the other one is null: the
+page shows one at a time (06-web.md section 12.2a). Times are those of the hub's clock (`at`).
 """
 
 from __future__ import annotations
@@ -155,6 +156,9 @@ class Query:
     span: history.Query | None
     ahead: int | None = None
     """The length of the chart's preview in ms (`ahead`, only with a span), None: none."""
+    variants: tuple[bool, ...] = (False, True)
+    """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
+    the other one is null in the answer."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -189,7 +193,19 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(names, span, _ahead(params.get("ahead"), span))
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")))
+
+
+VARIANTS = {"general": (False,), "fable": (True,)}
+"""`variant`: the one variant of the switch "Fable" a page shows (module docstring, "Every figure comes twice")."""
+
+
+def _variants(value: str | None) -> tuple[bool, ...]:
+    if value is None:
+        return (False, True)
+    if value not in VARIANTS:
+        raise HubError("request_invalid", detail={"pointers": ["/variant"]})
+    return VARIANTS[value]
 
 
 # --- one subscription ---
@@ -995,8 +1011,9 @@ class _Figures:
     once per row and stretch between two `thresholds` of its sample, for both variants at once: the course of 400
     steps needs a figure again only where a window reset, a release passed or a token file's entry changed."""
 
-    def __init__(self, rows: Sequence[Row]) -> None:
+    def __init__(self, rows: Sequence[Row], variants: tuple[bool, ...] = (False, True)) -> None:
         self.rows = rows
+        self.variants = variants
         self.kept: dict[tuple[int, bool], tuple[int, int, float | None]] = {}
         self.marks: dict[int, list[int]] = {}
 
@@ -1011,28 +1028,35 @@ class _Figures:
         if kept is not None and kept[0] == id(sample) and kept[1] == passed:
             return kept[2]
         # the row as the sample measured it is the same for both variants of the switch "Fable": built once, both
-        # figures kept (the course asks for both at every step)
+        # figures kept (the course asks for both at every step), or only the one the answer computes (`variants`)
         made = measured(self.rows[index], sample, at)
-        for variant in (False, True):
+        for variant in self.variants:
             self.kept[(index, variant)] = (id(sample), passed, variant_free(made, at, variant))
         return self.kept[(index, fable)][2]
 
 
 def course_charts(
-    course: Course, rows: Sequence[Row], lines: Sequence[tuple[str, str]], span: history.Query, now: int
+    course: Course,
+    rows: Sequence[Row],
+    lines: Sequence[tuple[str, str]],
+    span: history.Query,
+    now: int,
+    *,
+    variants: tuple[bool, ...] = (False, True),
 ) -> dict[bool, dict[str, Any]]:
     """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
-    (`True`); `rows` without the ones that do not verify. Every row's measurement of a step is looked up once (by
-    bisection) and serves both; a line's total is the mean of its rows' figures in the order of the rows, as `totals`
-    sums it (`_Figures`). A step that starts after now has no value."""
+    (`True`), or only the `variants` the answer computes (SUB-VARIANT); `rows` without the ones that do not verify.
+    Every row's measurement of a step is looked up once (by bisection) and serves both; a line's total is the mean of
+    its rows' figures in the order of the rows, as `totals` sums it (`_Figures`). A step that starts after now has no
+    value."""
     found = sources(course, rows)
-    figures = _Figures(rows)
+    figures = _Figures(rows, variants)
     members: dict[str, list[int]] = {}
     for index, row in enumerate(rows):
         members.setdefault(row.category, []).append(index)
     until, step = ms_of(span.until), span.step * 1000
     x: list[str | None] = []
-    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in (False, True)}
+    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
     start = ms_of(span.since)
     while start < until:
         at = min(start + step, now)
@@ -1410,11 +1434,15 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     course = None if query.span is None else course_of(inputs, query.span)
     if course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
-        charts = {**course_charts(course, countable, lines_of(rows, at), query.span, at)}
+        charts = {
+            **charts,
+            **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
+        }
+    # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
     asking = owner_keys(rows)
     return {
         "at": when(at),
         "owner_requests": {"count": len(asking), "subscriptions": asking},
-        "general": variant(rows, False, at, charts[False], query.ahead),
-        "fable": variant(rows, True, at, charts[True], query.ahead),
+        "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
+        "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
     }

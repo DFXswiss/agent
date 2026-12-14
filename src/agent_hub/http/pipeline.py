@@ -501,7 +501,8 @@ class HubPipeline:
                 query=single_query(scope),
                 at=context.clock(),
             )
-            await asyncio.to_thread(context.read_log.admit, row, query_key(scope.get("query_string", b"")))
+            query = query_key(scope.get("query_string", b""), spec.read_cursor)
+            await asyncio.to_thread(context.read_log.admit, row, query)
         except Exception as exc:
             raise ReadNotRecorded from exc
 

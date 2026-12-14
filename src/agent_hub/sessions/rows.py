@@ -130,6 +130,30 @@ TASK_FIELDS = (
     "assignee_id",
     "topic_id",
 )
+
+
+def monitor_joins(task_id: str) -> str:
+    """The LEFT JOINs of a task's monitor record (`mo`) and of its mode `monitor` while that is on (`tm`), for the task
+    whose ID is the SQL expression `task_id`."""
+    return (
+        f"LEFT JOIN hub.monitor mo ON mo.task_id = {task_id} LEFT JOIN hub.task_mode tm ON tm.task_id = {task_id}"
+        " AND tm.mode = 'monitor' AND tm.state = 'on'"
+    )
+
+
+MONITOR_STATE = (
+    "CASE WHEN tm.task_id IS NOT NULL AND t.state <> 'closed' THEN coalesce(mo.state, 'running')"
+    " WHEN mo.task_id IS NOT NULL OR tm.task_id IS NOT NULL THEN 'off' END"
+)
+"""SQL over a task `t` and its `monitor_joins`: the state of the task's monitor as `GET /v1/tasks/{task}/monitor` names
+it (ADR-940 section 8): the record's state while the mode `monitor` is on and the task open (`running` while no record
+is written yet, the defaults of `agent_hub.monitor.store.virtual`); `off` for a monitor whose mode is off or whose task
+is closed (closing the task ends the monitor, ADR-940 sections 1 and 6); NULL for a task that never had the mode. The
+rule of `agent_hub.monitor.store.active` in SQL, and the one derivation of the task row (`MONITOR_STATE_SQL`) and of
+the list `GET /v1/monitors` (`agent_hub.monitor.routes.listed`)."""
+MONITOR_STATE_SQL = f"SELECT {MONITOR_STATE} FROM (SELECT t.id AS id) x {monitor_joins('x.id')}"
+"""SQL over a task `t`: `MONITOR_STATE` in the row's own statement (one LEFT JOIN on `hub.monitor` and the mode, never a
+read per row)."""
 TASK_COLUMNS = (
     "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, t.created_at, t.state_at, t.last_activity_at,"
     " t.closed_at,"
@@ -150,6 +174,7 @@ TASK_COLUMNS = (
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    f" ({MONITOR_STATE_SQL}),"
     " (SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
     " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id),"
     " t.status_id, t.resolution_id, t.status_at,"
@@ -165,7 +190,8 @@ TASK_COLUMNS = (
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
 completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always), the
+merged), the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always), the state
+of the task's monitor (`MONITOR_STATE_SQL`; `monitor_state` only for a task that has a monitor), the
 combination the task is pinned to (ADR-1027, `agent_hub.agents.pinning`; `combination` only for a pinned task: a task
 without a pin runs as before and names none), and the task's own status, resolution and the time of its last status
 change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while the feature `work_management` is on,
@@ -320,10 +346,10 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found["last_change_at"] = as_json(max(state_at, activity))
     found.update(runtime(created, closed, state != CLOSED))
     found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
-    device, vm, modes, completed_by, first_change, links, unended, combination, status, resolution, status_at = row[
-        len(TASK_FIELDS) : len(TASK_FIELDS) + 11
-    ]
-    issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[len(TASK_FIELDS) + 11 :]
+    base = len(TASK_FIELDS)
+    device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
+    combination, status, resolution, status_at = row[base + 8 : base + 12]
+    issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 :]
     if combination is not None:
         found["combination"] = combination
     if device is not None:
@@ -338,6 +364,8 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     if action is not None:
         found["waiting_action"] = action
     found["pr_links"], found["pr_open"] = links, unended
+    if monitor is not None:
+        found["monitor_state"] = monitor
     if _state.get("work_management", False):
         found["status_id"], found["resolution_id"] = as_json(status), as_json(resolution)
         found["status_at"] = as_json(status_at)

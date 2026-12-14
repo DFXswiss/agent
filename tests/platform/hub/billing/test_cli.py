@@ -128,6 +128,22 @@ def test_credit_and_show(run: Any, bill: Bill) -> None:
     assert bill.org in {entry["org_id"] for entry in out}
 
 
+def test_credit_purchase(run: Any, bill: Bill) -> None:
+    """ADR-1104: `--purchase` records credit one organization paid for (kind `purchase`), positive only, never for
+    every organization at once."""
+    code, out, _err = run("credit", "--org", bill.org, "--purchase", "20", "--reason", "bank transfer")
+    assert (code, out) == (0, [{"org_id": bill.org, "balance_micro_usd": 25_000_000}])
+    assert bill.entries()[-1] == ("purchase", 20_000_000, 25_000_000, "bank transfer", "operator")
+    code, _out, err = run("credit", "--org", bill.org, "--purchase", "0", "--reason", "x")
+    assert (code, err) == (1, "agent-hub: a purchase must be a positive amount\n")
+    code, _out, err = run("credit", "--org", bill.org, "--purchase", "-1", "--reason", "x")
+    assert (code, err) == (1, "agent-hub: a purchase must be a positive amount\n")
+    code, _out, err = run("credit", "--all-orgs", "--purchase", "1", "--reason", "x")
+    assert (code, err) == (1, "agent-hub: a purchase names one organization (--org)\n")
+    assert bill.entries()[-1][0] == "purchase"
+    assert len(bill.entries()) == 2
+
+
 def test_credit_refusals_and_usage_errors(run: Any, bill: Bill, capsys: pytest.CaptureFixture[str]) -> None:
     code, _out, err = run("credit", "--org", new_id(), "--add", "1", "--reason", "x")
     assert (code, err) == (1, "agent-hub: unknown organization\n")

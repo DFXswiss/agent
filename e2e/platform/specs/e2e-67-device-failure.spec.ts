@@ -11,7 +11,7 @@
 //    run), the interrupted instruction first (the session repeats the test run in a fresh VM on B), then the waiting
 //    prompt. A comes back (restart with the same home): it stops the orphan session, its late reports change nothing
 //    at the hub (no transition, no operation of the lost session after its end), and the run it executed keeps its
-//    record and gets its log. Measured: the interruption from the kill to the successor's first `working`.
+//    record and its log reference (the full log is kept nowhere, the hub holds no log object). Measured: the interruption from the kill to the successor's first `working`.
 // 2. One own device: an org device that is the only device of its workgroup is killed while its session works; the
 //    task waits `scheduling/device_failed` (attention `blocked/device_failed`, the notice on the task) and nothing
 //    moves. The runner comes back with its VMs: the same session goes on (the mark cleared, audit
@@ -406,34 +406,26 @@ test('@E2E-67 @R-14.6 @needs-vm @needs-workvm a session of a failed device conti
         { timeout: 60_000 },
       )
       .toBe(0);
-    // The run A executed: the restarted runner ends it `error/restart` and keeps its log (ADR-087 section 5).
+    // The run A executed: the restarted runner ends it `error/restart` with its log reference (ADR-087 section 5); the
+    // full log is kept nowhere and the hub holds no log object of it (ADR-080, addendum of 2026-12-12).
     await expect
       .poll(
         async () =>
           (
-            await runnerStore<{ state: string; reason: string | null; logged: boolean }>(
+            await runnerStore<{ state: string; reason: string | null; kept: string | null }>(
               orchestrator,
-              `SELECT state, result->>'reason' AS reason, (result->'log') IS NOT NULL
-                      AND jsonb_typeof(result->'log') = 'object' AS logged
+              `SELECT state, result->>'reason' AS reason, result->'log'->>'kept' AS kept
                  FROM runner.test_run WHERE operation_id = '${uuid(runA!.id)}'`,
               A,
             )
           )[0],
         { timeout: 180_000, intervals: [2000] },
       )
-      .toEqual({ state: 'error', reason: 'restart', logged: true });
-    await expect
-      .poll(
-        async () =>
-          (
-            await orchestrator.hubQuery<{ n: number }>(
-              `SELECT count(*)::int AS n FROM hub.context_object WHERE session_id = '${uuid(lost!.id)}'
-                  AND kind = 'log' AND state = 'complete'`,
-            )
-          )[0]!.n,
-        { timeout: 180_000, intervals: [2000] },
-      )
-      .toBe(1);
+      .toEqual({ state: 'error', reason: 'restart', kept: 'nowhere' });
+    const [logs] = await orchestrator.hubQuery<{ n: number }>(
+      `SELECT count(*)::int AS n FROM hub.context_object WHERE session_id = '${uuid(lost!.id)}' AND kind = 'log'`,
+    );
+    expect(logs!.n).toBe(0);
     const [late] = await orchestrator.hubQuery<{ transitions: number; operations: number; events: number }>(
       `SELECT (SELECT count(*)::int FROM hub.session_transition t WHERE t.session_id = s.id
                  AND t.received_at > s.ended_at) AS transitions,
