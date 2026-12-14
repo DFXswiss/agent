@@ -1,7 +1,9 @@
 """The feature switches of every test hub (CONTRIBUTING.md, "Switching a feature on or off is a one-line change").
 
-A test hub never reads the shipped `src/agent_hub/features.json`: switching a feature on or off in an environment is a
-change of that file's one line and nothing else, so no test may depend on the line's value. The root conftest of the
+A hub of the test process never reads the shipped `src/agent_hub/features.json` (a hub process of its own does only in
+the two tests of the entry point, `PROCESS_TESTS` of `tests/platform/test_feature_switch_pins.py`): switching a
+feature on or off in an environment is a change of that file's one line and nothing else, so no test may depend on
+the line's value. The root conftest of the
 platform suites (`tests/platform/conftest.py`) writes `test_file_data()` into a file of the session and makes every
 hub configuration that would read the shipped file read that one instead (`reading`). Its switches are those of the
 suites, not of a release: every known feature on in `dev` and `local`, off in `stg` and `prd`. A test that needs a

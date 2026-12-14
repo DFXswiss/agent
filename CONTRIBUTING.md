@@ -88,7 +88,8 @@ The review does not change files.
   Nothing else changes with it: no test, fixture, contract, snapshot or document.
   Switching the same feature in several environments together is one such line per environment and nothing more.
   Tests check the mechanism of the switches (the form of the file, behaviour with switches they set themselves), never the shipped value of a real switch.
-  Every test hub reads the test file of `tests/platform/feature_switches.py` instead of the shipped one, and `tests/platform/test_feature_switch_pins.py` fails on a test that reads the shipped file.
+  Every hub of the test process reads the test file of `tests/platform/feature_switches.py` instead of the shipped one, and the hubs of the end-to-end suites run with every feature on (`scripts/hub_test_server.py`, `e2e/platform/orchestrator/services.py`).
+  `tests/platform/test_feature_switch_pins.py` fails on a test that reads the shipped file or serves a hub process of its own, except the form test of the file and the two tests of the entry point `python -m agent_hub`, which assert nothing that depends on a switch.
   Documents, comments and examples name the switch and point to the configuration file; they do not state which environment has it on or off.
   A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull request of its own.
 - **Markdown: one sentence per line** ([ADR-1040](docs/platform/adr/1040-one-sentence-per-line.md)).
