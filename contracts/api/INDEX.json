@@ -3572,6 +3572,64 @@
     },
     {
       "method": "GET",
+      "path": "/v1/tasks/{task}/worklogs",
+      "name": "task-worklogs",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:read"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/task-worklogs.request.json",
+      "response": "api/task-worklogs.response.json",
+      "read_resource": "task.worklogs",
+      "streaming": false,
+      "owner": "WM-16b"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/worklogs",
+      "name": "task-worklog-post",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-worklog-post.request.json",
+      "response": "api/task-worklog-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-16b"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/worklogs/{worklog}/void",
+      "name": "task-worklog-void",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "task:write"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "worklog": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/task-worklog-void.request.json",
+      "response": "api/task-worklog-void.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-16b"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/people/agents",
       "name": "people-agents",
       "section": "4.6",

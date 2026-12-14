@@ -624,6 +624,38 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`task mention` names one to twenty members and takes exactly one of `--event` (a text you wrote already) "
         "and `--text` (a prompt to send now); nothing was sent."
     ),
+    ("hub_refused", "worklog_limit"): (
+        "The task has as many live work logs as the platform allows (2000): nothing was logged. Void a log you no "
+        "longer need with `agent-platform task worklogs --task <task_id> --void <worklog_id>`, then log again."
+    ),
+    ("hub_refused", "worklog_voided"): (
+        "That work log was voided or corrected already; nothing was changed. List the live logs with "
+        "`agent-platform task worklogs --task <task_id>` and name one of them."
+    ),
+    ("hub_refused", "worklog_not_yours"): (
+        "You may log, correct and void only your own work on a task you may write; another person's work needs an "
+        "admin of the organization. Nothing was changed."
+    ),
+    ("invalid_argument", "duration_invalid"): (
+        "A time is written like `2w 3d 4h 30m` (a day is 8 hours, a week 5 days) or as a number of minutes; nothing "
+        "was changed."
+    ),
+    ("invalid_argument", "duration_out_of_range"): (
+        "A work log is 1 minute to 168 hours (604800 seconds; `4w 1d` in the units of 8-hour days and 5-day weeks), "
+        "an estimate 0 to 999999999 seconds; nothing was changed."
+    ),
+    ("invalid_argument", "adjust_twice"): (
+        "`--remaining` sets the remaining estimate and `--leave` leaves it: name at most one of them; nothing was "
+        "logged."
+    ),
+    ("invalid_argument", "note_length"): ("A note of a work log has 1 to 500 characters; nothing was logged."),
+    ("invalid_argument", "started_invalid"): (
+        "`--started` is a time like `2026-12-14T08:00:00.000Z` (UTC, with milliseconds); nothing was logged."
+    ),
+    ("invalid_argument", "remaining_without_void"): (
+        "`task worklogs --remaining` goes only with `--void`; to set an estimate use `agent-platform task estimate "
+        "--task <task_id> --remaining <time>`."
+    ),
     ("invalid_argument", "preference_unknown"): (
         "`--set` takes `KEY=on` or `KEY=off` with a key that `agent-platform notifications settings` lists; nothing "
         "was changed."

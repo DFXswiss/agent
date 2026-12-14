@@ -1,5 +1,5 @@
 // The theme (06-web.md section 12.3a; ADR-906 section 10, work package WM-04) on the desktop and both phone projects,
-// against the real hub, which has work management switched on (a hub on `localhost` is the environment `local`): the
+// against the real hub (the feature `work_management`, on in the test hub, scripts/hub_test_server.py): the
 // pages follow the device until the person chooses, the choice is saved for the account and wins over the device
 // after a new sign-in, the dark pages keep the contrast of WCAG AA, and the public landing page keeps its own look.
 // The switched-off state has no hub of its own in this suite: `tests/ui/theme.test.tsx` runs the app against a hub

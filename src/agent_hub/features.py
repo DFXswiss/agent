@@ -97,6 +97,7 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "topic.key": WORK_MANAGEMENT,
         "milestone.profile": MILESTONES,
         "milestone.item": MILESTONES,
+        "task.worklog": WORK_MANAGEMENT,
         "pr.fix_instruction": AUTO_FIX_CONFLICTS,
     }
 )
