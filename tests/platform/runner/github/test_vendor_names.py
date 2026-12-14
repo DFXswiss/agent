@@ -356,6 +356,7 @@ VARIABLE_WRITES: dict[tuple[str, str], tuple[str, str] | None] = {
     ("revoke.py", "PATH"): None,  # the revocation of a token
     ("client.py", "url"): None,  # a Git fetch (upload-pack)
     ("watch.py", "TARGET"): None,  # the report of the watched pull requests to the hub (ADR-608), not to GitHub
+    ("budgets.py", "TARGET"): None,  # the report of the GitHub budgets to the hub (ADR-1051), not to GitHub
 }
 """Every write request of the GitHub writers whose path is held in a name, and the request it stands for: judged by
 `OUTGOING`, or None for one that carries no text."""

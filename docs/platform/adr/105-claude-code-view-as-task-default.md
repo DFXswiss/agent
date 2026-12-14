@@ -11,7 +11,8 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): §6 Punkt 7 no longer makes th
 > **Superseded as far as it rests on the terminal recording (E-46, 2026-12-01).** The tab "Claude Code" no longer
 > shows the recorded TUI (`TerminalView`, xterm.js, the input laid over the TUI's box): there is no recording any
 > more. It shows the task's **text protocol** in the look of Claude Code (dark, terminal font, its colours and
-> symbols) - prompts, outputs, tool calls with their results, hook decisions, file changes - with the one input docked
+> symbols) - prompts, outputs, tool calls (since 2026-12-12 only their facts, no result text), hook decisions, file
+> changes - with the one input docked
 > at the bottom (Enter sends a signed prompt, Esc interrupts). Tab id `terminal` and view type `task.terminal` stay for
 > links. The session detail has no Terminal tab any more; its chat is the text protocol. "What stays different" below
 > describes the recorded view and no longer applies. The text below is the original decision.
@@ -119,8 +120,8 @@ What the event stream does not yet carry in full (2026-12-01):
 | What | Where | Today |
 | --- | --- | --- |
 | assistant text | `agent_guest/transcript.py` `MAX_TEXT`, `cut` | cut at 64 KiB per message, `truncated: true` |
-| tool input and result | `agent_guest/transcript.py` `_tool` | each cut at 64 KiB, no marker of its own |
-| non-text tool results (images) | `agent_guest/transcript.py` `_result_text` | a placeholder `[image]` |
+| tool input and result | `agent_guest/contentfree.py` `tool_record` (called by `transcript.py` `_tool`) | since 2026-12-12 (ADR-025 addendum) no content at all: the facts of the input and the line count of the whole result, no 64 KiB cut |
+| non-text tool results (images) | `agent_guest/contentfree.py` `result_text` | a placeholder `[image]`, counted as one line |
 | thinking blocks, side chains (Claude Code's own subagents) | `agent_guest/transcript.py` `TranscriptParser.feed` | not journaled |
 | text typed straight into a session's pane ([E-52](../KONZEPT.md#e-52)) | `agent_guest/transcript.py` `_user` (only counts the turn) | not journaled |
 | compaction and other system entries | `agent_guest/transcript.py` `_other` | not journaled |
@@ -217,7 +218,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   is a labelled region a keyboard reaches, so it scrolls also without a control in it, and as such a touch target at
   least 44 pixels high: while it holds only the spinner line, the input stands 4 pixels lower than Claude Code's line
   grid would put it; Claude Code's header line "◐ medium · /effort" and its tips are left
-  out. The text of a queued message comes from the loaded part of the timeline: while
+  out. Since the owner's decision of 2026-12-12 (ADR-025 addendum: the hub stores no copy of code, git does) a new
+  event keeps no result text and no patch, so below a successful call the tab shows "N lines of output" (for `Read`
+  "Read N lines") instead of the output, and a written or edited file `⎿ Wrote path` / `⎿ Updated path` instead of the
+  diff rows; an event stored before that decision shows its output and diff as stored. The text of a queued message comes from the loaded part of the timeline: while
   its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
   `⎿ Queued · <sender> · <state>`. An edit's file change is never folded into a run of file changes, also when two
   edits follow without text between them (`editedFiles`): each edit call is paired with its own file item, the first

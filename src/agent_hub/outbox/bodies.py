@@ -54,6 +54,8 @@ ITEM_KINDS = (
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
+    "relay_key",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -121,6 +123,7 @@ OPERATION_ERROR_CODES = (
     "upstream_error",
     "timeout",
     "model_not_allowed",
+    "combination_unavailable",
     "tree_mismatch",
     "no_changes",
     "workvm_unavailable",
@@ -163,6 +166,8 @@ ItemKind = Literal[
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
+    "relay_key",
 ]
 Time = Annotated[
     str,
@@ -204,6 +209,7 @@ OperationErrorCode = Literal[
     "upstream_error",
     "timeout",
     "model_not_allowed",
+    "combination_unavailable",
     "tree_mismatch",
     "no_changes",
     "workvm_unavailable",
@@ -614,6 +620,19 @@ class SessionWaitBody(Strict):
     at: Time
 
 
+class OrchestratorClaimBody(Strict):
+    """`orchestrator_claim` (ADR-320 section 4): what the device measured of the claim of the session's orchestrator
+    `pairing_id` in the session's VM - `claimed`, or `missing` with `kept` (the device keeps the orchestrator's state
+    for a restore) - and `outcome`, the outcome of the device's last restore the hub ordered (null: none)."""
+
+    session_id: Uuid7
+    pairing_id: Uuid7
+    claim: Literal["claimed", "missing"]
+    kept: bool
+    outcome: ErrorCode | None
+    at: Time
+
+
 class AccessObservationBody(Strict):
     """`access_observation` (ADR-818 section 6): the provider's answer to a request a session sent on the access of
     its order `seq` - a refused credential (`401`, `403`), a limit (`429`), the limit of the per-device DFX key (`402`)
@@ -660,6 +679,16 @@ class AccessRefusedBody(Strict):
         "model_not_served",
         "logs_read",
     ]
+
+
+class RelayKeyBody(Strict):
+    """`relay_key` (ADR-538 section 3a): the public boot key the guest of a session named last (a start or resume
+    answer, or a stale answer to a relay provisioning); the hub lists the session to the central executor for a grant
+    sealed to it (`agent_hub.central.relay`)."""
+
+    session_id: Uuid7
+    boot_key: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+    at: Time
 
 
 class SessionReleaseBody(Strict):
@@ -941,9 +970,11 @@ class RunnerAlert(Strict):
 
 class ContextRestored(Strict):
     object_id: Uuid7
-    workspace: Literal["full", "partial", "omitted", "empty"]
+    workspace: Literal["full", "partial", "omitted", "empty", "git", "git_unsaved"]
     stale: bool
     moved: Literal["golden"] | None = None
+    unsaved: Count | None = None
+    """The files git did not hold (`git`/`git_unsaved`, ADR-072 addendum 2026-12-12); null: not counted."""
 
     @model_validator(mode="after")
     def _optional(self) -> ContextRestored:
@@ -1284,6 +1315,8 @@ BODIES: dict[str, type[Strict]] = {
     "access_observation": AccessObservationBody,
     "access_refused": AccessRefusedBody,
     "job_memory": JobMemoryBody,
+    "orchestrator_claim": OrchestratorClaimBody,
+    "relay_key": RelayKeyBody,
 }
 
 

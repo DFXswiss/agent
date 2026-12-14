@@ -92,7 +92,7 @@ export function sparkAhead(
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
   // the colours of the page's theme (`colors.ts`)
-  const colors = useChartColors();
+  const colors = useChartColors(props.palette);
   const max = props.yMax ?? sparkMax(series.map((item) => item.values));
   // labelled with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
   // named as now, and the preview by its caption, so the dashes are not its only sign

@@ -2,11 +2,13 @@
 
 Status: Accepted (2026-11-26)
 Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the counters over several organizations come from `GET /v1/me/tasks/counts`, which the hub counts over every organization of the user but the ones the client does not list (`exclude_org`, repeated); the web client and the agent tool no longer add up one answer per organization (sections 3 and 4, the Summary); the rejected alternative of one hub route over all organizations now covers only the task lists.
+Changed 2026-12-11 (MY-TASKS, rule E-58 and the owner's order "My tasks"): "only mine" - the owner alone, filtered in the client over the loaded pages and therefore incomplete in a large workgroup - became "My tasks": the tasks the reader created or is assigned to, filtered and counted by the hub (`mine=1` of the task list and of both counter routes, the reader resolved from the signed request), chosen with one switch "All tasks | My tasks" that puts the counters per status and the order into view and is kept in the address (`?mine=1`); the agent tool's `--mine` is the same hub filter (sections 1, 3 and 4, the Summary).
+Amended by [ADR-796](796-calm-pages.md) (calm pages, rule E-70): section 3 – `/o/:org/tasks` is the landing page of the tasks (the summary and the ten newest tasks), the dashboard of this ADR is its full list `/o/:org/tasks/all`, and its counters and filters stand in the one filter bar of that sub-page, behind "More filters": "My tasks" is the first filter there (`?mine=1`), and the counters per status that count under it are the ones beside it, never a second row ([06-web.md](../spec/06-web.md) section 5.1a).
 Extended by [ADR-906](906-work-management.md) (planned): the board of this ADR stays its own view beside the new status board and its mode of the view switch gets a label of its own, the Home link "Dashboard of all tasks" takes the overview's name, and the overview gains a query beside its filters, saved filters and bulk edit; the package that changes a statement of this ADR names it in its own pull request.
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41) (delivered with it, no rule of its own), [E-04](../KONZEPT.md#e-04), [E-21](../KONZEPT.md#e-21), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
-- Summary: Task dashboard: the task overview loads every task the user reads in every organization and workgroup and presents captured and agent tasks in the list, table or board mode of one view switch, with counters for the hub's situations, status and urgency from `GET /v1/orgs/{org}/tasks/counts` for one organization and `GET /v1/me/tasks/counts` for several; the board's columns are the hub's three `overview` groups plus "closed"; filters cover organization, workgroup, state, situation, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title, with the order "most urgent first" (`order=urgency`); one click from the menu and Home; `agent-platform task overview` and `task list` expose the same task data
+- Summary: Task dashboard: the task overview loads every task the user reads in every organization and workgroup and presents captured and agent tasks in the list, table or board mode of one view switch, with counters for the hub's situations, status and urgency from `GET /v1/orgs/{org}/tasks/counts` for one organization and `GET /v1/me/tasks/counts` for several; the board's columns are the hub's three `overview` groups plus "closed"; filters cover organization, workgroup, state, situation, status, urgency, person, topic, GitHub organisation, repository, "My tasks" (the tasks the reader created or is assigned to, by the hub) and title, with the order "most urgent first" (`order=urgency`); one click from the menu and Home; `agent-platform task overview` and `task list` expose the same task data
 
 A direct order of the client, delivered together with the captured tasks of [E-41](../KONZEPT.md#e-41)
 ([ADR-107](107-captured-tasks.md)) and without a rule of its own in the concept: "ganz wichtig, wir brauchen ein
@@ -36,8 +38,10 @@ read (the same rule as the situation view, `attention.read.readable_workgroups`;
 workgroup, an unreadable one is `404`). The hub filters of the lists apply: `state`, `status`, `urgency`, `assignee`,
 `topic` (ADR-107 §5). **Facets:** the counters per status ignore the `status` filter and the counters per urgency the
 `urgency` filter, `total` applies both – so every counter says how many rows a click on it gives, also while another
-status or urgency is chosen. The sealed filters (title search, "only mine", GitHub organisation and repository) never
-reach the hub and narrow only the list. One `GROUP BY status, urgency` over the indexed columns of ADR-107; the
+status or urgency is chosen. The sealed filters (title search, GitHub organisation and repository) never
+reach the hub and narrow only the list. "My tasks" (`mine=1`: the caller created the task or is assigned to it, also
+through an agent account of the caller; contracts/changes/MY-TASKS.md) is a hub filter like the others: the counters
+count exactly the listed set, and their facets hold under it. One `GROUP BY status, urgency` over the indexed columns of ADR-107; the
 answer carries codes and numbers only.
 
 ### 1a. The start page's situations as a filter
@@ -67,9 +71,12 @@ KOR-32 applies to every order).
 
 ### 3. Web: the task overview becomes the dashboard
 The route stays `/o/:org/tasks` ("Tasks" in the menu, the bottom bar on a phone) and gains a link on Home ("Dashboard of
-all tasks"), one click each. It lists every task of every organization of `GET /v1/me` whose log is verified and every
+all tasks"), one click each. (Amended by [ADR-796](796-calm-pages.md): `/o/:org/tasks` is the landing page of the
+tasks, and what this section describes is its full list `/o/:org/tasks/all`,
+[06-web.md](../spec/06-web.md) section 5.1a.) It lists every task of every organization of `GET /v1/me` whose log is verified and every
 workgroup there the user can read – captured tasks and agent tasks in one loaded set – with "organization · workgroup" per
-row when there are several organizations. The closed "More filters and figures" card contains the counters of the
+row when there are several organizations. "More filters" of the sub-page's filter bar (amended by
+[ADR-796](796-calm-pages.md): the one filter bar of the full list, no card of the page's own) contains the counters of the
 hub's situations (§1a), per status and per urgency over exactly the organizations listed (of one its
 `…/tasks/counts`, of several
 `GET /v1/me/tasks/counts`, counted by the hub over every organization of the user but the ones named in
@@ -79,17 +86,25 @@ most 100), else the counters stay pending without a request; the workgroups a sa
 (ADR-455 section 6) are counted by the hub alike: one by its organization's route, several by
 `GET /v1/me/tasks/counts?wg=…`, at most 100); a click on one sets that
 filter, a second click clears
-it. The same view switch of ADR-455 presents the rows as list, table or board. The closed "More filters and figures"
-card contains the counters and remaining filters. The board has the four columns waiting, working, no agent and
+it. The same view switch of ADR-455 presents the rows as list, table or board. "More filters" of the filter bar
+contains the counters and the remaining filters; every active filter is a chip of the bar, and its one "Reset" clears
+them all. The board has the four columns waiting, working, no agent and
 closed, taken directly from each loaded row's hub attention `overview` (null is closed; a missing record is not
 placed), without another request or a client-side state derivation. In board mode the chosen situation is kept but
 not applied: the columns are the four overview groups, and suspending the situation filter lets every column show all
 its tasks. Returning to list or table applies the situation filter again. Filters:
 organization, workgroup, state, situation, status, urgency (Prio), person (Zuständig), topic,
-GitHub organisation and repository, "only mine", title search; they combine. Sort: latest activity (default), newest,
+GitHub organisation and repository, "My tasks", title search; they combine. "My tasks" is the switch "All tasks |
+My tasks" beside the workgroup filter: one click asks the hub for the tasks the reader created or is assigned to
+(`mine=1`), in every mode; while it is on, the counters per status and the order stand right below it instead of in
+the closed card, and the address keeps it (`?mine=1`). (Amended by [ADR-796](796-calm-pages.md): "My tasks" is the
+filter "Whose tasks: My tasks" of the filter bar of the full list, the first one behind "More filters"; the counters
+per status that count under it are the status counters there, and the order is the shell's "Sort by".) Sort: latest activity (default), newest,
 most urgent. The counters load again when a filter changes, when a row of the shown workgroups appears or changes its
-state, status or urgency (a live row frame), and after a reconnect. "Capture task" stays (in the route's organization). Filters stay in the screen's state, not in the URL (a
-search text in the address would reach the hub).
+state, status, urgency or person (a live row frame), and after a reconnect. "Capture task" stays (in the route's organization). Filters stay in the screen's state, not in the URL (a
+search text in the address would reach the hub) - but for "My tasks" and the situation, which name no content.
+(Amended by [ADR-796](796-calm-pages.md), C4: the filters with closed values or IDs and the order stand in the query
+of the address, the search text in its fragment, which a browser never sends.)
 
 ### 4. Agent tool: `task overview` and `task list`
 `agent-platform task overview` is the same dashboard: every readable workgroup of every organization of the user
@@ -99,8 +114,9 @@ activity|created|urgency`; the answer has the rows with organization and workgro
 read, and the `counts` of exactly the organizations read (without `--org` and `--wg` every organization of the user,
 the hub's count `GET /v1/me/tasks/counts` without a filter; none counts none). `task list --org`
 without an attention category is the dashboard of that organization;
-`task list --wg` takes the same filters, `--order` and `--search`. "Only mine" means the owner or the person whose
-agent account wrote the task, as in the web. The MCP server reaches both through `run`/`search`.
+`task list --wg` takes the same filters, `--order` and `--search`. `--mine` is "My tasks" of the web: the tasks the user created or is
+assigned to, also through an agent account of the user - the hub's filter `mine=1` on every list and on the counters,
+never a filter of the tool's own. The MCP server reaches both through `run`/`search`.
 
 ## Consequences
 - One loaded task set for every task a person may read, presented as list, table or board; the numbers come from the hub and are right without loading

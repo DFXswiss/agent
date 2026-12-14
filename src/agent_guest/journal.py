@@ -14,7 +14,9 @@ Interface:
 * ``Journal.after_commit(callback)`` - inside a transaction: run ``callback`` once it committed (cache updates)
 * ``Journal.insert(db, kind, body, session_id=None) -> int`` - append inside a transaction; ``append(...)`` is the
   same in its own transaction. Bodies are validated against ``guest/journal/<kind>.json`` when a ``SchemaSet`` is
-  given (``body_invalid`` with pointers); kinds other than ``metrics``/``guest.error`` need a ``session_id``
+  given (``body_invalid`` with pointers); kinds other than ``metrics``/``guest.error`` need a ``session_id``. A
+  ``session.tool`` or ``session.file`` body is reduced first (``contentfree.record_body``): whatever a producer hands
+  in, no file content, command output or patch is ever written (owner decision of 2026-12-12, ADR-025 addendum)
 * routine hook records (``PreToolUse`` allow, ``PostToolUse`` none) are counted by ``Journal.summaries``
   (``hook_summary.HookSummaries``) instead of appended, and written as one ``session.hook`` summary per session at
   most every 10 s and before any other hook or state record of the session; ``insert`` returns the head for a counted
@@ -47,7 +49,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from agent_guest import journalseal
+from agent_guest import contentfree, journalseal
 from agent_guest.clock import Clock, iso_ms
 from agent_guest.hook_summary import FLUSHING_KINDS, HookSummaries, counted
 from agent_guest.schema import SchemaSet, pointers
@@ -259,6 +261,8 @@ class Journal:
             raise JournalError("kind_invalid")
         if session_id is None and kind not in VM_LEVEL_KINDS:
             raise JournalError("session_required")
+        if kind in contentfree.KINDS:
+            body = dict(contentfree.record_body(kind, body))
         self._check(kind, body)
         if session_id is not None:
             if self.summaries.enabled and counted(kind, body):

@@ -104,8 +104,11 @@ NEXT: dict[str, str] = {
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
-        "session's relay and cannot pair, register, recover or log in here. Use the other commands."
+        "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
+        "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
+        "organization of the user."
     ),
+    # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
@@ -427,19 +430,65 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "switched per environment by the platform, not by a setting of yours: use the task commands that exist "
         "(`agent-platform task list`, `agent-platform task edit`), and run the command again once it is switched on."
     ),
+    ("hub_refused", "multi_agent_off"): (
+        "The choice of agent program, provider family and access kind is switched off on this hub, or the hub does not "
+        "have it yet; nothing was changed. Every task runs on the first agent program as before. It is switched per "
+        "environment by the platform, not by a setting of yours: run the command again once it is switched on."
+    ),
     ("hub_refused", "device_retirement_off"): (
         "Retiring devices is switched off on this hub, or the hub does not have it yet; nothing was sent. It is "
         "switched per environment by the platform, not by a setting of yours: close the device for new sessions "
         "instead (`agent-platform device pause`), and run the command again once it is switched on."
+    ),
+    ("hub_refused", "repo_overview_off"): (
+        "The repository overview is switched off on this hub, or the hub does not have it yet; nothing was read or "
+        "changed. It is switched per environment by the platform, not by a setting of yours: read pull requests with "
+        "`agent-platform pr list --org <org_id>`, and run the command again once it is switched on."
     ),
     ("hub_refused", "device_online"): (
         "The device is online: only an offline device can be retired; nothing was changed. A running device is ended "
         "by its owner (`agent-runner uninstall`), by the platform root's decertification or by its organization's "
         "removal; check `agent-platform platform fleet` and run the command again once it is offline."
     ),
+    ("hub_refused", "cost_monitoring_off"): (
+        "Cost monitoring is switched off on this hub, or the hub does not have it yet; nothing was read. It is "
+        "switched per environment by the platform: use `agent-platform billing --org <org_id>` and `agent-platform "
+        "task usage --task <task_id>`, and run the command again once it is switched on."
+    ),
     ("not_found", "topic_unknown"): (
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
         "create one with `agent-platform topic create`."
+    ),
+    ("hub_refused", "transition_not_allowed"): (
+        "The workflow of the task's topic has no transition from the task's status to that status; nothing was "
+        "changed. `agent-platform task transitions --task <task_id>` lists the moves the task may take now."
+    ),
+    ("hub_refused", "condition_failed"): (
+        "A transition leads to that status, but a condition of it fails for the task (`conditions` names the codes: "
+        "`assignee_required` needs an assignee, `resolution_required` a resolution given with the move, "
+        "`--resolution`); nothing was changed. `agent-platform task transitions --task <task_id>` shows what blocks "
+        "each move."
+    ),
+    ("invalid_argument", "status_map_invalid"): (
+        "A `--map OLD=NEW` of `topic workflow` is not two statuses joined by `=`, or names a status by a name that no "
+        "status, or more than one, of the topic's current workflow (OLD) or of the new one (NEW) has: name the "
+        "statuses by their IDs (`agent-platform workflow show --org <org_id> --workflow <workflow_id>`); nothing was "
+        "changed."
+    ),
+    ("invalid_argument", "names_locked"): (
+        "The newest names of this workflow cannot be opened with the keys held here (a key of an older epoch is "
+        "missing), so they are not overwritten from here; nothing was changed. A member who holds that key (or that "
+        "member's agent) can save the workflow."
+    ),
+    ("hub_refused", "moves_pending"): (
+        "Tasks still wait to be moved by an earlier change of this workflow or of the topic's workflow, and this "
+        "change would leave them where they no longer belong; nothing was changed. The hub moves them within seconds "
+        "(up to a minute for many thousands): run the command again shortly."
+    ),
+    ("hub_refused", "workflow_in_use"): (
+        "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
+        "workflow first: `agent-platform topic work --org <org_id> --workflow <workflow_id>` lists them, "
+        "`agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <id or default>` changes one."
     ),
     ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
     ("hub_refused", "link_exists"): (
@@ -450,6 +499,27 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "link_limit"): (
         "The task has as many links as the platform allows: remove one it no longer needs with "
         "`agent-platform task unlink --task <task_id> --link <link_id>`, then link again."
+    ),
+    ("hub_refused", "watcher_limit"): (
+        "The task has as many watchers as the platform allows (200): nobody was added. A watcher who no longer needs "
+        "the task stops with `agent-platform task unwatch --task <task_id>`; then watch again."
+    ),
+    ("invalid_argument", "watcher_not_reader"): (
+        "Only a member who reads the task can watch it, and this one has no access to the task's workgroup; nothing "
+        "was changed. An admin gives the access with `agent-platform wg grant`."
+    ),
+    ("invalid_argument", "mention_event"): (
+        "`--event` must be a text of this task that you wrote yourself - a prompt or a whiteboard entry of the task "
+        "(the `event_id` that `agent-platform whiteboard add` answers); nobody was mentioned. To write the text now, "
+        "use `--text` instead."
+    ),
+    ("invalid_argument", "mention_arguments"): (
+        "`task mention` names one to twenty members and takes exactly one of `--event` (a text you wrote already) "
+        "and `--text` (a prompt to send now); nothing was sent."
+    ),
+    ("invalid_argument", "preference_unknown"): (
+        "`--set` takes `KEY=on` or `KEY=off` with a key that `agent-platform notifications settings` lists; nothing "
+        "was changed."
     ),
     ("invalid_argument", "link_other_org"): (
         "The two tasks belong to different organizations, and a link joins two tasks of one organization only; "
@@ -635,4 +705,10 @@ class PlatformError(Exception):
 
     def to_json(self) -> dict[str, object]:
         step = NEXT_FOR_REASON.get((self.code, str(self.fields.get("reason"))), NEXT[self.code])
+        if self.code == "not_in_session":
+            # the commands a session allows, read from the relay's tables (no copy here to drift from them); imported
+            # here because the relay imports this module
+            from agent_platform import relay  # noqa: PLC0415
+
+            step = relay.not_in_session_next()
         return {"ok": False, "error": self.code, "next": step, **self.fields}

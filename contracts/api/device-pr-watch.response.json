@@ -74,6 +74,10 @@
               }
             ]
           },
+          "tell": {
+            "description": "ADR-608 (amendment of 2026-12-12): the hub orders the device to tell the session this conflict itself, in every live state (an idle or suspended one too, instead of the branch keeper's round): the stored state is a conflict of an open task whose current key no session of the task was told of, for which a notice waits or that is untold for 5 minutes; false otherwise (absent from an older hub: false)",
+            "type": "boolean"
+          },
           "auto_merge": {
             "$ref": "objects.json#/$defs/auto_merge_assignment"
           }

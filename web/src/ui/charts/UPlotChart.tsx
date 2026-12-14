@@ -65,6 +65,10 @@ function tooltipPlugin(current: { readonly current: ChartProps }, tooltip: HTMLD
           const value = series.values[index];
           lines.push(`${props.labels[position]}: ${typeof value === 'number' ? props.format(value) : '–'}`);
         });
+        const total = props.totals?.values[index];
+        if (props.totals !== undefined) {
+          lines.push(`${props.totals.label}: ${typeof total === 'number' ? props.format(total) : '–'}`);
+        }
         tooltip.textContent = lines.join('\n');
         tooltip.hidden = false;
         tooltip.style.left = `${Math.round(plot.cursor.left as number) + 8}px`;
@@ -278,7 +282,7 @@ export default function UPlotChart(props: ChartProps) {
   // the bar chosen with the keyboard (a bar chart, `bars`); null while none is
   const chosen = useRef<number | null>(null);
   // the colours of the page's theme (`colors.ts`); a new look builds the chart again
-  const colors = useChartColors();
+  const colors = useChartColors(props.palette);
   // the focus comes from a click (not from the keyboard)
   const pointer = useRef(false);
   useLayoutEffect(() => {

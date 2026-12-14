@@ -51,6 +51,8 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   ['skills.failed', 'notifications.text.skills.failed', `/o/${O}/skills`],
   // a stale monitor opens its task (ADR-940 section 7)
   ['monitor.alert', 'notifications.text.monitor.stale', `/o/${O}/t/${T}`],
+  // a session waits for the owner's laptop bridge (ADR-904 stage S4b)
+  ['host.waiting', 'notifications.text.host.waiting', `/o/${O}/t/${T}`],
 ];
 
 describe('the shared fixture of every kind', () => {

@@ -7,7 +7,7 @@
 // The slice also exports `frames` (the live-channel frames it applies, `core/net/frames.ts`).
 import { parseTime } from '../../encoding/time';
 import { isRecord } from '../../registry';
-import { byOverview, comesAfter, matchesFilter, orderOf } from '../../tasks/filters';
+import { comesAfter, hubDecides, matchesFilter, orderOf } from '../../tasks/filters';
 import type { Slice, Store } from '../store';
 
 /** `task_row` of the contracts (02-data-model.md section 2.4). */
@@ -76,6 +76,9 @@ export interface TaskRow {
   /** The state of the task's monitor as the hub names it (ADR-940 section 8; `core/monitors` `rowMonitorState`); absent
    *  for a task that never had the mode monitor and from an older hub. */
   readonly monitor_state?: string;
+  /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
+   *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
+  readonly combination?: unknown;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */
@@ -119,6 +122,10 @@ export interface SessionRow {
   readonly model_id?: string | null;
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
+  /** What is missing while the session waits or failed with `combination_unavailable` (ADR-1027 section 6:
+   *  `device_runtime`, `credential`, `relay`, `feature_off`; section 13: `subagents`, `profile`, `restore`;
+   *  `api/objects.json#/$defs/session_row`); absent otherwise and from an older hub. */
+  readonly combination_detail?: string;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */
@@ -328,8 +335,9 @@ function placeInLists(lists: TasksState['lists'], tasks: TasksState['tasks'], ro
   for (const [key, list] of Object.entries(lists)) {
     if (list.wg !== row.wg_id) continue;
     const present = list.ids.includes(row.task_id);
-    // a list by overview keeps the rows it holds and takes no new one: the row does not say its overview (ADR-108)
-    const matches = matchesFilter(list.state, row) && (present || !byOverview(list.state));
+    // a list by overview or of "My tasks" keeps the rows it holds and takes no new one: the row does not say its
+    // overview (ADR-108), and whose task it is the hub decides for the reader (`hubDecides`)
+    const matches = matchesFilter(list.state, row) && (present || !hubDecides(list.state));
     if (matches === present && !matches) continue;
     const ids = matches
       ? inListOrder(tasks, [...list.ids, row.task_id], list.state)

@@ -36,6 +36,8 @@
 // | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has reported no run for a while" / "… was paused: too
 //   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
 //   "The monitor of task Y reports") | `{event}` |
+// | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
+//   `{operation}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -142,6 +144,10 @@ export const MONITOR_KIND = 'monitor.alert';
 /** The events of a `monitor.alert` (`agent_hub.notifications.view.MONITOR_EVENTS`). */
 export const MONITOR_EVENTS = ['degraded', 'stale', 'wake_cap', 'cost_cap', 'recovered'];
 
+/** A session waits for the owner's laptop bridge (ADR-904 stage S4b); the hub's detail is `{operation}` and its target
+ *  the task. */
+export const HOST_WAITING_KIND = 'host.waiting';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -191,6 +197,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'prompt.waiting_for_device':
       return { key: 'notifications.text.prompt.waiting_for_device', params: { task, org } };
+    case HOST_WAITING_KIND:
+      return { key: 'notifications.text.host.waiting', params: { task, org } };
     case REPLY_KIND:
       return {
         key:

@@ -23,7 +23,8 @@ test('live:tasks.list', async ({ volume }, info) => {
     id: 'live:tasks.list',
     path: orgPath(volume.data, `/w/${volume.data.wg}`),
     ready: (page: Page) => page.getByTestId('tasks.row').first(),
-    primary: (page: Page) => page.getByTestId('composer.prompt'),
+    // "New task": the one control of the workgroup's landing page that opens the composer and "Capture task"
+    primary: (page: Page) => page.getByTestId('tasks.new.toggle'),
     live: true,
   });
 });

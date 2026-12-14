@@ -170,10 +170,10 @@
 - where: `src/agent_runner/config.py` `_INTEGERS` (162-166); used in `contexts/env.py` (111-115)
 - names: `agent_runner.config:Config.context_interval_seconds`, `agent_runner.config:Config.context_cache_mib`, `agent_runner.config:Config.context_workspace_mib`, `agent_runner.config:Config.context_transcript_mib`, `agent_runner.config:Config.context_wait_seconds`
 - kind: schedule, threshold, local-state
-- decides: How often a working session is checkpointed, above which size a workspace is left out or a transcript cannot be saved, how large the local cache is, and how long a restore waits for the final checkpoint.
+- decides: How often a working session is checkpointed, above which size a transcript cannot be saved (no workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds an older guest's export and decides whether its unsaved files are counted; until then it decided above which size a workspace was left out), how large the local cache is, and how long a restore waits for the final checkpoint.
 - inputs: `CONTEXT_INTERVAL_SECONDS` (600), `CONTEXT_CACHE_MIB` (20480), `CONTEXT_WORKSPACE_MIB` (4096), `CONTEXT_TRANSCRIPT_MIB` (4096), `CONTEXT_WAIT_SECONDS` (180).
 - hub knows today: The outcome (checkpoints stored at the hub, audits of a skipped one); not the limits.
-- two devices differ: A session's workspace survives a VM switch when it ran on one device and is silently left out on another; a restore gives up at different times.
+- two devices differ: An older guest's unsaved files are counted on one device and not counted on another (no workspace is stored on either since 2026-12-12; before, a session's workspace survived a VM switch on one device and was left out on another); a restore gives up at different times.
 - verdict: moves
 - why: The hub should send the interval and the size limits (they decide what work survives); the cache cap may stay as a pure disk bound of the device.
 - adr538: none (P7 seals checkpoints but does not move these limits)
@@ -362,12 +362,12 @@
 - risk: medium
 
 ### MI-22  Saving and restoring the orchestrator's state across a VM switch
-- where: `src/agent_runner/orchestrator/moves.py` `step` (168), `save` (114), `restore` (139), `_newest_cred` (62), `vouches` (194); `src/agent_runner/orchestrator/vm_retire.py` `flush` (24), `checkpoints` (48)
-- names: `agent_runner.orchestrator.moves:step`, `agent_runner.orchestrator.moves:save`, `agent_runner.orchestrator.moves:restore`, `agent_runner.orchestrator.moves:_newest_cred`, `agent_runner.orchestrator.moves:vouches`, `agent_runner.orchestrator.vm_retire:flush`, `agent_runner.orchestrator.vm_retire:checkpoints`
+- where: `src/agent_runner/orchestrator/moves.py` `step` (268), `save` (177), `restore` (190), `measure` (243), `restore_ordered` (280), `_newest_cred` (97), `vouches` (304); `src/agent_runner/orchestrator/vm_retire.py` `flush` (41), `pause` (60), `checkpoints` (70)
+- names: `agent_runner.orchestrator.moves:step`, `agent_runner.orchestrator.moves:save`, `agent_runner.orchestrator.moves:restore`, `agent_runner.orchestrator.moves:measure`, `agent_runner.orchestrator.moves:restore_ordered`, `agent_runner.orchestrator.moves:_newest_cred`, `agent_runner.orchestrator.moves:vouches`, `agent_runner.orchestrator.vm_retire:flush`, `agent_runner.orchestrator.vm_retire:pause`, `agent_runner.orchestrator.vm_retire:checkpoints`
 - kind: local-state, choose, measure-decide
-- decides: When the claimed orchestrator's keys are read from a guest and kept, under which credential key epoch (the newest the device holds), when they are put into another VM, and that a paused orchestrator session without a checkpoint may still be moved by the golden switch because its state is kept here.
-- inputs: `runner.orchestrator`, `runner.orchestrator_state`, the session's current VM, the held `cred` scope keys.
-- hub knows today: nothing; the module says "never the hub: the row stays on this device".
+- decides: When the claimed orchestrator's keys are read from a guest and kept, under which credential key epoch (the newest the device holds), what the claim in the session's VM measures and when a change of it is reported to the hub, that a session with a handed-over orchestrator whose state is not kept is never moved by a VM switch (the binding hold), and that a paused orchestrator session without a checkpoint may still be moved by the golden switch because its state is kept here. The moment of the restore into another VM is no longer the device's choice: the hub orders it and the runner carries it out (`restore_ordered`).
+- inputs: `runner.orchestrator`, `runner.orchestrator_state`, the session's current VM, the held `cred` scope keys, the hub's step `restore`.
+- hub knows today: the claim the device measures and reports (`hub.agent.vm_claim`, outbox item `orchestrator_claim`), and that it orders the restore (`orchestrators` step `restore`); the kept state itself stays on the device ("never the hub: the row stays on this device").
 - two devices differ: The state exists on one device only, so a session that continues on another device loses its orchestrator and needs a new approval; the vouching changes which sessions a golden switch moves.
 - verdict: moves
 - why: ADR-538 section 2 already moves it: the guest seals its state to the central executor, which opens it for the new VM; the runner only stores ciphertext and carries it.

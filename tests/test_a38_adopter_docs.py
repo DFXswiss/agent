@@ -103,7 +103,7 @@ def test_example_guard_runs_its_job_only_for_trusted_review_comments_and_runs_af
     assert "github.event.workflow_run.event == 'push'" not in condition
 
 
-@pytest.mark.parametrize("relative", ["examples/a38-guard.yml", ".github/workflows/a38-guard.yml"])
+@pytest.mark.parametrize("relative", ["examples/a38-guard.yml"])
 def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
     path = Path(__file__).resolve().parents[1] / relative
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))

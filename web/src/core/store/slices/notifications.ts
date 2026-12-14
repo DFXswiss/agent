@@ -36,6 +36,8 @@ export const NOTIFICATION_KINDS = [
   'skills.failed',
   // a brake of a monitor, a stale monitor or its recovery (ADR-940 section 7), to the task's owner
   'monitor.alert',
+  // a session waits for the owner's laptop bridge (ADR-904 stage S4b), to the task owner
+  'host.waiting',
 ] as const;
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md

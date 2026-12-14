@@ -6,9 +6,9 @@
 // `other`.
 
 export const VIEW_PATTERNS = {
-  home: ['/o/:org'],
-  tasks: ['/o/:org/w/:wg'],
-  'tasks.overview': ['/o/:org/tasks'],
+  home: ['/o/:org', '/o/:org/situation', '/o/:org/people'],
+  tasks: ['/o/:org/w/:wg', '/o/:org/w/:wg/all'],
+  'tasks.overview': ['/o/:org/tasks', '/o/:org/tasks/all'],
   'task.details': ['/o/:org/t/:task#details'],
   'task.terminal': ['/o/:org/t/:task#terminal'],
   'task.chat': ['/o/:org/t/:task#chat'],
@@ -36,6 +36,13 @@ export const VIEW_PATTERNS = {
   'wg-settings': ['/o/:org/w/:wg/settings'],
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
+  // the cost monitoring (ADR-1010, 06-web.md section 9.3)
+  costs: ['/o/:org/costs'],
+  'costs.people': ['/o/:org/costs/people'],
+  'costs.person': ['/o/:org/costs/people/:user'],
+  'costs.tasks': ['/o/:org/costs/tasks'],
+  'costs.models': ['/o/:org/costs/models'],
+  'costs.person-models': ['/o/:org/costs/people/:user/models'],
   audit: ['/o/:org/audit'],
   settings: [
     '/settings',

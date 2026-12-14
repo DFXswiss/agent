@@ -1,0 +1,126 @@
+{
+  "org_id": "0193000a-0000-7000-8000-00000000000a",
+  "currency": "USD",
+  "at": "2026-12-12T01:30:00.000Z",
+  "period": "today",
+  "from": "2026-12-12T00:00:00.000Z",
+  "to": "2026-12-12T01:30:00.000Z",
+  "bucket": "hour",
+  "time_zone": "UTC",
+  "recorded_since": null,
+  "egress_through": "2026-12-12T00:00:00.000Z",
+  "totals": {
+    "real_micro_usd": 1500,
+    "computed_micro_usd": 2500,
+    "real": {
+      "tokens_micro_usd": 1000,
+      "runtime_micro_usd": 500
+    },
+    "computed": {
+      "tokens_micro_usd": 2000,
+      "vcpu_micro_usd": 300,
+      "memory_micro_usd": 200,
+      "disk_micro_usd": 0,
+      "mac_micro_usd": 0,
+      "egress_micro_usd": 0,
+      "spread_micro_usd": 0
+    },
+    "held_ms": 3600000,
+    "tokens": 12000,
+    "unpriced": [
+      "disk"
+    ],
+    "tasks": 1,
+    "people": 1,
+    "without_task": {
+      "real_micro_usd": 100,
+      "charges": 1
+    }
+  },
+  "by_type": {
+    "computed": [],
+    "real": []
+  },
+  "models": [],
+  "by_person": [],
+  "people_more": 0,
+  "series": {
+    "buckets": [
+      "2026-12-12T00:00:00.000Z",
+      "2026-12-12T01:00:00.000Z"
+    ],
+    "computed": {
+      "tokens": [
+        500,
+        1500
+      ],
+      "vcpu": [
+        0,
+        0
+      ],
+      "memory": [
+        0,
+        0
+      ],
+      "disk": [
+        0,
+        0
+      ],
+      "mac": [
+        0,
+        0
+      ],
+      "egress": [
+        0,
+        0
+      ]
+    },
+    "real": {
+      "tokens": [
+        0,
+        1000
+      ],
+      "runtime": [
+        0,
+        500
+      ]
+    }
+  },
+  "top_tasks": [],
+  "tasks_more": 0,
+  "rates": {
+    "market_prices": [
+      {
+        "price_id": 1,
+        "resource": "vcpu",
+        "unit": "vcpu_hour",
+        "price_usd": "0.04",
+        "source": {
+          "provider": "Example",
+          "product": "VM",
+          "region": "eu",
+          "url": "https://example.com/prices"
+        },
+        "read_on": "2026-12-01",
+        "valid_from": "2026-12-01T00:00:00.000Z",
+        "created_at": "2026-12-01T00:00:00.000Z"
+      }
+    ],
+    "token_bases": [
+      "list_price",
+      "provider"
+    ],
+    "price_list_versions": [
+      3
+    ]
+  },
+  "models_count": 1500,
+  "limits": {
+    "people": 10000,
+    "tasks": 1000,
+    "models": 1000
+  },
+  "people_truncated": true,
+  "tasks_truncated": true,
+  "models_truncated": true
+}

@@ -10,9 +10,13 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
+import pytest
+
+from agent_hub.agents import programs, relay
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, choice, limits, quotas
+from agent_hub.models import routes as model_routes
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -25,6 +29,8 @@ CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
 CLAUDE = CATALOG["access"]["subscription"]["allowed"]
 PLATFORM = CATALOG["access"]["platform"]["allowed"]
 KINDS = ["subscription", "operator", "api_key", "platform"]
+RELAYED = [item.model_id for items in programs.FAMILY_MODELS.values() for item in items]
+"""The models of the relayed families (ADR-1027) in the order of their table."""
 
 
 def _models(keys: Keys, actor: Any = None) -> Json:
@@ -107,7 +113,8 @@ def test_the_state_of_a_subscription_for_a_model_family() -> None:
 def test_the_list_without_any_access(keys: Keys) -> None:
     found = _models(keys)
     assert found["default"] == {"model_access": "auto", "model_id": None}
-    assert [item["model_id"] for item in found["models"]] == list(CATALOG["models"])
+    # the catalog's models in its order, then those of the relayed families (feature `multi_agent`, ADR-1027)
+    assert [item["model_id"] for item in found["models"]] == list(CATALOG["models"]) + RELAYED
     assert found["withheld"] == [
         {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
         for model, entry in CATALOG["withheld"].items()
@@ -133,6 +140,60 @@ def test_the_list_without_any_access(keys: Keys) -> None:
     assert keys.bill.scene.stranger.browser.get(f"/v1/orgs/{keys.org}/models").status_code == 404
     assert keys.bill.scene.writer.browser.get(f"/v1/orgs/{new_id()}/models").status_code == 404
     assert audit_rows(keys.bill.meter.desk, "read.org.models")
+
+
+def test_every_model_names_its_family_and_the_relayed_families_models_follow(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1027 (feature `multi_agent` on, the test hub's state): every model names its `provider_family` - a catalog
+    model `claude` when a Claude access may serve it, else `openrouter` -, and the models of the relayed families
+    come from their one table (`programs.FAMILY_MODELS`) with the family's context window and the caller's own API key
+    record of the family as their only access."""
+    found = _models(keys)
+    families = {item["model_id"]: item["provider_family"] for item in found["models"]}
+    assert families == {
+        **{model: "claude" if model in CLAUDE else "openrouter" for model in CATALOG["models"]},
+        **{item.model_id: family for family, items in programs.FAMILY_MODELS.items() for item in items},
+    }
+    assert "openrouter" in families.values()  # the test catalog has a model of DFX access only
+    windows = {item.model_id: item.context_window for items in programs.FAMILY_MODELS.values() for item in items}
+    for model in RELAYED:
+        [entry] = [item for item in found["models"] if item["model_id"] == model]
+        assert (entry["label"], entry["context_window"]) == (model, windows[model])
+        assert (entry["retires"], entry["max_output"], entry["price_per_mtok"]) == (None, None, None)
+        assert _access(found, model) == {
+            "subscription": (False, "not_offered", None),
+            "operator": (False, "not_offered", None),
+            "api_key": (False, "no_access", None),
+            "platform": (False, "not_offered", None),
+        }
+        assert _summary(found, model) == ("no_access", None, False)
+    asked: list[tuple[str, str]] = []
+
+    def usable(_connection: Any, owner: Any, combination: Any, _root_key: bytes) -> bool:
+        asked.append((str(owner), combination.family))
+        return str(combination.family) == "google"
+
+    monkeypatch.setattr(relay, "has_record", usable)
+    found = _models(keys)
+    # the caller's own record of exactly the family's API key (`relay.has_record`), asked once per family
+    assert asked == [(str(keys.bill.scene.writer.id), family) for family in programs.FAMILY_MODELS]
+    for family, items in programs.FAMILY_MODELS.items():
+        for item in items:
+            google = family == "google"
+            assert _summary(found, item.model_id) == ("available" if google else "no_access", None, google)
+            assert _access(found, item.model_id)["api_key"] == (google, None if google else "no_access", None)
+
+
+def test_off_the_list_is_the_catalogs_without_families(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1027 section 8: while the feature `multi_agent` is off no model names a family and no model of a relayed
+    family is listed - the answer is the one before ADR-1027. (The route asks the hub's switches for the feature by
+    its name; a name no switch knows is off - the fixtures of this package build their hub without the `switches`
+    fixture that `switched_off` replaces.)"""
+    monkeypatch.setattr(model_routes, "MULTI_AGENT", "multi_agent_switched_off")
+    found = _models(keys)
+    assert [item["model_id"] for item in found["models"]] == list(CATALOG["models"])
+    assert all("provider_family" not in item for item in found["models"])
 
 
 def test_own_accesses_and_the_week_of_a_model(keys: Keys) -> None:
@@ -292,7 +353,10 @@ def test_the_dfx_subscriptions_and_dfx_access(keys: Keys) -> None:
     assert _summary(found, "claude-fable-5-2") == ("quota_used_up", format_time(soon), True)
     assert _summary(found, "claude-opus-4-8") == ("available", None, True)
     assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
-    unavailable = [item["model_id"] for item in found["models"] if not item["available"]]
+    # (the relayed families' models need the caller's own record of the family, ADR-1027: not offered here)
+    unavailable = [
+        item["model_id"] for item in found["models"] if not item["available"] and item["model_id"] in CATALOG["models"]
+    ]
     # the week of Fable used up on max-01, max-02 used up, max-03 blocked: no Fable model is offered
     assert unavailable == [model for model in CATALOG["models"] if "fable" in model]
     # every file used up for an unknown time, or blocked: no time is named, or no access at all

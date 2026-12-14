@@ -160,7 +160,7 @@ export interface AttentionRow {
   readonly wait_until?: string | null;
   /** What the hub derives of the record for every client (contracts/changes/ATTENTION-STATE.md): the one state word,
    *  the words of its "since" line, the overview and the situation of an open task (null for a closed one), the next
-   *  step (null: none but "Open task") and the person the record waits for (the filter "mine"). */
+   *  step (null: none; the entry's title links to the task) and the person the record waits for (the filter "mine"). */
   readonly agent_state: AgentState;
   readonly since_kind: SinceKind;
   readonly overview: Overview | null;

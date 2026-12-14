@@ -3,6 +3,9 @@
     "agent_guest.authguard": {
       "WINDOW_SECONDS": "GU-08"
     },
+    "agent_guest.codex_stdio": {
+      "CodexStdioSession._file_change_decision": "GU-04"
+    },
     "agent_guest.config": {
       "MAX_RECONCILE_SECONDS": "GU-26",
       "MIN_RECONCILE_SECONDS": "GU-26"
@@ -264,6 +267,11 @@
     "agent_runner.workvm.tasks": {
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45"
+    },
+    "agent_runner.relay.loop": {
+      "PASS_S": "MQ-54",
+      "WINDOW_S": "MQ-54",
+      "quota_body": "MQ-54"
     }
   },
   "settings": {
@@ -275,6 +283,8 @@
     "TEXTFILE_DIR": "MI-13",
     "VM_PREFIX": "MI-13",
     "WORKVM_SLOTS_SELF": "MI-13",
-    "WORKVM_SSH_PORT_BASE": "MI-13"
+    "WORKVM_SSH_PORT_BASE": "MI-13",
+    "RELAY_URL": "MQ-54",
+    "RELAY_LISTEN": "MQ-54"
   }
 }

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-watchers-post.response.json",
+  "title": "POST /v1/tasks/{task}/watchers response",
+  "description": "The named person watches the task (ADR-906 section 9); a repeated request changes nothing.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "watching": {
+      "const": true
+    }
+  },
+  "required": [
+    "task_id",
+    "user_id",
+    "watching"
+  ],
+  "additionalProperties": false
+}

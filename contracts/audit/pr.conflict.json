@@ -13,7 +13,35 @@
       "enum": [
         "detected",
         "told",
-        "started"
+        "started",
+        "untold"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "unsealed",
+        "no_session",
+        "unplaced",
+        "device_away",
+        "session_ended",
+        "unreported",
+        "untold",
+        "unread",
+        "pending",
+        "unopened",
+        "owner_gone",
+        "no_owner",
+        "identity",
+        "not_connected",
+        "repo_not_allowed",
+        "quota",
+        "github",
+        "failed",
+        "handed",
+        "waiting",
+        "in_turn",
+        "keeper"
       ]
     }
   },
