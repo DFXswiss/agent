@@ -112,8 +112,8 @@ reviewed head gets one reduced pass instead of two full runs
 ([Reduced review of a later head](../../../../docs/a38.md#reduced-review-of-a-later-head)).
 `agent a38 review-scope` names the class and writes that pass's prompt: the
 earlier verdict stands, and the pass reads what the merges changed in the
-files of the pull request and in the files they import directly, or the
-changed text.
+files of the pull request and in the files they import directly together
+with the text of the Markdown-only commits on that line, or the changed text.
 A behaviour the merge changed in those files is a finding.
 
 In a repository that adopts A38 (it has `.github/a38.json` on its default
