@@ -493,15 +493,21 @@ def test_after_a_restart_a_final_error_stays_ended_when_the_runner_forgot_its_ke
         _tick(control, poll=False)
     final = ("error", "error (upstream_error) after 2 attempts" if bound else "error (upstream_error)")
     assert _statuses(github, "agent/unit")[-1] == final
-    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)  # a runner that knows no key
-    link2.next_check = 10
-    clock2[0] = clock[0] + 7200.0
-    _tick(restarted)
-    for _ in range(3):
-        clock2[0] += 400.0
+    ended: dict[str, Any] = {}
+    for restart in range(2):  # the second restart reads what the first wrote: it stays final
+        restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)  # a runner that knows no key
+        link2.next_check = 10 * (restart + 1)
+        link2.results.update(ended)  # the light check `lint` the first restart ran again has passed
+        clock2[0] = clock[0] + 7200.0 * (restart + 1)
         _tick(restarted)
-    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []
-    assert _statuses(github2, "agent/unit")[-1] == final
+        for _ in range(3):
+            clock2[0] += 400.0
+            _tick(restarted)
+        assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []
+        assert _statuses(github2, "agent/unit")[-1] == final
+        for check_id in list(link2.results):
+            link2.finish(check_id)
+        ended.update(link2.results)
 
 
 def test_after_a_restart_a_new_command_runs_a_heavy_error_check_anew(tmp_path: Path) -> None:
