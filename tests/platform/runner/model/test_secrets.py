@@ -98,6 +98,24 @@ async def scanned(found: Kit, env: Env) -> list[str]:
     return texts
 
 
+async def started(env: Env, program: str | None) -> Kit:
+    """The owner's records of the program's family, a session on each own access (and, for the first program, one on
+    the platform's), their usage journaled."""
+    own_records(env, program)
+    found = await model_kit(env)
+    attach(found)
+    starter = Starter(found.session_env)
+    preferences = ("subscription", "api_key", "platform") if program is None else ("subscription", "api_key")
+    for n, preference in enumerate(preferences, start=1):
+        own = preference != "platform"
+        wanted = desired(n, model_access_pref=preference, **(program_fields(program) if own else {}))
+        assert (await starter.start(wanted)).started
+    row = await vm_records.get(env.pool, "vm-00000001")
+    assert row is not None
+    await journal_usage(found, row, len(preferences))
+    return found
+
+
 async def renew_the_program_login(env: Env) -> None:
     """The second program's quota side: its subscription login is renewed at the program's token endpoint (the
     provider rotates the refresh token) and written to the hub as the one renewing device."""
@@ -127,18 +145,7 @@ def test_no_secret_leaves_the_gateway_path(
 
     async def main() -> None:
         async with model_env(store_dsn) as env:
-            own_records(env, program)
-            found = await model_kit(env)
-            attach(found)
-            starter = Starter(found.session_env)
-            preferences = ("subscription", "api_key", "platform") if program is None else ("subscription", "api_key")
-            for n, preference in enumerate(preferences, start=1):
-                own = preference != "platform"
-                wanted = desired(n, model_access_pref=preference, **(program_fields(program) if own else {}))
-                assert (await starter.start(wanted)).started
-            row = await vm_records.get(env.pool, "vm-00000001")
-            assert row is not None
-            await journal_usage(found, row, len(preferences))
+            found = await started(env, program)
             # renewal with a new version, then withdrawal of the subscription
             renewed = api_key_body(API_KEY + "-2") if program is None else openai_key_body(OPENAI_KEY + "-2")
             store_record(env, kinds["api_key"], renewed, version=2)

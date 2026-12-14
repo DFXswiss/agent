@@ -49,19 +49,28 @@ PROMPT = (
 )
 
 
-def program(tmp_path: Path, *, status: int = 0, tokens: dict[str, Any] | None = None, prompt: bool = True) -> Path:
-    """A double of the program's device-code login: prints the prompt, waits briefly (the person confirms), stores
-    the tokens in `$CODEX_HOME/auth.json` and ends with `status`."""
+def program(
+    tmp_path: Path,
+    *,
+    status: int = 0,
+    tokens: dict[str, Any] | None = None,
+    prompt: bool = True,
+    sleep: float = 0.3,
+    raw: str | None = None,
+) -> Path:
+    """A double of the program's device-code login: prints the prompt, waits `sleep` seconds (the person confirms),
+    stores the tokens in `$CODEX_HOME/auth.json` (or the text `raw`) and ends with `status`."""
     stored = {"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": tokens, "last_refresh": "2026-12-14T00:00:00Z"}
+    text = json.dumps(stored) if raw is None else raw
     script = tmp_path / "codex"
     script.write_text(
         f"#!{sys.executable}\n"
-        "import json, os, sys, time\n"
+        "import os, sys, time\n"
         f"if {prompt!r}:\n"
         f"    sys.stdout.write({PROMPT!r}); sys.stdout.flush()\n"
-        "time.sleep(0.3)\n"
+        f"time.sleep({sleep!r})\n"
         "with open(os.path.join(os.environ['CODEX_HOME'], 'auth.json'), 'w') as f:\n"
-        f"    json.dump({stored!r}, f)\n"
+        f"    f.write({text!r})\n"
         f"sys.exit({status})\n",
         encoding="utf-8",
     )
@@ -87,7 +96,15 @@ class Log:
 class Flow:
     """The parts of a request flow `program_login` uses."""
 
-    def __init__(self, tmp_path: Path, script: Path, body: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        script: Path,
+        body: dict[str, Any] | None = None,
+        *,
+        url_wait: float = 10.0,
+        remaining: float = 10.0,
+    ) -> None:
         self.id = "request-1"
         self.user = "user-1"
         self.body = body if body is not None else {"kind": "openai_subscription"}
@@ -96,12 +113,13 @@ class Flow:
             config=config,
             log=Log(),
             host=SimpleNamespace(env={"PATH": ""}),
-            login_options=LoginOptions(url_wait=10.0, code_margin=0.0),
+            login_options=LoginOptions(url_wait=url_wait, code_margin=0.0),
         )
         self.answers: list[tuple[dict[str, Any], bool]] = []
+        self.left = remaining
 
     def remaining(self) -> float:
-        return 10.0
+        return self.left
 
     async def sleep(self, seconds: float) -> None:
         del seconds
@@ -173,6 +191,44 @@ def test_a_failed_login_stores_nothing(tmp_path: Path, stored: list[Any], option
     assert not (tmp_path / "tmp" / "login-request-1").exists()
 
 
+@pytest.mark.parametrize(
+    ("options", "waits", "code"),
+    [
+        ({"prompt": False, "sleep": 3.0}, {"url_wait": 0.2}, "timeout"),  # no prompt in time
+        ({"sleep": 3.0}, {"remaining": 0.2}, "timeout"),  # the person did not confirm in time
+        ({"raw": "not json"}, {}, "token_invalid"),  # the program's stored login does not read
+        ({"raw": "[1]"}, {}, "token_invalid"),  # nor is it an object
+    ],
+)
+def test_a_login_that_does_not_end_well_in_time_stores_nothing(
+    tmp_path: Path, stored: list[Any], options: dict[str, Any], waits: dict[str, float], code: str
+) -> None:
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens(), **options), None, **waits)
+    run(flow)
+    assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
+    assert stored == []
+    assert not (tmp_path / "tmp" / "login-request-1").exists()
+
+
+def test_a_program_that_cannot_start_and_a_directory_left_behind_are_reported(
+    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil  # noqa: PLC0415
+
+    from agent_runner.login.pty import PtyProcess, SpawnFailed  # noqa: PLC0415
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise SpawnFailed("spawn")
+
+    monkeypatch.setattr(PtyProcess, "spawn", refuse)
+    monkeypatch.setattr(shutil, "rmtree", lambda *_args, **_kwargs: None)  # the removal fails
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()))
+    run(flow)
+    assert flow.answers == [({"step": "failed", "code": "login_cli_failed"}, True)]
+    assert stored == []
+    assert "runner.login cleanup_incomplete" in "".join(flow.context.log.lines)
+
+
 def test_a_missing_program_fails_at_once(tmp_path: Path, stored: list[Any]) -> None:
     flow = Flow(tmp_path, tmp_path / "missing")
     run(flow)
@@ -232,6 +288,24 @@ def test_the_prompt_is_read_below_its_labels() -> None:
     assert program_login.prompt(lines) == (URL, CODE)
     assert program_login.prompt(lines[:6]) is None  # no code yet
     assert program_login.prompt(["https://elsewhere.example", "ABCD-EFGH"]) is None  # no labels: nothing is guessed
+    # a label with nothing of its kind in the three lines below it names nothing; a later one does
+    late = [
+        program_login.LINK_LABEL,
+        "",
+        "no address",
+        "still none",
+        "the code below",
+        program_login.LINK_LABEL,
+        f"   {URL}",
+        program_login.CODE_LABEL,
+        "",
+        "   not-a-code",
+        "x",
+        "y",
+        program_login.CODE_LABEL,
+        f"   {CODE}",
+    ]
+    assert program_login.prompt(late) == (URL, CODE)
 
 
 def test_the_record_body_of_a_stored_login() -> None:

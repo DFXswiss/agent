@@ -7,6 +7,7 @@ amended): the family `openai` is provisioned like the first program's own record
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -444,6 +445,85 @@ def test_the_stored_program_wins_over_an_entry_the_hub_no_longer_lists(
     assert asyncio.run(gateways.family_of_session(env, session)) == provision.CLAUDE  # type: ignore[arg-type]
     monkeypatch.setattr(gateways, "desired_of", lambda _env, _session: desired())
     assert asyncio.run(gateways.family_of_session(env, session)) == provision.OPENAI  # type: ignore[arg-type]
+
+
+def test_a_record_of_the_family_that_does_not_open_now_keeps_the_gateways_credential(
+    cached: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new version that does not open on this device right now (a key not held yet, a fetch failure) is no deleted
+    credential: the gateway keeps what it holds (`KEEP`), as for the first program's records."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    async def unusable(_env: Any, _owner: str, _kind: str) -> str:
+        return access.UNUSABLE
+
+    monkeypatch.setattr(access, "owner_opened", unusable)
+    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER)
+    cached["rows"]["openai_subscription"] = (5, {})
+    assert asyncio.run(gateways.owner_target(env, session, desired())) == gateways.KEEP  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(("program", "withdrawn"), [("codex-app-server", True), ("claude-code", False)])
+def test_a_deleted_record_is_withdrawn_only_from_the_sessions_of_its_family(
+    monkeypatch: pytest.MonkeyPatch, program: str, withdrawn: bool
+) -> None:
+    """A deleted `openai_subscription` takes the access of the owner's second-program sessions on `subscription`, never
+    of a first-program session on the same access kind (`gateways.on_purge`)."""
+    from agent_runner.model import gateways, operator  # noqa: PLC0415
+
+    session = SimpleNamespace(id="s1", owner_id=OWNER, model_access="subscription")
+    done: list[tuple[str, str]] = []
+
+    async def live(_env: Any, _busy: set[str]) -> list[Any]:
+        return [session, SimpleNamespace(id="s2", owner_id="other", model_access="subscription")]
+
+    async def family(_env: Any, _session: Any) -> str:
+        return provision.family_of(program) or provision.CLAUDE
+
+    async def unbound(_context: Any, _session_id: str) -> None:
+        return None
+
+    async def withdraw(_env: Any, found: Any, cause: str) -> None:
+        done.append((found.id, cause))
+
+    monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=None, tasks={}))
+    monkeypatch.setattr(gateways, "live_sessions", live)
+    monkeypatch.setattr(gateways, "family_of_session", family)
+    monkeypatch.setattr(operator, "bound", unbound)
+    monkeypatch.setattr(gateways, "withdraw", withdraw)
+    asyncio.run(gateways.on_purge(None, OWNER, "openai_subscription"))
+    assert done == ([("s1", "credential_deleted")] if withdrawn else [])
+    asyncio.run(gateways.on_purge(None, OWNER, "github"))  # no model credential: nothing
+    assert len(done) == (1 if withdrawn else 0)
+
+
+def test_a_record_that_changed_while_it_was_opened_has_no_known_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The version is read before and after the body (`access._opened`): a new version stored meanwhile gives no known
+    version, so the next renewal provisions again - also for the login's account."""
+    from contextlib import asynccontextmanager  # noqa: PLC0415
+
+    from agent_runner.credentials import cache  # noqa: PLC0415
+
+    versions: Iterator[tuple[int, dict[str, Any]]] = iter([(1, {}), (2, {})])
+
+    @asynccontextmanager
+    async def session(_db: Any) -> Any:
+        yield None
+
+    async def row(_conn: Any, _owner: str, _kind: str) -> tuple[int, dict[str, Any]]:
+        return next(versions)
+
+    @asynccontextmanager
+    async def opened(_context: Any, _owner: str, _kind: str) -> Any:
+        yield {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
+
+    monkeypatch.setattr(access, "store_session", session)
+    monkeypatch.setattr(cache, "cached", row)
+    monkeypatch.setattr(cache, "opened", opened)
+    env = SimpleNamespace(context=SimpleNamespace(pool=None), log=lambda _text: None)
+    found = asyncio.run(access.owner_opened(env, OWNER, "openai_subscription"))
+    assert found == access.Opened(TOKEN, access.UNKNOWN_VERSION, ACCOUNT)
 
 
 def test_the_programs_own_access_has_no_access_key() -> None:

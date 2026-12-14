@@ -139,7 +139,7 @@ class _Metered(_Body):
         upstream: http.client.HTTPResponse,
         meter: ResponsesMeter,
         journal: Callable[[ResponsesMeter], None],
-        slot: Any = None,
+        slot: Any,
     ) -> None:
         super().__init__(connection, upstream)
         self._meter = meter
@@ -163,8 +163,7 @@ class _Metered(_Body):
                 self._meter.finish()
                 journal(self._meter)
             finally:
-                if self._slot is not None:
-                    self._slot.give_back()
+                self._slot.give_back()
 
 
 def usage_body(call: RelayCall, credential: Credential, status: int, meter: ResponsesMeter) -> dict[str, Any]:

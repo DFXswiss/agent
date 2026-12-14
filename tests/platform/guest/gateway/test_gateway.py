@@ -89,6 +89,17 @@ def second_programs_request(
     assert (usage["model"], usage["input_tokens"], usage["output_tokens"]) == (PROGRAM_MODEL, 10, 5)
     assert usage["context_window_tokens"] == 400_000
     read = answer.body + json.dumps(dict(answer.headers)).encode()  # everything the program reads
+    # a request that can make the agent act passes the same turn check as the first program's (confirmed here)
+    acting = {**responses_body(), "tools": [{"type": "function", "name": "exec_command"}]}
+    forwarded = api.request("POST", PROGRAM_ROUTE, acting)
+    assert (forwarded.status, len(upstream.seen)) == (200, 2)
+    # a spent budget is refused by the same gateway and journaled, never forwarded
+    provision(kind, upstream.url, budget={"usd_per_day": 1.0, "spent_usd": 1.0})
+    refused = api.request("POST", PROGRAM_ROUTE, responses_body())
+    assert (refused.status, refused.json()["error"]["code"]) == (429, "budget_exceeded")
+    assert len(upstream.seen) == 2
+    assert [usage["status"] for usage in wait_for_usage(context, 3)] == [200, 200, 429]
+    read += forwarded.body + refused.body
     for secret in (*SECRETS, PROGRAM_ACCOUNT):
         assert secret.encode() not in read
     return json.dumps([(path, body.decode()) for path, _lines, body in upstream.seen])
@@ -96,6 +107,7 @@ def second_programs_request(
 
 @pytest.mark.parametrize("kind", [*sorted(KINDS), *sorted(PROGRAM_KINDS)])
 def test_streaming_request_per_access_kind(
+    *,
     kind: str,
     start_double: StartDouble,
     provision: Provision,
@@ -123,8 +135,8 @@ def test_streaming_request_per_access_kind(
     assert text == "Hello there."
     state = started.client.state()
     assert state["ok"], state
-    [request] = started.client.journal()
-    assert (request["path"], request["query"]) == ("/v1/messages", "beta=true")
+    [seen] = started.client.journal()
+    assert (seen["path"], seen["query"]) == ("/v1/messages", "beta=true")
     [usage] = wait_for_usage(context, 1)
     final = next(data["usage"] for name, data in events if name == "message_delta")
     assert usage["model"] == KINDS[kind][4]

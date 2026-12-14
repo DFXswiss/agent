@@ -22,7 +22,7 @@ from agent_guest import codex_runtime, contexts, sessions
 from agent_guest.control import ControlContext
 from agent_guest.sandbox import unit
 from tests.platform.guest.conftest import ControlClient
-from tests.platform.guest.sessions.conftest import TASK
+from tests.platform.guest.sessions.test_codex_contexts import build_codex_session
 from tests.platform.guest.sessions.test_contexts import LIMITS, OLD, RULE, build_session, with_repo
 
 MARKER = "SECRETMARKER"
@@ -94,13 +94,12 @@ def test_no_credential_reaches_a_workspace_or_checkpoint_export(
     monkeypatch.setattr(contexts, "SETTLE_SECONDS", 0.0)  # the transcript is written just before the export
     started: list[str] = []
     monkeypatch.setattr(sessions, "credential_provisioned", lambda _context, session_id: started.append(session_id))
-    base = build_session(manager, context)
+    # a session of the program with its conversation (the first program's transcript, the second program's rollout)
+    base = build_session(manager, context) if program is None else build_codex_session(manager, context)
     trees = with_repo(base)
     model = "claude-opus-5-5"
     if program is not None:
         model = "gpt-5.2-codex"
-        identity = {"task_id": TASK, "parent_session_id": None, "depth": 0}
-        manager._write_meta(OLD, {"identity": identity, "program": program})
         # the program's own configuration, as a start writes it: it names the session token's variable, no credential
         config = base / unit.CODEX_CONFIG_SOURCE
         config.parent.mkdir(parents=True, exist_ok=True)

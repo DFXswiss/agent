@@ -148,6 +148,8 @@ TABLES = {
         "turn_typed",
         # 20261211140332_session_boot_key (ADR-538 section 3, step P3): the public boot key the guest reported
         "boot_key",
+        # 20261214074500_session_agent_program (ADR-1027): the agent program the session was provisioned for
+        "agent_program",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
@@ -624,6 +626,8 @@ TABLES = {
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)
     "subscription_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
+    # 20261214101500_credential_renewal: renewals of an owner's own subscription login not yet confirmed by the hub
+    "credential_renewal": ["owner_id", "kind", "base_version", "base_record", "record", "created_at"],
     # 0035 (KOR-51, ADR-094 section 3): the rights profiles of the device's sessions
     "profile_state": ["id", "section", "received_at"],
     "session_profile": ["session_id", "profile", "created_at"],

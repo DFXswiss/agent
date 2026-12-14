@@ -119,6 +119,7 @@ def test_a_version_conflict_is_none_and_changes_nothing(store_dsn: str, monkeypa
     ],
 )
 def test_any_other_answer_is_a_refusal_and_caches_nothing(
+    *,
     store_dsn: str,
     monkeypatch: pytest.MonkeyPatch,
     renewer: bool,

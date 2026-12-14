@@ -11,7 +11,9 @@ gets; a local double what goes over the wire.
 from __future__ import annotations
 
 import http.client
+import io
 import json
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -560,6 +562,78 @@ def test_the_meter_of_a_responses_answer() -> None:
     nothing = ResponsesMeter(streaming=True, status=200)
     nothing.finish()
     assert nothing.tokens()["input_tokens"] == 0
+    big.feed(b"more")  # an answer too large to read is only counted from then on
+    assert (big.size, big.unread) == (MAX_ANSWER_BYTES + 5, True)
+    from agent_guest.responses_usage import MAX_LINE_BYTES  # noqa: PLC0415
+
+    long = ResponsesMeter(streaming=True, status=200)
+    long.feed(b"data: " + b"x" * MAX_LINE_BYTES)  # a line too long to read, no line end yet
+    assert long.unread
+    long.finish()
+    assert long.usage is None
+    for raw in (b"not json", b"[1, 2]"):  # a JSON answer that is no object names no usage
+        odd = ResponsesMeter(streaming=False, status=500)
+        odd.feed(raw)
+        odd.finish()
+        assert (odd.usage, odd.refusal) == (None, None)
+
+
+def test_the_usage_record_of_a_refused_or_unjournaled_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refusal the answer names is kept with a status from 400 on, the provider's wait in whole seconds; a journal
+    the control process does not take is reported on stderr, never raised into the answer."""
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from agent_guest.responses_usage import ResponsesMeter  # noqa: PLC0415
+
+    credential = direct(9, "api_key")
+    appended: list[tuple[str, dict[str, Any], str]] = []
+
+    class Control:
+        fail = False
+
+        def append(self, kind: str, body: dict[str, Any], session_id: str) -> None:
+            if self.fail:
+                raise ApiSockError("journal_full")
+            appended.append((kind, body, session_id))
+
+    control = Control()
+    call = SimpleNamespace(
+        checked=SimpleNamespace(model="gpt-6-codex"), raw=b"{}", control=control, session_id=SESSION_ID
+    )
+    meter = ResponsesMeter(streaming=False, status=403)
+    meter.feed(json.dumps({"error": {"message": "This model is not available for your plan."}}).encode())
+    meter.finish()
+    body = relay_gateway.usage_body(call, credential, 403, meter)  # type: ignore[arg-type]
+    assert (body["refusal"], body["status"]) == ("model_not_in_plan", 403)
+    assert "refusal" not in relay_gateway.usage_body(call, credential, 200, meter)  # type: ignore[arg-type]
+    for wait, kept in (("30", 30), ("soon", None), ("1234567890", None)):
+        upstream = SimpleNamespace(status=429, getheader=lambda _name, _wait=wait: _wait)
+        relay_gateway._journal(call, credential, upstream)(meter)  # type: ignore[arg-type]
+        assert appended[-1][1].get("retry_after") == kept
+    calm = SimpleNamespace(status=200, getheader=lambda _name: "30")
+    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    assert "retry_after" not in appended[-1][1]  # a wait only with a refusal
+    control.fail = True
+    errors = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", errors)
+    relay_gateway._journal(call, credential, calm)(meter)  # type: ignore[arg-type]
+    assert errors.getvalue() == "agent-guest-api: journal usage failed: journal_full\n"
+
+
+@pytest.mark.parametrize(
+    ("raw", "acts"),
+    [
+        (b"not json", True),  # fail closed
+        (b"\xff", True),
+        (b"[1]", True),
+        (json.dumps(RESPONSES).encode(), False),
+        (json.dumps({**RESPONSES, "tool_choice": "none"}).encode(), False),
+        (json.dumps({**RESPONSES, "tool_choice": "auto"}).encode(), True),
+        (json.dumps({**RESPONSES, "tools": [{"type": "function"}]}).encode(), True),
+    ],
+)
+def test_what_can_make_the_program_act(raw: bytes, acts: bool) -> None:
+    assert relay_gateway._acts(raw) is acts
 
 
 ACTING = {**RESPONSES, "tools": [{"type": "function", "name": "exec_command"}]}

@@ -281,7 +281,7 @@ class CredHub(PlatformHub):
             out.append((header, cast(Json, parse_json(plain))))
         return out
 
-    def put(self, owner: str, kind: str, body: Any) -> tuple[int, dict[str, Any]]:  # noqa: PLR0911
+    def put(self, owner: str, kind: str, body: Any) -> tuple[int, dict[str, Any]]:  # noqa: PLR0911, PLR0912
         self.check("api/device-credential-put.request.json", body)
         lost = self.put_lost.pop(0) if self.put_lost else None
         if lost == "before":  # the connection broke before the hub read the request
@@ -467,9 +467,9 @@ async def kit_env(
 
 
 FAMILY_KINDS = ("openai_api_key", "openai_subscription")
-"""The owner record kinds of the second program's family (`model.provision.CREDENTIAL_KINDS`). They are not yet in the closed
-list of record kinds - the spec, `common.json#/$defs/credential_kind`, the hub's records and the crypto copy are the
-hub's side, PR-A/B (`contracts/changes/second-program-direct-access.md`)."""
+"""The owner record kinds of the second program's family (`model.provision.CREDENTIAL_KINDS`). They are not yet in the
+closed list of record kinds - the spec, `common.json#/$defs/credential_kind`, the hub's records and the crypto copy
+are the hub's side, PR-A/B (`contracts/changes/second-program-direct-access.md`)."""
 
 
 def with_family_kinds(monkeypatch: Any) -> None:
@@ -480,7 +480,7 @@ def with_family_kinds(monkeypatch: Any) -> None:
     from agent_runner.credentials import cache  # noqa: PLC0415
 
     monkeypatch.setattr(credential_format, "KINDS", credential_format.KINDS | frozenset(FAMILY_KINDS))
-    monkeypatch.setattr(cache, "KINDS", tuple(sorted(credential_format.KINDS)))  # `refresh_owner` reads them too
+    monkeypatch.setattr(cache, "KINDS", tuple(sorted(credential_format.KINDS)))  # what `refresh_owner` reads
     found = SCHEMAS.load("common.json")["$defs"]["credential_kind"]
     monkeypatch.setitem(found, "enum", [*found["enum"], *FAMILY_KINDS])
 

@@ -81,6 +81,7 @@ def program_body_for(kind: str, upstream: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize("kind", ["api_key", "platform", "subscription", *sorted(PROGRAM_KINDS)])
 def test_each_kind_reaches_the_double_with_its_header(
+    *,
     kind: str,
     start_double: StartDouble,
     control_client: Any,

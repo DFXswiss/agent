@@ -24,7 +24,7 @@ from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
 from ..credentials.kit import with_family_kinds
-from ..sessions.kit import desired, session_id
+from ..sessions.kit import desired, session_id, wire
 from .kit import (
     API_KEY,
     OPENAI_KEY,
@@ -80,6 +80,9 @@ async def running(env: Env, preference: str = "api_key", program: str | None = N
     found = await model_kit(env)
     wanted = desired(model_access_pref=preference, **program_fields(program))
     assert (await Starter(found.session_env).start(wanted)).started
+    if program is not None:
+        # the hub lists the running session with its program's decision (the allow-list a renewal provisions)
+        found.session_env.desired = {**(found.session_env.desired or {}), "sessions": [wire(wanted)]}
     gateway = GatewayDouble(found)
     gateway.take()
     found.guest.calls.clear()

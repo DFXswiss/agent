@@ -99,7 +99,13 @@ def test_the_programs_own_configuration_names_no_credential_and_no_provider() ->
 
     from agent_guest import codex_runtime  # noqa: PLC0415
 
-    assert list(inspect.signature(codex_runtime.config_text).parameters) == ["catalog", "model_id"]
+    # its inputs are the catalog, the model and the hub's decided profile - never a credential
+    assert list(inspect.signature(codex_runtime.config_text).parameters) == [
+        "catalog",
+        "model_id",
+        "profile",
+        "orchestrator",
+    ]
     text = codex_runtime.config_text(None, "gpt-6-codex")
     assert 'base_url = "http://127.0.0.1:7700/model/openai/v1"' in text
     assert 'env_key = "PLATFORM_SESSION_TOKEN"' in text
@@ -134,5 +140,5 @@ def test_the_first_program_keeps_its_provisioning(
     assert recorded == [SESSION_ID]
     assert sessions.session_program(context, SESSION_ID).name == relay.CLAUDE_CODE
     # memory only, the same proof as for the second program's direct form above
-    written = [path for path in tmp_path.rglob("*") if path.is_file() and "sk-not-real" in path.read_text(errors="replace")]
-    assert written == []
+    files = [path for path in tmp_path.rglob("*") if path.is_file()]
+    assert [path for path in files if "sk-not-real" in path.read_text(errors="replace")] == []
