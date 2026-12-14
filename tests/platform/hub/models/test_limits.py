@@ -1016,6 +1016,65 @@ def test_an_order_of_another_session_does_not_confirm_a_block(keys: Keys) -> Non
     assert _ended_by(keys, record) == ["reading", "reading"]
 
 
+def test_an_ended_streak_mark_starts_no_probation(keys: Keys) -> None:
+    """Review 1 of #1206: only the end of a block puts a record on probation, not a streak mark `exhausted` of its
+    version that a reading ended."""
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _session(keys)
+    marked = _wait(keys, 60)
+    _row(keys, record, "exhausted", session, marked, ended=marked + timedelta(seconds=30))
+    _wait(keys, 60)
+    assert _unproven(keys, record) == {}
+
+
+def test_an_ended_block_of_an_older_version_starts_no_probation(keys: Keys) -> None:
+    """Review 1 of #1206: the probation is about the record's current version; the end of a block of an older version
+    is no fact about it."""
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _session(keys)
+    blocked = _wait(keys, 60)
+    _row(keys, record, "blocked", session, blocked, identity="0", ended=blocked + timedelta(seconds=30))
+    _wait(keys, 60)
+    assert _unproven(keys, record) == {}
+
+
+def test_a_refusal_after_the_end_does_not_end_the_probation(keys: Keys) -> None:
+    """Review 1 of #1206: only an answered request ends the probation, not another observation on the record after
+    the end (a `429`)."""
+    record, session, ended = _probation(keys)
+    _seen(keys, session, record, "429", ended + timedelta(seconds=10))
+    assert _unproven(keys, record) == {record: ended}
+
+
+def test_an_answer_before_the_end_does_not_end_the_probation(keys: Keys) -> None:
+    """Review 1 of #1206: an answered request made before the end of the block is no proof of the version after it."""
+    record, session, ended = _probation(keys)
+    _seen(keys, session, record, "success", ended - timedelta(seconds=10))
+    assert _unproven(keys, record) == {record: ended}
+    _seen(keys, session, record, "success", ended + timedelta(seconds=10))
+    assert _unproven(keys, record) == {}
+
+
+def test_an_answer_on_another_record_does_not_end_the_probation(keys: Keys) -> None:
+    """Review 1 of #1206: an answered request on another record after the end proves nothing about this one."""
+    record, session, ended = _probation(keys)
+    other = _further(keys, keys.bill.scene.writer.id, 25)
+    _seen(keys, session, other, "success", ended + timedelta(seconds=10))
+    assert _unproven(keys, record) == {record: ended}
+
+
+def test_the_probation_runs_from_the_newest_end_of_its_blocks(keys: Keys) -> None:
+    """Review 1 of #1206: of two ended blocks of the current version, the probation runs from the newer end - the
+    version was refused again after the first one."""
+    record, session, first = _probation(keys)
+    assert _unproven(keys, record) == {record: first}
+    blocked = _wait(keys, 60)
+    second = blocked + timedelta(seconds=30)
+    _row(keys, record, "blocked", session, blocked, ended=second)
+    _wait(keys, 60)
+    assert _unproven(keys, record) == {record: second}
+
+
 def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> None:
     """The ends of a record that works again concern the records of the organization: the block of an owner's own
     subscription ends by its stored record alone, not by a reading or an answered request."""
