@@ -1,10 +1,13 @@
 // The linked pull requests of a workgroup or of one task (KOR-48): loaded newest first (`core/pulls/links.ts`) by
-// `useLinks`, which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab share, and shown by
+// `useLinks` (each page followed by the hub's conflict auto-fix of its pull requests, ADR-1088,
+// `core/pulls/autoFix.ts`), which the workgroup's landing page, its full list (calm pages WP-6) and the task's tab
+// share, and shown by
 // `LinkList` in the task's tab: one `PullRow` each, the load state (`LinkState`: the load error with "Try again", the
 // loading and the empty text), and "Load more" while the hub has further pages. The rows are a `WindowedList` (ADR-086
 // section 1, list `task.pulls`): at most `MAX_ROWS` rendered – and only the rendered rows read their state from the
 // device – over the hub's cursor pages.
 import { useCallback, useEffect, useMemo } from 'react';
+import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
 import { type LinkList as LinkListState, linkList, listKey, type PullLink } from '../../core/pulls/state';
 import type { StoreState } from '../../core/store/store';
@@ -52,11 +55,20 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   const list = useStore((state) => linkList(state.pulls, key), app.store);
   const select = useMemo(() => selectLinks(key), [key]);
   const items = useStore(select, app.store);
-  const more = useCallback(() => void loadLinks(app.tasks, org, wg, task, true), [app, org, wg, task]);
-  const reload = useCallback(() => void loadLinks(app.tasks, org, wg, task), [app, org, wg, task]);
+  // the rows show their pull requests' conflict auto-fix: each load reads it from the hub (ADR-1088), and the list is
+  // read anew when the hub switches the feature on
+  const fixOn = useStore(autoFixOn, app.store);
+  const more = useCallback(
+    () => void loadLinks(app.tasks, org, wg, task, true, { autoFix: true }),
+    [app, org, wg, task],
+  );
+  const reload = useCallback(
+    () => void loadLinks(app.tasks, org, wg, task, false, { autoFix: true }),
+    [app, org, wg, task],
+  );
   useEffect(() => {
     if (read) reload();
-  }, [reload, read]);
+  }, [reload, read, fixOn]);
   return { list, items, more, reload };
 }
 

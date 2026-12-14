@@ -2,20 +2,24 @@
 // beside auto-merge), in the two places of the calm row (ADR-796, C6):
 //
 // - `part="line"`, on the row's second line: one short state "Conflict auto-fix: <state>" exactly as the hub decided
-//   it (`autoFix` of the link, from the link read and the `pr_watch` frame): off, on, an instruction ordered, handed to
-//   the session or taken by it, or blocked; and when it last fired. The browser computes no state (KONZEPT E-58).
+//   it (the `auto_fix` of the link's pull request, read by repository and number with every load of the list,
+//   `core/pulls/autoFix.ts`): off, on, an instruction ordered, handed to the session or taken by it, or blocked; and
+//   when it last fired. The browser computes no state (KONZEPT E-58).
 // - `part="details"`, inside the row's "Details": a blocked state's reason and the step that unblocks it, both from the
 //   catalog of the reason the hub sent, with the hub's link of the step (for an unwritable fork the install link of the
 //   platform's GitHub App on the fork's owner) shown as a link only when it is `https:`; and, for a person with write
 //   access to the workgroup, the switch on/off (a session never sees one: the web is a person's). It sends
-//   `PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix` (`core/pulls/autoFix.ts`) and shows the hub's answer; a link whose pull
-//   request the hub has not named (`pullId`), an ended one and a link without its address offer no switch.
+//   `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`core/pulls/autoFix.ts`) and shows the hub's answer;
+//   an ended link offers no switch.
 //
-// Nothing of it is shown while the hub has the feature `auto_fix_conflicts` off or the link carries no `auto_fix`.
+// Nothing of it is shown while the hub has the feature `auto_fix_conflicts` off, for a link without its address, or
+// while the hub answered no `auto_fix` for the pull request (not read, a failed read, or a pull request its central
+// state does not hold).
 import { useState } from 'react';
 import { type AutoFix, autoFixOn, autoFixShown, setAutoFix, stepUrl } from '../../core/pulls/autoFix';
 import { parseTime } from '../../core/encoding/time';
-import type { PullLink } from '../../core/pulls/state';
+import type { PullRef } from '../../core/pulls/address';
+import { autoFixOf, type PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -95,15 +99,7 @@ function Blocked({ autoFix, reason }: { readonly autoFix: AutoFix; readonly reas
 type Status =
   { readonly kind: 'idle' } | { readonly kind: 'saving' } | { readonly kind: 'failed'; readonly code: string };
 
-function Switch({
-  org,
-  pullId,
-  autoFix,
-}: {
-  readonly org: string;
-  readonly pullId: string;
-  readonly autoFix: AutoFix;
-}) {
+function Switch({ org, pull, autoFix }: { readonly org: string; readonly pull: PullRef; readonly autoFix: AutoFix }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const [status, setStatus] = useState<Status>({ kind: 'idle' });
@@ -111,7 +107,7 @@ function Switch({
   const toggle = async () => {
     setStatus({ kind: 'saving' });
     try {
-      await setAutoFix(app.tasks, org, pullId, on ? 'off' : 'on');
+      await setAutoFix(app.tasks, org, pull, on ? 'off' : 'on');
       setStatus({ kind: 'idle' });
     } catch (caught) {
       setStatus({ kind: 'failed', code: sendErrorCode(caught) });
@@ -152,17 +148,19 @@ export function AutoFixBlock({
   readonly part: 'line' | 'details';
 }) {
   const { app } = useAppEnv();
-  const autoFix = autoFixShown(useStore(autoFixOn, app.store), link);
-  if (autoFix === null) return null;
+  const { pull } = link;
+  const featureOn = useStore(autoFixOn, app.store);
+  const held = useStore((state) => (pull === null ? undefined : autoFixOf(state.pulls, org, pull)), app.store);
+  const autoFix = autoFixShown(featureOn, held);
+  if (autoFix === null || pull === null) return null;
   if (part === 'line') return <AutoFixLine autoFix={autoFix} />;
   const blocked = autoFix.state === 'blocked' && autoFix.reason !== null;
-  const pullId = link.pullId;
-  const switchable = writer && pullId !== undefined && link.pull !== null && link.outcome === null;
+  const switchable = writer && link.outcome === null;
   if (!blocked && !switchable) return null;
   return (
     <div className="flex flex-col gap-1" data-testid="pulls.auto-fix.details">
       {blocked && <Blocked autoFix={autoFix} reason={autoFix.reason!} />}
-      {switchable && <Switch org={org} pullId={pullId} autoFix={autoFix} />}
+      {switchable && <Switch org={org} pull={pull} autoFix={autoFix} />}
     </div>
   );
 }

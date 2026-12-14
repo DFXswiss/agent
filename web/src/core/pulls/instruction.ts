@@ -1,7 +1,8 @@
 // The fixed platform instruction "fix merge conflicts" (KOR-48, ADR-084 section 3, version 2 of ADR-1088 section 9):
-// the text "Fix conflicts" posts as one ordinary prompt to the task a pull request is linked to. It is versioned;
-// `agent_core/fix_instruction.py` holds the source, which the hub and `agent_platform/pulls.py` send exactly (a test
-// keeps this twin byte-identical): `{repo}` is `<owner>/<name>`, `{number}` the decimal number, the lines joined with
+// the text "Fix conflicts" posts as one ordinary prompt to the task a pull request is linked to. It is versioned and
+// lives three times (ADR-1088 section 9): the hub's `src/agent_hub/autofix/instruction.py` (the order's text), the agent
+// tool's `src/agent_runner/github/fix_instruction.py` (`pr fix-conflicts` through `agent_platform/pulls.py`) and this
+// module; `tests/platform/test_fix_instruction_twins.py` keeps the three one text: `{repo}` is `<owner>/<name>`, `{number}` the decimal number, the lines joined with
 // "\n" and no trailing newline. A person's "Fix conflicts" sends it without the reason line; the hub's order (ADR-1088
 // sections 5 and 9) adds the last line, which names the base branch, the base tip and the head (their first 12
 // characters) and the order.

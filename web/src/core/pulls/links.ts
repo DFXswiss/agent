@@ -22,9 +22,10 @@
 //   it (ADR-695, `core/pulls/autoMerge.ts`); a malformed one refuses the row like a malformed outcome. A row may carry
 //   `untold` (ADR-608, the bound): since when and why the hub could not have the link's conflict told, or nobody read
 //   the link; kept as the hub sent it and shown on the situation view's line (`ui/screens/home/PullLine.tsx`); a
-//   malformed one or an unknown reason refuses the row like a malformed `watch`. A row may carry `auto_fix` (ADR-1088,
-//   `core/pulls/autoFix.ts`) and the hub's `pull_id` of its pull request while the hub has the feature
-//   `auto_fix_conflicts` on; a malformed `auto_fix` shows no auto-fix, a row without a `pull_id` offers no switch.
+//   malformed one or an unknown reason refuses the row like a malformed `watch`. A row carries nothing of auto-fix
+//   (ADR-1088): with `autoFix` (the lists that show rows, `ui/pulls/LinkList.tsx` `useLinks`) each loaded page, and a
+//   pull request a person linked, is followed by the read of its pull requests' auto-fix by repository and number
+//   (`readAutoFix` of `core/pulls/autoFix.ts`, one request per page while the hub has the feature on).
 // - `findLinks`: the links of a pasted pull request under every epoch of the workgroup the browser holds (the tag of
 //   each epoch, `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`; `404` is none) – a pull request linked already is
 //   shown with its task, never moved silently (idea 40).
@@ -57,18 +58,12 @@ import {
   setLinkAssignee,
   setListCounts,
 } from './state';
-import {
-  parseAutoFix,
-  parseUntold,
-  type PullCounts,
-  type PullOutcome,
-  type PullUntold,
-  type PullWatch,
-} from '../store/slices/pulls';
+import { parseUntold, type PullCounts, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
 import type { PullRef } from './address';
+import { readAutoFix } from './autoFix';
 import { isAutoMergeField, parseAutoMerge } from './autoMerge';
 
 /** Links per page of a list (the hub's default; at most 200). */
@@ -106,10 +101,6 @@ interface LinkRow {
   readonly watch?: unknown;
   /** Why the link is past the bound of ADR-608 (`pr_untold`); null within it, absent from an older hub. */
   readonly untold?: unknown;
-  /** The automatic conflict resolution of the link's pull request (ADR-1088); absent while the hub has the feature off. */
-  readonly auto_fix?: unknown;
-  /** The hub's ID of the pull request the link names (ADR-1088 I-3); absent or null while it is not mapped. */
-  readonly pull_id?: unknown;
   /** In a task's list: the task, when it watches this link of a closed task (ADR-608, adopted links). */
   readonly watching_task_id?: string;
   /** In a workgroup's list: the person set for the link by hand, or null (PR-AGE-RESPONSIBLE). */
@@ -211,10 +202,6 @@ export async function openLink(
   const autoMerge = parseAutoMerge(row.auto_merge);
   const watch = watchOf(row.watch);
   const untold = parseUntold(row.untold) as PullUntold | null; // `isLinkRow` refused another form
-  // ADR-1088: a malformed `auto_fix` shows no auto-fix and leaves the rest of the row as it is
-  const autoFix = parseAutoFix(row.auto_fix) ?? null;
-  // the key of the pull request's auto-fix setting; anything but an ID offers no switch
-  const pullId = isUuid7(row.pull_id) ? (row.pull_id as string) : null;
   const base = {
     wg,
     epoch,
@@ -228,8 +215,6 @@ export async function openLink(
     ...(autoMerge === null ? {} : { autoMerge }),
     ...(watch === null ? {} : { watch }),
     ...(untold === null ? {} : { untold }),
-    ...(autoFix === null ? {} : { autoFix }),
-    ...(pullId === null ? {} : { pullId }),
     ...(typeof row.assignee_id === 'string' && { assigneeId: row.assignee_id }),
     ...(row.stale !== undefined && { stale: row.stale }),
   };
@@ -269,6 +254,10 @@ function listQuery(task: string | null, cursor: string | null, limit: number): s
   return params.toString();
 }
 
+/** The opened pull requests of links (a link whose body did not open names none). */
+const pullsOf = (links: readonly PullLink[]): PullRef[] =>
+  links.flatMap((link) => (link.pull === null ? [] : [link.pull]));
+
 interface Page {
   readonly items: readonly PullLink[];
   readonly nextCursor: string | null;
@@ -305,7 +294,8 @@ async function readPage(
 
 /**
  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`); a list that is
- * loading or has no further page is left alone (module comment).
+ * loading or has no further page is left alone. With `autoFix` the page is followed by the read of its pull requests'
+ * auto-fix (module comment).
  */
 export async function loadLinks(
   context: TasksContext,
@@ -313,6 +303,7 @@ export async function loadLinks(
   wg: string,
   task: string | null,
   more = false,
+  options: { readonly autoFix?: boolean } = {},
 ): Promise<void> {
   const { store } = context;
   const key = listKey(wg, task);
@@ -320,12 +311,16 @@ export async function loadLinks(
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
   listLoading(store, key);
+  let page: Page;
   try {
-    const page = await readPage(context, org, wg, task, more ? known!.nextCursor : null, LIST_LIMIT);
-    if (store.generation === generation) listPage(store, key, page.items, page.nextCursor, !more, page.counts);
+    page = await readPage(context, org, wg, task, more ? known!.nextCursor : null, LIST_LIMIT);
   } catch (error) {
     if (store.generation === generation) listFailed(store, key, sendErrorCode(error));
+    return;
   }
+  if (store.generation !== generation) return;
+  listPage(store, key, page.items, page.nextCursor, !more, page.counts);
+  if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
 
 /** The epochs of `wg` whose key the browser holds, newest first. */
@@ -412,6 +407,8 @@ export async function linkPull(
   if (answer.created) {
     addLink(store, link);
     await refreshCounts(context, org, wg);
+    // the new row shows its pull request's auto-fix as the hub holds it (module comment)
+    await readAutoFix(context, org, pullsOf([link]));
   }
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
 }

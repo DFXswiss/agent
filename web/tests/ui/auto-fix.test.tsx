@@ -1,14 +1,14 @@
-// Conflict auto-fix in jsdom (ADR-1088 sections 7, 8 and 10, calm row C6): on the row's second line only the one-line
-// state "Conflict auto-fix: <state>" of the link's pull request as the hub decided it and when it last fired; in the
-// row's "Details" a blocked state's reason and the step that unblocks it with the hub's install link (https only), and
-// the switch of a writer per pull request (none for a reader, an ended link or a link the hub has not mapped); the
-// `pr_watch` frame updating the row, nothing while the hub has the feature `auto_fix_conflicts` off, and every reason
-// and state in both languages.
+// Conflict auto-fix in jsdom (ADR-1088 sections 7, 8, 10 and 13, calm row C6): the list reads the auto-fix of its
+// pull requests from the hub by repository and number with every load (one request for the rows); on the row's second
+// line only the one-line state "Conflict auto-fix: <state>" as the hub decided it and when it last fired; in the row's
+// "Details" a blocked state's reason and the step that unblocks it with the hub's install link (https only), and the
+// switch of a writer, sent by owner, name and number (none for a reader, an ended link or a pull request the hub does
+// not hold); nothing while the hub has the feature `auto_fix_conflicts` off, and every reason and state in both
+// languages.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import de from '../../src/core/i18n/lazy/pulls.de.json';
 import en from '../../src/core/i18n/lazy/pulls.en.json';
-import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { AUTO_FIX_REASONS, AUTO_FIX_STATES } from '../../src/core/pulls/autoFix';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
@@ -21,7 +21,6 @@ import { mount } from './chat-world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const ORDER = '0190f000-0000-7000-8000-0000000000f1';
-const PULL = '0190f000-0000-7000-8000-0000000000e1';
 const INSTALL = 'https://github.com/apps/dfx-agent/installations/new/permissions?target_id=4711';
 const REF = { repo: 'Org/App', number: 7 };
 const FIX = {
@@ -47,6 +46,16 @@ function feature(t: TaskWorld, on: boolean) {
       config: { ...config.config, features: { auto_fix_conflicts: on } } as never,
     })),
   );
+}
+
+const READ = (t: TaskWorld) => `GET /v1/orgs/${t.org}/pulls/auto-fix`;
+const asked = (target: string): string[] => new URLSearchParams(target.split('?')[1]).getAll('pull');
+
+/** The hub's read by repository and number: each asked pull request in order, null for one it does not hold. */
+function hub(t: TaskWorld, held: Readonly<Record<string, unknown>>) {
+  t.client.on(READ(t), (_body, target) => ({
+    items: asked(target).map((pull) => ({ pull: pull.toLowerCase(), auto_fix: held[pull.toLowerCase()] ?? null })),
+  }));
 }
 
 function base(t: TaskWorld, wg = t.wg) {
@@ -76,15 +85,15 @@ describe('the conflict auto-fix of a linked pull request', () => {
     const t = await taskWorld();
     feature(t, true);
     const row = await sealedRow(t, { task: TASK, ref: REF });
-    const fired = { ...FIX, state: 'handed', last_ordered_at: '2026-12-14T10:02:00.000Z' };
-    await tab(t, [
-      {
-        ...row,
-        pull_id: PULL,
-        auto_fix: { ...fired, order: { id: ORDER, state: 'handed', at: fired.last_ordered_at } },
-      },
-    ]);
-    const line = screen.getByTestId('pulls.auto-fix');
+    const fired = {
+      ...FIX,
+      state: 'handed',
+      last_ordered_at: '2026-12-14T10:02:00.000Z',
+      order: { id: ORDER, state: 'handed', at: '2026-12-14T10:02:00.000Z' },
+    };
+    hub(t, { 'org/app#7': fired });
+    await tab(t, [row]);
+    const line = await screen.findByTestId('pulls.auto-fix');
     expect(line).toHaveTextContent('Conflict auto-fix: instruction handed to the session');
     expect(screen.getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'busy');
     expect(screen.getByTestId('pulls.auto-fix.last')).toHaveTextContent('last sent');
@@ -98,7 +107,7 @@ describe('the conflict auto-fix of a linked pull request', () => {
     expect(toggle).toHaveAttribute('role', 'switch');
     expect(toggle).toHaveAttribute('aria-checked', 'true');
     expect(toggle).toHaveTextContent('Switch conflict auto-fix off');
-    const route = `PUT /v1/orgs/${t.org}/pulls/${PULL}/auto-fix`;
+    const route = `PUT /v1/orgs/${t.org}/pulls/Org/App/7/auto-fix`;
     t.client.on(route, (body) => ({ ...fired, setting: (body as { setting: string }).setting, effective: false }));
     fireEvent.click(toggle);
     await waitFor(() => expect(screen.getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: off'));
@@ -122,19 +131,45 @@ describe('the conflict auto-fix of a linked pull request', () => {
     expect(failed).toHaveAttribute('data-code', 'forbidden');
     expect(failed.textContent).not.toContain('forbidden');
     expect(screen.getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-state', 'not-effective');
+    // the rows' auto-fix was read once, with the load
+    expect(t.client.of(READ(t))).toHaveLength(1);
   });
 
-  it('shows a blocked state in one line, its reason, step and install link in the details, and follows the frame', async () => {
+  it('reads every row’s pull request in one request and shows each its own state; a blocked one explains itself in the details', async () => {
     const t = await taskWorld();
     feature(t, true);
-    const row = await sealedRow(t, { task: TASK, ref: REF });
-    await tab(t, [{ ...row, pull_id: PULL, auto_fix: BLOCKED }]);
-    expect(screen.getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: blocked');
-    expect(screen.getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'bad');
-    // calm row: no explanation on the lines
+    const https = await sealedRow(t, { task: TASK, ref: REF });
+    const http = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Http', number: 2 } });
+    const none = await sealedRow(t, { task: TASK, ref: { repo: 'Org/None', number: 3 } });
+    const noTask = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Task', number: 4 } });
+    const taken = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Taken', number: 5 } });
+    hub(t, {
+      'org/app#7': BLOCKED,
+      'org/http#2': { ...BLOCKED, step: { reason: 'fork_unwritable', url: 'http://github.com/apps/dfx-agent' } },
+      'org/none#3': { ...BLOCKED, step: null },
+      'org/task#4': { ...BLOCKED, reason: 'no_task', step: { reason: 'no_task', url: null } },
+      // a reason the hub still names beside another state shows no blocked step
+      'org/taken#5': {
+        ...FIX,
+        state: 'taken',
+        reason: 'fork_unwritable',
+        last_ordered_at: '2026-12-14T10:05:00.000Z',
+        order: { id: ORDER, state: 'taken', at: '2026-12-14T10:05:00.000Z' },
+      },
+    });
+    await tab(t, [https, http, none, noTask, taken]);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.auto-fix')).toHaveLength(5));
+    const calls = t.client.of(READ(t));
+    expect(calls).toHaveLength(1);
+    expect([...asked(calls[0]!.target)].sort()).toEqual(
+      ['Org/App#7', 'Org/Http#2', 'Org/None#3', 'Org/Task#4', 'Org/Taken#5'].sort(),
+    );
+    const row = (pull: string) => screen.getAllByTestId('pulls.item').find((item) => item.dataset.pull === pull)!;
+    // calm row: the blocked state on one line, no explanation on the lines
+    expect(within(row('Org/App#7')).getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: blocked');
+    expect(within(row('Org/App#7')).getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'bad');
     expect(screen.queryByTestId('pulls.auto-fix.blocked')).toBeNull();
-    const panel = details();
-    const blocked = within(panel).getByTestId('pulls.auto-fix.blocked');
+    const blocked = within(details(row('Org/App#7'))).getByTestId('pulls.auto-fix.blocked');
     expect(blocked).toHaveAttribute('data-reason', 'fork_unwritable');
     expect(within(blocked).getByTestId('pulls.auto-fix.reason')).toHaveTextContent(
       'cannot write the branch in the fork',
@@ -145,65 +180,33 @@ describe('the conflict auto-fix of a linked pull request', () => {
     expect(install).toHaveAttribute('target', '_blank');
     expect(install).toHaveAttribute('rel', 'noopener noreferrer');
     expect(install).toHaveTextContent("Install the platform's GitHub App on the fork's owner");
-    expect(screen.queryByTestId('pulls.auto-fix.last')).toBeNull();
-    // a step link that is not https is no link
-    const frame = {
-      wg_id: t.wg,
-      epoch: 1,
-      tag: row.tag,
-      watch: { state: 'conflict', checked_at: '2026-12-14T10:05:00.000Z', current: true },
-    };
-    const http = { reason: 'fork_unwritable', url: 'http://github.com/apps/dfx-agent/installations/new' };
-    act(() => void applyFrame(t.store, 'pr_watch', { ...frame, auto_fix: { ...BLOCKED, step: http } }, 0));
-    await waitFor(() => expect(screen.queryByTestId('pulls.auto-fix.step.link')).toBeNull());
-    expect(screen.getByTestId('pulls.auto-fix.step')).toHaveTextContent("Install the platform's GitHub App");
-    // a blocked state without the hub's step still names the step of its reason, without a link
-    act(() => void applyFrame(t.store, 'pr_watch', { ...frame, auto_fix: { ...BLOCKED, step: null } }, 0));
-    expect(screen.getByTestId('pulls.auto-fix.step')).toHaveTextContent("Install the platform's GitHub App");
-    expect(screen.queryByTestId('pulls.auto-fix.step.link')).toBeNull();
+    expect(within(row('Org/App#7')).queryByTestId('pulls.auto-fix.last')).toBeNull();
+    // a step link that is not https is no link, and a blocked state without the hub's step still names its step
+    for (const pull of ['Org/Http#2', 'Org/None#3']) {
+      const panel = details(row(pull));
+      expect(within(panel).getByTestId('pulls.auto-fix.step')).toHaveTextContent("Install the platform's GitHub App");
+      expect(within(panel).queryByTestId('pulls.auto-fix.step.link')).toBeNull();
+    }
     // another reason has its own step
-    const step = { reason: 'no_task', url: null };
-    act(() => void applyFrame(t.store, 'pr_watch', { ...frame, auto_fix: { ...BLOCKED, reason: 'no_task', step } }, 0));
-    await waitFor(() =>
-      expect(screen.getByTestId('pulls.auto-fix.step')).toHaveTextContent('Link the pull request to an open task'),
+    expect(within(details(row('Org/Task#4'))).getByTestId('pulls.auto-fix.step')).toHaveTextContent(
+      'Link the pull request to an open task',
     );
-    // the session took the instruction: the row changes without a reload
-    act(
-      () =>
-        void applyFrame(
-          t.store,
-          'pr_watch',
-          {
-            ...frame,
-            auto_fix: {
-              ...FIX,
-              state: 'taken',
-              // a reason the hub still names beside another state shows no blocked step
-              reason: 'fork_unwritable',
-              last_ordered_at: '2026-12-14T10:05:00.000Z',
-              order: { id: ORDER, state: 'taken', at: '2026-12-14T10:05:00.000Z' },
-            },
-          },
-          0,
-        ),
+    const took = row('Org/Taken#5');
+    expect(within(took).getByTestId('pulls.auto-fix')).toHaveTextContent(
+      'Conflict auto-fix: the session took the instruction',
     );
-    await waitFor(() =>
-      expect(screen.getByTestId('pulls.auto-fix')).toHaveTextContent(
-        'Conflict auto-fix: the session took the instruction',
-      ),
-    );
-    expect(screen.getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'good');
-    expect(screen.queryByTestId('pulls.auto-fix.blocked')).toBeNull();
-    expect(screen.getByTestId('pulls.auto-fix.last')).toBeVisible();
-    act(() => void applyFrame(t.store, 'pr_watch', { ...frame, auto_fix: { ...FIX, state: 'ordered' } }, 0));
-    await waitFor(() => expect(screen.getByTestId('pulls.auto-fix')).toHaveTextContent('instruction ordered'));
+    expect(within(took).getByTestId('pulls.auto-fix.state')).toHaveAttribute('data-tone', 'good');
+    expect(within(took).getByTestId('pulls.auto-fix.last')).toBeVisible();
+    expect(within(details(took)).queryByTestId('pulls.auto-fix.blocked')).toBeNull();
   });
 
-  it('shows nothing while the hub has the feature off, and nothing for a link without auto_fix', async () => {
+  it('reads and shows nothing while the hub has the feature off, and reads the list anew when it is switched on', async () => {
     const t = await taskWorld();
     const row = await sealedRow(t, { task: TASK, ref: REF });
     const plain = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
-    await tab(t, [{ ...row, pull_id: PULL, auto_fix: BLOCKED }, plain]);
+    hub(t, { 'org/app#7': BLOCKED });
+    await tab(t, [row, plain]);
+    expect(t.client.of(READ(t))).toHaveLength(0);
     expect(screen.queryByTestId('pulls.auto-fix')).toBeNull();
     const [first, second] = screen.getAllByTestId('pulls.item');
     expect(within(details(first)).queryByTestId('pulls.auto-fix.details')).toBeNull();
@@ -211,7 +214,9 @@ describe('the conflict auto-fix of a linked pull request', () => {
     await waitFor(() =>
       expect(within(first!).getByTestId('pulls.auto-fix')).toHaveTextContent('Conflict auto-fix: blocked'),
     );
+    expect(t.client.of(READ(t))).toHaveLength(1);
     expect(within(first!).getByTestId('pulls.auto-fix.details')).toBeVisible();
+    // a pull request the hub does not hold shows nothing of auto-fix and offers no switch
     expect(within(second!).queryByTestId('pulls.auto-fix')).toBeNull();
     expect(within(details(second)).queryByTestId('pulls.auto-fix.details')).toBeNull();
     feature(t, false);
@@ -219,22 +224,57 @@ describe('the conflict auto-fix of a linked pull request', () => {
     expect(screen.queryByTestId('pulls.auto-fix.details')).toBeNull();
   });
 
-  it('offers no switch for an ended link nor for a link the hub has not mapped to its pull request', async () => {
+  it('reads the next page’s pull requests with "Load more", and shows nothing for a link without its address', async () => {
+    const t = await taskWorld();
+    feature(t, true);
+    const first = await sealedRow(t, { task: TASK, ref: REF });
+    const legacy = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Old', number: 1 } });
+    const next = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Next', number: 9 } });
+    hub(t, { 'org/app#7': FIX, 'org/old#1': BLOCKED, 'org/next#9': BLOCKED });
+    base(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+      target.includes('cursor=')
+        ? { items: [next], next_cursor: null }
+        : { items: [first, { ...legacy, sealed: null }], next_cursor: 'page-2' },
+    );
+    mount(t, [{ path: '/o/:org/t/:task', element: <PullsTab orgId={t.org} taskId={TASK} /> }], `/o/${t.org}/t/${TASK}`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.auto-fix')).toHaveLength(1));
+    // the link whose body is missing names no pull request: it is not asked for and shows nothing
+    expect(asked(t.client.of(READ(t))[0]!.target)).toEqual(['Org/App#7']);
+    const legacyRow = screen.getAllByTestId('pulls.item').find((item) => item.dataset.pull === '')!;
+    expect(within(legacyRow).queryByTestId('pulls.auto-fix')).toBeNull();
+    fireEvent.click(screen.getByTestId('pulls.more'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.auto-fix')).toHaveLength(2));
+    const calls = t.client.of(READ(t));
+    expect(calls).toHaveLength(2);
+    expect(asked(calls[1]!.target)).toEqual(['Org/Next#9']);
+  });
+
+  it('shows nothing when the read fails', async () => {
+    const t = await taskWorld();
+    feature(t, true);
+    const row = await sealedRow(t, { task: TASK, ref: REF });
+    t.client.on(READ(t), () => {
+      throw new HubError('unavailable', 503);
+    });
+    await tab(t, [row]);
+    await waitFor(() => expect(t.client.of(READ(t))).toHaveLength(1));
+    expect(screen.queryByTestId('pulls.auto-fix')).toBeNull();
+    expect(within(details()).queryByTestId('pulls.auto-fix.details')).toBeNull();
+  });
+
+  it('offers no switch for an ended link, which still shows its line', async () => {
     const t = await taskWorld();
     feature(t, true);
     const ended = await sealedRow(t, { task: TASK, ref: REF, outcome: 'merged' });
-    const unmapped = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
-    await tab(t, [
-      { ...ended, pull_id: PULL, auto_fix: { ...FIX, effective: false } },
-      { ...unmapped, auto_fix: FIX },
-    ]);
-    for (const row of screen.getAllByTestId('pulls.item')) {
-      expect(within(row).getByTestId('pulls.auto-fix')).toBeVisible();
-      const panel = details(row);
-      expect(within(panel).queryByTestId('pulls.auto-fix.switch')).toBeNull();
-      // nothing to say in the details: neither blocked nor switchable
-      expect(within(panel).queryByTestId('pulls.auto-fix.details')).toBeNull();
-    }
+    hub(t, { 'org/app#7': { ...FIX, effective: false } });
+    await tab(t, [ended]);
+    const row = screen.getByTestId('pulls.item');
+    expect(await within(row).findByTestId('pulls.auto-fix')).toBeVisible();
+    const panel = details(row);
+    expect(within(panel).queryByTestId('pulls.auto-fix.switch')).toBeNull();
+    // nothing to say in the details: neither blocked nor switchable
+    expect(within(panel).queryByTestId('pulls.auto-fix.details')).toBeNull();
   });
 
   it('offers no switch for a reader, who still sees the step', async () => {
@@ -248,10 +288,12 @@ describe('the conflict auto-fix of a linked pull request', () => {
       addKeys(r.store, r.org, r.world.held.get(r.me.id)!);
     });
     const row = await sealedRow(r, { task: TASK, ref: REF, linkedBy: r.ada.id, wg: one });
-    await tab(r, [{ ...row, pull_id: PULL, auto_fix: BLOCKED }], one);
+    hub(r, { 'org/app#7': BLOCKED });
+    await tab(r, [row], one);
     const reader = screen.getByTestId('pulls.item');
-    // the pull request is opened and mapped (a switch would be offered to a writer), the reader sees the step only
+    // the pull request is opened and the hub answered for it (a writer would get the switch), the reader sees the step
     expect(within(reader).getByTestId('pulls.name')).toHaveTextContent('Org/App#7');
+    await within(reader).findByTestId('pulls.auto-fix');
     const panel = details(reader);
     expect(within(panel).getByTestId('pulls.auto-fix.step.link')).toHaveAttribute('href', INSTALL);
     expect(within(panel).queryByTestId('pulls.auto-fix.switch')).toBeNull();

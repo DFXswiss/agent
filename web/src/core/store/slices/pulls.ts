@@ -12,10 +12,14 @@
 //   checked `pull_state` and the local time of the read, or `failed` with the code of the whole request. A status that
 //   is not `ready` keeps the last checked state (`last`), so what was learnt from it (the head branch of the fix
 //   feedback) survives a new read.
+// - `autoFix`: per organization and pull request (`autoFixKey`: the organization and `pullKey`, the repository in lower
+//   case), the hub's `auto_fix` (ADR-1088 sections 10 and 13) as its last read by repository and number answered it:
+//   the value, or null when the hub's central state does not hold the pull request. A pull request without an entry
+//   was not read (or its read failed) and shows nothing of auto-fix. The link rows and the `pr_watch` frame carry
+//   nothing of it (contracts/changes/PR-AUTO-FIX.md).
 // - the live frame `pr_watch` (PR-LIST-OPEN) sets the kept state (`watch`) and the `untold` of ADR-608 of a link the
 //   browser holds, or clears either when the frame carries none, so its row changes as a device's watch report or the
 //   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
-//   A frame that carries the link's `auto_fix` (ADR-1088 section 10) sets it as well (`parseAutoFix`).
 //
 // The action functions and selectors live in `core/pulls/state.ts`: slices load with the first screen, the pull-request
 // code only when it is shown (06-web.md section 12.2).
@@ -55,13 +59,6 @@ export interface PullLink {
   /** The hub's `untold` of the link (ADR-608, amendment of 2026-12-12): since when and why its conflict was not told
    *  to the task's agent, or nobody read it, past the bound; absent within the bound, when told or settled. */
   readonly untold?: PullUntold;
-  /** The automatic conflict resolution of the link's pull request as the hub decided it (ADR-1088 section 10,
-   *  `core/pulls/autoFix.ts`); absent while the hub has the feature `auto_fix_conflicts` off, from an older hub and for
-   *  a malformed field. */
-  readonly autoFix?: AutoFix;
-  /** The hub's ID of the pull request the link names (`pull_id` of the row, ADR-1088 I-3), the key of its auto-fix
-   *  setting; absent while the hub has not mapped the link or has the feature off. */
-  readonly pullId?: string;
   /** The responsible person a member set for the link by hand (contracts/changes/PR-AGE-RESPONSIBLE.md); absent: the
    *  responsible person of its task (`core/pulls/person.ts`), also from a hub before it or a form without it. */
   readonly assigneeId?: string;
@@ -178,8 +175,8 @@ function parseStep(value: unknown): AutoFixStep | null | undefined {
   return { reason, url };
 }
 
-/** The hub's `auto_fix` of a link row, a `pr_watch` frame or the answer of the setting (ADR-1088 section 13): null
- *  when absent or null, the value when it is of the contract's form, undefined for any other form. */
+/** The hub's `auto_fix` of an item of the read by repository and number or the answer of the setting (ADR-1088
+ *  section 13): null when absent or null, the value when it is of the contract's form, undefined for any other form. */
 export function parseAutoFix(value: unknown): AutoFix | null | undefined {
   if (value === undefined || value === null) return null;
   if (!isRecord(value) || !exactKeys(value, AUTO_FIX_KEYS)) return undefined;
@@ -324,6 +321,8 @@ export interface PullsState {
   readonly links: Readonly<Record<string, PullLink>>;
   readonly lists: Readonly<Record<string, LinkList>>;
   readonly status: Readonly<Record<string, PullStatus>>;
+  /** The hub's auto-fix per organization and pull request (`autoFixKey`, module comment); null: the hub holds none. */
+  readonly autoFix: Readonly<Record<string, AutoFix | null>>;
 }
 
 declare module '../store' {
@@ -332,7 +331,10 @@ declare module '../store' {
   }
 }
 
-export const slice: Slice<'pulls'> = { name: 'pulls', initial: () => ({ links: {}, lists: {}, status: {} }) };
+export const slice: Slice<'pulls'> = {
+  name: 'pulls',
+  initial: () => ({ links: {}, lists: {}, status: {}, autoFix: {} }),
+};
 
 const WATCH_STATES: readonly unknown[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
 
@@ -352,7 +354,7 @@ function watchOf(value: unknown): PullWatch | null | undefined {
 }
 
 /**
- * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold, auto_fix?}` (PR-LIST-OPEN, ADR-608, ADR-1088): a device's
+ * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` (PR-LIST-OPEN, ADR-608): a device's
  * watch report or the hub's pass over the bound changed the kept state of a link or its `untold`; a link the browser holds takes both at
  * once - an absent or null `untold` clears the one it held, so the line never mixes a new state with an old reason -
  * and its row shows them live (`core/pulls/view.ts`, `ui/screens/home/PullLine.tsx`). The
@@ -364,21 +366,16 @@ function applyWatch(store: Store, data: unknown): void {
   if (!Number.isSafeInteger(data.epoch)) return;
   const watch = watchOf(data.watch);
   const untold = parseUntold(data.untold);
-  // `auto_fix` (ADR-1088 section 10): an absent one (a hub with the feature off) leaves the link's as it is, null
-  // clears it, another form refuses the frame
-  const autoFix = data.auto_fix === undefined ? undefined : parseAutoFix(data.auto_fix);
-  if (watch === undefined || untold === undefined || (data.auto_fix !== undefined && autoFix === undefined)) return;
+  if (watch === undefined || untold === undefined) return;
   const id = `${data.wg_id} ${data.epoch as number} ${data.tag}`;
   store.update('pulls', (state) => {
     const link = state.links[id];
     if (link === undefined) return state;
-    const { watch: _old, untold: _oldUntold, autoFix: oldAutoFix, ...rest } = link;
-    const kept = autoFix === undefined ? oldAutoFix : autoFix;
+    const { watch: _old, untold: _oldUntold, ...rest } = link;
     const changed: PullLink = {
       ...rest,
       ...(watch === null ? {} : { watch }),
       ...(untold === null ? {} : { untold }),
-      ...(kept === null || kept === undefined ? {} : { autoFix: kept }),
     };
     return { ...state, links: { ...state.links, [id]: changed }, status: supersede(state.status, link, changed) };
   });
