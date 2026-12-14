@@ -115,12 +115,15 @@ def for_new_task(
     orchestrator: bool = False,
     limited: bool = False,
     window: bool = False,
+    first_only: bool = False,
 ) -> tuple[Combination | None, str | None]:
     """The combination and model of a new task while the feature is on (module docstring): `(None, model_id)` for the
     hosted orchestrator, which is never pinned. `limited`: a captured task or an analysis - it runs the first and the
     second program (`combinations.FULL_PROGRAMS`), the third one it names is `400 request_invalid` at
     `/agent_program`. `window`: a window of the agent tool - it runs only the first program (`WINDOW_PROGRAMS`),
     another known program it names is `409 combination_unavailable` with the reason `terminal_window`, an unknown one
+    `400 request_invalid` at `/agent_program`. `first_only`: a task handled by an orchestrator session (the owner's
+    decision of 2026-12-13, ADR-1012 section 1) - it runs only the first program, another program it names is
     `400 request_invalid` at `/agent_program`. A workgroup default of a program such a task does not run does not
     apply to it (`defaults.within`). A combination whose use waits for the owner is `409 combination_unavailable`
     (`combinations.refuse_open`)."""
@@ -128,7 +131,7 @@ def for_new_task(
         if requested.names_combination:
             raise HubError("request_invalid", detail={"pointers": ["/agent_program"]})
         return None, model_id
-    programs = WINDOW_PROGRAMS if window else combinations.FULL_PROGRAMS if limited else None
+    programs = WINDOW_PROGRAMS if window or first_only else combinations.FULL_PROGRAMS if limited else None
     if requested.names_combination:
         program = requested.values.get("agent_program")
         if programs is not None and program not in programs:

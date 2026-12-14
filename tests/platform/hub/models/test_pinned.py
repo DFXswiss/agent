@@ -131,8 +131,10 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     assert found["agent_combinations"] == combinations.published()
     assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]  # the migration wrote no row
     first, _session = desk.started()
-    # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`
-    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(None)}
+    # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
+    # a default without a model leaves the task the organization's role model of its handling, which the combination
+    # allows (ADR-1012 section 4 with the owner's decisions of 2026-12-13: DFX's single-session model)
+    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
     # an admin changes the default: audited, and the task created before keeps its combination
     response = _put(keys, CODEX_KEY)
     assert response.status_code == 200, response.text
@@ -859,7 +861,7 @@ def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(ke
     # a task that is started takes the default's program as before
     started = desk.create(writer)
     assert started.json()["task"]["combination"] == {**GOOGLE_KEY, "model_id": None}
-    # an analysis takes the same rule (`limited`, `defaults.within`)
+    # an analysis takes the same rule (`limited`, `defaults.within`); a window has a test of its own below
     hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
     named_codex = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
     named_google = pinning.Requested(dict(GOOGLE_KEY), frozenset(GOOGLE_KEY))
@@ -899,7 +901,9 @@ def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> N
 
     opened = window()
     assert opened.status_code == 200, opened.text
-    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(None)}
+    # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
+    # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
+    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
     for named in (CODEX_KEY, GOOGLE_KEY):
         refused = window(**named)
         assert refused.status_code == 409, refused.text
@@ -911,6 +915,25 @@ def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> N
     with hub.pool.connection() as connection, pytest.raises(HubError) as error:
         pinning.for_new_task(connection, wg, unknown, None, catalog, creator=_creator(keys), window=True)
     assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
+
+
+def test_a_task_handled_by_an_orchestrator_session_runs_only_the_first_program(keys: Keys) -> None:
+    """The owner's decision of 2026-12-13 (`first_only`, kept with the decision of 2026-12-14): another program such a
+    task names is `400 request_invalid` at `/agent_program` - no `terminal_window`, it is no window - and a default of
+    another program gives it the first program."""
+    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
+    hub, wg, catalog, creator = keys.hub, UUID(keys.bill.scene.wg), keys.hub.config.model_catalog, _creator(keys)
+    with hub.pool.connection() as connection:
+        found = pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, first_only=True)
+        assert found[0] == ALLOWED[0]
+        for named in (CODEX_KEY, GOOGLE_KEY):
+            requested = pinning.Requested(dict(named), frozenset(named))
+            with pytest.raises(HubError) as error:
+                pinning.for_new_task(connection, wg, requested, None, catalog, creator=creator, first_only=True)
+            assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
+        claude = pinning.Requested(dict(CLAUDE_KEY), frozenset(CLAUDE_KEY))
+        named_first = pinning.for_new_task(connection, wg, claude, None, catalog, creator=creator, first_only=True)
+        assert named_first[0] == combinations.find(*CLAUDE_KEY.values())
 
 
 @pytest.mark.parametrize(("program", "family"), [("claude-code", "claude"), ("codex-app-server", "openai")])

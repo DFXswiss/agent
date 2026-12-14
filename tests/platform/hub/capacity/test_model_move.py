@@ -48,7 +48,8 @@ def test_a_follow_up_after_a_move_without_room_goes_to_the_device_that_runs_the_
     moves = scene
     desk = moves.desk
     task, session = moves.task()
-    desk.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", MODEL, task)
+    # a person's choice, not the role model the hub stored on the new task (ADR-1012 section 4)
+    desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = false WHERE id = %s", MODEL, task)
     third = moves.device(ROOM)
     desk.execute("UPDATE hub.device SET features = '{}' WHERE id = ANY(%s::uuid[])", [moves.short.id, third.id])
     desk.execute("UPDATE hub.device SET features = '{task.model}' WHERE id = %s", moves.room.id)
@@ -80,7 +81,8 @@ def _stale_scene(moves: Moves, *, model: bool) -> tuple[str, str, Actor]:
     )
     desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", moves.room.id)
     if model:
-        desk.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", MODEL, task)
+        # a person's choice, not the role model the hub stored on the new task (ADR-1012 section 4)
+        desk.execute("UPDATE hub.task SET model_id = %s, model_by_role = false WHERE id = %s", MODEL, task)
     moves.make_short()
     return task, session, capable
 
