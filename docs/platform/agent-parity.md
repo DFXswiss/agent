@@ -1029,8 +1029,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task create --monitor`
   - State: done
 - Action: monitors-list
-  - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, and the monitor chip in the task list, ADR-940 §8)
-  - Command: `monitor list`
+  - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, the figures `total` and `by_state`, and the monitor chip in the task list, ADR-940 §8)
+  - Command: `monitor list` (the same figures, total and by_state, in its first line, then each monitor with its state)
   - State: done
 - Action: monitor-view
   - Screen: screens/task (the monitor block of the Details tab: state, reason, interval, last run, open hits, ADR-940 §8)

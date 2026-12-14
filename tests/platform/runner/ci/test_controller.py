@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_runner.ci import aggregate
 from agent_runner.ci import controller as controller_module
-from agent_runner.ci.area import DEFERRED, NOT_READY, TARGET, TIME
+from agent_runner.ci.area import NOT_READY, TARGET, TIME
 from agent_runner.ci.bounds import LINK_WAIT_S
 from agent_runner.ci.controller import (
     ARCHIVE_KEEP_S,
@@ -61,7 +61,6 @@ from .kit import (
     FIXED_TASK,
     ORG,
     OTHER_OWNER,
-    OTHER_SESSION,
     PR_OWNER,
     PR_TASK,
     REPO,
@@ -781,49 +780,6 @@ def test_a_head_without_its_archive_holds_no_room_for_the_heads_after_it(tmp_pat
     _tick(control, poll=False)
     assert [body["head"]["number"] for body in link.ops("check")] == [4]
     assert control.metrics.deferred == 1
-
-
-class RemoteLink(FakeLink):
-    """The runner's CI area while no VM would start here: a check of a session of another device is refused
-    `handover_deferred` without a back-off (`area.py`, `reason=remote_owner`), so `capacity` still answers `fits`; a
-    check of this device's own session is handed (for the controller it starts)."""
-
-    async def call(self, op: str, **body: Any) -> dict[str, Any]:
-        if op == "check" and body["owner"]["session_id"] == OTHER_SESSION:
-            self.calls.append((op, body))
-            raise LinkRefused(DEFERRED)
-        return await super().call(op, **body)
-
-
-@pytest.mark.parametrize("remote", [True, False], ids=["behind_a_remote_check", "alone"])
-def test_a_check_kept_for_a_remote_owner_holds_the_checks_of_later_heads(tmp_path: Path, remote: bool) -> None:
-    """ADR-817 with ADR-631 section 8 (spec 16 section 17.4): the check of head 7, of a session of another device, is
-    refused `handover_deferred` on every tick and stays queued; the check of head 8, of this device's own session,
-    stays queued behind it (strict order) although the area would hand it. Without head 7 it is handed at once."""
-    control, _link, github, _clock, _logs = _controller(tmp_path)
-    link = RemoteLink()
-    link.pulls = {7: OTHER_OWNER, 8: PR_OWNER}
-    control.link = link
-    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "kind": "light", "command": "pytest"}]}).encode()
-    later = Pull(8, "8" * 40, "develop")
-    github.open = [Pull(7, "7" * 40, "develop"), later] if remote else [later]
-    _tick(control)
-    for _ in range(3):
-        _tick(control, poll=False)
-    if remote:
-        assert _started(link) == [7, 7, 7, 7]  # asked on every tick, refused every time; head 8 never
-        assert [control.heads[(REPO, number)].runs[0].state for number in (7, 8)] == ["queued", "queued"]
-        assert control.metrics.deferred == 8  # per tick: the refused check, and the one of head 8 behind it
-        assert {
-            re.sub(r"^\[[0-9a-f]{12}\] ", "", status[3])
-            for status in github.statuses
-            if status[:3] == ("8" * 40, "agent/unit", "pending")
-        } == {"queued"}
-    else:
-        assert _started(link) == [8]
-        assert control.heads[(REPO, 8)].runs[0].state == "running"
-        assert control.metrics.deferred == 0
-        assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
 
 
 def test_within_a_rank_the_head_accepted_first_takes_the_room_first(tmp_path: Path) -> None:

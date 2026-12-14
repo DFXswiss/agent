@@ -34,6 +34,8 @@
   "credit.kind.grant": "Credit by DFX",
   "credit.kind.set": "Balance set by DFX",
   "credit.kind.manual": "Balance changed by DFX",
+  "credit.kind.purchase": "Credit purchased",
+  "credit.kind.referral": "Referral credit for customers you invited",
   "credit.row": "{kind}: {amount} (balance {balance})",
   "days": "Usage per day (30 days)",
   "workgroups": "Usage per workgroup (30 days)",

@@ -1,0 +1,180 @@
+"""U-RUN-github the required parts of a pull request text (owner decision of 2026-12-14, ADR-702 amendment): the rule
+CONTRIBUTING.md states, judged as a whole on plain text (`text_rules.pull_request`), one test per rule part, the
+Markdown-only case and the release exemption."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from agent_runner.github import pull_text, text_rules
+from agent_runner.github.text_rules import Rule
+
+ROOT = Path(__file__).resolve().parents[4]
+RULE = text_rules.repo_rule((ROOT / "CONTRIBUTING.md").read_text("utf-8"), "CONTRIBUTING.md of o/r at develop")
+TITLE = "01a27446 - Hub refuses pull request texts that break the rule"
+SUMMARY = "EN:\nThe hub refuses texts that break the rule.\n\nDE:\nDer Hub lehnt solche Texte ab.\n\n"
+IMPACT = "## Production impact\n\nRunner and hub refuse such texts from deploy on.\n\n"
+DEPENDS = "## Depends on\n\nNothing.\n\n"
+DETAILS = "<details>\n<summary>Details</summary>\n\nEverything else. More of it. And more.\n\n</details>\n"
+GOOD = SUMMARY + IMPACT + DEPENDS + DETAILS
+
+
+def codes(
+    title: str, body: str, *, markdown_only: bool = False, release: bool = False, rule: Rule | None = None
+) -> list[str]:
+    found = text_rules.pull_request(
+        title, body, rule or RULE or text_rules.TEAM, markdown_only=markdown_only, release=release
+    )
+    return [item.code for item in found]
+
+
+def test_this_repository_requires_the_title_prefix_and_the_sections() -> None:
+    assert RULE is not None
+    assert (RULE.en, RULE.de, RULE.title_prefix, RULE.sections) == (4, 4, True, True)
+    assert codes(TITLE, GOOD) == []
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Hub refuses pull request texts",
+        "01A27446 - upper case",
+        "01a2744 - seven characters",
+        "01a27446 -missing space",
+        "01a27446 - ",
+        "01a27446: colon",
+    ],
+)
+def test_a_title_without_the_session_prefix_is_refused(title: str) -> None:
+    assert codes(title, GOOD) == ["title_prefix"]
+
+
+def test_the_english_summary_holds_at_most_four_sentences() -> None:
+    five = "EN:\nOne. Two. Three. Four. Five.\n\n"
+    assert codes(TITLE, five + IMPACT + DEPENDS + DETAILS) == ["summary_too_long"]
+    four = "EN:\nOne. Two. Three. Four.\n\n"
+    assert codes(TITLE, four + IMPACT + DEPENDS + DETAILS) == []
+    unlabeled = "The hub refuses texts.\n\n"
+    assert codes(TITLE, unlabeled + IMPACT + DEPENDS + DETAILS) == ["summary_labels"]
+
+
+def test_the_german_summary_is_optional_and_holds_at_most_four_sentences() -> None:
+    english = "EN:\nOne.\n\n"
+    assert codes(TITLE, english + IMPACT + DEPENDS + DETAILS) == []
+    five = english + "DE:\nEins. Zwei. Drei. Vier. Fünf.\n\n"
+    assert codes(TITLE, five + IMPACT + DEPENDS + DETAILS) == ["summary_too_long"]
+    first = "DE:\nEins.\n\nEN:\nOne.\n\n"
+    assert codes(TITLE, first + IMPACT + DEPENDS + DETAILS) == ["summary_labels"]
+
+
+@pytest.mark.parametrize(
+    ("body", "missing"),
+    [
+        (SUMMARY + DEPENDS + DETAILS, "Production impact"),
+        (SUMMARY + IMPACT + DETAILS, "Depends on"),
+        (SUMMARY + DETAILS, "Production impact"),
+    ],
+)
+def test_each_missing_section_is_refused(body: str, missing: str) -> None:
+    found = text_rules.pull_request(TITLE, body, RULE or text_rules.TEAM, markdown_only=False, release=False)
+    assert {item.code for item in found} == {"section_missing"}
+    assert any(f"The section {missing} is not visible" in item.text for item in found)
+
+
+def test_an_empty_section_is_missing() -> None:
+    found = text_rules.pull_request(
+        TITLE,
+        SUMMARY + IMPACT + "## Depends on\n\n" + DETAILS,
+        RULE or text_rules.TEAM,
+        markdown_only=False,
+        release=False,
+    )
+    assert [item.code for item in found] == ["section_missing"]
+    assert "The section Depends on is empty" in found[0].text
+
+
+def test_a_section_inside_details_is_not_visible() -> None:
+    hidden = SUMMARY + IMPACT + "<details>\n<summary>Details</summary>\n\n" + DEPENDS + "</details>\n"
+    assert codes(TITLE, hidden) == ["section_missing"]
+
+
+def test_the_accepted_headings() -> None:
+    for depends in (
+        "## Depends on / conflicts with\n\nNone.\n\n",
+        "**Depends on**\n\nNone.\n\n",
+        "Depends on: none.\n\n",
+    ):
+        assert codes(TITLE, SUMMARY + "Production impact: none in production.\n\n" + depends + DETAILS) == []
+
+
+def test_a_repeated_section_is_refused() -> None:
+    assert codes(TITLE, SUMMARY + IMPACT + DEPENDS + IMPACT + DETAILS) == ["section_repeated"]
+
+
+def test_a_too_long_section_is_refused() -> None:
+    long = "## Production impact\n\n" + "".join(f"- Line {n}.\n" for n in range(7)) + "\n"
+    assert codes(TITLE, SUMMARY + long + DEPENDS + DETAILS) == ["section_too_long"]
+
+
+def test_details_must_be_closed_and_other_text_after_the_sections_belongs_in_them() -> None:
+    assert codes(TITLE, SUMMARY + IMPACT + DEPENDS + "<details>\nOpen.") == ["details_unclosed"]
+    assert codes(TITLE, GOOD + "\n## Notes\n\nMore.\n") == ["section_unknown"]
+
+
+def test_a_markdown_only_pull_request_shows_the_docs_only_impact() -> None:
+    docs = SUMMARY + "Production impact: none — docs only\n\n" + DETAILS
+    assert codes(TITLE, docs, markdown_only=True) == []
+    for dash in ("-", "\u2013", "\u2014"):  # a hyphen, an en dash and an em dash
+        line = f"Production impact: none {dash} docs only\n\n"
+        assert codes(TITLE, SUMMARY + line + DEPENDS + DETAILS, markdown_only=True) == []
+    assert codes(TITLE, GOOD, markdown_only=True) == ["docs_only_impact"]
+    assert codes(TITLE, SUMMARY + DETAILS, markdown_only=True) == ["docs_only_impact"]
+    # a pull request that changes more than Markdown files must not claim it
+    assert codes(TITLE, SUMMARY + "Production impact: none - docs only\n\n" + DEPENDS + DETAILS) == ["docs_only_impact"]
+
+
+def test_the_release_pull_requests_of_the_release_automation_are_exempt() -> None:
+    assert codes("Release: develop -> staging", "## Automatic Release PR\n\nText.", release=True) == []
+    bot = {"type": "Bot", "login": "github-actions[bot]"}
+    own = {"full_name": "o/r"}
+    pull = {"head": {"ref": "develop", "repo": own}, "base": {"ref": "staging"}, "user": bot}
+    assert pull_text.release_of(pull, "o/r")
+    assert pull_text.release_of({**pull, "head": {"ref": "staging", "repo": own}, "base": {"ref": "main"}}, "o/r")
+    assert not pull_text.release_of({**pull, "user": {"type": "User"}}, "o/r")  # a person's or session's
+    assert not pull_text.release_of({**pull, "head": {"ref": "develop", "repo": {"full_name": "x/r"}}}, "o/r")
+    assert not pull_text.release_of({**pull, "base": {"ref": "main"}}, "o/r")  # develop -> main is no release pair
+    assert not pull_text.release_of({**pull, "head": {"ref": "feature", "repo": own}}, "o/r")
+
+
+def test_a_repository_without_the_lines_requires_neither() -> None:
+    plain = Rule(en=4, de=4, labels=True, source="here")
+    assert codes("A title", SUMMARY + DETAILS, rule=plain) == []
+    assert codes("A title", SUMMARY + DETAILS, rule=text_rules.TEAM) == ["summary_too_long"]
+
+
+def test_a_pull_request_text_without_anything_is_refused() -> None:
+    assert codes(TITLE, "") == ["summary_missing"]
+    assert codes("Hub", "  ") == ["title_prefix", "summary_missing"]
+
+
+def test_the_merge_message_names_the_codes_and_the_fix() -> None:
+    found = text_rules.pull_request(
+        "Hub", SUMMARY + DETAILS, RULE or text_rules.TEAM, markdown_only=False, release=False
+    )
+    text = pull_text.merge_message(found)
+    assert text.startswith("comment_rules=section_missing,title_prefix: The title or text of the pull request breaks")
+    assert "github.update_pull_request" in text
+    assert text.isascii()
+
+
+def test_a_pull_request_with_500_or_more_files_has_its_own_docs_only_wording() -> None:
+    """Review 2 of #1142: such a pull request is not Markdown-only by its count (CONTRIBUTING.md), and the refusal of a
+    docs-only impact says so instead of claiming files other than Markdown."""
+    docs = SUMMARY + "Production impact: none - docs only\n\n" + DEPENDS + DETAILS
+    found = text_rules.pull_request(TITLE, docs, RULE or text_rules.TEAM, markdown_only=False, release=False, many=True)
+    assert [item.code for item in found] == ["docs_only_impact"]
+    assert "changes 500 or more files" in found[0].text
+    assert "changes files other than Markdown" not in found[0].text
+    assert text_rules.MANY_FILES == pull_text.CEILING

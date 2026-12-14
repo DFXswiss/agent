@@ -3,15 +3,17 @@ with a `read_resource` is recorded before its answer leaves the hub, and repeats
 rows the request pipeline writes for writes (`agent_hub.http.writelog`) go through the same windows.
 
 A **read key** is everything an audit row of a read says except its time - action, result, actor kind and ID, agent,
-device, organization, workgroup, task, session, target and detail - plus a fingerprint of the whole query (`query_key`),
-so reading many pages, cursors or filters is many rows. The first read of a key opens a window of `window` seconds (300
-by default) and is appended at once (`ReadLog.admit`, a worker thread of the request; the request pipeline answers `503
-unavailable` when that fails, so no read leaves without its row). Every further read of the key inside the window waits
-until the first row is stored and only counts. When the window ends - the sweeper runs every `sweep` seconds, `flush`
-and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the IDs of the first row and the detail
-`{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open: beyond that the oldest are ended early.
-Nothing is dropped; a process that is killed (not stopped) loses the repeat counts of its open windows, never the first
-row of a key.
+device, organization, workgroup, task, session, target and detail - plus a fingerprint of the query (`query_key`), so
+reading many pages or filters is many rows. A polled feed's position parameters (the route's `read_cursor`: `after`,
+`cursor`; never `before`, which pages back through history) are left out of the fingerprint: a reader polling one feed
+with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). The first read of a key opens a
+window of `window` seconds (300 by default) and is appended at once (`ReadLog.admit`, a worker thread of the request;
+the request pipeline answers `503 unavailable` when that fails, so no read leaves without its row). Every further read
+of the key inside the window waits until the first row is stored and only counts. When the window ends - the sweeper
+runs every `sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the
+IDs of the first row and the detail `{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
+beyond that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
+counts of its open windows, never the first row of a key.
 
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the
@@ -35,7 +37,7 @@ import hashlib
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
@@ -108,12 +110,20 @@ def read_row(
 Key = tuple[Any, ...]
 
 
-def query_key(query_string: bytes) -> str:
-    """A fingerprint of the whole query (order of the parameters ignored): pages, cursors and filters are different
-    reads."""
+def query_key(query_string: bytes, positions: Iterable[str] = ()) -> str:
+    """A fingerprint of the query (order of the parameters ignored): pages and filters are different reads. The
+    parameters in `positions` (the route's `read_cursor`: where a reader stands in a feed) are left out, so the polls
+    of one feed by one reader with a moving position are one key (ADR-063 section 3, addendum of 2026-12-14)."""
     if not query_string:
         return ""
-    pairs = sorted(parse_qsl(query_string.decode("latin-1"), keep_blank_values=True))
+    left_out = frozenset(positions)
+    pairs = sorted(
+        (name, value)
+        for name, value in parse_qsl(query_string.decode("latin-1"), keep_blank_values=True)
+        if name not in left_out
+    )
+    if not pairs:
+        return ""
     return hashlib.sha256(urlencode(pairs).encode("latin-1")).hexdigest()[:32]
 
 

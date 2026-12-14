@@ -63,7 +63,7 @@ def export_files(context: ControlContext, request: Request) -> Response:
     session = _session(context, request.params["id"])
     rule = request.data.get("exclude")
     leave_out = None
-    if rule is not None:  # an export that leaves the device into the hub's storage (a handed-over run's workspace)
+    if rule is not None:  # an export into the hub's storage (no runner orders one since the ADR-631 addendum)
         leave_out = contexts.exclude_of(rule, context_route.written_files(context, session.id)).picture_path
     try:
         exported = files.export_tar(

@@ -58,8 +58,9 @@ It builds on
   `zsh`, Homebrew in `PATH`, passwordless `sudo`), jobs in `/var/db/agent-mac/jobs`, the mirror's files belong to the
   account.
   The runner reads every answer as untrusted (`agent_runner.workvm.jobs`).
-- Every command is a `workvm.run` record (13-work-vm.md §8) with the `mac_id` as `workvm_id`; long output is kept as an
-  encrypted log like a work VM job's.
+- Every command is a `workvm.run` record (13-work-vm.md §8) with the `mac_id` as `workvm_id`; the final record of a long
+  output names its log `{bytes, kept: "machine"}`: the complete output stays on the Mac until it is released and
+  erased, the hub stores no full log (ADR-080, addendum of 2026-12-12).
 - `workvm_status` with `target: "mac"` answers `{mac, jobs}`: `mac` null or `{mac_id, state: "assigned"|"releasing",
   scope, box, model, chip, cpus, memory_gib, disk_gib, account, purpose, until, created_at, last_used_at}`.
 - `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.
@@ -115,8 +116,8 @@ It builds on
   device), `task_closed` (the desired state names the task closed), `credit_exhausted` (platform device; a box cannot
   be paused like a VM), `failed` (the box did not answer for `MAC_LOST_SECONDS`, default 300, or the account could not
   be created).
-- On release: open runs recorded (`lost` while running), log captures awaited (at most 300 s), the allocation
-  `released`, `mac.state` `released` with `runtime_ms`, then the box's erase starts at once.
+- On release: open runs recorded (`lost` while running; no log is captured or awaited, ADR-080 addendum of 2026-12-12),
+  the allocation `released`, `mac.state` `released` with `runtime_ms`, then the box's erase starts at once.
   Shielded from cancellation.
 - Daemon task `mac` (every 30 s): idle, expiry, lost boxes, credit, then the erase pass.
   Reconcile step `mac` (order 46):

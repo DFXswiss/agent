@@ -6122,6 +6122,9 @@
             "current": {
               "type": "boolean",
               "description": "the hub's decision, on its own clock, whether the state may be shown as it is: merged always, clean, conflict and closed while the report that read them is at most 15 minutes old, checking never; a client reads a state that is not current fresh through a device, except the state of a link with an outcome, which no client reads by itself (agent-platform never, the web only on a person's \"Check again\"; contracts/changes/PR-LINKS.md)"
+            },
+            "text": {
+              "$ref": "#/$defs/pr_text"
             }
           },
           "required": [
@@ -6137,6 +6140,54 @@
           "type": "null"
         }
       ]
+    },
+    "pr_text": {
+      "description": "whether the pull request's title and text keep the binding rule of its repository (CONTRIBUTING.md \"Pull request text\", ADR-702 as amended on 2026-12-14), as the watching device last judged them: codes empty when they keep it, else the refusal codes of the comment gate (text_rules.CODES); checked_at the hub's time of that report; null while no report judged them (also a device or pull request whose rule or changed files could not be read)",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "codes": {
+              "$ref": "#/$defs/pr_text_codes"
+            },
+            "checked_at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "codes",
+            "checked_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pr_text_codes": {
+      "description": "the codes of the rules a pull request's title and text break, empty when they keep the rule (text_rules.CODES)",
+      "type": "array",
+      "maxItems": 13,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "details_unclosed",
+          "summary_missing",
+          "summary_labels",
+          "summary_too_long",
+          "section_unknown",
+          "section_repeated",
+          "section_too_long",
+          "section_missing",
+          "docs_only_impact",
+          "title_prefix",
+          "review_mixed",
+          "review_unmarked",
+          "local_ci_report_invalid"
+        ]
+      }
     },
     "pr_untold": {
       "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
@@ -7139,6 +7190,10 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "by_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "const": true
         }
       },
       "required": [
@@ -7259,6 +7314,15 @@
         },
         "head_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "change_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; with none every other fact is its failing value (not read)",
+          "type": "string",
+          "enum": [
+            "markdown",
+            "tests",
+            "none"
+          ]
         }
       },
       "required": [

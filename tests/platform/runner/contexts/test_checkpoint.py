@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import random
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -514,6 +515,24 @@ def test_upload_refusals_and_transport_errors(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_log_an_older_runner_sealed_is_never_sent(rig: Rig) -> None:
+    """ADR-080, addendum of 2026-12-12: the hub stores no full log. A log an older runner sealed into the cache before
+    the update ends `refused` without any request to the hub."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        worker = Checkpointer(ck.contexts)
+        assert await taken(ck, sid) == "taken"
+        [obj] = await objects(ck)
+        requests = list(ck.hub.targets)
+        assert await worker.upload(replace(obj, kind="log")) == "refused"
+        assert ck.hub.targets == requests
+        assert (await objects(ck))[0].state == "refused"
+        assert any("upload_skipped code=log_not_kept kind=log" in line for line in ck.lines)
+
+    run(rig, body)
+
+
 def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) -> None:
     """2026-12-09: every periodic checkpoint of a session over the hub's 32 MiB sent 30 MiB before its refusal. The
     limit a refusal of scope `object` names is kept for that session; its later checkpoint above it is not sent, one
@@ -707,15 +726,22 @@ async def turn_start(ck: CKit, sid: str) -> None:
     await observe(ck, sid, state="prompt_accepted", prompt_id=str(uuid.uuid4()), at=AT)
 
 
-def test_a_short_turn_after_a_long_idle_gets_one_checkpoint_at_its_end(rig: Rig) -> None:
+TURN_ENDS = ["idle", "suspended"]
+"""States that end a turn and mark it ended (`contexts.session_state.CHECKPOINT_STATES`): an idle session and a
+suspended one that a queued prompt resumes."""
+
+
+@pytest.mark.parametrize("ended", TURN_ENDS)
+def test_a_short_turn_after_a_long_idle_gets_one_checkpoint_at_its_end(rig: Rig, ended: str) -> None:
     """2026-12-13/14: a session idle for longer than the interval got a periodic checkpoint seconds after its next
     prompt (session 01a265b0: working 10:28:03, saved 10:28:14, idle 10:28:20, saved 10:28:42), so every short turn
-    left two full copies. The interval counts working time: the turn's end alone takes its checkpoint."""
+    left two full copies. The interval counts working time: the turn's end alone takes its checkpoint - also after a
+    turn that ended with the session suspended."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, interval_s=600.0)
         worker = Checkpointer(ck.contexts)
-        await observe(ck, sid, state="idle", at=AT)
+        await observe(ck, sid, state=ended, at=AT)
         assert await worker.round() == 1
         assert len(await objects(ck)) == 1
         await idle_for(env, sid, 3600)
@@ -764,6 +790,72 @@ def test_a_guest_working_in_the_middle_of_a_turn_does_not_move_the_clock(rig: Ri
         await observe(ck, sid, state="working", claude_session_id=str(uuid.uuid4()), at=AT)  # ... and its ID changes
         assert await worker.round() == 1  # its periodic checkpoint still comes
         assert len(await objects(ck)) == 2
+
+    run(rig, body)
+
+
+def test_a_prompt_accepted_inside_an_open_turn_does_not_move_the_clock(rig: Rig) -> None:
+    """Review 2 of #1135: text typed into the pane while the session works is accepted as a prompt of the open turn
+    (`agent_guest.prompts`), with no end of a turn before it. Only the prompt that opens a turn moves the clock, else
+    each such prompt pushed the periodic checkpoint of a long turn back by up to the interval."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        await idle_for(env, sid, 3600)
+        ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
+        await turn_start(ck, sid)  # opens the turn: the clock starts here
+        assert await worker.round() == 0
+        await idle_for(env, sid, 590)  # 590 s of work ...
+        await turn_start(ck, sid)  # ... a second prompt inside the same turn ...
+        assert await worker.round() == 0
+        await idle_for(env, sid, 20)  # ... and 20 s later the turn has worked 610 s
+        assert await worker.round() == 1  # its periodic checkpoint comes
+        assert len(await objects(ck)) == 2
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("ended", TURN_ENDS)
+def test_a_turn_opened_while_its_end_checkpoint_is_due_ends_the_mark(rig: Rig, ended: str) -> None:
+    """A queued prompt opens the next turn while the checkpoint of the turn before is still due: that prompt moves
+    nothing (`due_at`), and it still ends the mark of the ended turn, so a prompt typed into the open turn later does
+    not move the clock either."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state=ended, at=AT)
+        assert await worker.round() == 1
+        await idle_for(env, sid, 3600)
+        await observe(ck, sid, state=ended, at=AT)  # the end of a turn: its checkpoint is due ...
+        await turn_start(ck, sid)  # ... when the queued prompt opens the next turn
+        assert await worker.round() == 1  # the due checkpoint
+        await idle_for(env, sid, 590)
+        await turn_start(ck, sid)  # a prompt typed into the open turn
+        await idle_for(env, sid, 20)
+        assert await worker.round() == 1  # 610 s of work: the periodic checkpoint comes
+
+    run(rig, body)
+
+
+def test_a_row_from_before_the_turn_mark_keeps_the_interval_of_the_release_before(rig: Rig) -> None:
+    """A new formula, old data: the migration leaves `turn_ended` false on every existing row, so a session idle at the
+    update gets its periodic checkpoint at its next turn as before - once, never later."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.context_session SET turn_ended = false WHERE session_id = %s", (sid,))
+        await idle_for(env, sid, 3600)
+        ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
+        await turn_start(ck, sid)
+        assert await worker.round() == 1
 
     run(rig, body)
 

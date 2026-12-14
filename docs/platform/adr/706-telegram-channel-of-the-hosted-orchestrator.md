@@ -48,6 +48,7 @@ with it only in the web chat of that task.
 [ADR-098](098-working-modes.md) §5 made every message of the mode
 `notifications` content-free and refused replies by mail or Telegram as instructions (§ "Alternatives considered").
 The hub holds no content and no credential value (zero knowledge, [§5 Punkt 2](../KONZEPT.md#k-5-b2)).
+Since rule E-83 (2026-12-14) with one exception outside this ADR: the key of the hub's read-only GitHub App and the state of the core repositories' pull requests ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 The legacy
 `src/agent_cli/telegram_act.py` posts a local status line from an environment-configured bot; it has a different job
 (a local tool's page, no conversation) and is not reused.

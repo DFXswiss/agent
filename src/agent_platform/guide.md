@@ -957,7 +957,9 @@ The session then reports, ending with `result: ❗ …` when your user has to ac
 
 ```sh
 agent-platform task create --wg <wg_id> --text - --monitor 5m  < prompt.txt   # = --mode monitor, check every 5 min
-agent-platform monitor list                     # every monitor you read: one line each (state, interval, open hits);
+agent-platform monitor list                     # every monitor you read: a first line with the hub's figures
+                                                # (total <n>: running, degraded, stale, paused, off), then one line
+                                                # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
@@ -1052,8 +1054,8 @@ branch, spec 16 section 18.2): they run under the repository's fixed task withou
 `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
 `log` with its size); `test show` adds the last 8 KiB of the output (`tail`) only for a run whose event was written
-before 2026-12-12 (the platform stores no output since; the session got it with the run's answer, and a longer
-output is in the run's `log`) and, once the run ended, its memory
+before 2026-12-12 (the platform stores no output since; the session got it with the run's answer; the run's
+`log` names only the size of a longer output and where it stays, the hub keeps no full log) and, once the run ended, its memory
 timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none).
@@ -2269,6 +2271,8 @@ top-up.
 With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
+A credit of kind `purchase` is credit the organization bought; one of kind `referral` is the referral credit for customers the organization's user invited with a platform invitation (ADR-1104): 10 % of each VM charge of such a customer that bought credit paid, without a time limit, booked together for all charges since the last one.
+Its `referral_invite_ids` name those invitations, as `platform list` shows them.
 
 `costs overview` and `costs person` are the cost monitoring of an organization (ADR-1010), for every member: the
 **real costs** (`real_micro_usd`: the charges booked to the credit, `tokens` and `runtime`) and the **computed costs**

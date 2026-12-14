@@ -132,7 +132,6 @@ class MacWorld:
     sleeps: list[float] = field(default_factory=list)
     on_sleep: Callable[[MacWorld], Any] | None = None
     exhausted: set[str] = field(default_factory=set)
-    capture: Any = None
     offers: list[tuple[str, str]] = field(default_factory=list)
     """The screens offered (box name, problem) while a box waits for a click in Setup Assistant."""
     offer_error: Exception | None = None
@@ -145,6 +144,8 @@ class MacWorld:
     workspace: dict[str, bytes] = field(default_factory=dict)
     exports: list[str] = field(default_factory=list)
     known: list[int | None] = field(default_factory=list)
+    excludes: list[Mapping[str, Any] | None] = field(default_factory=list)
+    """The `exclude` rule of each export (the shared `FakeGuest` records it; a Mac's mirror never names one)."""
     transferred: list[int] = field(default_factory=list)
     old_guest: Exception | None = None
     also_omit: list[str] = field(default_factory=list)
@@ -277,7 +278,6 @@ class MacWorld:
             sleep=sleep,
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
-            capture=world.capture,
             offer_screen=offer_screen,
         )
 

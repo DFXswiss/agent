@@ -31,7 +31,7 @@
       "maxItems": 100000
     },
     "excluded": {
-      "description": "Only when the request named exclude (ADR-072 addendum 2026-12-12): how many entries the rule left out (neither sent nor listed); a caller that needs the exact workspace - the copy of a handed-over run - keeps its work local when it is above zero.",
+      "description": "Only when the request named exclude (ADR-072 addendum 2026-12-12): how many entries the rule left out (neither sent nor listed); a caller that needs the exact workspace keeps its work local when it is above zero (an export of workspace files into the hub's storage, which no runner orders since the ADR-631 addendum of 2026-12-12).",
       "$ref": "../common.json#/$defs/count"
     }
   },
