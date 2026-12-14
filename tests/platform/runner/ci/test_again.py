@@ -407,6 +407,72 @@ def test_after_a_restart_a_light_check_whose_retry_passed_stays_a_success(tmp_pa
     assert not any(description.startswith("retry") for _state, description in _statuses(github2, "agent/unit"))
 
 
+def _restarted(
+    tmp_path: Path, schedule: dict[str, Any] | None, keys: dict[str, str], link: JoinLink, clock: list[float]
+) -> tuple[Controller, JoinLink, FakeGitHub, list[float]]:
+    """The controller restarted on the same spool, its runner the same (`keys`, `results`)."""
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, schedule)
+    link2 = JoinLink(schedule, keys, link.results)
+    link2.next_check = 10
+    restarted.link = link2
+    clock2[0] = clock[0]
+    return restarted, link2, github2, clock2
+
+
+def test_after_a_restart_a_check_that_used_its_runs_gets_no_fresh_budget(tmp_path: Path) -> None:
+    """Review 1 round 4 of #1061: the bound was used up (2 of 2 runs, both `upstream_error`); after a restart the
+    re-queued light check joins the last error under its key - and the schedule must not run it a third time."""
+    schedule = {**SCHEDULE, "attempts": 2, "backoff_s": [0]}
+    keys: dict[str, str] = {}
+    control, _link, github, clock, _logs = _scene(tmp_path, schedule)
+    link = JoinLink(schedule, keys, {})
+    control.link = link
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="upstream_error", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    clock[0] += 10.0
+    _tick(control, poll=False)  # run 2 of 2
+    link.finish("ck-000000000003", "error", reason="upstream_error", duration_ms=0, summary=None)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    final = ("error", "error (upstream_error) after 2 attempts")
+    assert _statuses(github, "agent/unit")[-1] == final
+    restarted, link2, github2, clock2 = _restarted(tmp_path, schedule, keys, link, clock)
+    _tick(restarted)
+    for _ in range(3):
+        clock2[0] += 400.0
+        _tick(restarted)
+    unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
+    assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]  # the join of the last run, and nothing after it
+    assert _statuses(github2, "agent/unit")[-1] == final
+    assert not any(description.startswith("retry") for _state, description in _statuses(github2, "agent/unit"))
+
+
+def test_after_a_restart_an_error_judged_without_a_schedule_does_not_run_again(tmp_path: Path) -> None:
+    """Review 1 round 4 of #1061: an `error` judged without a schedule (an older hub; or the late unjudged path) is
+    final; a restart that brings the hub's schedule must not run it again by itself."""
+    keys: dict[str, str] = {}
+    control, _link, github, clock, _logs = _scene(tmp_path, None)
+    link = JoinLink(None, keys, {})
+    control.link = link
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("error", "error (vm_lost)")
+    restarted, link2, github2, clock2 = _restarted(tmp_path, SCHEDULE, keys, link, clock)
+    _tick(restarted)
+    for _ in range(3):
+        clock2[0] += 400.0
+        _tick(restarted)
+    unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
+    assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit"]  # joined the old error; no run #1
+    assert _statuses(github2, "agent/unit")[-1] == ("error", "error (vm_lost)")
+
+
 def test_after_a_restart_a_new_command_runs_a_heavy_error_check_anew(tmp_path: Path) -> None:
     """Review 1 round 3 of #1061: a heavy check ended `vm_lost`; the controller restarts within the hour; a person's
     new command must run it anew under the next key - joining the first key would hand back the old `error` at once

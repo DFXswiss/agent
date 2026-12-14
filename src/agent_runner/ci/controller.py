@@ -463,6 +463,10 @@ class Run:
     is known (`_again`, Review 1 of #1061)."""
     unjudged_since: float | None = None
     """When the end was kept (the controller's clock): after `UNJUDGED_KEEP_S` it is judged as without a schedule."""
+    final: bool = False
+    """An `error` end judged for good (`_again`: the bound reached, a reason the schedule does not list, no schedule, a
+    heavy check): the schedule never runs the check again; the ledger keeps it (`ended`), so neither does a restarted
+    controller. A person's new command clears it (`_order_again`, `_new_run`)."""
     again: tuple[str, int] | None = None
     """The reason of the end after which the hub's schedule queued the check again, and the schedule's `attempts`: its
     status "retry N/M after REASON" (`again_status`); the ledger keeps it, so a restart shows the same status."""
@@ -800,6 +804,9 @@ def orphan_of(value: object) -> Orphan | None:
 EndedKey = tuple[str, int, str, str, str]
 """An ended run of the ledger (`Controller.ended_runs`): repository key, pull request number, head SHA, digest of the
 definition and check name."""
+Ended = tuple[int, str, int, bool]
+"""What the ledger keeps of an ended run: its attempt (`Run.attempt`), end state, the schedule's count (`Run.tries`)
+and whether its `error` was judged for good (`Run.final`)."""
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
@@ -1133,7 +1140,7 @@ class Controller:
     """The hub's retry schedule of checks as the runner handed it on this tick (`_ask_retry`, `area.schedule_of`):
     `attempts`, `backoff_s`, `reasons`; None - an older hub or runner, or a runner that did not answer - repeats
     nothing (`_again`)."""
-    ended_runs: dict[EndedKey, tuple[int, str]] = field(default_factory=dict)
+    ended_runs: dict[EndedKey, Ended] = field(default_factory=dict)
     """Ended runs of an earlier start whose key a restart must know: the attempt (`Run.attempt`) and the end state, from
     the ledger (`ended`), taken up by `_new_run` (Review 1 round 3 of #1061)."""
     schedule_known: bool = False
@@ -1369,12 +1376,12 @@ class Controller:
         """The ended runs whose key a restart must know (`ended_runs`): of every followed head each run that ended under
         a later key than the first (`Run.attempt`) or ended `error`, and the entries of an earlier start no run took up
         yet (`_new_run`; `_prune_ended` drops those of a closed pull request or an older head)."""
-        found: dict[EndedKey, tuple[int, str]] = dict(self.ended_runs)
+        found: dict[EndedKey, Ended] = dict(self.ended_runs)
         for head in self.heads.values():
             for run in head.runs:
                 if run.state in FINAL and (run.attempt or run.state == "error"):
                     key = (head.repository.key, head.number, head.sha, head.version, run.check.name)
-                    found[key] = (run.attempt, run.state)
+                    found[key] = (run.attempt, run.state, run.tries, run.final)
         return [
             {
                 "repo": repo,
@@ -1384,8 +1391,11 @@ class Controller:
                 "name": name,
                 "attempt": attempt,
                 "state": state,
+                # the schedule's count and its judgement go with the key: a restart never gives a fresh budget
+                **({"tries": tries} if tries else {}),
+                **({"final": True} if final else {}),
             }
-            for (repo, number, sha, version, name), (attempt, state) in sorted(found.items())
+            for (repo, number, sha, version, name), (attempt, state, tries, final) in sorted(found.items())
         ]
 
     def _load_ended(self, entries: object) -> None:
@@ -1397,8 +1407,14 @@ class Controller:
             repo, number, sha, version, name, attempt, state = (
                 entry.get(key) for key in ("repo", "number", "sha", "version", "name", "attempt", "state")
             )
+            # `tries` and `final` are absent when 0 and False (and in a ledger of an earlier version); `tries` takes the
+            # bounds of `_attempts_of`: a positive count
+            tries, final = entry.get("tries"), entry.get("final", False)
+            counted = tries is None or (isinstance(tries, int) and not isinstance(tries, bool) and tries >= 1)
             if (
-                isinstance(repo, str)
+                counted
+                and isinstance(final, bool)
+                and isinstance(repo, str)
                 and self.config.repository(repo) is not None
                 and isinstance(number, int)
                 and not isinstance(number, bool)
@@ -1414,7 +1430,8 @@ class Controller:
                 and attempt >= 0
                 and state in FINAL
             ):
-                self.ended_runs[(repo.lower(), number, sha, version, name)] = (attempt, str(state))
+                count = 0 if tries is None else int(tries)
+                self.ended_runs[(repo.lower(), number, sha, version, name)] = (attempt, str(state), count, final)
 
     def _prune_ended(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Forget the ended runs of an earlier start whose pull request is closed or has another head now."""
@@ -1427,15 +1444,20 @@ class Controller:
         that ended under an earlier start (`ended_runs`, Review 1 round 3 of #1061): an unordered run (a light check
         queued again after the restart) asks for that key, so the runner joins its result - a success after a retry
         stays a success; a run a person's new command orders for a check whose run ended `error` takes the next key,
-        so it runs anew instead of joining the error (`_order_again`)."""
+        so it runs anew instead of joining the error (`_order_again`). The unordered run also takes the schedule's count
+        and judgement of the ended one (`Run.tries`, `Run.final`, Review 1 round 4): a restart never gives a check a
+        fresh budget of runs, nor runs again by itself one that was judged for good; a new command starts anew."""
         run = Run(check, now, want=("pending", "queued"), ordered=ordered)
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found = self.ended_runs.pop(key, None)
         if found is not None:
-            attempt, state = found
-            run.attempt = attempt + 1 if ordered and state == "error" else attempt
-            if run.attempt != attempt:
+            attempt, state, tries, final = found
+            again = ordered and state == "error"
+            run.attempt = attempt + 1 if again else attempt
+            if again:
                 self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
+            else:
+                run.tries, run.final = tries, final
         return run
 
     def _save_ledger(self) -> None:
@@ -2051,7 +2073,7 @@ class Controller:
         comment like every check; a person's command is what starts it, never the controller by itself."""
         run.attempt += 1
         run.tries, run.not_before, run.not_before_wall, run.unjudged = 0, None, None, None
-        run.unjudged_since, run.again = None, None
+        run.unjudged_since, run.again, run.final = None, None, False
         run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
         run.audited = False
         run.queued_at = self.clock()
@@ -2318,6 +2340,13 @@ class Controller:
         )
         self._again(head, run)
 
+    @staticmethod
+    def _name_attempts(run: Run) -> None:
+        """The `error` of a check the schedule ran more than once names its runs ("... after N attempts")."""
+        if run.tries and run.want is not None:
+            state, description = run.want
+            run.want = (state, f"{description} after {run.tries + 1} attempts")
+
     def _again(self, head: Head, run: Run) -> None:
         """Carry out the hub's retry schedule (`schedule`, contracts/changes/CI-RETRY.md) for a check that just ended
         and was audited: one that ended `error` with a reason the schedule lists and ran fewer than its `attempts`
@@ -2329,14 +2358,20 @@ class Controller:
         ADR-863), so after an `error` it runs again only by a new command (`_order_again`). The device decides none of
         this: the hub sent the reasons, the bound and the waits (KONZEPT E-76, ADR-820 section 4)."""
         schedule = self.schedule
-        if run.state != "error" or schedule is None or run.reason not in schedule["reasons"]:
+        if run.state != "error":
+            return
+        if run.final:  # judged for good before a restart of the controller (`ended`): never again by the schedule
+            self._name_attempts(run)
+            return
+        if schedule is None or run.reason not in schedule["reasons"]:
+            run.final = True
             return
         if run.check.heavy:
+            run.final = True
             return  # ADR-902: a heavy suite starts only by a person's hand, also again (`_order_again`)
         if run.tries + 1 >= schedule["attempts"]:
-            if run.tries and run.want is not None:
-                state, description = run.want
-                run.want = (state, f"{description} after {run.tries + 1} attempts")
+            run.final = True
+            self._name_attempts(run)
             return
         waits = schedule["backoff_s"]
         wait = waits[min(run.tries, len(waits) - 1)]
