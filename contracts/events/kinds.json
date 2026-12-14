@@ -146,6 +146,30 @@
       "device_pull": false
     },
     {
+      "kind": "type.profile",
+      "body": "events/type.profile.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
+      "kind": "topic.key",
+      "body": "events/topic.key.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "whiteboard.entry",
       "body": "events/whiteboard.entry.json",
       "scopes": [

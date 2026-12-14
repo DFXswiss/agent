@@ -86,11 +86,12 @@ SPEC_GUEST = {
     # known and omitted: contracts/changes/FIX-02.md
     # exclude: the hub's rule of what leaves into its storage (contracts/changes/BROWSER-NO-PICTURES.md)
     ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head exclude", "files skipped omitted excluded"),
-    # context checkpoints: contracts/changes/KOR-33.md; exclude: contracts/changes/BROWSER-NO-PICTURES.md
+    # context checkpoints: contracts/changes/KOR-33.md; trees and unsaved: contracts/changes/CONTEXT-NO-WORKSPACE.md;
+    # exclude: contracts/changes/BROWSER-NO-PICTURES.md
     ("POST", "/v1/sessions/{id}/context/export"): (
-        "workspace_max_bytes transcript_max_bytes exclude",
+        "workspace_max_bytes transcript_max_bytes trees exclude",
         "v agent_kind agent_version claude_session_id session_id task_id cwd created_at transcript_files workspace"
-        " workspace_files workspace_bytes",
+        " workspace_files workspace_bytes workspace_omitted unsaved",
     ),
     ("POST", "/v1/contexts/{id}/stage"): ("", "files bytes"),
     ("POST", "/v1/sessions/{id}/pings"): ("ping_id kind level ref", ""),

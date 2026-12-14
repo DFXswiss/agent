@@ -21,8 +21,11 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from agent_guest import contexts as guest_contexts
+from agent_guest.files import FilesError
 from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv, install
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.sync.http import HubTransportError
 
 from ..prompts.kit import CLAUDE_ID, PKit, PromptGuest, setup
@@ -62,6 +65,13 @@ TURN = (
 CONVERSATION = f"transcript/projects/{SLUG}/{CLAUDE_ID}.jsonl"
 
 
+def bulky(content: bytes, **overrides: Any) -> bytes:
+    """A context archive whose conversation carries `content` (a large tool result of its companion directory): a
+    checkpoint holds no workspace, so a large checkpoint is a large conversation (ADR-072 addendum 2026-12-12)."""
+    extra: list[tuple[str, bytes | None]] = [(f"transcript/projects/{SLUG}/{CLAUDE_ID}/tool-results/blob.bin", content)]
+    return archive(extra=extra, **overrides)
+
+
 def tar_bytes(members: list[tuple[str, bytes | None]]) -> bytes:
     """A PAX tar of `(path, content)`; content None is a directory."""
     out = io.BytesIO()
@@ -87,8 +97,10 @@ def archive(
     extra: list[tuple[str, bytes | None]] | None = None,
     **overrides: Any,
 ) -> bytes:
-    """A context archive as the guest exports it (ADR-072 section 2)."""
-    files = {"notes.txt": b"hello"} if work is None else work
+    """A context archive as an older guest exports it (ADR-072 section 2): with its workspace below `work/`, which the
+    runner leaves out before it seals anything (`gitpart.strip`, ADR-072 addendum 2026-12-12). By default the
+    workspace holds nothing git does not hold: the checkpoint is complete (`git`)."""
+    files = {} if work is None else work
     members: list[tuple[str, bytes | None]] = [
         ("context.json", json.dumps(context if context is not None else context_json(**overrides)).encode()),
         ("transcript", None),
@@ -108,7 +120,12 @@ class ContextGuest(PromptGuest):
     export_keys: dict[str, str | None] = field(default_factory=dict)
     """The folder key each export named."""
     export_rules: dict[str, Mapping[str, Any] | None] = field(default_factory=dict)
-    """The rule of what stays out each export named (the hub's `contexts.exclude`; None for an older guest)."""
+    """The rule of what stays out each export named (the hub's `contexts.exclude`, as a field or inside the body; None
+    for an older guest)."""
+    trees: dict[str, list[dict[str, Any]] | None] = field(default_factory=dict)
+    """The `trees` each export named (a guest with `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12)."""
+    bodies: dict[str, bytes | None] = field(default_factory=dict)
+    """The request body each export sent as bytes (built once in the worker process, `offload.export_body`)."""
 
     async def export_context(
         self,
@@ -119,10 +136,14 @@ class ContextGuest(PromptGuest):
         transcript_max_bytes: int,
         exclude: Mapping[str, Any] | None = None,
         folder_key: str | None = None,
+        body: bytes | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         self.export_keys[sid] = folder_key
-        self.export_rules[sid] = exclude
+        self.bodies[sid] = body
+        sent = None if body is None else json.loads(body)
+        self.trees[sid] = None if sent is None else sent["trees"]
+        self.export_rules[sid] = exclude if sent is None else sent.get("exclude")
         data = self.archives[sid]
         for start in range(0, len(data), 65536):
             await write(data[start : start + 65536])
@@ -134,8 +155,22 @@ class ContextGuest(PromptGuest):
         self.folder_keys[sid] = folder_key
         body = b"".join([piece async for piece in data])
         assert len(body) == size
+        done = real_stage(sid, body)
         self.staged[sid] = body
-        return {"files": 1, "bytes": size}
+        return done
+
+
+def real_stage(sid: str, body: bytes) -> dict[str, Any]:
+    """The guest's own stage of an archive (`agent_guest.contexts.stage`) in a scratch directory: the double refuses
+    what the guest refuses (REVIEW.md "a double that drifts" - review 1 of #1042 found a top-level `git.json` the
+    double took and the guest refused), with the guest's code as `GuestRefused`."""
+    root = Path(tempfile.mkdtemp(prefix="ctx-stage-"))
+    try:
+        return guest_contexts.stage(str(root), sid, io.BytesIO(body), now=0.0)
+    except FilesError as error:
+        raise GuestRefused("context_stage", 400, error.code) from None
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 @dataclass

@@ -75,17 +75,21 @@ The hub decides what a checkpoint leaves out and the devices apply it:
   above zero, a handed-over run's copy is not made and the run stays on its device, so it never gets another workspace
   (fixture `valid/with-excluded.json`).
 
-Open point for the owner (ADR-072 addendum, point 6): a picture a script saves at any path and `workvm_sync from_vm`
-brings back still goes into a checkpoint. Two ways would close it, neither is built: a hub rule over the picture files
-git does not hold (`gitpart.reduce` already leaves out what the pushed commit holds, so repository images stay; it would
-drop Playwright screenshots and also new or changed image files not yet pushed), or a mark on the files import of the
-sync (`agent_runner.workvm.manager._import`) so that the guest records the imported pictures like the files of the
+A checkpoint holds no workspace (change `CONTEXT-NO-WORKSPACE`, ADR-072 addendum "a checkpoint holds no workspace" of
+the same day), so in a checkpoint the rule reaches the conversation alone; its workspace fields serve the files export
+above. Open point for the owner (ADR-072 addendum "a checkpoint holds no picture", point 6): a picture a script saves at
+any path and `workvm_sync from_vm` brings back no longer goes into a checkpoint, but still into the copy of a
+handed-over `test.run` when it lies outside the places the rule names. Two ways would close it, neither is built: a
+hub rule over the picture files git does not hold (repository images would stay; it would drop Playwright screenshots
+and also new or changed image files not yet pushed), or a mark on the files import of the sync
+(`agent_runner.workvm.manager._import`) so that the guest records the imported pictures like the files of the
 screenshot tools (a new import field with its compatibility path on both runner targets).
 
 Compatibility of the checkpoint rule: hub first. A runner of this release takes no checkpoint while its hub sends no
-`contexts.exclude`. A guest with `CHECKPOINT-EXCLUDE` applies the rule at its export; for a guest of an older golden the
-runner applies it to the archive (`agent_runner.contexts.gitpart.reduce`: the screenshot directories and picture
-downloads are left out and every picture of a conversation line is replaced by the placeholder).
+`contexts.exclude`. A guest with `CHECKPOINT-EXCLUDE` applies the rule at its export (for a guest that also has
+`CONTEXT-NO-WORKSPACE` the rule travels in the request body with the trees); for a guest of an older golden the runner
+applies it to the archive (`agent_runner.contexts.gitpart.strip`: every picture of a conversation line is replaced by
+the placeholder; the workspace members leave anyway).
 
 Deviation bounded by the runner update: a runner of the previous release, until it is updated, still writes pictures
 into the hub - the JPEG of every `browser.action` event of its platform browser and the picture in its `verify`

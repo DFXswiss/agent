@@ -1,27 +1,30 @@
 """The archive walks of the context checkpoints in a process of their own (HOT-40).
 
-`archive.inspect` (the check of every checkpoint and restore) and `gitpart.reduce` / `gitpart.expand` (what git holds,
-HOT-37) walk an archive member by member in Python (`tarfile`): seconds of CPU for a workspace with tens of thousands
-of files. Run in a thread of the daemon, as before, they held the interpreter lock (GIL) the daemon's event loop needs
+`archive.inspect` (the check of every checkpoint and restore), `gitpart.strip` (a checkpoint holds no workspace, ADR-072
+addendum 2026-12-12) and `gitpart.expand` (a checkpoint sealed before, HOT-37) walk an archive member by member in
+Python (`tarfile`), and the export request's body with the repositories' trees (`export_body`) decodes and encodes up
+to 100 000 paths as JSON: seconds of CPU for a workspace with tens of thousands of files, tens of milliseconds for
+the body. Run in a thread of the daemon, as before, they held the interpreter lock (GIL) the daemon's event loop needs
 after every socket operation; with four checkpoints at once (`checkpoint.EXPORTS_AT_ONCE`) the loop got its turn only
 every few seconds. Every task stood still meanwhile - also a transaction that held the outbox lock (reproduced: idle
-in its transaction for 3.4 s while holding it; on the device 27 s), so every outbox writer of the daemon waited
-behind it.
+in its transaction for 3.4 s while holding it; on the device 27 s), so every outbox writer of the daemon waited behind
+it.
 
 They run in worker processes now (`spawn`: a fresh interpreter, no copy of the daemon's threads or connections). The
 pool has `WORKERS` processes, is started at its first use and anew after a worker died (`BrokenProcessPool`: that
 walk fails and its caller retries it as any failed checkpoint or restore). The worker gets paths, limits and plain
-values and opens the files itself. The blob store (`gitpart.Blobs`) is opened in the worker with the root, key and
-limit of the daemon's store; its shared file lock (`in_use`) holds across processes, so the daemon's `evict` still
-removes nothing while a worker reads or writes blobs. The archives are scratch files sealed with the task's key
-(`sealfile`, ADR-776 section 2b); the worker gets the `Seal` of their directory with its arguments and binds it for the
-walk.
+values and opens the files itself. The blob store of the checkpoints before 2026-12-12 (`gitpart.Blobs`, read only by
+`expand`) is opened in the worker with the root, key and limit of the daemon's store; its shared file lock (`in_use`)
+holds across processes, so the daemon's `evict` still removes nothing while a worker reads blobs. The archives are
+scratch files sealed with the task's key (`sealfile`, ADR-776 section 2b); the worker gets the `Seal` of their
+directory with its arguments and binds it for the walk.
 """
 
 from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import multiprocessing
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor
@@ -30,8 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import sealfile
-from agent_runner.contexts import archive, gitpart
-from agent_runner.contexts.gittree import Base
+from agent_runner.contexts import archive, gitpart, gittree
 
 WORKERS = 2
 
@@ -55,22 +57,68 @@ def check_file(path: Path, limits: Any, seal: sealfile.Seal | None = None) -> ar
         sealfile.unbind(path.parent)
 
 
-def reduce_file(
+def strip_file(
     source: Path,
     target: Path,
     *,
-    bases: Sequence[Base],
-    root: Path,
-    key: bytes,
-    limit: int,
+    references: Sequence[gitpart.Reference],
+    trees: Mapping[str, bytes],
     limits: Any,
+    count: bool = True,
     seal: sealfile.Seal | None = None,
     exclude: Mapping[str, Any] | None = None,
-) -> gitpart.Reduction:
-    """`gitpart.reduce` with the daemon's blob store (runs in the worker process)."""
+) -> gitpart.Stripping:
+    """`gitpart.strip` (runs in the worker process); `trees` in their stored form (`gittree.encode`), decoded here;
+    `exclude` the hub's rule for the archive of a guest without `CHECKPOINT-EXCLUDE`."""
     _bind(source, seal)
     try:
-        return gitpart.reduce(source, target, bases, gitpart.Blobs(root, key, limit), limits, exclude=exclude)
+        plain = {directory: gittree.decode(packed) for directory, packed in trees.items()}
+        return gitpart.strip(source, target, references, plain, limits, count=count, exclude=exclude)
+    finally:
+        sealfile.unbind(source.parent)
+
+
+def export_body_of(
+    trees: Sequence[tuple[str, bytes, str]],
+    *,
+    workspace_max_bytes: int,
+    transcript_max_bytes: int,
+    dirs_max: int,
+    files_max: int,
+    exclude: Mapping[str, Any] | None = None,
+) -> bytes | None:
+    """The JSON body of the guest's export request with the `trees` (`(dir, stored tree, object format)` each, decoded
+    here) and, for a guest with `CHECKPOINT-EXCLUDE`, the hub's rule `exclude` (ADR-072 addendum 2026-12-12) - built
+    once, here, and sent as these bytes; None when the trees are above the request's limits (`dirs_max` directories,
+    `files_max` paths in all). Runs in the worker process: decoding and encoding up to 100 000 paths holds the
+    interpreter lock for tens of milliseconds (module docstring)."""
+    if len(trees) > dirs_max:
+        return None
+    found: list[dict[str, Any]] = []
+    paths = 0
+    for directory, packed, object_format in trees:
+        files = gittree.decode(packed)
+        paths += len(files)
+        if paths > files_max:
+            return None
+        found.append({"dir": directory, "files": files, "format": object_format})
+    body: dict[str, Any] = {
+        "workspace_max_bytes": workspace_max_bytes,
+        "transcript_max_bytes": transcript_max_bytes,
+        "trees": found,
+    }
+    if exclude is not None:
+        body["exclude"] = dict(exclude)
+    return json.dumps(body, separators=(",", ":")).encode("utf-8")
+
+
+def unreferenced_file(
+    source: Path, target: Path, *, limits: Any, references: str | None = None, seal: sealfile.Seal | None = None
+) -> None:
+    """`gitpart.unreferenced` (runs in the worker process)."""
+    _bind(source, seal)
+    try:
+        gitpart.unreferenced(source, target, limits, references)
     finally:
         sealfile.unbind(source.parent)
 
@@ -115,21 +163,51 @@ async def inspect(path: Path, limits: Any, *, seal: sealfile.Seal | None = None)
     return await _run(check_file, path, limits, seal)
 
 
-async def reduce(
+async def strip(
     source: Path,
     target: Path,
-    bases: Sequence[Base],
-    blobs: gitpart.Blobs,
+    references: Sequence[gitpart.Reference],
+    trees: Mapping[str, bytes],
     limits: Any,
     *,
+    count: bool = True,
     seal: sealfile.Seal | None = None,
     exclude: Mapping[str, Any] | None = None,
-) -> gitpart.Reduction:
-    """`gitpart.reduce` in a worker process (module docstring); `seal` the seal of the directory of both files;
-    `exclude` the hub's rule for the archive of an older guest (ADR-072 addendum 2026-12-12)."""
-    store = {"root": blobs.root, "key": blobs.key, "limit": blobs.limit}
+) -> gitpart.Stripping:
+    """`gitpart.strip` in a worker process (module docstring); `trees` in their stored form (`gittree.encode`: bytes,
+    which the daemon hands over without walking them); `seal` the seal of the directory of both files; `exclude` the
+    hub's rule for the archive of a guest without `CHECKPOINT-EXCLUDE` (ADR-072 addendum 2026-12-12)."""
     rule = None if exclude is None else dict(exclude)
-    return await _run(reduce_file, source, target, bases=list(bases), limits=limits, seal=seal, exclude=rule, **store)
+    return await _run(
+        strip_file, source, target, references=list(references), trees=dict(trees), limits=limits, count=count,
+        seal=seal, exclude=rule,
+    )  # fmt: skip
+
+
+async def export_body(
+    trees: Sequence[tuple[str, bytes, str]],
+    *,
+    workspace_max_bytes: int,
+    transcript_max_bytes: int,
+    dirs_max: int,
+    files_max: int,
+    exclude: Mapping[str, Any] | None = None,
+) -> bytes | None:
+    """`export_body_of` in a worker process: the export request's body as bytes (with the hub's rule `exclude` when
+    given), None above the request's limits."""
+    rule = None if exclude is None else dict(exclude)
+    return await _run(
+        export_body_of, list(trees), workspace_max_bytes=workspace_max_bytes,
+        transcript_max_bytes=transcript_max_bytes, dirs_max=dirs_max, files_max=files_max, exclude=rule,
+    )  # fmt: skip
+
+
+async def unreferenced(
+    source: Path, target: Path, limits: Any, *, references: str | None = None, seal: sealfile.Seal | None = None
+) -> None:
+    """`gitpart.unreferenced` in a worker process (module docstring); `seal` the seal of the directory of both files,
+    `references` the text of `gitpart.REFERENCES_FILE` (None: no such file)."""
+    await _run(unreferenced_file, source, target, limits=limits, references=references, seal=seal)
 
 
 async def expand(

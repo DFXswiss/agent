@@ -35,7 +35,7 @@ from agent_runner.sync.http import HubRefusal
 from ..prompts.kit import run
 from ..reconcile.rig import Rig, scope_key
 from ..sessions.kit import EXCLUDING, TASK, WG, session_id
-from .kit import TURN, CKit, accept, archive, ckit, transport_error
+from .kit import TURN, CKit, accept, archive, bulky, ckit, transport_error
 
 AT = "2026-11-21T12:00:02.000Z"
 
@@ -154,7 +154,7 @@ def test_only_main_sessions_in_ending_states_become_due(rig: Rig) -> None:
 def test_a_large_archive_is_split_into_many_chunks(rig: Rig) -> None:
     async def body(env: Any) -> None:
         noise = random.Random(5).randbytes(5 * crypto.CHUNK_BYTES)
-        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck, sid = await prepared(env, data=bulky(noise))
         assert await taken(ck, sid) == "taken"
         [obj] = await objects(ck)
         assert obj.manifest["chunks"] == 6
@@ -439,7 +439,9 @@ def test_declares_size(desired: Any, expected: bool) -> None:
 
 def test_the_export_order_carries_the_hubs_rule_and_none_goes_without_it(rig: Rig) -> None:
     """ADR-072 addendum 2026-12-12, ADR-820: the runner passes the hub's `contexts.exclude` on with every export order
-    and keeps no rule of its own: without it no export is ordered, the checkpoint is postponed (`decision_missing`)."""
+    and keeps no rule of its own: without it no export is ordered, the checkpoint is postponed (`decision_missing`). A
+    guest of an older golden gets no rule (the runner applies it, `gitpart.strip`); a guest with `CHECKPOINT-EXCLUDE`
+    gets it as a field of the request, and one that also has `CONTEXT-NO-WORKSPACE` inside the body with the trees."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, data=archive(work={"notes.txt": b"x", ".browser/screenshots/a.png": b"\x89PNG"}))
@@ -451,11 +453,16 @@ def test_the_export_order_carries_the_hubs_rule_and_none_goes_without_it(rig: Ri
         senv.desired = kept
         assert await taken(ck, sid) == "taken"
         assert ck.guest.export_rules[sid] is None  # a guest of an older golden knows no rule: the runner applies it
-        assert any("picture_files=1 picture_bytes=4" in line for line in ck.lines)  # its screenshot left the archive
         await guest_changes(ck, guest_features.EXCLUDE.name)
         ck.guest.archives[sid] = archive(work={"notes.txt": b"a turn"})
         assert await taken(ck, sid) == "taken"
         assert ck.guest.export_rules[sid] == dict(EXCLUDE)
+        assert ck.guest.bodies[sid] is None  # without `CONTEXT-NO-WORKSPACE`: the rule as a field of the request
+        await guest_changes(ck, guest_features.EXCLUDE.name, guest_features.NO_WORKSPACE.name)
+        ck.guest.archives[sid] = archive(work={"notes.txt": b"a third turn"})
+        assert await taken(ck, sid) == "taken"
+        assert ck.guest.bodies[sid] is not None
+        assert ck.guest.export_rules[sid] == dict(EXCLUDE)  # inside the body built with the trees
         ck.guest.export_rules.clear()
         ck.guest.archives[sid] = archive(work={"notes.txt": b"another turn"})
         senv.desired = {
@@ -513,7 +520,7 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
 
     async def body(env: Any) -> None:
         noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
-        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck, sid = await prepared(env, data=bulky(noise))
         ck.store.refuse["put"] = (413, "quota_exceeded")
         ck.store.refuse_detail["put"] = {"quota": {"scope": "org", "limit": 1, "used": 0}}
         assert await taken(ck, sid) == "taken"
@@ -522,11 +529,11 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
         assert ck.contexts.object_limits == {}  # the organisation's quota says nothing about one checkpoint
         limit = first.bytes - 1
         ck.store.refuse_detail["put"] = {"quota": {"scope": "object", "limit": limit, "used": 0}}
-        ck.guest.archives[sid] = archive(work={"blob.bin": noise[1:]}, workspace_bytes=len(noise) - 1)
+        ck.guest.archives[sid] = bulky(noise + b"1")  # another content, a little larger
         assert await taken(ck, sid) == "taken"
         assert ck.contexts.object_limits == {sid: limit}
         # the next checkpoint over the limit: no chunk is sent, the local copy stays
-        ck.guest.archives[sid] = archive(work={"blob.bin": noise[2:]}, workspace_bytes=len(noise) - 2)
+        ck.guest.archives[sid] = bulky(noise + b"22")
         puts = len([t for m, t in ck.hub.targets if m == "PUT"])
         assert await taken(ck, sid) == "taken"
         newest = (await objects(ck))[0]
@@ -538,9 +545,7 @@ def test_a_checkpoint_over_the_refused_object_limit_is_not_sent_again(rig: Rig) 
         assert any(skipped in line for line in ck.lines)
         # another session's first checkpoint over the limit is still sent: the hub refuses and audits it
         other = await ck.pk.add_session(2, state="working")
-        ck.guest.archives[other] = archive(
-            work={"blob.bin": noise[3:]}, workspace_bytes=len(noise) - 3, session_id=session_id(2)
-        )
+        ck.guest.archives[other] = bulky(noise + b"333", session_id=session_id(2))
         assert await taken(ck, other) == "taken"
         assert len([t for m, t in ck.hub.targets if m == "PUT"]) == puts + 1
         assert ck.contexts.object_limits == {sid: limit, other: limit}
@@ -592,7 +597,7 @@ def test_an_upload_the_hub_expired_starts_again_with_a_new_object(rig: Rig, wher
 
     async def body(env: Any) -> None:
         noise = random.Random(7).randbytes(3 * crypto.CHUNK_BYTES)
-        ck, sid = await prepared(env, data=archive(work={"blob.bin": noise}, workspace_bytes=len(noise)))
+        ck, sid = await prepared(env, data=bulky(noise))
         if where == "chunk":
             _expire_after_first_chunk(ck)
         elif where == "commit":

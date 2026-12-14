@@ -284,6 +284,9 @@ WM02_AUDIT = (
     "workflow.put workflow.archive workflow.unarchive resolution.put resolution.archive resolution.unarchive"
     " topic.workflow"
 )
+# ADR-906 section 2 (contracts/changes/WM-03.md): an admin wrote, archived or restored an own issue type, changed the
+# types a topic offers or started the keys of a topic; the reads come from INDEX.json.
+WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types topic.keys_start"
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
@@ -397,6 +400,9 @@ SPEC_EVENT_MATRIX = [
     # ADR-906 section 1 (contracts/changes/WM-02.md)
     ("workflow.profile", "org", "user", "org_admin"),
     ("resolution.profile", "org", "user", "org_admin"),
+    # ADR-906 section 2 (contracts/changes/WM-03.md)
+    ("type.profile", "org", "user", "org_admin"),
+    ("topic.key", "org", "user", "org_admin"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -457,6 +463,7 @@ SPEC_EVENT_KINDS = (
     " ci.check"  # ADR-691
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
+    " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
 )
 
 
