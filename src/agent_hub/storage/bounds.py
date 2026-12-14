@@ -467,6 +467,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fx_rate": ("record", "the exchange rates (append-only)"),
         "credit_entry": ("record", "the credit bookings (append-only)"),
         "charge": ("record", "the charges (append-only)"),
+        "referral": ("entity", "one per private organization created through a platform invitation (ADR-1104)"),
+        "credit_origin": ("latest", "one row per org: its purchased and other credit and its deficit (ADR-1104)"),
+        "charge_cover": ("record", "one per settled charge: the parts its credit covered (append-only, ADR-1104)"),
+        "referral_paid": ("record", "one per purchase that paid earning runtime deficit (append-only, ADR-1104)"),
+        "referral_earning": (
+            "record",
+            "one per referrer, invitation and UTC day: the summed earnings and their booking (ADR-1104); every read is"
+            " bounded by a partial index of the rows not yet booked or of one entry",
+        ),
         "charge_daily": ("record", "charges per org and day"),
         "charge_person_daily": ("record", "charges per person and day"),
     }
