@@ -9,20 +9,26 @@ request pipeline names the route as the router matched it (`route_found`): the r
 method outside `METHODS` is `OTHER`. Every request then writes one line `hub.request` on the logger `LOGGER` (INFO,
 enabled by the hub's log configuration, `agent_hub.cli.log_config`) and adds to the figures of its route in `TIMINGS`.
 
-**Statements.** The statements the hub process runs through its pool (`agent_hub.db.pool.open_pool`) go through
-`TimedCursor` (installed by `agent_hub.db.pool.configure`): `execute` and `executemany` of a client-side cursor, timed
-from the call until the results are transferred, are added to the figures of their statement shape and of their owner
-(`CURRENT`). The owner is the request whose clock runs in the context (the worker threads of `asyncio.to_thread` and of
-the routes and the tasks a request starts carry it; after its line is written it is named `(open)` or `(late)`,
-`Owner.name`), or other work of the process named where it leaves the context (`attributed`, `owned`, `owned_context`):
+**Statements.** Timed on every connection of the hub's pool (`agent_hub.db.pool.open_pool`): `execute` and
+`executemany` of a client-side cursor (`TimedCursor`, installed by `agent_hub.db.pool.configure`), from the call
+until the results are transferred, and every command psycopg sends on the connection itself (`TimedConnection`, the
+pool's connection class): `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK` of a `transaction()` block, of
+`commit()`, `rollback()` and of the end of a `with connection` block - a `COMMIT` waits for the WAL flush and runs the
+deferred constraints. Each is added to the figures of its shape (a command by its first keyword, `command_shape`) and
+of its owner (`CURRENT`); the `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that
+statement's time. The owner is the request whose clock runs in the context (the worker threads of
+`asyncio.to_thread` and of the routes and the tasks a request starts carry it; after its line is written it is named
+`(open)` or `(late)`, `Owner.name`), or other work of the process named where it leaves the context (`attributed`,
+`owned`, `owned_context`):
 `job <name>` (`agent_hub.jobs.runner.JobRunner.run_once`), `signal <area>` (the one worker thread of each signal
-area), `thread live_bus.listen` and `thread live_bus.send` (`agent_hub.stream.bus`), `thread pool` (the settings and
-resets the pool runs in its own threads, `agent_hub.db.pool`), `task lifespan` (`agent_hub.app`), `task read_log`
-(`agent_hub.http.readlog`) and `task live.leases` (`agent_hub.stream.service`). `UNATTRIBUTED` is a statement none of
-them claims: the running hub has none. Not timed: server-side cursors
-and `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects outside the pool, and
-the listening connection of the live bus. A command of the command line that opens a pool times its statements in its
-own process. A statement over `BUDGET_SECONDS` writes
+area), `thread live_bus.listen` and `thread live_bus.send` (`agent_hub.stream.bus`), `thread pool` (the settings of a
+new connection, and the `ROLLBACK` and reset of a returned one, which the pool runs in its own threads,
+`agent_hub.db.pool.HubPool`), `task lifespan` (`agent_hub.app`), `task read_log` (`agent_hub.http.readlog`) and `task
+live.leases` (`agent_hub.stream.service`). `UNATTRIBUTED` is a statement none of them claims: the running hub has
+none. Not timed: the fetches of a server-side cursor and the data of a `COPY` (the reads and writes of `agent-hub
+export` and `restore`; their `BEGIN` and `COMMIT` are), `migrate`, which connects outside the pool, and the listening
+connection of the live bus. A command of the command line that opens a pool times its statements in its own process.
+A statement over `BUDGET_SECONDS` writes
 one line `hub.statement` (WARNING). The shape is the SQL text with every quoted string and every number replaced by
 `?` and the whitespace folded, so it names placeholders as the code wrote them and never a value; a composed query
 (`psycopg.sql`) keeps its SQL parts and identifiers, its literals become `?` (`shape_of`).
@@ -54,7 +60,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any, Self
@@ -338,15 +344,18 @@ class RequestClock:
             TIMINGS.failed()
 
     def finish(self) -> None:
-        """The request ended (also by an exception): record it unless it was, and leave the context."""
+        """The request ended (also by an exception): record it unless it was, and leave the context; like
+        `attributed`, never raises past the request."""
         try:
             self._record(time.perf_counter())
         except Exception:
             TIMINGS.failed()
-        finally:
-            if self._token is not None:
-                CURRENT.reset(self._token)
-                self._token = None
+        token, self._token = self._token, None
+        if token is not None:
+            try:
+                CURRENT.reset(token)
+            except Exception:
+                TIMINGS.failed()
 
     def _record(self, now: float) -> None:
         if self.recorded:
@@ -502,12 +511,25 @@ def shape_of(query: object) -> Shape:
     return shape
 
 
-def statement_done(query: Any, seconds: float) -> None:
-    """Add one statement that took `seconds` to the figures of its shape and owner; never raises."""
+_COMMAND_WORD = re.compile(r"[A-Za-z]+")
+
+
+def command_shape(command: object) -> Shape:
+    """The shape of a command the connection sends itself (`TimedConnection`): its first keyword alone - `BEGIN`,
+    `COMMIT`, `ROLLBACK` (also `ROLLBACK TO SAVEPOINT`), `SAVEPOINT`, `RELEASE`, or another keyword of psycopg such as
+    `DEALLOCATE` - never the savepoint or statement name that follows it, so the labels stay bounded."""
+    found = _COMMAND_WORD.search(query_text(command))
+    word = found.group(0).upper() if found is not None else "?"
+    return Shape(hashlib.blake2b(word.encode("ascii"), digest_size=6).hexdigest(), word)
+
+
+def statement_done(query: Any, seconds: float, *, command: bool = False) -> None:
+    """Add one statement (a command of the connection itself with `command`) that took `seconds` to the figures of its
+    shape and owner; never raises."""
     try:
         owner = CURRENT.get()
         name = owner.name if owner is not None else UNATTRIBUTED
-        shape = shape_of(query)
+        shape = command_shape(query) if command else shape_of(query)
         TIMINGS.statement(name, shape, seconds)
         if owner is not None:
             owner.add(seconds)
@@ -536,7 +558,8 @@ class TimedCursor(psycopg.Cursor[Any]):
     ) -> Self:
         begun = time.perf_counter()
         try:
-            super().execute(query, params, prepare=prepare, binary=binary)
+            with _inside(self.connection):
+                super().execute(query, params, prepare=prepare, binary=binary)
         finally:
             statement_done(query, time.perf_counter() - begun)
         return self
@@ -544,9 +567,50 @@ class TimedCursor(psycopg.Cursor[Any]):
     def executemany(self, query: Any, params_seq: Iterable[Params], *, returning: bool = False) -> None:
         begun = time.perf_counter()
         try:
-            super().executemany(query, params_seq, returning=returning)
+            with _inside(self.connection):
+                super().executemany(query, params_seq, returning=returning)
         finally:
             statement_done(query, time.perf_counter() - begun)
+
+
+@contextlib.contextmanager
+def _inside(connection: psycopg.Connection[Any]) -> Iterator[None]:
+    """A statement of a `TimedCursor` runs on `connection`: the `BEGIN` psycopg sends before it (outside a transaction)
+    is part of the statement's time, not a command of its own (`TimedConnection` does not count it twice)."""
+    if not isinstance(connection, TimedConnection):
+        yield
+        return
+    connection.inside_statement += 1
+    try:
+        yield
+    finally:
+        connection.inside_statement -= 1
+
+
+class TimedConnection(psycopg.Connection[Any]):
+    """The connection class of the hub's pool (`agent_hub.db.pool.open_pool`): times the commands psycopg sends on the
+    connection itself, outside every cursor - `COMMIT` and `ROLLBACK` (`commit`, `rollback`, the end of a
+    `with connection` block, which `pool.connection()` uses), `BEGIN`, `SAVEPOINT`, `RELEASE` and `ROLLBACK TO
+    SAVEPOINT` of a `transaction()` block, and the rarer internal ones (`DEALLOCATE`). A `COMMIT` waits for the WAL
+    flush and runs the deferred constraints, so it can take long.
+
+    All of them go through the one generator `_exec_command` (psycopg 3.2 and 3.3, the versions `pyproject.toml`
+    admits: `psycopg>=3.2`), a private hook: no public method covers the commands of a transaction block.
+    `test_timing.test_every_transaction_command_passes_the_hook` fails when it stops being called. The hub uses no
+    pipeline mode; in it the generator returns at once and the command is timed when it is queued."""
+
+    inside_statement = 0
+    """How many statements of a `TimedCursor` run on the connection now (psycopg lets one thread use it at a time): a
+    command sent inside one - the `BEGIN` before a statement outside a transaction - is timed as part of it."""
+
+    def _exec_command(self, command: Any, *args: Any, **kwargs: Any) -> Generator[Any, Any, Any]:
+        if self.inside_statement:
+            return (yield from super()._exec_command(command, *args, **kwargs))
+        begun = time.perf_counter()
+        try:
+            return (yield from super()._exec_command(command, *args, **kwargs))
+        finally:
+            statement_done(command, time.perf_counter() - begun, command=True)
 
 
 # --- textfile --------------------------------------------------------------------------------------------------------
@@ -593,7 +657,7 @@ def prom_lines(found: Snapshot) -> list[str]:
     ]
     statements = [(f'owner="{label(i.owner)}",statement="{i.shape.digest}"', i) for i in found.statements]
     lines += [
-        "# HELP agent_hub_statements_total Database statements of the hub by owner (route or job) and statement shape.",
+        "# HELP agent_hub_statements_total Database statements and transaction commands of the hub by owner and shape.",
         "# TYPE agent_hub_statements_total counter",
         *(f"agent_hub_statements_total{{{named}}} {i.count}" for named, i in statements),
         "# HELP agent_hub_statement_seconds_total Time of those statements.",

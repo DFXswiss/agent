@@ -14,7 +14,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import ConnectionString
-from agent_hub.http.timing import TimedCursor, attributed
+from agent_hub.http.timing import TimedConnection, TimedCursor, attributed
 
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
@@ -24,9 +24,20 @@ load within 100 ms)."""
 
 
 POOL_OWNER = "pool"
-"""The owner of the pool's own statements (`thread pool`, `agent_hub.http.timing`): the settings of a new connection and
-the `reset` after every borrower, which the pool runs in its own threads once the borrower has returned the
-connection - work of no request and no job."""
+"""The owner of the pool's own statements (`thread pool`, `agent_hub.http.timing`): the settings of a new connection,
+and the `ROLLBACK` of a connection returned inside a transaction and the `reset` after every borrower, which the pool
+runs in its own threads once the borrower has returned the connection - work of no request and no job."""
+
+
+class HubPool(ConnectionPool[psycopg.Connection[Any]]):
+    """The hub's pool: psycopg_pool's own, with the return of a connection - its `ROLLBACK` when it comes back inside
+    a transaction, then `reset` - counted under `thread pool`. The return has no public hook: `_return_connection`
+    is psycopg_pool's private step (3.2 and later, the versions `pyproject.toml` admits), and
+    `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it stops being called."""
+
+    def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
+        with attributed(POOL_OWNER, "thread"):
+            super()._return_connection(conn, *args, **kwargs)
 
 
 def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
@@ -61,9 +72,11 @@ def open_pool(
     timeout: float = 30.0,
     name: str = "agent-hub",
 ) -> ConnectionPool[psycopg.Connection[Any]]:
-    """An open pool for `dsn` (the writer's connection string); waits until `min_size` connections exist."""
-    pool: ConnectionPool[psycopg.Connection[Any]] = ConnectionPool(
+    """An open pool for `dsn` (the writer's connection string); waits until `min_size` connections exist. Its
+    connections time the commands they send themselves (`TimedConnection`) and their cursors every statement."""
+    pool: ConnectionPool[psycopg.Connection[Any]] = HubPool(
         "",
+        connection_class=TimedConnection,
         kwargs=dsn.connect_kwargs(),
         min_size=min_size,
         max_size=max_size,

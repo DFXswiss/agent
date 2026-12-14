@@ -123,6 +123,34 @@ async def finished(tasks: list[asyncio.Task[None]]) -> None:
     await asyncio.gather(*tasks)
 
 
+COMMIT_TABLE = "public.timing_commit"
+"""A table whose deferred constraint trigger runs at `COMMIT` (`commits` fixture): it sleeps 0.12 s on the server, or
+raises for a row marked `fail` - a slow or failing commit without a race against the clock."""
+
+
+def _insert(context: Any, *, fail: bool = False) -> None:
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute(f"INSERT INTO {COMMIT_TABLE} (fail) VALUES (%s)", (fail,))
+
+
+@router.get("/v1/test/timing/commit", auth="anon", right="anon")
+async def slow_commit(context: Context) -> JSONResponse:
+    await asyncio.to_thread(_insert, context)
+    return JSONResponse({"ok": True})
+
+
+def _rolled_back(context: Any) -> None:
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 AS before_the_error")
+        raise RuntimeError("route bug inside a transaction")
+
+
+@router.get("/v1/test/timing/rollback", auth="anon", right="anon")
+async def rolled_back(context: Context) -> JSONResponse:
+    await asyncio.to_thread(_rolled_back, context)
+    return JSONResponse({"ok": True})
+
+
 @router.hub_websocket("/v1/test/timing/ws-db", auth="anon", right="anon")
 async def socket_with_statements(websocket: WebSocket, context: Context) -> None:
     """A WebSocket that runs statements while it is open, also in a task it starts."""
@@ -171,6 +199,28 @@ def timed(
     hub_config: HubConfig, hub_pool: ConnectionPool[Any], clock: FixedClock, figures: timing.Timings
 ) -> Iterator[HubHarness]:
     yield from start_hub(hub_config, hub_pool, clock, routers=[("test", router)])
+
+
+@pytest.fixture
+def commits(migrated_db: HubDatabase) -> HubDatabase:
+    """`COMMIT_TABLE` with its deferred constraint trigger, writable by the test's writer role."""
+    with migrated_db.admin() as admin:
+        admin.execute(
+            f"CREATE TABLE {COMMIT_TABLE} (id bigint GENERATED ALWAYS AS IDENTITY, fail boolean NOT NULL)"
+            ";\nCREATE FUNCTION public.timing_commit_check() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+            " IF NEW.fail THEN RAISE EXCEPTION 'deferred check failed'; END IF;"
+            " PERFORM pg_sleep(0.12); RETURN NULL; END $$"
+            f";\nCREATE CONSTRAINT TRIGGER timing_commit_check AFTER INSERT ON {COMMIT_TABLE}"
+            " DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.timing_commit_check()"
+            f";\nGRANT USAGE ON SCHEMA public TO {migrated_db.writer_role}"
+            f";\nGRANT SELECT, INSERT ON {COMMIT_TABLE} TO {migrated_db.writer_role}"
+        )
+    return migrated_db
+
+
+def counted(figures: timing.Timings, owner: str) -> dict[str, int]:
+    """The statements of `owner` by the text of their shape."""
+    return {item.shape.text: item.count for item in figures.snapshot().statements if item.owner == owner}
 
 
 def request_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -436,6 +486,124 @@ def test_a_slow_statement_writes_one_line(
     [found] = [item for item in figures.snapshot().statements if item.shape.text.startswith("SELECT pg_sleep")]
     assert (found.count, found.over) == (1, 1)
     assert found.largest >= 0.12
+
+
+# --- commands of the connection itself: BEGIN, SAVEPOINT, RELEASE, COMMIT, ROLLBACK -----------------------------------
+
+TX_COMMANDS = ("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK", "COMMIT")
+
+
+def test_a_slow_commit_counts_under_the_request_and_writes_its_line(
+    commits: HubDatabase, timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture
+) -> None:
+    """The deferred trigger sleeps 0.12 s in the `COMMIT`: the commit is a statement of the request, in its `db_ms`,
+    and writes its `hub.statement` line - independent of the machine's speed."""
+    assert timed.anon.get("/v1/test/timing/commit").json() == {"ok": True}
+    [line] = request_lines(lines)
+    found = fields(line)
+    assert float(found["db_ms"]) >= 120
+    owner = "GET /v1/test/timing/commit"
+    counts = counted(figures, owner)
+    assert (counts["BEGIN"], counts["COMMIT"]) == (1, 1)
+    [commit] = [item for item in figures.snapshot().statements if item.owner == owner and item.shape.text == "COMMIT"]
+    assert (commit.over, commit.largest >= 0.12) == (1, True)
+    slow = [record.getMessage() for record in lines.records if record.getMessage().startswith("hub.statement ")]
+    assert slow == [slow[0]]
+    assert slow[0].startswith(f'hub.statement owner="{owner}" ms=')
+    assert slow[0].endswith('sql="COMMIT"')
+
+
+def test_a_rollback_on_an_exception_counts_under_the_request(
+    timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture
+) -> None:
+    assert timed.anon.get("/v1/test/timing/rollback").status_code == 503
+    counts = counted(figures, "GET /v1/test/timing/rollback")
+    assert (counts["BEGIN"], counts["ROLLBACK"], counts.get("COMMIT", 0)) == (1, 1, 0)
+
+
+def test_every_transaction_command_passes_the_hook(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+    """Pins psycopg's private hook `_exec_command` (`TimedConnection`): every command of a transaction block, an
+    explicit commit and rollback, and a nested block (a savepoint) with an exception that propagates unchanged. The
+    `BEGIN` psycopg sends before a statement outside a transaction is part of that statement, not counted twice."""
+    with timing.attributed("tx", "task"), hub_pool.connection() as connection:
+        assert isinstance(connection, timing.TimedConnection)
+        with connection.transaction():
+            connection.execute("SELECT 1")
+            with connection.transaction():
+                connection.execute("SELECT 2")
+            with pytest.raises(ValueError, match="inner") as raised, connection.transaction():
+                raise ValueError("inner")
+            assert type(raised.value) is ValueError
+        connection.execute("SELECT 3")  # an implicit BEGIN inside the statement
+        connection.commit()
+        connection.execute("SELECT 4")
+        connection.rollback()
+    counts = counted(figures, "task tx")
+    assert {name: counts.get(name, 0) for name in TX_COMMANDS} == {
+        "BEGIN": 1,
+        "SAVEPOINT": 2,
+        "RELEASE": 2,
+        "ROLLBACK": 2,
+        "COMMIT": 2,
+    }
+    assert all(not text.startswith(("SAVEPOINT ", "RELEASE ", "ROLLBACK ")) for text in counts)  # no names
+
+
+def test_a_failing_commit_raises_its_own_error_and_is_counted(
+    commits: HubDatabase, hub_pool: ConnectionPool[Any], figures: timing.Timings
+) -> None:
+    with timing.attributed("tx", "task"), hub_pool.connection() as connection:
+        connection.execute(f"INSERT INTO {COMMIT_TABLE} (fail) VALUES (true)")
+        with pytest.raises(psycopg.errors.RaiseException, match="deferred check failed"):
+            connection.commit()
+    assert counted(figures, "task tx")["COMMIT"] == 1
+
+
+def test_a_failing_measurement_never_breaks_a_commit(
+    commits: HubDatabase, hub_pool: ConnectionPool[Any], figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(figures, "statement", _raise)
+    with hub_pool.connection() as connection, connection.transaction():
+        connection.execute(f"INSERT INTO {COMMIT_TABLE} (fail) VALUES (false)")
+    with hub_pool.connection() as connection:
+        row = connection.execute(f"SELECT count(*) FROM {COMMIT_TABLE}").fetchone()
+    assert row == (1,)
+    assert figures.failures >= 3  # BEGIN, the INSERT and the COMMIT went on unmeasured
+
+
+def test_the_pool_owns_the_return_of_a_connection(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+    """Pins psycopg_pool's private step `_return_connection` (`HubPool`): a connection returned inside a transaction is
+    rolled back by the pool in its own thread, under `thread pool`, never `(unattributed)`."""
+    connection = hub_pool.getconn()
+    connection.execute("SELECT 1")  # leaves the connection inside a transaction
+    hub_pool.putconn(connection)
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and "ROLLBACK" not in counted(figures, f"thread {POOL_OWNER}"):
+        time.sleep(0.01)
+    assert counted(figures, f"thread {POOL_OWNER}")["ROLLBACK"] == 1
+    assert "ROLLBACK" not in counted(figures, timing.UNATTRIBUTED)
+
+
+def test_command_shapes_name_the_keyword_only() -> None:
+    assert timing.command_shape(b'SAVEPOINT "_pg3_7"').text == "SAVEPOINT"
+    assert timing.command_shape(sql.SQL("RELEASE {}").format(sql.Identifier("_pg3_7"))).text == "RELEASE"
+    assert timing.command_shape(b'ROLLBACK TO SAVEPOINT "_pg3_7"').text == "ROLLBACK"
+    assert timing.command_shape("begin isolation level serializable").text == "BEGIN"
+    assert timing.command_shape(b"").text == "?"
+    assert timing.command_shape(b"COMMIT").digest == timing.command_shape("commit").digest
+
+
+def test_the_end_of_a_request_never_raises(figures: timing.Timings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Like `attributed`, the clock leaves the context without raising past the request when the reset fails."""
+    clock = timing.begin({"type": "http", "method": "GET"}, time.perf_counter())
+    token = clock._token
+    assert token is not None
+    with monkeypatch.context() as patched:
+        patched.setattr(timing, "CURRENT", Broken())
+        clock.finish()
+    assert figures.failures == 1
+    timing.CURRENT.reset(token)  # the real reset the broken one could not do
+    assert timing.CURRENT.get() is None
 
 
 # --- work handed to another thread or task ----------------------------------------------------------------------------
