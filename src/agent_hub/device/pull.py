@@ -79,11 +79,12 @@ PAGE_MAX = 1000
 WG_KINDS = (
     frozenset(rule.kind for rule in KIND_RULES if rule.scope != ORG)
     - watched.KINDS
-    - {"support.info", "ci.check", "task.fields"}
+    - {"support.info", "ci.check", "task.fields", "milestone.profile", "milestone.item"}
 )
 """Every workgroup kind but the watched ones, `support.info` (names for support persons only, ADR-096), `ci.check`
-(the CI page of the web reads it; no device needs it, and a device of an older version knows no such kind, ADR-691)
-and `task.fields` (custom field values of captured tasks: sessions never need them, ADR-455)."""
+(the CI page of the web reads it; no device needs it, and a device of an older version knows no such kind, ADR-691),
+`task.fields` (custom field values of captured tasks: sessions never need them, ADR-455) and `milestone.profile` and
+`milestone.item` (the web and the hub read them, they are not delivered to devices, ADR-1049)."""
 ORG_KINDS = frozenset(
     {
         "org.profile",
