@@ -404,6 +404,7 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
         return found
     kept = access.provisions(context)
     kept.stamps[desired.session_id] = found.stamp
+    orders.provisioned(context, desired.session_id, found.stamp.operator, env.wall())
     kept.withdrawn.discard(desired.session_id)
     if found.stamp.grant is None:
         # through the relay the central executor reports what the provider answered (ADR-538 section 3a step 7)

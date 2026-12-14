@@ -110,6 +110,34 @@ def test_an_implicit_start_takes_the_size_the_script_declares(world: World) -> N
     assert any(line.endswith('cpus=8 reason=declared declared="cpus=8 memory=16GiB"') for line in world.logs)
 
 
+M5_BODY: dict[str, Any] = {
+    "declared": {"cpus": 16, "memory_mib": 49152, "disk_gib": None, "sources": ["ci.sh:2"]},
+    "cpus": 16,
+    "reason": "declared",
+    "message": "Resource declaration ci.sh:2: cpus=16 memory=48GiB - 16 CPU / 48 GiB.",
+}
+
+
+@pytest.mark.parametrize("path", ["call", "request"])
+def test_a_declaration_on_an_m5_device_is_recorded_with_the_ram_of_m5(world: World, path: str) -> None:
+    """Review 1 of #1085 (ADR-1085 D15): on a device of class M5 a declaration `cpus=16` stands for the 48 GiB of its
+    row, not the 32 GiB of 2 GiB per core - in the answer, the job's `resources` and their message, whether the VM is
+    obtained by a call (`_call`) or by `workvm.request` (`request`)."""
+    world.workspace = {"ci.sh": b"#!/bin/bash\n# agent-resources: cpus=16\nset -e\n"}
+    world.settings = manager_module.Settings(**{**world.settings.__dict__, "vm_class": "M5", "max_cpus": 16})
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await guest(vms)
+        if path == "call":
+            return await vms.call(None, session(), "workvm_exec", run("bash ci.sh"))
+        return await vms.request(session(), {"command": "bash ci.sh"})
+
+    result = world.run(body)
+    assert result["resources"] == M5_BODY
+    [vm] = live(world)
+    assert (vm.cpus, vm.memory_mib) == (16, 49152)
+
+
 def test_without_a_declaration_standard_is_used_and_said(world: World) -> None:
     async def body(vms: WorkVms) -> dict[str, Any]:
         await guest(vms)

@@ -446,9 +446,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
-        # Mac bookings (ADR-1106, 20261214091252_mac_booking): a request extends the end, the start moves the minimum
-        # period, a member's end overwrites the end (macbooking/store.py)
-        "mac_booking": (Kept(WG, ("id",), watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by")),),
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking, 20261214170512_mac_booking_duration): a request extends
+        # the end and the longest requested duration, the start moves the minimum period and the end, a member's end
+        # overwrites the end (macbooking/store.py)
+        "mac_booking": (
+            Kept(
+                WG,
+                ("id",),
+                watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by", "duration_minutes"),
+            ),
+        ),
         "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
@@ -505,8 +512,8 @@ ARCHIVED: tuple[str, ...] = (
 
 ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
 """The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
-them (DEV, STG, and production unless the operator step of ADR-111 addendum 2026-12-14 kept the drop from running
-there); on a database that kept them it changes nothing."""
+them (DEV and STG); on a database that kept them it changes nothing. Where both are pending (production, a fresh
+database) `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`)."""
 
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """The append-only keep tables themselves."""

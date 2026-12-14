@@ -13,7 +13,9 @@ measure only). The token is created on the device and never printed here.
   `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
   `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
-  `{cause, blocker}` and `since`; a refused token without a need (an older hub) is `login_needed` since the refusal;
+  `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed` since
+  the block, cause `provider_refused`, blocker `manual`, unless its device stored a need); a refused token without a
+  need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
   `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
@@ -21,7 +23,9 @@ measure only). The token is created on the device and never printed here.
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
   subscriptions, "usable now: x of y", "net x% free", the next release; `agent_platform.subsummary`) - every figure of
-  "how much is left" is in `subscriptions summary`, never computed from the readings here.
+  "how much is left" is in `subscriptions summary`, never computed from the readings here. From a hub that names the
+  subscriptions asking their owner (`owner_requests`) `summary` ends with the line of the figure "Action needed" of
+  `subscriptions summary`.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
   selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
@@ -462,7 +466,7 @@ def _entry(account: Account, meta: dict[str, Any], keys: dict[int, bytes], resig
         # the primary record's own name, by which a token file named like it is that subscription (as on the page)
         entry["record_name"] = body["name"]
     if status not in ("logged_in", "renewing") and not meta["primary"]:
-        entry["next"] = f"agent-platform subscriptions login --id {meta['id']}"
+        entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
         entry.update(duplicate=True, next=f"agent-platform subscriptions remove --id {meta['id']}")
@@ -1181,7 +1185,8 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
     found = overview(account)
-    # the line of every category of the page, from the hub (`subscriptions summary` has every figure)
+    # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
+    # every figure)
     return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"])}
 
 

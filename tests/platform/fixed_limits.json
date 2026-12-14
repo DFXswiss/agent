@@ -2884,7 +2884,9 @@
    "/$defs/variant/properties/orders/properties/usable_again/maxItems": "open",
    "/$defs/variant/properties/sections/maxItems": "answer",
    "/$defs/variant/properties/subscriptions/maxItems": "open",
-   "/$defs/preview/properties/lines/items/properties/held/maxItems": "answer"
+   "/$defs/preview/properties/lines/items/properties/held/maxItems": "answer",
+   "/$defs/preview/properties/lines/items/properties/held/items/properties/subscriptions/maxItems": "answer",
+   "/properties/owner_requests/properties/subscriptions/maxItems": "answer"
   },
   "contracts/api/subscriptions-usage-hours.response.json": {
    "/$defs/line/properties/tokens/maxItems": "page",
