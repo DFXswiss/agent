@@ -427,11 +427,12 @@ class Settings:
     account entirely; `service.retired_slots`). Only their VMs are marked deleted without Lima."""
     vm_class: str = vm_size.DEFAULT_CLASS
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
-    every pool entry gets the RAM and disk per core of it (`sizes`)."""
+    every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:
-        """The 12 sizes of a VM of this device: cores -> `(cores, memory_mib, disk_gib)` of its class."""
+        """The sizes of a VM of this device, the table of its class (M6: 1, 2, 4, 8, 12 cores; M5: 1, 2, 4, 8, 16):
+        cores -> `(cores, memory_mib, disk_gib)` (`contracts/vm/packages.json`)."""
         return vm_size.catalogue(self.vm_class)
 
 
@@ -1288,7 +1289,8 @@ class WorkVms:
             got = await self.ensure_running(existing)
         if got is not None:
             self.start_failed.pop(key, None)  # the scope that got the VM: its kept failure is stale
-            return self._result(got, created=False, started=started, choice=self._ran(need, got, None, command))
+            # the declaration as `size_for` judged it on this device's class (its RAM that of the class's row)
+            return self._result(got, created=False, started=started, choice=self._ran(choice.need, got, None, command))
         # a start in flight of the scope's VM until this request answers (`_held_by`): also a pool VM handed over
         # without a waiter, and after the start left the queue (`_leave`); the VM has no ID before its row: the scope
         with self._requesting(key):
@@ -1296,7 +1298,8 @@ class WorkVms:
             self.start_failed.pop(key, None)
             if previous is not None:  # it replaced a smaller VM: its first job records `enlarged`, gets the workspace
                 self.enlarged[vm.id] = previous
-            return self._result(vm, created=True, started=started, choice=self._ran(need, vm, previous, command))
+            chosen = self._ran(choice.need, vm, previous, command)
+            return self._result(vm, created=True, started=started, choice=chosen)
 
     def size_for(self, need: Need | None, requested: int | None = None) -> Choice | None:
         """The cores for `need` and the `requested` cores (the larger of both) on this device, None when neither names
@@ -1326,7 +1329,7 @@ class WorkVms:
         deletion Lima did not finish leaves the row `deleting` for the sweep and still holds the scope: `CallFailed`
         `unavailable`, try again once the sweep removed it."""
         self.deps.log(f"runner.workvm resizing workvm_id={vm.id} cpus={vm.cpus} needed={choice.cpus}")
-        has, gets = vm_size.label(vm.cpus, vm.memory_mib), vm_size.label(choice.cpus)
+        has, gets = vm_size.label(vm.cpus, vm.memory_mib), vm_size.label(choice.cpus, choice.memory_mib)
         try:
             if not await self.delete(vm, reason="resized", unless_busy=True):
                 row = await records.get(self.deps.db, vm.id)
@@ -3838,7 +3841,9 @@ class WorkVms:
             marked = self._claim(vm.id) if tool == "workvm_exec" else None
             # a job records `enlarged` only through the mark it claimed - also the job of the call that replaced the
             # smaller VM (`_implicit` and `request` put the mark on its replacement): a concurrent job may take it first
-            ran = self._ran(need, vm, marked if tool == "workvm_exec" else previous)
+            # the declaration as `size_for` judged it on this device's class (its RAM that of the class's row)
+            judged = need if choice is None else choice.need
+            ran = self._ran(judged, vm, marked if tool == "workvm_exec" else previous)
             try:
                 result = await self._tool(env, vm, session, tool, arguments=arguments, begun=begun, choice=ran)
             finally:

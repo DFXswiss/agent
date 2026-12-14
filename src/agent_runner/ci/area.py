@@ -702,7 +702,7 @@ class Area:
         self._prune()
         joined = next((found for found in self.checks.values() if found.key == key), None)
         if joined is not None:
-            return {"check_id": joined.check_id}
+            return {"check_id": joined.check_id, "cpus": joined.spec.cpus}
         if not await bulkio.run(path.is_file):
             raise LinkRefused("archive_missing")
         found = Check(
@@ -717,7 +717,8 @@ class Area:
         self.checks[found.check_id] = found
         self._start(found)
         self.log(f"runner.ci build_started check_id={found.check_id} task_id={owner.task_id}")
-        return {"check_id": found.check_id}
+        # the cores the build's VM gets on this device (a former size name read by its class, ADR-1085 D4)
+        return {"check_id": found.check_id, "cpus": spec.cpus}
 
     async def _check(
         self, key: str, owner: Owner, spec: Spec, path: Path, head: dict[str, Any] | None
@@ -729,14 +730,15 @@ class Area:
         kept = (found for found in self.checks.values() if found.key == key and found.cancel not in NOT_JOINED)
         joined = next(kept, None)
         if joined is not None:
-            return {"check_id": joined.check_id}
+            return {"check_id": joined.check_id, "cpus": joined.spec.cpus}
         if not await bulkio.run(path.is_file):
             raise LinkRefused("archive_missing")
         found = Check("ck-" + secrets.token_hex(6), key, owner, spec, path, head_env(head))
         self.checks[found.check_id] = found
         self._start(found)
         self.log(f"runner.ci check_started check_id={found.check_id} task_id={owner.task_id}")
-        return {"check_id": found.check_id}
+        # the cores the check's VM gets on this device (a former size name read by its class, ADR-1085 D10)
+        return {"check_id": found.check_id, "cpus": spec.cpus}
 
     def _start(self, found: Check) -> None:
         found.task = asyncio.ensure_future(self._run(found))

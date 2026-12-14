@@ -3668,6 +3668,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
   6. **Noch kein Überbuchen.**
      Ein Gerät vergibt nicht mehr Pakete, als es hat; leichtes Überbuchen bei mehreren Kunden ist ausdrücklich noch nicht angeordnet.
+     Das ist entschieden, aber für die Kerne noch nicht gebaut: Die Zulassung eines Geräts zählt RAM (mit Reserve) und Festplatte, nicht die Kerne, und [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) ändert sie nicht; die VMs eines Geräts können zusammen mehr Kerne haben als das Gerät („What stays open“, Teil D).
   7. **Kein Überschuss im ersten Jahr.**
      Der Preis ist so kalkuliert, dass die Beschaffung eines Geräts plus der Strom eines Jahres gleich den Einnahmen eines Jahres bei 25 % Auslastung nach Abzug des Referrals sind; Steuern und alle übrigen Abgaben bleiben aussen vor.
      Herleitung: ein Mac Mini M6 (12 Kerne, 32 GB, 256 GB) kostet CHF 1'299 (Schweizer Listenpreis inkl. MWST) = USD 1'511.78 bei 1 CHF = 1.1638 USD (Kurs vom 2026-12-11).
@@ -3714,7 +3715,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Würden 48 GiB verringern, wie viele solche VMs gleichzeitig passen, bleiben es 32 GiB; das wird geprüft.
       (e) Festplatte 25, 25, 50, 100 und 200 GiB für 1, 2, 4, 8 und 16 Kerne: die heutigen 50, 100 und 200 GiB; 25 GiB ist die kleinste Festplatte, mit der eine VM arbeitet, das wird geprüft.
       (f) Session-VMs auf M5 haben 4 Kerne und 8 GiB: derselbe RAM wie heute; Sessions brauchen etwa 245 der 49'932 reservierten Kernstunden.
-      (g) Bewusst anders als M6: Die Klasse M5 wird wie heute mehrfach vergeben, nie verrechnet, keiner anderen Organisation und nicht auf der Seite angeboten und mit Marktpreisen bewertet; die Klasse M6 wird verkauft, ohne mehr Kerne zu vergeben, als ein Gerät hat.
+      (g) Bewusst anders als M6: Die Klasse M5 wird wie heute mehrfach vergeben, nie verrechnet, keiner anderen Organisation und nicht auf der Seite angeboten und mit Marktpreisen bewertet; die Klasse M6 soll verkauft werden, ohne mehr Kerne zu vergeben, als ein Gerät hat (entschieden, für die Kerne noch nicht gebaut, Punkt 6).
       (h) Der schwere Backend-Test behält seinen Platz ohne Änderung: 16 Kerne auf M5, auf M6 12 Kerne mit 28 GiB.
       Die frühere Fassung (6 GiB je Kern, dann der Zwischenwert 2 GiB und 15 GiB je Kern für alle Grössen) ist damit ersetzt; die 6 GiB waren allein aus physischen Kernen und RAM abgeleitet und sind nicht gebaut.
       Messung auf der laufenden Plattform am 2026-12-14 gegen 09:10 UTC: Session-VMs haben auf den beiden Mac Studio 12 vCPU und 8 GiB, auf dem Mac Mini M6 4 vCPU und 8 GiB; Arbeits-VMs meist 4 vCPU und 8 GiB, sonst 8/16 oder 16/32.
@@ -3795,6 +3796,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Klasse eines Geräts folgt seinem Chip (oder der Wahl eines Plattform-Operators); ein Gerät mit einem Chip, den keine Klasse nennt, bekommt keine neue VM.
   Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers), die Prüfung der 48 GiB und der 25 GiB der Klasse M5 (Punkt 11 d und e),
   die 12-Kern-VM der Klasse M6 bekommt noch nicht allen RAM des Geräts und belegt es noch nicht allein (der Runner gibt ihr 24 GiB; Punkt 12, ADR-1085 „What stays open“),
+  ein Gerät der Klasse M6 vergibt noch nicht höchstens so viele Kerne, wie es hat (die Zulassung zählt RAM und Festplatte; Punkt 6 und 11 g, ADR-1085 „What stays open“),
   das Entfernen der Zuweisungen anderer Organisationen an die Geräte der Klasse M5, die der Scheduler dort nicht mehr bedient (eine Änderung am laufenden Hub); die Auszahlung des Referrals gehört zu [E-85](#e-85) (Pull Request #1104); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-85"></a>
@@ -4301,10 +4303,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Kein Gerät wird auf die Mindesthardware geprüft (E-79 Punkt 3); der Preis hängt nicht von der Chip-Generation ab (E-79 Punkt 5).
     Die Preisliste vom 2026-12-14 (0,072 USD je Paket und Stunde) ist nicht in Kraft, und die Abrechnung ist nicht eingeschaltet (E-84 Punkt 5).
     Die 12-Kern-VM der Klasse M6 bekommt 24 GiB statt allen RAM des Geräts und belegt es nicht allein (E-84 Punkt 12); die öffentliche Route `GET /v1/public/vm-offers` nennt für 12 Kerne deshalb 24 GiB, den RAM des ganzen Geräts erst mit dem Nachfolgepaket.
+    Ein Gerät der Klasse M6 kann mehr Kerne vergeben, als es hat (E-84 Punkt 6 und Punkt 11 g): Die Zulassung zählt RAM und Festplatte, nicht die Kerne.
     Die beiden Mac Studio der Klasse M5 sind auch anderen Organisationen zugewiesen; der Scheduler bedient dort nur noch die Workgroups der Organisation, der sie gehören, sobald der Hub-Schalter `vm_classes` an ist (E-84 Punkt 11, [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12).
     Die Grössentabelle der Klasse M5 hat die lokale Session im Auftrag des Auftraggebers festgelegt (E-84 Punkt 11); die 48 GiB der Grösse 16 und die 25 GiB Festplatte der kleinen Grössen werden noch geprüft
   - Schließt: Prüfung der Mindesthardware: Paket noch nicht vergeben; Preis je Generation: Entscheid des Auftraggebers; Tabelle der Klasse M5: Prüfung, Änderung nur durch den Auftraggeber; Abrechnung: eigener Auftrag des Auftraggebers;
-    12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber, danach Einschalten des Schalters `vm_classes` (eine Zeile in `src/agent_hub/features.json`)
+    12-Kern-VM mit allem RAM: Paket noch nicht vergeben (eigene Zulassung im Runner); keine Kerne über die des Geräts in der Klasse M6: Paket noch nicht vergeben (Zählung der Kerne in der Zulassung); Zuweisungen an die Geräte der Klasse M5: Änderung am laufenden Hub durch den Auftraggeber, danach Einschalten des Schalters `vm_classes` (eine Zeile in `src/agent_hub/features.json`)
 - Regel / Stelle: Ideen 27–47, §16
   - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
   - Schließt: dort genannt

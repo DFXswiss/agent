@@ -61,8 +61,9 @@ only (it names the key file of the GitHub App, never the key itself).
   `remotes`, as in `refs/heads/main`; a symbolic ref such as `HEAD`; any case), is refused with the code
   `build_branch_production`: production is never built by this feature. `build_cpus` (the cores of the build's VM,
   one of the sizes of `vm_size`; required once the entry has build rules, no default: missing or out of range is
-  `vm_size_invalid`; the key `build_size` of an older configuration is translated by `vm_size.from_old_name` with a
-  warning), `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
+  `vm_size_invalid`; the key `build_size` of an older configuration is kept as its name and sent to the runner, which
+  reads it by the `legacy_names` of its device's class - `xlarge` is 16 cores on M5 -, with a warning),
+  `build_max_bytes` (the bound of the image archive, default 8 GiB, `BUILD_MAX_BYTES_RANGE`) and
   `build_timeout_seconds` (default 3600, the bounds of a check's `timeout_seconds`) apply to every rule of the entry.
 - `registries` (required when an entry has build rules): `{"<host>": {"credential_file": "<absolute path>",
   "token_host": "<host>"}}`, the registry of the images (`REGISTRY`, Docker Hub's API host): the file of the registry
@@ -221,7 +222,12 @@ class Repository:
     builds: tuple[Build, ...] = ()
     """Build rules (module docstring, ADR-865)."""
     build_cpus: int | None = None
-    """The cores of a build's VM (module docstring); None only for an entry without build rules."""
+    """The cores of a build's VM (module docstring); None only for an entry without build rules. For a former
+    `build_size` the reading of the class sold, a key of the controller's capacity cache only: the runner reads the
+    name by its own device's class (`build_size`)."""
+    build_size: str | None = None
+    """The former `build_size` name of an older configuration (ADR-1085 D4): sent to the runner as it is, like a check
+    that still names a former size (`controller._start`), so a build on an M5 device gets the 16 cores of `xlarge`."""
     build_max_bytes: int = BUILD_MAX_BYTES_DEFAULT
     build_timeout_seconds: int = BUILD_TIMEOUT_DEFAULT
 
@@ -333,7 +339,10 @@ def _build_cpus(data: Mapping[str, Any], pointer: str, needed: bool, warnings: l
         cpus = old_cpus(data["build_size"])
         if cpus is None:
             raise ConfigError(f"{pointer}/build_size", SIZE_CODE, names_gone(data["build_size"]).message)
-        warnings.append(f"{pointer}/build_size {data['build_size']} read as build_cpus {cpus}; write build_cpus")
+        # the name goes to the runner, which reads it by its device's class (`Repository.build_size`)
+        warnings.append(
+            f"{pointer}/build_size {data['build_size']} is read by the device's class of the runner; write build_cpus"
+        )
         return cpus
     if needed:
         missing = CpusInvalid(vm_size.CORES_MISSING)
@@ -363,6 +372,7 @@ def _repository(data: object, pointer: str, warnings: list[str]) -> Repository:
         raise ConfigError(f"{pointer}/reports")
     builds = builds_of(data.get("builds", []), f"{pointer}/builds")
     build_cpus = _build_cpus(data, pointer, bool(builds), warnings)
+    build_size = data["build_size"] if "build_size" in data and "build_cpus" not in data else None
     max_bytes = _bounded(data, "build_max_bytes", BUILD_MAX_BYTES_DEFAULT, BUILD_MAX_BYTES_RANGE, pointer)
     timeout = _bounded(
         data, "build_timeout_seconds", BUILD_TIMEOUT_DEFAULT, (BUILD_TIMEOUT_MIN, BUILD_TIMEOUT_MAX), pointer
@@ -379,6 +389,7 @@ def _repository(data: object, pointer: str, warnings: list[str]) -> Repository:
         reports=str(reports),
         builds=builds,
         build_cpus=build_cpus,
+        build_size=None if build_size is None else str(build_size),
         build_max_bytes=max_bytes,
         build_timeout_seconds=timeout,
     )
