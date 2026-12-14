@@ -3431,7 +3431,8 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   (`login.program_login`), on every device, a central executor too: the program's device-code login
   (`OPENAI_LOGIN_ARGV`) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`), never in the central store; any other body fails
-  `upstream_error`. `model.login` stays only the central executor's (`central_models.handlers.model_login`).
+  `upstream_error`.
+  `model.login` stays only the central executor's (`central_models.handlers.model_login`).
   The program's command runs like the first program's login command, as a process of the device in a
   directory of its own; a login VM (`LOGIN_SANDBOX=vm`) serves only the first program's mailbox automation, which a
   device-code login does not have.

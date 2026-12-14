@@ -37,10 +37,12 @@ kept): the guest gateway injects it.
   exists, else a runner device), on every device, a central executor too: the program's device-code login (`codex
   login --device-auth`, runner setting `OPENAI_LOGIN_ARGV`) answers `authorize {url, user_code}`, and its result is
   stored as the owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription`
-  with the request) - `{token, refresh_token, account_id, expires_at, kind: "oauth_login"}`. Never the central store,
-  which answers `404` for this kind. Any other body fails `upstream_error` before the program starts.
+  with the request) - `{token, refresh_token, account_id, expires_at, kind: "oauth_login"}`.
+  Never the central store, which answers `404` for this kind.
+  Any other body fails `upstream_error` before the program starts.
 - `model.login` is only the central executor's (`agent_runner.central_models.handlers`, the held relay-only family);
-  the runner's login area no longer registers it. No change of `requests/model.login.request.json` or its responses.
+  the runner's login area no longer registers it.
+  No change of `requests/model.login.request.json` or its responses.
 
 ## Renewal of the subscription login (`api/device-credential-put.request.json`, `api/device-state.response.json`)
 

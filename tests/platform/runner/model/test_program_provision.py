@@ -51,6 +51,7 @@ def desired(agent_program: str | None = "codex-app-server", with_program: bool =
         model_id_pref=None,
         agent_program=agent_program,
         program=program() if with_program else None,
+        vm_cpus=None,
     )
 
 
@@ -353,7 +354,7 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 
     monkeypatch.setattr(access, "remember", remember)
     monkeypatch.setattr(operator, "unbind", unbind)
-    env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None)
+    env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None, wall=lambda: 5000.0)
     found = access.Resolved(
         choice=selection.Choice(access="api_key", model_id="m"),
         credential={},
