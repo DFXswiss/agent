@@ -194,15 +194,17 @@ The team's norm requires the bullet lines of the template, each answered, `none`
 3. **What a line needs** (`text_rules.unanswered`).
    Each named line is a list item `- <name>: <answer>` (`-`, `*` or `+`, the name in any case, also in bold or in `_..._`) in its own section, shown exactly once there (`section_line_missing`, `section_line_repeated`).
    Its answer follows the colon on the same line or, when nothing follows the colon, is the item's continuation: its indented sub-items or lazy lines up to the next item at the same level.
-   The answer is no placeholder: nothing, an HTML comment, only punctuation, `TODO`, `TBD`, `TBA` or `n/a` (`section_line_empty`).
-   An answer that starts with a bare negative - `none`, `no`, `nothing`, `nobody`, `nein`, `kein`, `keine` or `nichts` - gives its reason in at least three more words (`NONE_REASON`; `section_line_none_reason`).
+   The answer is no placeholder: nothing, an HTML comment or another tag, only punctuation, `TODO`, `TBD`, `TBA` or `n/a` (`section_line_empty`); an autolink (`<https://...>`) is an answer.
+   An answer that starts with a bare negative - `none`, `nope`, `no`, `nothing`, `nobody`, `not applicable`, `not needed`, `nein`, `kein`, `keine`, `keiner` or `nichts` - gives its reason in at least three more words (`NONE_REASON`; `section_line_none_reason`).
+   The negative is found also behind punctuation or emphasis (`(none)`, `_none_`, `- none`, `"none"`), and an answer that is only inline code is judged on its text (`` `none` ``).
    Further lines may follow within the section's limit.
    A missing or empty section stays `section_missing` alone.
 4. **Markdown-only.**
    The single line `Production impact: none - docs only` stands for the lines of `Production impact`; `Depends on` stays optional there, and when it is shown it answers its lines like any other.
 5. **The limit stays six.**
    Five lines of `Production impact` and three of `Depends on`, each one sentence, fit `SECTION_LIMIT`; an answer of two sentences uses the one spare sentence.
-   A list item that is only a label and its colon (`- Running processes:` with its answer as a sub-item) counts nothing; its sub-items count instead.
+   A list item that is a required line of its section with nothing after its colon (`- Running processes:` with its answer as a sub-item) counts nothing; its sub-items count instead.
+   Every other list item that ends in a colon counts as before, so further label items cannot pass the limit.
 6. **Refusals.**
    Four new codes follow `section_missing` in `text_rules.CODES`; each refusal names every line it concerns as `<section> / <name>` and the fix.
    They take effect wherever the amendment above judges a text: create, update, merge (pre-check and executor), auto-merge and the watch, whose codes the hub keeps (`pr_text_codes`, `watch.TEXT_CODES`; hub migration `20261214164540_pr_watch_text_lines` widens the check of `hub.pr_link_watch.text_codes`).

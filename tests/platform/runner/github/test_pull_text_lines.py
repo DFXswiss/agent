@@ -135,7 +135,23 @@ def test_a_repeated_line_is_refused_and_named() -> None:
 
 @pytest.mark.parametrize(
     "answer",
-    ["", " ", "<!-- which processes change -->", "-", "...", "?", "TODO", "tbd.", "TBA", "n/a", "N/A.", "na", "<x>"],
+    [
+        "",
+        " ",
+        "<!-- which processes change -->",
+        "-",
+        "...",
+        "?",
+        "TODO",
+        "tbd.",
+        "TBA",
+        "n/a",
+        "N/A.",
+        "na",
+        "<x>",
+        "<br>",
+        "<b></b>",
+    ],
 )
 def test_a_line_without_an_answer_is_refused(answer: str) -> None:
     found = broken(text({"Deploy concerns": answer}))
@@ -161,6 +177,21 @@ def test_a_line_without_an_answer_is_refused(answer: str) -> None:
         "kein",
         "keine",
         "nichts.",
+        # Review 2 of #1196: behind punctuation or emphasis, inside inline code, and further negatives
+        "(none)",
+        "_none_",
+        "- none",
+        '"none"',
+        "[none]",
+        "~none~",
+        "- none.",
+        "`none`",
+        "`none.`",
+        "not applicable",
+        "Not needed.",
+        "nope",
+        "keiner",
+        "not applicable - hub only",
     ],
 )
 def test_none_without_a_reason_is_refused(answer: str) -> None:
@@ -182,10 +213,42 @@ def test_none_without_a_reason_is_refused(answer: str) -> None:
         "nobody - the hub applies it",
         "keine - der Hub allein ändert sich",
         "notable rows change in the table",  # a word that only starts with `no` is no negative
+        "(none - the hub alone changes)",
+        "not applicable - this change ships alone",
+        "`none` - no table changes its rows",
+        "nothing in `hub.task` changes",
     ],
 )
 def test_none_with_a_reason_of_three_words_is_accepted(answer: str) -> None:
     assert codes(text({"Data changes": answer})) == []
+
+
+def test_an_answer_that_is_only_inline_code_is_judged_on_its_text() -> None:
+    """Review 2 of #1196: `without_code` makes inline code the word `code`; an answer that is only inline code is read
+    with its text (`` `none` `` needs a reason, `` `#1145` `` answers)."""
+    assert codes(text({"Merge order": "`#1145` `first`"})) == []
+    assert codes(text({"Merge order": "`none`"})) == ["section_line_none_reason"]
+    # inline code the second reading cannot follow (a tag inside it, no partner there): its answer stays as read
+    assert codes(text({"Merge order": "`<details>`"})) == []
+
+
+def test_an_autolink_is_an_answer() -> None:
+    """Review 2 of #1196: an autolink is a link GitHub shows, not a tag."""
+    assert codes(text({"Merge order": "<https://github.com/o/r/pull/12>"})) == []
+    assert codes(text({"Companion PRs": "<https://github.com/o/r/pull/12>", "Merge order": "<a@b.example>"})) == []
+    assert codes(text({"Merge order": "\n  - <https://github.com/o/r/pull/12>"})) == []
+
+
+def test_only_the_label_item_of_a_required_line_counts_nothing() -> None:
+    """Review 2 of #1196: every other item that ends in a colon counts toward the section's limit."""
+    extra = "".join(f"- Note {n}:\n" for n in range(20))
+    assert codes(GOOD.replace("- Merge order:", extra + "- Merge order:")) == ["section_too_long"]
+    one = GOOD.replace("- Merge order:", "- Note:\n- Merge order:")
+    assert codes(one) == []  # three lines and one label: four of six
+    many = GOOD.replace("- Merge order:", "- Note:\n- More:\n- Last:\n- Merge order:")
+    assert codes(many) == []  # six of six
+    over = GOOD.replace("- Merge order:", "- Note:\n- More:\n- Last:\n- Over:\n- Merge order:")
+    assert codes(over) == ["section_too_long"]
 
 
 def test_the_answer_may_follow_as_the_items_sub_item_or_continuation() -> None:
