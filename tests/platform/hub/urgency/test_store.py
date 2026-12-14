@@ -256,6 +256,21 @@ def test_the_hold_of_a_task(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None
         assert again is not None
         assert again["figure"] == {"free_percent": 4.5, "measured_at": format_time(held.now)}
     assert asked == [(UUID(keys.org), True), (UUID(keys.org), True)]
+    # the urgency and the threshold of the task's current urgency, the one that decides the release; the row keeps the
+    # urgency it was held at, and a task that is `urgent` now names no hold (and reads no figure)
+    for urgency, threshold in (("low", 10.0), ("high", 3.0), ("urgent", None)):
+        keys.execute("UPDATE hub.task SET urgency = %s WHERE id = %s", urgency, task)
+        with keys.hub.pool.connection() as connection:
+            shown = store.task_hold(connection, task, at, state)
+        if threshold is None:
+            assert shown is None
+        else:
+            assert shown is not None
+            assert (shown["urgency"], shown["threshold"]) == (urgency, threshold)
+            assert shown["held_since"] == format_time(held.now)
+    assert len(asked) == 4
+    assert [row[:2] for row in holds(keys, session)] == [("normal", 6.0)]
+    keys.execute("UPDATE hub.task SET urgency = 'normal' WHERE id = %s", task)
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     with keys.hub.pool.connection() as connection:
         assert store.task_hold(connection, task, at, state) is None

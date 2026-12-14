@@ -18,6 +18,7 @@ from agent_hub.attention import store as attention
 from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.features import Switches
 from agent_hub.sessions.effects import Effects
 from agent_hub.storage import textfile
@@ -27,7 +28,8 @@ from agent_hub.urgency import store as urgency
 from tests.platform.hub.conftest import HubDatabase, hub_environ, switched_off
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further
-from tests.platform.hub.urgency.support import now, recorded, started, subject
+from tests.platform.hub.urgency.support import holds, now, recorded, started, subject
+from tests.platform.hub.urgency.test_task_fields import _put
 
 Json = dict[str, Any]
 QUOTA = "model_quota_exhausted"
@@ -179,6 +181,29 @@ def test_the_task_answer_names_the_hold_of_a_held_task_only(keys: Keys) -> None:
     assert _task(keys, free)["attention"]["reason"] != "urgency_hold"
     unknown = keys.bill.scene.writer.browser.get(f"/v1/tasks/{uuid7()}")
     assert unknown.status_code == 404, unknown.text
+
+
+def test_the_task_answer_names_the_threshold_of_the_current_urgency(keys: Keys) -> None:
+    """Section 3 point 4 and section 7 point 2: an urgency lowered or raised through `PUT /v1/tasks/{task}/fields`
+    while the hold stands - the hub decides again at once and the hold stays, as the figure is below both thresholds -
+    shows the urgency and the threshold that decide the release now; the row keeps those it was held at. `urgent`
+    ends the hold."""
+    _further(keys, keys.bill.scene.writer.id, 98.0)
+    task, session = _held(keys)
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [MODEL_ACCESS_ORDER],
+        session,
+    )
+    for urgency, threshold in (("low", 10.0), ("high", 3.0)):
+        _put(keys, task, urgency=urgency)
+        found = _task(keys, task)["urgency_hold"]
+        assert (found["session_id"], found["urgency"], found["threshold"]) == (session, urgency, threshold)
+        assert found["figure"]["free_percent"] == pytest.approx(2.0)
+        assert [(row[0], row[1], row[5]) for row in holds(keys, session)] == [("normal", 6.0, None)]
+    _put(keys, task, urgency="urgent")
+    assert _task(keys, task)["urgency_hold"] is None
+    assert [(row[0], row[6]) for row in holds(keys, session)] == [("normal", rule.URGENCY)]
 
 
 def test_my_subscriptions_name_the_holds_per_organization(keys: Keys) -> None:

@@ -217,8 +217,9 @@ def _figure_json(
 
 
 TASK_OPEN = (
-    f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))} FROM hub.urgency_hold h"
-    " JOIN hub.session s ON s.id = h.session_id WHERE h.task_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s)"
+    f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))}, t.urgency FROM hub.urgency_hold h"
+    " JOIN hub.session s ON s.id = h.session_id JOIN hub.task t ON t.id = h.task_id"
+    " WHERE h.task_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s)"
     " ORDER BY h.held_at DESC, h.id DESC LIMIT 1"
 )
 
@@ -228,15 +229,23 @@ def task_hold(
 ) -> dict[str, Any] | None:
     """The open hold of a live session of the task (`urgency_hold` of `GET /v1/tasks/{task}`, section 7 point 2):
     `{session_id, urgency, threshold, variant, held_since, figure}`, `figure` the organization's figure of the hold's
-    variant now (`{free_percent, measured_at}`, null without one); None without an open hold."""
+    variant now (`{free_percent, measured_at}`, null without one); None without an open hold.
+
+    `urgency` and `threshold` are those of the task's current urgency, the threshold that decides the release
+    (`rule.judge`, section 3 points 2 and 4); the urgency and the threshold the session was held at stay in the row and
+    the audit. A task whose urgency is `urgent` now is held by nothing (the next decision ends the row, cause `urgency`
+    or `switch_off`), so it names no hold."""
     row = connection.execute(TASK_OPEN, (task, list(ENDED_STATES))).fetchone()
     if row is None:
         return None
-    opened = _hold(row)
+    opened, urgency = _hold(row[:-1]), str(row[-1])
+    threshold = rule.THRESHOLDS.get(urgency)
+    if threshold is None:
+        return None
     return {
         "session_id": str(opened.session_id),
-        "urgency": opened.urgency,
-        "threshold": opened.threshold,
+        "urgency": urgency,
+        "threshold": threshold,
         "variant": opened.variant,
         "held_since": format_time(opened.held_at),
         "figure": _figure_json(connection, opened.org_id, now, platform, opened.variant == rule.FABLE),
