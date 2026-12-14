@@ -1794,7 +1794,60 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     expect(figure('stale').querySelector('[data-tone="bad"]')).toBeNull();
   });
 
-  it("refuses a list answer with malformed figures", async () => {
+  it('reads every page while a filter or "Oldest first" is set, so the old ones on the last page are found', async () => {
+    // Review 1, defect 1: the hub lists newest first; the pull requests older than 24 hours stand on its last pages
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    const asked: string[] = [];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      asked.push(target);
+      if (!target.includes('cursor=')) return { items: items.slice(0, 6), next_cursor: 'c1' };
+      return { items: items.slice(6), next_cursor: null };
+    });
+    const { router } = mount(t, SCREEN, `/o/${t.org}/pulls/all`);
+    await waitFor(() => expect(shown()).toHaveLength(6));
+    // without a filter the page waits for "Load more"
+    expect(asked).toHaveLength(1);
+    await act(() => router.navigate(`/o/${t.org}/pulls/all?age=stale`));
+    await waitFor(() => expect(shown()).toEqual(['o/r#7']));
+    expect(asked).toHaveLength(2);
+    expect(screen.getByTestId('pulls.all.count')).toHaveTextContent('1 of 12');
+  });
+
+  it('reads every page for "Oldest first"', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const items = await twelve(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) =>
+      target.includes('cursor=')
+        ? { items: items.slice(6), next_cursor: null }
+        : { items: items.slice(0, 6), next_cursor: 'c1' },
+    );
+    mount(t, SCREEN, `/o/${t.org}/pulls/all?sort=oldest`);
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(shown()[0]).toBe('o/r#12');
+  });
+
+  it('counts a pull request linked on the page and one unlinked there in the figures', async () => {
+    // Review 1, defect 2
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const own = { ...(await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id })), stale: true };
+    const counts = { open: 40, conflict: 0, untold: 0, waiting: 0, stale: 1 };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [own], next_cursor: null, counts }));
+    t.client.on(`DELETE /v1/workgroups/${t.wg}/pr-links/1/${own.tag}`, () => ({ deleted: true }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
+    await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*40/));
+    expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*1/);
+    fireEvent.click(within(item(A)).getByTestId('pulls.actions.more'));
+    fireEvent.click(await screen.findByTestId('pulls.unlink'));
+    await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*39/));
+    expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*0/);
+  });
+
+  it('refuses a list answer with malformed figures', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
     const items = await twelve(t);
@@ -1890,7 +1943,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     mount(t, SCREEN, `/o/${t.org}/pulls/all?person=nobody`);
     await screen.findByTestId('pulls.all');
     // only the link whose person can never be known is "nobody"; one not read yet passes no person filter
-    await waitFor(() => expect(screen.getAllByTestId('pulls.item').map((node) => node.dataset.pull)).toEqual(['Org/App#7']));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('pulls.item').map((node) => node.dataset.pull)).toEqual(['Org/App#7']),
+    );
     expect(within(item(A)).getByTestId('pulls.person')).toHaveTextContent('Responsible: nobody');
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(3));

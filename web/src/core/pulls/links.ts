@@ -54,13 +54,7 @@ import {
   removeLink,
   setLinkAssignee,
 } from './state';
-import {
-  parseUntold,
-  type PullCounts,
-  type PullOutcome,
-  type PullUntold,
-  type PullWatch,
-} from '../store/slices/pulls';
+import { parseUntold, type PullCounts, type PullOutcome, type PullUntold, type PullWatch } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';

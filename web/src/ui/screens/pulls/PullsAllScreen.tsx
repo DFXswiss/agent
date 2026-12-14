@@ -10,18 +10,14 @@
 // "Load more" while the hub has further pages. Search, filters and order stand in the address, the search text in the
 // fragment (D-796-4), so a filtered list is a link that can be kept and sent.
 //
-// While "Responsible" is set, the task rows and openers of every loaded link are read (`readPeople`), so the filter
-// takes every loaded row, not only the rendered ones; a row whose person is not read yet passes no person.
+// While a filter or "Oldest first" is set, the page reads every page of the open list (only the open pull requests of
+// the workgroup, a few hundred at most), so a figure of the landing page and the filtered list it leads to agree and
+// the oldest pull requests, which stand on the last pages, are among the rows. While "Responsible" is set, the task
+// rows and openers of every loaded link are read (`readPeople`), so the filter takes every loaded row, not only the
+// rendered ones; a row whose person is not read yet passes no person.
 import { useEffect, useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
-import {
-  AGE_FILTERS,
-  AUTO_FILTERS,
-  byAge,
-  matchesFilters,
-  needRank,
-  STATE_FILTERS,
-} from '../../../core/pulls/order';
+import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
 import { matchesPerson, readPeople, selectLinkPeople } from '../../../core/pulls/person';
 import { idOf } from '../../../core/pulls/state';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
@@ -54,11 +50,22 @@ function All({ scope }: { readonly scope: PullsScope }) {
   const me = useStore((state) => state.me.userId, app.store);
   const people = usePeople(org);
   const [personFilter] = useQueryParam('person');
+  const [age] = useQueryParam('age');
+  const [stateFilter] = useQueryParam('state');
+  const [auto] = useQueryParam('auto');
+  const [sort] = useQueryParam('sort');
   const selectPeople = useMemo(() => selectLinkPeople(items), [items]);
   const persons = useStore(selectPeople, app.store);
   useEffect(() => {
     if (personFilter !== '') void readPeople(app.tasks, items);
   }, [app, items, personFilter]);
+  // a filter or "Oldest first" takes every open pull request, not the newest loaded ones: the old ones stand on the
+  // last pages of the hub's order (Review 1, defect 1), so the list reads page after page while one is set
+  const whole = [personFilter, age, stateFilter, auto].some((value) => value !== '') || sort === 'oldest';
+  const { more } = links;
+  useEffect(() => {
+    if (whole && list.status === 'ready' && list.nextCursor !== null) more();
+  }, [whole, list.status, list.nextCursor, more]);
   // a failure after rows were loaded (a failed "Load more" or new read) stands above them (Review 2, defect 2)
   const failedAbove = !locked && list.status === 'error' && items.length > 0;
   const intro =

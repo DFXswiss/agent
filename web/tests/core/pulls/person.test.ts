@@ -5,7 +5,15 @@ import { describe, expect, it } from 'vitest';
 import { isLinkRow, parseCounts } from '../../../src/core/pulls/links';
 import { byAge } from '../../../src/core/pulls/order';
 import { linkPerson, matchesPerson, selectLinkPeople } from '../../../src/core/pulls/person';
-import { linkList, listKey, listPage, type PullLink, setLinkAssignee } from '../../../src/core/pulls/state';
+import {
+  addLink,
+  linkList,
+  listKey,
+  listPage,
+  type PullLink,
+  removeLink,
+  setLinkAssignee,
+} from '../../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from '../tasks/world';
 
@@ -82,7 +90,7 @@ describe('the figures and the store', () => {
     expect(parseCounts({ ...counts, stale: 4 })).toBeUndefined();
   });
 
-  it("refuses a row whose person or age is of another form", () => {
+  it('refuses a row whose person or age is of another form', () => {
     const row = {
       sealed: null,
       task_id: TASK,
@@ -120,6 +128,43 @@ describe('the figures and the store', () => {
     expect(t.store.getState().pulls.links['wg 1 a']!.assigneeId).toBe(P1);
     setLinkAssignee(t.store, link('a'), null);
     expect(t.store.getState().pulls.links['wg 1 a']).not.toHaveProperty('assigneeId');
+  });
+
+  it('shifts the figures by the values of a link that is linked or unlinked on the page (Review 1, defect 2)', async () => {
+    const t = await taskWorld();
+    const key = listKey('wg', null);
+    const counts = { open: 5, conflict: 1, untold: 1, waiting: 1, stale: 2 };
+    listPage(t.store, key, [link('a')], null, true, counts);
+    // the task's own list has no figures and stays without
+    listPage(t.store, listKey('wg', TASK), [link('a')], null, true);
+    const busy = link('busy', {
+      watch: { state: 'conflict', checkedAt: '2026-12-14T08:00:00Z', current: true },
+      untold: { since: '2026-12-14T08:00:00Z', basis: 'read', reason: 'unread' },
+      autoMerge: {
+        setting: 'on',
+        conditions: null,
+        effective: true,
+        state: 'waiting',
+        reason: null,
+        refusals: 0,
+        updatedAt: null,
+      },
+      stale: true,
+    });
+    const figures = () => linkList(t.store.getState().pulls, key).counts;
+    addLink(t.store, busy);
+    expect(figures()).toEqual({ open: 6, conflict: 2, untold: 2, waiting: 2, stale: 3 });
+    expect(linkList(t.store.getState().pulls, listKey('wg', TASK)).counts).toBeUndefined();
+    // a link the list holds already is not counted twice
+    addLink(t.store, busy);
+    expect(figures()).toEqual({ open: 6, conflict: 2, untold: 2, waiting: 2, stale: 3 });
+    removeLink(t.store, busy);
+    expect(figures()).toEqual(counts);
+    // a plain link moves only "open"; a link no list holds changes nothing
+    removeLink(t.store, link('a'));
+    expect(figures()).toEqual({ ...counts, open: 4 });
+    removeLink(t.store, link('gone'));
+    expect(figures()).toEqual({ ...counts, open: 4 });
   });
 
   it('orders the oldest first and keeps equal times as they are', () => {

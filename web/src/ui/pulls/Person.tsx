@@ -94,7 +94,8 @@ export function PersonChange({ org, link }: { readonly org: string; readonly lin
   const [saving, setSaving] = useState<Saving>({ kind: 'idle' });
   const value = link.assigneeId ?? '';
   // a person set by hand who is no member any more stays choosable as the current value
-  const options = value === '' || people.some((person) => person.id === value) ? people : [...people, { id: value, name: value }];
+  const options =
+    value === '' || people.some((person) => person.id === value) ? people : [...people, { id: value, name: value }];
   const change = async (next: string) => {
     setSaving({ kind: 'busy' });
     try {
