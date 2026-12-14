@@ -455,7 +455,8 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 # an idle task is waited for up to 300 s more until the main session's final message of its last turn reached the hub
 # timed_out true: the answer may be an older one
 # agent_state and next_action as task show names them; next_action answer or approve: the task waits for a person
-# a task that waits for a person's answer returns at once, in any state and without the 300 s
+# a task that no longer works and waits for a person's answer returns at once, without the 300 s
+# while the task still works with an open question, it is waited for as every task
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
@@ -1050,7 +1051,8 @@ The entries of `status --attention` and `task list --org --state` carry the same
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 `task wait` answers with the same `agent_state` and `next_action`.
 A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
-While the task waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, whatever the task's state.
+While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
+While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
 No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.

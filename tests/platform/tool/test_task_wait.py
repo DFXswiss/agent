@@ -636,25 +636,28 @@ def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
     assert (waited["agent_state"], waited["next_action"]) == ("question", "answer")
 
 
-def test_an_open_question_settles_the_wait_while_the_session_works_on(
+def test_an_open_question_does_not_settle_the_wait_while_the_session_works_on(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The platform woke the main session after it asked (a subagent's finish): the task works again, and the approval
-    is still open - the wait returns at once with it."""
+    """Review 1 of #1229: the platform woke the main session after it asked (a subagent's finish), so the task works
+    again with the approval still open. The wait goes on as for every working task (a caller's loop on `state` or
+    `timed_out` never spins), and once the task settles it returns at once with the two fields."""
     task, _write = working_task(tool, hub, account)
     asking(hub, task, "approval")
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
-    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("working", False, 0)
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("working", True, 2)
     assert (waited["agent_state"], waited["next_action"]) == ("question", "approve")
-    # another decision of a person (no answer to a question) does not settle a working task; a task without a record
-    # names neither field
-    hub.tasks[task]["attention"] = hub.served(
-        hub.tasks[task]["task"],
-        {"task_id": task, "category": "needs_decision", "reason": "connection_missing", "ref_id": None},
-    )
-    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
-    assert (waited["timed_out"], waited["agent_state"], waited["next_action"]) == (True, "question", "connect")
+
+    def settles() -> None:
+        hub.tasks[task]["task"]["state"] = "idle"
+
+    clock = clocked(monkeypatch, [settles])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "600")[1]
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("idle", False, 1)
+    assert (waited["agent_state"], waited["next_action"]) == ("question", "approve")
+    # a task without a record names neither field
+    hub.tasks[task]["task"]["state"] = "working"
     del hub.tasks[task]["attention"]
     waited = tool.run("task", "wait", "--task", task, "--timeout", "0")[1]
     assert (waited["timed_out"], waited["agent_state"], waited["next_action"]) == (True, None, None)

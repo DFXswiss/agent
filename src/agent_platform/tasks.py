@@ -1078,10 +1078,12 @@ def main_answer(account: Account, place: tuple[str, str, str], answer: dict[str,
 
 
 def asks_person(answer: dict[str, Any]) -> bool:
-    """Whether the task of `answer` (its `GET /v1/tasks/{task}`) waits for a person's answer: its attention record's
-    next step is an answer or an approval (`ASKED_ACTIONS`). The hub keeps the question open until a person answers,
-    also while the session works on in a turn the platform started (ADR-076 addendum 2026-12-14)."""
-    return record_field(answer["task"], answer.get("attention"), "next_action") in ASKED_ACTIONS
+    """Whether the task of `answer` (its `GET /v1/tasks/{task}`) waits for a person's answer now: it no longer works
+    (`SETTLED`) and its attention record's next step is an answer or an approval (`ASKED_ACTIONS`). The hub keeps the
+    question open until a person answers, also while the session works on in a turn the platform started (ADR-076
+    addendum 2026-12-14); such a task still works, so a wait for it goes on (a caller's loop never spins on it)."""
+    row = answer["task"]
+    return row.get("state") in SETTLED and record_field(row, answer.get("attention"), "next_action") in ASKED_ACTIONS
 
 
 def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
@@ -1112,9 +1114,10 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     caller never takes the earlier answer for the answer to its prompt. A failed task keeps its undelivered prompts for
     "Retry" (not in the queue): its state says so.
 
-    A task that waits for a person's answer (`asks_person`) has settled at once, whatever its state - also while its
-    session works on in a turn the platform started - and is never held for the output of its turn: `agent_state` and
-    `next_action` (as `task show` names them) tell the caller that it waits for a person (2026-12-14, task 01a27503).
+    A task that no longer works and waits for a person's answer (`asks_person`) has settled at once and is never held
+    for the output of its turn: `agent_state` and `next_action` (as `task show` names them) tell the caller that it
+    waits for a person (2026-12-14, task 01a27503). While its session works on in a turn the platform started, the
+    question stays open but the task works: the wait goes on as for every task and names the two fields when it ends.
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
