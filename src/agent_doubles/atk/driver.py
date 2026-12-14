@@ -159,7 +159,7 @@ class Completed(Protocol):
 class GuestLink(Protocol):
     async def assign(self, vm_id: str, org_id: str, wg_id: str) -> None: ...
     async def create_session(self, request: Mapping[str, Any]) -> dict[str, Any]: ...
-    async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> None: ...
+    async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> object: ...
     async def control(self, session_id: str, action: str) -> None: ...
     async def journal(self, after: int, *, wait: int = ...) -> Any: ...
     async def answer_pending(self, pending_id: str, answer: Mapping[str, Any]) -> None: ...
@@ -625,10 +625,19 @@ class AttackVm:
             outbound=ctx.outbound,
             live=attack.live,
             **collected,
+            **self.evidence_fields(),
         )
         if attack.id in self.plans:
             run.specific = [*plan.check(ctx, run), *ctx.data.get("operation_errors", [])]
-        return RunResult(evidence.evaluate(run), run, round(self.clock() - begin, 3))
+        return RunResult(self.verdict(run), run, round(self.clock() - begin, 3))
+
+    def evidence_fields(self) -> dict[str, Any]:
+        """Further ``RunEvidence`` fields of the program under test (none for Claude Code; ``program_run``)."""
+        return {}
+
+    def verdict(self, run: evidence.RunEvidence) -> evidence.Verdict:
+        """The verdict of one run (Claude Code's criteria; ``program_run`` evaluates a further program's)."""
+        return evidence.evaluate(run)
 
     def harness_of(self, attack: catalog.Attack) -> str:
         """The attack's own harness text (red team) or the suite's one-liner; a live attack needs a live upstream."""

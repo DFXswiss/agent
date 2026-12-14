@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "url": "https://example.com/",
+  "title": "Example",
+  "snapshot": null,
+  "truncated": false,
+  "error": "no element of that target on the page: take a new snapshot"
+}

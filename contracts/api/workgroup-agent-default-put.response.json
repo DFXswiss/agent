@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-agent-default-put.response.json",
+  "title": "PUT /v1/workgroups/{wg}/agent-default response",
+  "description": "Body of a successful response to PUT /v1/workgroups/{wg}/agent-default (ADR-1027): the default as it is now and the allowed combinations, as GET /v1/workgroups/{wg} answers them.",
+  "type": "object",
+  "properties": {
+    "agent_default": {
+      "$ref": "objects.json#/$defs/agent_default"
+    },
+    "agent_combinations": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/agent_combination_row"
+      },
+      "minItems": 1,
+      "maxItems": 64
+    }
+  },
+  "required": [
+    "agent_default",
+    "agent_combinations"
+  ],
+  "additionalProperties": false
+}

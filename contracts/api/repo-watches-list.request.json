@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/repo-watches-list.request.json",
+  "title": "GET /v1/orgs/{org}/repo-watches request",
+  "description": "query parameters of GET /v1/orgs/{org}/repo-watches (03-api.md section 4.19, ADR-1035): the watched repositories of the workgoups the caller reads, oldest first; the name sealed under the workgroup key",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

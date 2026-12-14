@@ -53,9 +53,10 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from agent_runner.loki import claims as log_claims
-from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, selection
+from agent_runner.model import access, hosted, limits, operator, orders, pauses, provision, relay, selection
 from agent_runner.model.access import AccessRefused, Resolved, Stamp, Wait
 from agent_runner.model.orders import Order
+from agent_runner.sessions import records as session_records
 from agent_runner.sessions.desired import Desired
 from agent_runner.sessions.records import time_text
 
@@ -68,7 +69,10 @@ once as a rule, so the whole time passes only when the hub made none."""
 POLL_S = 0.2
 sleep = asyncio.sleep
 """The pause of a start between two tries (`resolve`; a name of its own: tests replace it, never the loop's)."""
-REASONS = frozenset({access.UNAVAILABLE, access.QUOTA})
+COMBINATION_UNAVAILABLE = "combination_unavailable"
+"""The hub's reason for a task whose pinned combination cannot run (ADR-1027, `cause.detail` names why): the runner
+ends the session with it and tries nothing else - the hub decided, the runner only carries it out (E-76)."""
+REASONS = frozenset({access.UNAVAILABLE, access.QUOTA, COMBINATION_UNAVAILABLE})
 """The session failure reasons an order without an access may name."""
 
 
@@ -94,7 +98,11 @@ def _base(env: Any, desired: Desired) -> selection.Request:
 
 
 def _served(env: Any, desired: Desired, order: Order) -> selection.Choice:
-    """The model of the session on the ordered access; `Refused` when its catalog does not serve the model."""
+    """The model of the session on the ordered access; `Refused` when its catalog does not serve the model. A session
+    of a further agent program runs the hub's model (`Desired.program`, None: the program's own default) - no catalog
+    of the first program and no choice of the runner applies (rule E-76)."""
+    if desired.program is not None:
+        return selection.Choice(access=str(order.kind), model_id=desired.program.model_id)
     step = "subscription" if order.label == orders.OPERATOR else str(order.kind)
     base = _base(env, desired)
     if order.kind == "platform":
@@ -199,12 +207,58 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
     return name, found.token, found.identity
 
 
+async def _relayed(env: Any, desired: Desired) -> bool:
+    """The session's VM takes the relay form (`model.relay.applies`, ADR-538 section 3a); the store is read only on a
+    platform device whose hub names the relay."""
+    if getattr(env, "device_kind", None) != "platform" or not relay.central(getattr(env, "desired", None)):
+        return False
+    async with env.transaction() as conn:
+        row = await session_records.get(conn, desired.session_id)
+    return await relay.applies(env, None if row is None else row.vm_id)
+
+
+async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Choice, *, start: bool) -> Resolved:
+    """The ordered access in the relay form: nothing is opened and no secret is built - the check of the order (the
+    sealed use, the record, the token) is the central executor's, which reports `access_refused` itself. The
+    provisioning carries the policy of the access (`relay.placeholder`); the start or renewal puts the hub's grant in
+    (`relay.ready`). A start on DFX access still makes the check of production logs and of the budget, which need no
+    credential (ADR-775 section 3)."""
+    kind = str(order.kind)
+    policy: dict[str, Any] = {"models_allowed": models_allowed(env, desired, kind)}
+    if kind == "platform":
+        if start:
+            await outside(env, desired)
+        found, budget = await access.platform_body(env, desired.org_id, None)
+        if start and provision.budget_exhausted(budget):
+            raise AccessRefused(access.BUDGET)
+        policy.update(found)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, grant="")
+    key = access.dfx_key(env) if kind == "platform" else None
+    label = orders.OPERATOR if order.label == orders.OPERATOR else kind
+    return Resolved(choice=choice, credential=relay.placeholder(kind, policy), stamp=stamp, label=label, key=key)
+
+
+def models_allowed(env: Any, desired: Desired, kind: str) -> list[dict[str, Any]]:
+    """`models_allowed` of a provisioning: the hub's allow-list of the pinned family for a session of a further agent
+    program (`Desired.program`, rule E-76), else the catalog's of the access kind."""
+    program = getattr(desired, "program", None)  # a caller's desired entry of an older form names none
+    if program is not None:
+        return list(program.models())
+    return provision.models_of(env.catalog, kind)
+
+
 async def provide(env: Any, desired: Desired, order: Order, *, start: bool = True) -> Resolved:
     """The provisioning of the ordered access after the runner's own check (module docstring). `start` false: a
-    renewal of a running session, whose gateway refuses requests over the budget itself."""
+    renewal of a running session, whose gateway refuses requests over the budget itself. A session of a further agent
+    program (`Desired.program`) runs only in the relay form: on a VM that does not take it the order is refused
+    (`order_invalid`) - no credential of its family exists on a runner."""
     if order.kind is None or (order.label == orders.OPERATOR and env.context is None):
         raise Refused(orders.ORDER_INVALID)
     choice = _served(env, desired, order)
+    if await _relayed(env, desired):
+        return await _relay(env, desired, order, choice, start=start)
+    if desired.program is not None:
+        raise Refused(orders.ORDER_INVALID)
     if order.kind == "platform":
         return await _platform(env, desired, choice, start=start)
     if order.source == orders.OWN:
@@ -321,7 +375,11 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     kept = access.provisions(context)
     kept.stamps[desired.session_id] = found.stamp
     kept.withdrawn.discard(desired.session_id)
-    orders.memory(context).held[desired.session_id] = order.seq
+    if found.stamp.grant is None:
+        # through the relay the central executor reports what the provider answered (ADR-538 section 3a step 7)
+        orders.memory(context).held[desired.session_id] = order.seq
+    else:
+        orders.memory(context).held.pop(desired.session_id, None)
     if found.stamp.operator is None:
         await operator.unbind(context, desired.session_id)
     await access.remember(

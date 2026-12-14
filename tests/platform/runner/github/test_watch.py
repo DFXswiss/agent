@@ -718,8 +718,10 @@ def test_what_the_device_cannot_watch_is_left_out(
         ]
         assert await watch.run_once(deliverer) == 3
         assert watch.memory(r.ok.kit.session_env.context).links == []
+        # each with its reason (ADR-608 amendment 2026-12-12): the hub shows why the link was not read
         assert hub.reports == [
             {"wg_id": WG, "epoch": epoch, "tag": good["tag"], "state": "checking", "conflict_key": None}
+            | {"reason": "unopened"}
             for epoch in (1, 1, 7)
         ]
         hub.reports = []

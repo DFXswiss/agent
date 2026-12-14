@@ -209,6 +209,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_device", ORG_ROWS),
     TableRule("wg_placement", WG_ROWS),
     TableRule("wg_vm_policy", WG_ROWS),
+    TableRule("wg_agent_default", WG_ROWS),  # the default combination of new tasks (ADR-1027)
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -238,9 +239,19 @@ RULES: tuple[TableRule, ...] = (
     TableRule("workflow_transition", ORG_ROWS),
     TableRule("resolution", ORG_ROWS),
     TableRule("topic_workflow", ORG_ROWS),
+    # the own issue types of the org and the types each topic offers (ADR-906 section 2): before the task rows, whose
+    # own type refers to them
+    TableRule("issue_type", ORG_ROWS),
+    TableRule("topic_type", ORG_ROWS),
     TableRule("task", ORG_ROWS),
+    # the keys of the org's topics (ADR-906 section 2): after the task rows they name; exported keys keep their
+    # numbers, so each topic's counter continues
+    TableRule("topic_key_counter", ORG_ROWS),
+    TableRule("task_key", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
+    # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
+    TableRule("task_combination", TASK_ROWS),
     # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
     TableRule("hosted_orchestrator", TASK_ROWS),
     # the user's hosted orchestrators with their numbers whose tasks are the org's (ADR-432 section 7)
@@ -263,6 +274,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
     TableRule("task_pin", ORG_ROWS),
+    # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
+    TableRule("repo_watch", ORG_ROWS),
+    TableRule("repo_snapshot", ORG_ROWS),
+    TableRule("repo_item", ORG_ROWS),
+    TableRule("repo_change", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -273,6 +289,10 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
+    # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
+    # 3a): appended, never changed (E-66)
+    TableRule("relay_key", SESSION_ROWS, append_only=True),
+    TableRule("relay_grant", SESSION_ROWS, append_only=True),
     TableRule("access_decision", ORG_ROWS, append_only=True),
     # what the org's sessions observed of their model accesses and the limits the hub keeps from it (ADR-818 section
     # 6): the append-only record of the observations, and the limits with their ends
@@ -335,6 +355,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
+    # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
+    TableRule("cost_hour", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
@@ -355,6 +377,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("vault_send", ORG_ROWS),
     # the bot of a user's hosted orchestrator and its status (metadata only; the token stays in the sealed record)
     TableRule("telegram_bot_use", "owner_id = ANY(%(users)s)"),
+    # the model-access records of the org's users sealed only to the central executor (ADR-1027): ciphertext and
+    # metadata, removed ones kept (E-66)
+    TableRule("central_credential", "owner_id = ANY(%(users)s)"),
     # the browsers of the org's users that get push notifications (ADR-456)
     TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,
@@ -394,6 +419,13 @@ RULES: tuple[TableRule, ...] = (
     # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
     # certificate is kept and none changes (E-66), so the writer may only insert.
     TableRule("central_certificate", ALL_ROWS, append_only=True),
+    # the operator's secrets sealed to the central executors (ADR-538 section 5): hub-wide ciphertext, every version
+    # kept (E-66), the writer may only insert
+    TableRule("central_secret", ALL_ROWS, append_only=True),
+    # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
+    # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
+    # row is kept, its confirmation is set once (E-66).
+    TableRule("renewal_handover", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
@@ -444,6 +476,17 @@ EXCLUDED: Mapping[str, str] = {
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
     "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
+    "github_budget_word": (
+        "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
+        " has it again within ten seconds"
+    ),
+    "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
+    "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
+    "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",
+    "github_budget_window": (
+        "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
+        " export, and a past window counts for nothing"
+    ),
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})

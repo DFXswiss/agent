@@ -33,6 +33,8 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+// | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
+//   `{operation}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -132,6 +134,10 @@ export const REPLY_KIND = 'task.reply';
  *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
 
+/** A session waits for the owner's laptop bridge (ADR-904 stage S4b); the hub's detail is `{operation}` and its target
+ *  the task. */
+export const HOST_WAITING_KIND = 'host.waiting';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -181,6 +187,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'prompt.waiting_for_device':
       return { key: 'notifications.text.prompt.waiting_for_device', params: { task, org } };
+    case HOST_WAITING_KIND:
+      return { key: 'notifications.text.host.waiting', params: { task, org } };
     case REPLY_KIND:
       return {
         key:

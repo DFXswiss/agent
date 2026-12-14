@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-types.response.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/types response",
+  "description": "The types the topic offers.",
+  "type": "object",
+  "properties": {
+    "topic": {
+      "$ref": "objects.json#/$defs/topic_types"
+    }
+  },
+  "required": [
+    "topic"
+  ],
+  "additionalProperties": false
+}

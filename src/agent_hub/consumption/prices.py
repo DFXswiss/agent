@@ -30,7 +30,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -40,6 +40,8 @@ from agent_hub.crypto.encoding import format_time
 
 Connection = psycopg.Connection[Any]
 HOUR_MS = 3_600_000
+MICROSECOND = timedelta(microseconds=1)
+"""The unit `shares` measures a period in: the resolution of a `timestamptz` and of a market price's valid-from."""
 MONTH_HOURS = 730
 UNITS: Mapping[str, str] = {
     "vcpu": "vcpu_hour",
@@ -214,13 +216,14 @@ def in_force(
 
 
 def shares(total: int, periods: list[tuple[int, datetime, datetime]]) -> list[tuple[int, int]]:
-    """`total` (the milliseconds of an interval a session bore) split over the periods by their length, largest
-    remainder first so the shares add up to `total`: `(price_id, share)` per period (several periods of one price are
-    one share each)."""
-    lengths = [max(int((until - begin).total_seconds() * 1000), 0) for _id, begin, until in periods]
+    """`total` (the milliseconds of an interval a session bore) split over the periods by their exact length in
+    microseconds, largest remainder first so the shares add up to `total`: `(price_id, share)` per period, always one
+    per period (several periods of one price are one share each). A price may start at any microsecond, so a period
+    may be shorter than a millisecond; periods of no length at all give `total` to the last one."""
+    lengths = [max((until - begin) // MICROSECOND, 0) for _id, begin, until in periods]
     whole = sum(lengths)
     if whole == 0:
-        return [(periods[-1][0], total)]
+        return [(price_id, 0) for price_id, _begin, _until in periods[:-1]] + [(periods[-1][0], total)]
     exact = [total * length for length in lengths]
     found = [value // whole for value in exact]
     rest = total - sum(found)

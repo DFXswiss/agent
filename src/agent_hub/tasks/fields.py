@@ -57,7 +57,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import FEATURES, WORK_MANAGEMENT, Switches
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
-from agent_hub.registry import ExtensionPoint, RegistryError, merge_mappings
+from agent_hub.registry import ExtensionPoint, RegistryError, callables, merge_mappings
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import CLOSED, IDLE
 from agent_hub.sessions.effects import Effects
@@ -75,6 +75,20 @@ STATUS_ID, STATUS_AT = "status_id", "status_at"
 """The own status of a task in the workflow of its topic and the time of its last status change (ADR-906 section 1):
 `update` times a change of either the category or the own status with the hub's clock."""
 TASK_FIELDS = ExtensionPoint("task_fields", "FIELDS")
+TASK_SETTLE = ExtensionPoint("task_fields", "settle")
+"""An area's check of a whole request (`settle(connection, task, current, changes, on)`, beside its `FIELDS`): the
+fields of one request that only together have a meaning - a type with its parent, a parent with its topic (ADR-906
+section 2, `agent_hub.workitems.task_fields`) - and the request as it is then applied; `on` says whether the feature
+`work_management` is on."""
+TASK_AFTER = ExtensionPoint("task_fields", "after_update")
+"""An area's step after a request changed a task (`after_update(connection, task, changed, now, actor, effects)`): the
+audit rows and frames of the other tasks the triggers of the row changed with it (ADR-906 section 2: the sub-tasks
+that follow their parent)."""
+TASK_DETAIL = ExtensionPoint("task_fields", "audit_detail")
+"""An area's part of the task's own audit row `task.fields` (`audit_detail(connection, task, changed)`, a mapping of
+flat values): what the triggers of the row changed on the task itself with the request, which is no field of it (ADR-906
+section 2: the number of its key, which `task_key_assign` ends or gives when the task changes its topic), so the row
+names every stored change the request made."""
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 """A field's name: it is written into the statement as the column of `hub.task`."""
 
@@ -135,7 +149,13 @@ def configure(found: Mapping[str, TaskField] | None = None) -> dict[str, TaskFie
             raise RegistryError(f"task_fields.py FIELDS: {name} names no feature of agent_hub.features")
     with _lock:
         _state["fields"] = known
+        _hooks["settle"] = [hook for _area, hook in callables(TASK_SETTLE)] if found is None else []
+        _hooks["after"] = [hook for _area, hook in callables(TASK_AFTER)] if found is None else []
+        _hooks["detail"] = [hook for _area, hook in callables(TASK_DETAIL)] if found is None else []
     return known
+
+
+_hooks: dict[str, list[Callable[..., Any]]] = {}
 
 
 def registered() -> dict[str, TaskField]:
@@ -143,6 +163,13 @@ def registered() -> dict[str, TaskField]:
     request imports a module on the event loop; code that runs without an app discovers them on first use."""
     found = _state.get("fields")
     return found if found is not None else configure()
+
+
+def hooks(name: str) -> list[Callable[..., Any]]:
+    """The discovered `settle`, `after` or `detail` steps of the areas (`TASK_SETTLE`, `TASK_AFTER`, `TASK_DETAIL`),
+    found with the fields."""
+    registered()
+    return _hooks.get(name, [])
 
 
 def optional_id(value: Any, pointer: str) -> UUID | None:
@@ -243,6 +270,20 @@ def _after_move(connection: Connection, task: TaskRow, changes: Mapping[str, Any
     return moved
 
 
+def _settled(
+    connection: Connection, task: TaskRow, current: Mapping[str, Any], changes: Mapping[str, Any], workflows: bool
+) -> Mapping[str, Any]:
+    """The request as it is applied: its status settled in the workflow of the task's topic while the feature is on
+    (`agent_hub.workflows.status.settle`), then each area's check of the whole request (`TASK_SETTLE`)."""
+    if workflows:
+        from agent_hub.workflows.status import settle  # noqa: PLC0415 - the workflows area imports this module
+
+        changes = settle(connection, task, current, changes)
+    for step in hooks("settle"):
+        changes = step(connection, task, current, changes, workflows)
+    return changes
+
+
 def update(
     connection: Connection,
     task: TaskRow,
@@ -266,10 +307,7 @@ def update(
         if check is not None:
             check(connection, task, value, f"/{name}")
     current = stored(connection, task.id)
-    if workflows:
-        from agent_hub.workflows.status import settle  # noqa: PLC0415 - the workflows area imports this module
-
-        changes = settle(connection, task, current, changes)
+    changes = _settled(connection, task, current, changes, workflows)
     if TOPIC in changes and changes[TOPIC] != current[TOPIC]:
         changes = _after_move(connection, task, changes)
     changed = {name: value for name, value in changes.items() if current[name] != value}
@@ -305,8 +343,13 @@ def update(
     connection.execute(
         "UPDATE hub.task SET last_activity_at = GREATEST(last_activity_at, %s) WHERE id = %s", (now, task.id)
     )
-    audit(connection, actor, "task.fields", task, now, detail=_detail(changed))
+    detail = _detail(changed)
+    for step in hooks("detail"):
+        detail.update(step(connection, task, changed))
+    audit(connection, actor, "task.fields", task, now, detail=detail)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
+    for step in hooks("after"):
+        step(connection, task, changed, now, actor, effects)
     return task
 
 
@@ -314,13 +357,20 @@ def put_fields(
     context: HubContext, user: UUID, task_id: UUID, changes: Mapping[str, Any]
 ) -> tuple[dict[str, Any], Effects]:
     """The route's transaction: the answer `{task}` and the effects to send after the commit."""
-    from agent_hub.tasks.service import task_for_write  # noqa: PLC0415 - the service imports this module
+    from agent_hub.tasks.service import task_for_write, writable  # noqa: PLC0415 - the service imports this module
     from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
+    from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 
     now = context.clock()
     effects = Effects()
     switches = context.config.features
-    with context.pool.connection() as connection, connection.transaction():
+    with trees.concurrent(), context.pool.connection() as connection, connection.transaction():
+        # the right first, without a lock (the answers of `task_for_write`: `404` unknown, `403` without the right), so
+        # a caller who may not write the task takes no lock of its workgroup or organization; then steps 1 and 2 of
+        # `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock - only a request that names
+        # a field of the hierarchy or the keys takes them -, and `task_for_write` checks both again under the row lock
+        writable(connection, user, task_id)
+        trees.lock_fields(connection, task_id, changes)
         task = task_for_write(connection, user, task_id)
         before = watched.snapshot(connection, switches, task_id)
         on = switches.enabled(WORK_MANAGEMENT)

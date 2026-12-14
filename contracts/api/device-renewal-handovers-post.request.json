@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-handovers-post.request.json",
+  "title": "POST /v1/device/renewal-handovers request",
+  "description": "A platform device hands a pending renewal of a further subscription to the central executors (03-api.md section 4.16a, ADR-538 section 6, step P2): the record, its owner, the record version the renewal replaces and one item per central executor - the two sealed records of the renewal sealed to that executor's device key and signed by the sending device (04-crypto.md section 4.15c).",
+  "type": "object",
+  "properties": {
+    "subscription_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "base_version": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "seq": {
+            "$ref": "../common.json#/$defs/count",
+            "description": "the platform_seq of the executor's certification (device_certify) whose keys the copy is sealed to, from the sender's verified platform log; the hub stores the copy only for the executor's valid certification, one per certification"
+          },
+          "sealed": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "minLength": 64,
+            "maxLength": 262144,
+            "description": "HPKE to the central executor's device key (04-crypto.md section 4.15c)"
+          },
+          "sig": {
+            "$ref": "../common.json#/$defs/b64u_64"
+          }
+        },
+        "required": [
+          "device",
+          "seq",
+          "sealed",
+          "sig"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "subscription_id",
+    "owner_id",
+    "base_version",
+    "items"
+  ],
+  "additionalProperties": false
+}
