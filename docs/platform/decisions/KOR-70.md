@@ -57,5 +57,8 @@ Design: ADR-093.
     stays a choice.
 12. **What the user notices** is one line: the restore note (to the model) and `context_reason = golden_switch` on the
     session (the task shows "Continued on the new version of the workgroup VM – files carried over.").
+    Status
+    2026-12-12: a checkpoint carries no workspace any more (ADR-072 addendum); the session checks its branches out
+    from git and the task shows the `workspace_from_git` or `workspace_unsaved` line.
 13. **T2 not run** (no second test device in operation, INF-05): the switch is local to one device; nothing of it
     crosses devices.

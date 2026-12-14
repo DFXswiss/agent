@@ -30,8 +30,9 @@ ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refus
   Nothing acted on a device that stayed away: its sessions kept
   their state (`working`, `idle` …), the task showed them as running, and prompts routed to them waited for the device
   (KOR-46: `waiting_for_device` with a notification).
-- ADR-072 checkpoints the conversation and the workspace of every main session (at `idle`, `suspended`, `stopped`,
-  `failed` and every 10 min while `working`) encrypted at the hub, and every new main session of a task restores the
+- ADR-072 checkpoints the conversation of every main session (at `idle`, `suspended`, `stopped`, `failed` and every
+  10 min while `working`) encrypted at the hub - until the ADR-072 addendum of 2026-12-12 also its workspace; since
+  then the checkpoint names the repositories and the successor checks them out from git -, and every new main session of a task restores the
   newest one on whatever VM or device it starts.
   What was missing is the decision to end the lost session and to place
   the next one elsewhere, and the guard against the lost device continuing when it comes back.
@@ -209,7 +210,8 @@ For every task whose newest main session is live on a failed device (interrupted
   The successor repeats it on its device in a fresh VM when it repeats the interrupted instruction
   (§3.4); the notice names the cancelled runs.
   The platform does not re-run a test on its own: the successor's
-  workspace is the checkpoint's, which may differ from the one the run tested.
+  workspace is what it checks out from git (ADR-072 addendum 2026-12-12; before, the checkpoint's), which may differ
+  from the one the run tested.
   **The log stays where it can:** a
   runner that restarts captures the output of a run whose VM still exists before it deletes the VM (until now it ended
   such a run `error`/`restart` without log) and uploads it like any run log.

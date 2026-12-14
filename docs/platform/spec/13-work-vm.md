@@ -466,7 +466,8 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   writes rose from 985/s to 1 290/s.
   **Given up:** after a crash of the host (power, kernel) the last writes of a work
   VM may be missing or its file system may need a repair; work VMs are throwaway machines (§7), whatever must survive
-  goes back into the workspace.
+  goes into a repository (committed and pushed), the session's answer or the task - the session's workspace does not
+  survive its VM either (ADR-072 addendum 2026-12-12).
   A guest crash alone loses nothing (the data is on the host already).
   **Session VMs keep `write back`** and their flushes: together 37 per second in the same measurement, and their
   state (journals, checkpoints) must survive a power cut.

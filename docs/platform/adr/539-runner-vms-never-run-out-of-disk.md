@@ -91,11 +91,13 @@ An ended session (`stopped`, `failed`) is **released** once the host holds its f
   reached the host through the journal while it ran.
 
 "Final state" is what the host can hold of the session.
-A complete export whose workspace was left out
-(`omitted_too_large`: above `CONTEXT_WORKSPACE_MIB`, or entries left out, ADR-072 §2) releases the session as well:
-the host holds its conversation, and it can never hold that workspace - every later export of the ended session leaves
-it out the same way, and a later session of the task restores the conversation and takes its files from the task's
-branch (`workspace_omitted`, 05-runner.md §6.6).
+Since the ADR-072 addendum of 2026-12-12 the host holds the
+workspace in no case: every complete export leaves it out (the hub stores no copies of code, rule E-67) and releases
+the session - the host holds its conversation, and a later session of the task restores it and checks its branches out
+from git (`workspace_from_git`/`workspace_unsaved`).
+Before, only an export whose workspace was left out
+(`omitted_too_large`: above `CONTEXT_WORKSPACE_MIB`, or entries left out, ADR-072 §2) did, and a later session took
+its files from the task's branch (`workspace_omitted`, 05-runner.md §6.6).
 Such a workspace goes with the session, an hour after the export
 instead of seven days after the end; nothing read it in those seven days, and keeping it would keep exactly the
 largest workspaces, the ones that fill a disk.

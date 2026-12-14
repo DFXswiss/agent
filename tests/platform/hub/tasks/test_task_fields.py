@@ -23,9 +23,13 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 
 ON = Switches("local", frozenset({WORK_MANAGEMENT}))
-DISCOVERED = ["status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
+DISCOVERED = [
+    *("status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"),
+    *("issue_type", "type_id", "parent_id", "color"),
+]
 """The discovered fields in their order (areas sorted): the four ticket fields of the tasks area, then the two of the
-workflows area (ADR-906 section 1, `agent_hub.workflows.task_fields`)."""
+workflows area (ADR-906 section 1, `agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906
+section 2, `agent_hub.workitems.task_fields`)."""
 FLAG = "model_consent"
 """A column of `hub.task` no registered field writes: the test field of a feature."""
 SEEN: list[tuple[str, Any, str]] = []

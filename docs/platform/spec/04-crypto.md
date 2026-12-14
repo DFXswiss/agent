@@ -398,6 +398,11 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org admin
+- Kind: `type.profile` / `topic.key` (`ref` = the own type's or the topic's ID; `wg`, `task` empty; the name of an own issue type `{name}`, and the key prefix of a topic with its former prefixes `{key, former_keys}` - the sealing client checks the form of each prefix, an upper-case letter and up to nine upper-case letters or digits, and that no other topic of the organization holds it, ADR-906 §2;
+  taken by the hub only while the feature `work_management` is on)
+  - Scope: org
+  - Author: user
+  - Right required at `lh` and at receipt: org admin
 - Kind: `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry)
   - Scope: org
   - Author: user
@@ -830,8 +835,9 @@ match (documented limitation: a rotation inside a window re-allows one duplicate
 
 ### 4.11 Context checkpoint and pull-request tag **(new, KOR-33)**
 
-A context checkpoint (ADR-072 §§2-3) is the gzip-compressed context archive of one main session, split into chunks of
-at most 2 MiB compressed bytes:
+A context checkpoint (ADR-072 §§2-3) is the gzip-compressed context archive of one main session - the conversation
+and the reference of its repositories, never the workspace: the hub stores no copies of code, also not encrypted
+(rule E-67, ADR-072 addendum 2026-12-12) -, split into chunks of at most 2 MiB compressed bytes:
 
 - chunk `i` = `nonce12‖AES-256-GCM(k_ctx, chunk, AAD = P‖"context-chunk\0"‖canonical({"index":i,"object":object_id}))`
   (29 B to 2 MiB + 28 B);
@@ -1938,7 +1944,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15)
   - Purpose: verifying GitHub's deliveries, replay guard, the feed of the platform devices, monitoring
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);
-  per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, fallback reason)
+  per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason)
   - Purpose: storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task
 - Data: Attachments of prompts (ADR-109): object, workgroup, organization and uploading user IDs, chunk count, sizes, chunk hashes and the digest, upload and commit times; never the file name, the media type, the content or which prompt names the object
   - Purpose: storage, quotas, removal of abandoned uploads
@@ -1986,6 +1992,11 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   IDs, positions, times), which workflow a topic uses (`hub.topic_workflow`), a task's own status and resolution (IDs) and the time of its last status change, and the audit rows of each change.
   The names of workflows, statuses, transitions and resolutions are sealed events (`workflow.profile`, `resolution.profile`) and never reach the hub in clear
   - Purpose: enforcing transitions and conditions, the moves a task may take, moving the tasks of a status that goes, filters and reports
+- Data: Issue types, the hierarchy and keys (ADR-906 §2): the own issue types of an organization (`hub.issue_type`: IDs, level, icon code, colour name, times), the types a topic offers (`hub.topic_type`), a task's type, own type, parent and an epic's colour, the start of a topic's keys and every key number a task was given in a topic (`hub.topic_key_counter`, `hub.task_key`:
+  IDs, numbers, times), and the audit rows of each change.
+  A key number tells how far its topic's numbering has run (ADR-906 §12, invariant 2).
+  The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
+  - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
 - Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
   - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).

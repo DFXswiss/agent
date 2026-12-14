@@ -94,6 +94,8 @@ def create(
     task_id = UUID(request.task_id)
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone() is not None:
         raise HubError("id_conflict")
+    # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert, so it
+    # needs none of `agent_hub.workitems.store.LOCK_ORDER` before its audit row
     connection.execute(
         "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
         " urgency, assignee_id, request_operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",

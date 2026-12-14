@@ -352,11 +352,12 @@ and the agent tool.
   - Asserted outcomes: Both agent accounts have no passkey and no browser session, one active agent; audit `agent.register`, `invite.register`; the model double saw the agent's API key; the second agent is a member with its name; after the move the old computer is `agent_revoked`, the new one reads the answer, the recovery code changed;
     the person sees the agent on her members screen with its name and the agent sees her; zero-knowledge scan green
 - ID: E2E-55
-  - Name: Session context resume (KOR-33, ADR-072)
+  - Name: Session context resume (KOR-33, ADR-072 and its addendum of 2026-12-12: a checkpoint holds no workspace)
   - Topology: T1
-  - Steps (summary): A session writes a file and answers; it then ends by "Close task" with its VM deleted, by "Stop", by an agent failure, after the guest retention removed its directories, and after the VM was deleted while idle; each time a follow-up is sent.
+  - Steps (summary): A session checks out a repository of the GitHub double, pushes a file on a branch and (in one scenario) writes a file outside the repository, then answers; it then ends by "Close task" with its VM deleted (the VM is lost), by "Stop", by an agent failure, after the guest retention removed its directories; each time a follow-up is sent.
     Emergency path: the hub's checkpoint damaged or deleted; an upload without commit
-  - Asserted outcomes: The follow-up runs in a new main session that continues the same Claude Code conversation (`--resume` with the same ID): the model double's request holds the earlier turns and the platform notice; the restored file is read from the new work directory without a `session.file` event; the task shows "continued with the full context";
+  - Asserted outcomes: The follow-up runs in a new main session that continues the same Claude Code conversation (`--resume` with the same ID): the model double's request holds the earlier turns and the platform notice, which names the branch to check out and the file git did not hold as lost;
+    the session checks the branch out with `github.checkout` and reads the pushed file there, the file outside the repository is not in the new workspace, no `session.file` event of the restored session; hub row and audit `restored` with `workspace_from_git` / `workspace_unsaved` (`unsaved` 0 or 1) and the task shows the matching line;
     the emergency path shows "continued by a new AI because …" with an audit row `session.context_fallback`; an upload without commit is never restored
 - ID: E2E-56
   - Name: Own Mac without a terminal (ADR-074, 05 §16, 11 §8.4)
@@ -466,10 +467,11 @@ and the agent tool.
 - ID: E2E-69
   - Name: Workgroup VMs move to the current golden by themselves; paused sessions move with them (KOR-70, ADR-093)
   - Topology: T1
-  - Steps (summary): Two tasks of one workgroup each write a file on the same VM; while both sessions are still idle the VM is marked as cloned from an older golden (`POST /runners/runner-1/vm-outdated`); the runners' idle interval is 240 s; both sessions pause; a follow-up of each task afterwards
+  - Steps (summary): Two tasks of one workgroup each answer a turn on the same VM, with nothing git does not hold (a checkpoint holds no workspace, ADR-072 addendum 2026-12-12); while both sessions are still idle the VM is marked as cloned from an older golden (`POST /runners/runner-1/vm-outdated`); the runners' idle interval is 240 s; both sessions pause; a follow-up of each task afterwards
   - Asserted outcomes: While the sessions are idle the hub holds `upgrade.state` `waiting` with two `session_active` holds (both sessions) and the workgroup screen shows the VM `held` with both;
-    once both are paused with complete checkpoints (`checkpoint_state` `full`) the old VM is `deleted` without anyone acting, `runner.golden_switch` names the new VM of the current golden, the hub `replaced_by`;
-    each follow-up resumes the same session (no second main session) on the new VM, the model request holds the earlier turn, the file is read in the new sandbox, the hub row `restored`/`golden_switch`, the audit `moved: golden`, no fallback, the task shows "Continued on the new version of the workgroup VM – files carried over."; plaintext scan clean
+    once both are paused with complete checkpoints (`checkpoint_state` `git`) the old VM is `deleted` without anyone acting, `runner.golden_switch` names the new VM of the current golden, the hub `replaced_by`;
+    each follow-up resumes the same session (no second main session) on the new VM, the model request holds the earlier turn, the hub row `restored`/`workspace_from_git`, the audit `workspace: git`, `moved: golden`, `unsaved: 0`, no fallback, the task shows the `workspace_from_git` line "Continued with the full conversation;
+    git held all of the work – the session checks out its branches again, if it had any." (not the `workspace_unsaved` line "… the code comes back from git, but …"); plaintext scan clean (a paused session with work git does not hold, `git_unsaved`, holds the switch: the runner's unit tests of `contexts.store`)
 - ID: E2E-70
   - Name: Agent roles and rights profiles (KOR-51, ADR-094)
   - Topology: T1
@@ -932,6 +934,9 @@ the release pull requests and the pushes of `develop`, `staging` and `main` run 
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
 this repository takes both from the push run of its head's commit, which runs on every commit of `develop` and `staging`, also while the pull request is a draft or has a merge conflict, since the light jobs check no draft and no label ([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).
 A pull request becomes ready on the light checks alone.
+Before every merge of the release pull request `staging` ->
+`main` every heavy suite has passed on its head, together with a release review and the Cloudflare security review
+(the A38 test and review protocol, `docs/a38.md`, [ADR-1065](../adr/1065-a38-test-and-review-protocol.md)).
 The heavy
 suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`) run only on an
 explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions -> the workflow -> Run workflow).

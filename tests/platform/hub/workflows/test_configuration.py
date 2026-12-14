@@ -571,7 +571,7 @@ def test_what_the_hub_holds_about_a_topic(desk: Desk) -> None:
     first, second, third = topic(desk), topic(desk), topic(desk)
     reader, org = desk.scene.reader.browser, desk.org
     assert reader.get(f"/v1/orgs/{org}/topics/{first}/work").json() == {
-        "topic": {"topic_id": first, "workflow_id": None}
+        "topic": {"topic_id": first, "workflow_id": None, "keys": None}  # keys: ADR-906 section 2 (WM-03)
     }
     assert reader.get(f"/v1/orgs/{org}/topics/{new_id()}/work").status_code == 404
     assert refusal(assign(desk, new_id(), flow.id))[:2] == (404, "not_found")

@@ -1199,7 +1199,8 @@ row adds `R-` rows with their tests and replaces the row here.
   - Ref: [Idee 40](../KONZEPT.md#k-idee-40)
   - Requirement: Full session resume of the original Claude Code session, also on another VM.
   - Status: gebaut
-  - As built today: Every follow-up continues the same conversation (`claude --resume` with the same ID) from the task's checkpoint, with its workspace, after close (within `AGENT_HUB_CONTEXT_CLOSED_DAYS`, 30 days, [ADR-111](../adr/111-bounded-hub-storage.md)), stop, failure, VM deletion,
+  - As built today: Every follow-up continues the same conversation (`claude --resume` with the same ID) from the task's checkpoint - since the ADR-072 addendum of 2026-12-12 without its workspace:
+    the session checks its branches out from git again, and the note names what git did not hold - after close (within `AGENT_HUB_CONTEXT_CLOSED_DAYS`, 30 days, [ADR-111](../adr/111-bounded-hub-storage.md)), stop, failure, VM deletion,
     the switch of its paused VM to a newer golden ([ADR-093](../adr/093-workgroup-vms-follow-the-golden.md)) and on another VM or device (on another device from the final checkpoint only when it is within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the [ADR-111](../adr/111-bounded-hub-storage.md) addendum of 2026-12-08, stays on the old device;
     the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path); a new AI only as the reported emergency path.
     PR → task relation as opaque tag; the button on the PR is idea 41 ([ADR-072](../adr/072-session-context-resume.md)).
@@ -1633,11 +1634,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: the last contact time of a device is kept (`device_presence.disconnected_at`, hub migration `0095_device_presence_kept`); the other places where the hub deletes are open deviations in [KONZEPT part D](../KONZEPT.md#d-offen), each for the owner's decision
 - ID: E-67
   - Ref: [E-67](../KONZEPT.md#e-67)
-  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of files (file history).
+  - Rule (short): The hub stores what it needs for its work and nothing it does not: nothing GitHub holds, nothing twice, no copies of code (owner decision of 2026-12-12: a checkpoint holds no workspace, the code comes back from git; before, no copies of files of the file history).
     A checkpoint is at most 32 MiB, a larger one stays on its runner device; logs keep their own limit.
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
   - Status: gebaut
-  - Where: [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; a log keeps its own limit (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB)
+  - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
+    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; a log keeps its own limit (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB)
 - ID: E-68
   - Ref: [E-68](../KONZEPT.md#e-68)
   - Rule (short): All development happens on agent.dfx.swiss: an org admin names the organization's skill source (a GitHub repository, a branch or commit and a manifest; optionally per workgroup), and every session - main session, subagent, a session started again - gets the complete set of the team's Claude Code skills pinned to a commit, read-only;

@@ -42,6 +42,14 @@ The review does not change files.
   All data the hub receives that is informative or useful in any way is under a complete deletion ban.
   Never build anything that makes the hub delete such data.
   Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
+- **The hub stores no copies of code** ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](docs/platform/adr/072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)): a rule of the owner, in the owner's words: „agent hub soll keine code kopieren speichern, das macht git“.
+  Git (GitHub) holds the code.
+  Never build anything that makes the hub store a copy of code or of a repository's files in any form, also not encrypted, also not in part:
+  no workspace in a context checkpoint (it carries the conversation and the reference of the repositories - repository, branch, commit -, never file contents), no file contents or patches in an event, a journal record, a log, a result or any other stored object, no bundle or archive of a repository.
+  Paths, counts, sizes and commit IDs are no copies.
+  The one place where file contents the session read or wrote remain, by the owner's decision, is the conversation a checkpoint carries: a checkpoint holds only what the hub needs to continue a session - the transcript (with its tool results and tool inputs) and the session metadata, encrypted -, never the workspace or a repository.
+  There is no other exception; only the owner changes the rule.
+  Work that git does not hold yet is pushed by the session (`github.commit`, `github.push`), not saved by the hub.
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): a rule of the owner for every page of the web client, in the owner's words: „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind.
   Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten.“
   A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
@@ -170,6 +178,7 @@ The review does not change files.
   Never set a label to start a heavy suite; start one by hand only when a person asks for it.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without blocking defects.
   A heavy suite that did not run is no missing check: it runs only by hand.
+  The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
   only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).

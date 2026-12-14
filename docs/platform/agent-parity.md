@@ -1048,6 +1048,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the status control of work package WM-08: the moves a task may take now and a move to a status of the workflow of its topic, judged by the hub; behind the feature `work_management`; ADR-906 §1)
   - Command: `task transitions --task`, `task move --task --to --resolution`
   - State: done
+- Action: issue-types
+  - Screen: – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2)
+  - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
+  - State: done
+- Action: task-hierarchy
+  - Screen: – (agent only until the task page of work package WM-08: a task's type, parent and an epic's colour, its children with their progress, and the resolution of a key; a key is taken wherever a command names a task; behind the feature `work_management`; ADR-906 §2)
+  - Command: `task hierarchy --task --type --parent --color`, `task children --task`, `task key --key --org`
+  - State: done
 - Action: tasks-table
   - Screen: screens/tasks (the view switch "List | Table | Board" of the dashboard: chosen columns – custom fields of the chosen topic too –, sort and filter per column, inline edit, widths and order; ADR-455 §5)
   - Command: `task view apply --org --view` (the rows of a view's columns in its sort), `task view save --org --name --columns --sort --width --mode`, `task overview` with its filters, `task edit --task` (inline edit)

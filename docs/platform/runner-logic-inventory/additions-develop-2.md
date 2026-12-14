@@ -4,7 +4,7 @@ Every hunk of the diff fc9d22e..ffdd2a3 of the device packages (`src/agent_runne
 Of the six pull requests in that range only two touch these files: #791 (one model and provider binding per session, ADR-791) and #706 (the Telegram channel of the hosted orchestrator, whose own package is recorded as TG-01 to TG-14). #791 brought five decisions no existing item covers:
 the device prefers its own stored binding to the hub's and binds a session itself, keeps a second table of provider families with a fallback order of its own, ends sessions it judges served across families, refuses restores whatever the hub offered, and gives a subagent its parent's binding. #706 brought one outside its package:
 the guest's admission of a Telegram text. #791 also removed the model switch of a running session, so the code of SE-28 and the name `Provisions.models` of MQ-43 no longer exist (both items say so).
-Line numbers refer to ffdd2a3.
+Line numbers refer to ffdd2a3, except those in modules the pull request of the ADR-072 addendum of 2026-12-12 changed, which refer to its head (see the inventory's status line).
 
 ## Modules
 
@@ -61,7 +61,7 @@ Line numbers refer to ffdd2a3.
 - risk: high
 
 ### DV-04  The device refuses a restore for provider-family reasons, whatever the hub offered
-- where: `src/agent_runner/contexts/restore.py` `Restorer._refuse` (629), `Restorer.restore` (651), `Restorer.amend` (407-424), `Restorer.fallback` (518-519), `_family` (860), `_crossed_unbound` (869), `refused_reason` (897), `MODEL_FAMILY_LINE` (162); `src/agent_runner/contexts/store.py` `crossed` (440), `access_of` (426);
+- where: `src/agent_runner/contexts/restore.py` `Restorer._refuse` (799), `Restorer.restore` (821), `Restorer.amend` (576-668), `Restorer.fallback` (688-705), `_family` (1054), `_crossed_unbound` (1063), `refused_reason` (1091), `MODEL_FAMILY_LINE` (172); `src/agent_runner/contexts/store.py` `crossed` (463), `access_of` (449);
   `src/agent_runner/sessions/events.py` `fail` (64-65), `CROSSED_REASON` (33)
 - names: `agent_runner.contexts.restore:Restorer._refuse`, `agent_runner.contexts.restore:_family`, `agent_runner.contexts.restore:_crossed_unbound`, `agent_runner.contexts.restore:refused_reason`, `agent_runner.contexts.restore:MODEL_FAMILY`, `agent_runner.contexts.restore:MODEL_FAMILY_CHANGED`, `agent_runner.contexts.restore:MODEL_FAMILY_LINE`, `agent_runner.contexts.store:crossed`,
   `agent_runner.contexts.store:access_of`, `agent_runner.sessions.events:CROSSED_REASON`

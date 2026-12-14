@@ -42,7 +42,7 @@ What exists and what this concept builds on:
   - What it already does: the read tools `get_usage`, `list_audit`, `list_workgroup_operations`, `get_metrics`; a brief as a harness section; the report as chat output
 - Element: Context continuity
   - Where: [ADR-072](072-session-context-resume.md), [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), [ADR-087](087-device-failure.md)
-  - What it already does: encrypted checkpoints of transcript and workspace, restore on any VM; the hub restarts failed main sessions; drivers survive device moves
+  - What it already does: encrypted checkpoints of the transcript (since the ADR-072 addendum of 2026-12-12 no workspace: the code comes back from git), restore on any VM; the hub restarts failed main sessions; drivers survive device moves
 - Element: Billing
   - Where: [ADR-062](062-prepaid-credit-and-usage-billing.md), [E-14](../KONZEPT.md#e-14)–[E-17](../KONZEPT.md#e-17)
   - What it already does: credit per organization, `hub.charge`, `hub.credit_account`, `hub.price_list`, provider cost in `hub.usage_counter`; the organization is the cost bearer
@@ -187,8 +187,14 @@ status, decisions asked); end the turn.
 #### 2.2 Restarts, releases, VM moves and device moves
 - **Runner restart or release:** the driver's state is in `runner.mode_driver` and reported to the hub; a wake that
   cannot be delivered stays in `wake_ref` and goes out at a later pass (drivers.py steps 1 and 5).
-- **VM move, new golden, idle suspend:** the session is restored from its context checkpoint (transcript and
-  workspace, [ADR-072](072-session-context-resume.md)) on any VM; the notes file is part of the workspace checkpoint.
+- **VM move, new golden, idle suspend:** the session is restored from its context checkpoint (the transcript,
+  [ADR-072](072-session-context-resume.md)) on any VM.
+  Since the ADR-072 addendum of 2026-12-12 a checkpoint holds no
+  workspace, so the notes file survives only in git: the business agent must keep it in a repository and commit and
+  push it after every update (until then a checkpoint carried it).
+  **Open point for the owner:** the brief does not
+  give the business agent such a repository yet; until it does, the restore note names `business/notes.md` as lost
+  when it was not committed and pushed, and a paused session with it unsaved holds its VM's golden switch.
 - **Device move or failure:** the new device takes the driver over from the state the hub holds
   ([ADR-087](087-device-failure.md), drivers.py step 1).
 - **The session failed for a platform reason:** the hub starts it again only when an instruction is unanswered
@@ -211,8 +217,10 @@ The brief makes reading
 it the first step of every turn and updating it the last.
 A daily report is also kept in the task's chat (the session
 output of §4), so the history is the task itself.
-Nothing of this leaves the workspace checkpoint, which is sealed for
-the workgroup ([ADR-072](072-session-context-resume.md) §3).
+Since the ADR-072 addendum of 2026-12-12 no checkpoint
+carries the workspace: the notes file survives a VM move only when it is committed and pushed (see the open point
+under "VM move" above); before, it never left the workspace checkpoint, sealed for the workgroup
+([ADR-072](072-session-context-resume.md) §3).
 
 #### 2.4 Pauses by quota, credit and cap
 - **Quota (urgency rule, task 01a2421b, pull request #639, in progress):** as a `low` task it is paused when the
@@ -520,7 +528,7 @@ member, ADR-351 §5), is not in its profile (§1; §10 D8).
 - Process: Agents equal to their person ([E-49](../KONZEPT.md#e-49))
   - How the business agent keeps it: unchanged: the profile `business` is a restriction of one task that the owner chooses ([A1](../KONZEPT.md#a-1), ADR-094), not an unequal treatment of agents; the owner keeps every right
 - Process: Nothing local, everything central ([E-32](../KONZEPT.md#e-32), [E-50](../KONZEPT.md#e-50))
-  - How the business agent keeps it: mode, settings, mailbox and notes live on the platform
+  - How the business agent keeps it: mode, settings and mailbox live on the platform; the notes file since 2026-12-12 only in git (the open point under "VM move")
 - Process: No secrets in chat or repository
   - How the business agent keeps it: the SMTP secret stays in the mailbox record (ADR-099); the address is never written down; fixed costs are a sealed setting
 - Process: Text only ([E-46](../KONZEPT.md#e-46))

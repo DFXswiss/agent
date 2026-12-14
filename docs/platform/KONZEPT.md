@@ -1375,7 +1375,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Terminalinhalten (etwa `session.terminal`, asciicast-Dateien, Screencasts oder Videos), weder im Gast noch im Runner,
   im Hub, in Checkpoints, in Sicherungen oder im Web.
   Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
-  Werkzeugaufrufe mit ihren Ergebnissen, Hook-Entscheide und Dateiänderungen als Text oder als Git-Stand.
+  Werkzeugaufrufe, Hook-Entscheide und Dateiänderungen als Text; im Journal und in den Ereignissen tragen
+  Werkzeugaufrufe seit dem Entscheid vom 2026-12-12 nur die Fakten ihres Ergebnisses und Dateiänderungen nur Pfade und
+  Fakten, ohne Ergebnistext und ohne Dateiinhalte ([E-67](#e-67)) - den Stand hält Git.
   Vorhandene
   Aufzeichnungen werden vollständig gelöscht.
   Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
@@ -1421,7 +1423,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist.
   Lokal und auf agent.dfx.swiss wird dieselbe
   tmux-Session beobachtet und gesteuert: lokal im Terminal mit tmux, auf agent.dfx.swiss nach [E-46](#e-46) nur als
-  Text – das Textprotokoll von Claude Code (Ausgaben, Werkzeugaufrufe mit Ergebnissen) und eine Texteingabe, deren
+  Text – das Textprotokoll von Claude Code (Ausgaben, Werkzeugaufrufe; seit dem Entscheid vom 2026-12-12 nur mit den
+  Fakten ihres Ergebnisses, ohne Ergebnistext, [E-67](#e-67)) und eine Texteingabe, deren
   Nachricht in dieselbe tmux-Session geschrieben und mit Enter abgeschickt wird; schreiben darf dort nur, wer die
   Session gestartet hat.
   Die lokale Session wird nie als Terminal aufgezeichnet.
@@ -2233,6 +2236,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer
   Release-Regel des Repositories (zum Beispiel `develop` → `main` aus dem eigenen Branch des Repositories, nie ein
   Fork) werden nicht bis zum Review 1 angehalten; jeder seiner Commits wurde in seinem eigenen Pull Request geprüft.
+- **Seit 2026-12-12 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich bis auf
+  eine Auslassung `[...]` für den Namen der Organisation: „feature pr erfolgen immer nach develop, grundsätzlich soll
+  bei einem feature pr immer alle tests laufen gelassen werden, welche durch den pr berührt werden. wie man das am
+  besten macht weiss ich nicht. release pr develop to main soll nur die schnellen leichten co tests besitzen release pr
+  staging to main soll per default die vollständige testsuite haben inkl vollem ci test, e2e test und co. diese
+  schweren tests sollen jeweils manuell aktiviert werden müssen, sie müssen manuell aktiviert werden, gehören aber
+  grundsätzlich zum standardprotokoll und sollten immer stattfinden bevor wir nach main mergen. auch ein pr review
+  sollte stattfinden und ein cloudeflar security review (gibts n repo für, haben wir schon mehrfach genutzt und in
+  intern dokumentiert) das ist das setup wie ich es für alle [...] core repos haben möchte. gib das einem task damit
+  der das unter A38 als Protokoll definiert und wir uns zukünftig daran halten“; Korrektur des Owners am selben Tag: das Protokoll ergänzt die bestehenden
+  Regeln und ersetzt keine): Das Test- und Review-Protokoll von A38 (`docs/a38.md`, Abschnitt „Test and review
+  protocol“) gilt für jedes Kern-Repository.
+  Ein Feature-Pull-Request geht nach `develop`; die leichten Prüfungen nach
+  dem Review-1-Kommentar seines Heads führen jeden leichten Test aus, den die Änderung berührt (Auswahl fail-closed);
+  ein berührter aufwendiger Test startet weiter nur von Hand.
+  Der Release-Pull-Request `develop` → `staging` hat nur
+  die leichten Prüfungen.
+  Vor jedem Merge von `staging` → `main` sind auf genau seinem Head jede aufwendige Suite (von
+  Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
+  Keine Regel dieses Abschnitts wird
+  dadurch aufgehoben oder abgeschwächt.
 
 <a id="e-60"></a>
 
@@ -2515,7 +2539,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-67"></a>
 
-### E-67 – Der Hub speichert, was er braucht, nichts doppelt, und löscht nichts
+### E-67 – Der Hub speichert, was er braucht, nichts doppelt, keine Kopien von Code, und löscht nichts
 
 - **Datum:** 2026-12-08
 - **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
@@ -2550,6 +2574,37 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
   seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
   (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+- **Geschärft am 2026-12-12 – der Hub speichert keine Kopien von Code, ohne Ausnahme:** Git (GitHub) hält den Code.
+  Der
+  Hub speichert keine Kopie von Code oder von Dateien eines Repositorys, in keiner Form, auch nicht verschlüsselt und
+  auch nicht teilweise: kein Arbeitsverzeichnis im Kontext-Checkpoint (er trägt das Gespräch und den Verweis auf die
+  Repositorys – Repository, Branch, Commit –, nie Dateiinhalte), keine Dateiinhalte oder Patches in Ereignissen,
+  Journal-Einträgen, Protokollen, Ergebnissen oder anderen gespeicherten Objekten, kein Bundle, Archiv oder Blob eines
+  Repositorys.
+  Pfade, Anzahlen, Grössen und Commit-IDs sind keine Kopien.
+  **Einzige Stelle, an der Dateiinhalte
+  bleiben, nach Entscheid des Auftraggebers:** Ein Checkpoint trägt nur, was der Hub braucht, um eine Session
+  fortzusetzen – das Gespräch (Transkript) und die Metadaten der Session (Auftrag: „only what the hub needs to continue a
+  session (the conversation/transcript and the session metadata)“).
+  Das Transkript enthält, was die Session gelesen und
+  geschrieben hat (Ergebnisse von Lese-Werkzeugen, Eingaben von Schreib-Werkzeugen, die Werkzeugergebnisse seines
+  Begleitverzeichnisses) – verschlüsselt, als Teil des Gesprächs, nie als Arbeitsverzeichnis oder Repository.
+  Die frühere Ausnahme „nur, was git nicht
+  hält“ (geänderte, ungepushte und von git ignorierte Dateien im Checkpoint, ADR-111 §1) entfällt.
+  Was git noch nicht
+  hält, pusht die Session selbst (`github.commit`, `github.push`); was beim Verlust einer VM trotzdem verloren geht,
+  nennt die Plattform der fortgesetzten Session und auf der Aufgabe (Pfade und Anzahlen).
+  Gespeicherte Checkpoints
+  bleiben, [E-66](#e-66) gilt.
+  - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
+    2026-12-12).
+  - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
+    Arbeitsverzeichnis mehr, der Runner lässt jedes Mitglied `work/` aus dem Archiv eines älteren Gasts weg, bevor er
+    etwas versiegelt; die fortgesetzte Session checkt ihre Branches mit `github.checkout` wieder aus.
+  - **Noch offen (widerspricht der Regel, wird entfernt, ist keine Erlaubnis):** Die Übergabe eines laufenden
+    `test.run` oder CI-Checks an ein anderes Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md)
+    §8) lädt noch eine versiegelte Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace`
+    hoch.
 
 <a id="e-68"></a>
 

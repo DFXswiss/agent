@@ -147,7 +147,7 @@
 - risk: low
 
 ### GA-09  The default branch as the ref when none is given
-- where: `src/agent_runner/github/checkout.py` `check` (66-74); `src/agent_runner/github/bundle.py` `check` (76-84)
+- where: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (76-84)
 - names: `agent_runner.github.checkout:check`, `agent_runner.github.bundle:check`, `agent_runner.github.bundle:_resolve`
 - kind: fallback
 - decides: that an absent `ref` means the repository's default branch, and resolves branch, tag or short SHA to one commit that becomes the dedupe field.
@@ -160,7 +160,7 @@
 - risk: low
 
 ### GA-10  The `public` flag of a repository, kept on the device for the test-run refusals
-- where: `src/agent_runner/github/checkout.py` `check` (84-85); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
+- where: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
 - names: `agent_runner.github.checkout:check`, `agent_runner.github.bundle:check`, `agent_runner.github.merge_base:check`
 - kind: measure-decide, local-state
 - decides: records in the operation's pre-check data whether a repository is public; `workvm/public_ci.py` (other group) later refuses `test.run` and `agent a38 run` from this local record.
@@ -173,7 +173,7 @@
 - risk: high
 
 ### GA-11  Checkout facts read from the device's own operation table
-- where: `src/agent_runner/github/checkout.py` `modes_kept` (94), `base_sha` (110), `keeps_modes` (88), `checkout` (205-211), `import_tar` (158), `CHANGES_REFUSALS` (155)
+- where: `src/agent_runner/github/checkout.py` `modes_kept` (95), `base_sha` (111), `keeps_modes` (89), `checkout` (189-217), `import_tar` (159), `CHANGES_REFUSALS` (156)
 - names: `agent_runner.github.checkout:modes_kept`, `agent_runner.github.checkout:base_sha`, `agent_runner.github.checkout:keeps_modes`, `agent_runner.github.checkout:CHANGES_REFUSALS`, `agent_runner.github.checkout:import_tar`
 - kind: local-state, fallback
 - decides: the parent of a commit on a new branch (the session's latest checkout on this device), whether the workspace directory "holds git's modes", and the fallback from an import of changes to a whole-tree import when the guest refuses.

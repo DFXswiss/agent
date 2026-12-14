@@ -10,6 +10,9 @@ light checks (`platform-static`, `platform-web`), not `test.yml` or `platform-ru
 Amended on 2026-12-12 (decision of the owner, [Amendment](#amendment-2026-12-12-production-only-after-two-device-approvals)):
 production is released only after two SSH approvals from two different approver devices; DEV and STG stay as decided
 today, and a two-key gate for all environments is planned.
+Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
+the release pull request `staging` -> `main`, every heavy suite (started by hand), a release review and the Cloudflare
+security review have passed on its head.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

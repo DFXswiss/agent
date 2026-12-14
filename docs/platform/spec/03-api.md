@@ -1399,15 +1399,20 @@ of the commit, so a late upload of an earlier session never supersedes its succe
 not `resume_from`, the final checkpoint of that session has not arrived yet; the runner waits for it a bounded time
 (same device: its local copy; another device: it reads the device state again) and otherwise restores the newest one
 and says so (`stale`).
-The runner restores the transcript and the workspace into the new sandbox and starts `claude
---resume` with the **same** Claude session ID; the session is told in one sentence what changed (VM or device,
-checkpoint time, workspace restored fully, partly or not, a work VM to be requested again) - as `restore.note`,
+The runner restores the transcript into the new sandbox - no workspace: a checkpoint holds
+none, the hub stores no copies of code (ADR-072 addendum 2026-12-12); only a checkpoint sealed before brings its
+workspace back - and starts `claude --resume` with the **same** Claude session ID; the session is told what changed
+(VM or device, checkpoint time, the repositories to check out with `github.checkout` and what git did not hold, or for
+an older checkpoint the workspace restored fully, partly or not, a work VM to be requested again) - as `restore.note`,
 which the guest attaches with the current session facts once to the first hook answer of the resumed conversation;
 Claude Code ignores a new harness file on `--resume` (05-runner.md §8).
 It reports the outcome
-as the outbox audit `session.context_restored {object_id,workspace,stale}`; the hub stores `context_restore =
-restored` on the session row, with `context_reason` `workspace_partial`/`workspace_omitted` when the workspace came
-back only partly or not at all (too large).
+as the outbox audit `session.context_restored {object_id,workspace,stale,unsaved?}`; the hub stores `context_restore =
+restored` on the session row, with `context_reason` `workspace_from_git`/`workspace_unsaved` for a checkpoint without
+workspace - the hub stores no copies of code, the note names the branches to check out with `github.checkout` and what
+git did not hold (ADR-072 addendum 2026-12-12; `workspace` `git`/`git_unsaved`, `unsaved` the number of such files) -,
+and `workspace_partial`/`workspace_omitted` when the workspace of a checkpoint sealed before came back only partly or
+not at all (too large).
 **Only** when no checkpoint can be used does the session start a new
 conversation whose harness tells it to read the chat history with `get_task_messages` - the reported emergency path:
 audit `session.context_fallback {reason}` (`context_missing`, `context_invalid`, `context_unavailable`,
@@ -1688,7 +1693,7 @@ Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2)
     A topic the list does not name uses the built-in default workflow
 - Endpoint: `GET /v1/orgs/{org}/topics/{topic}/work`
   - Right: org:member
-  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null}`, what the hub holds about a topic (`404` for an unknown topic)
+  - Body / response: → `{topic}`: `topic_work {topic_id, workflow_id|null, keys}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}|null` is the start of the topic's keys (§4.6.9, WM-03)
 - Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/workflow`
   - Right: org:admin
   - Body / response: `{workflow_id:uuid|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow.
@@ -1893,6 +1898,142 @@ names its own in `combination_detail` (below).
 Agent tool: `agent-platform workgroup agent-default show|set --program <p> --family <f> --access <k> [--model <m>]`.
 The hub migration that adds the default writes no row (ADR-1027 §5): every workgroup without an admin-set default has
 the migrated default, so no member loses the access they run on today.
+
+#### 4.6.9 Issue types, the hierarchy and keys (WM-03, ADR-906 §2)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not
+exist (`404 not_found`), the four task fields below are `400 request_invalid` at their pointer, the two event kinds
+`type.profile` and `topic.key` are refused like a kind the hub does not have, and a task row carries none of the new
+fields.
+The hub holds IDs, codes, numbers and times; the name of an own type and the key prefix of a topic are sealed
+(§10).
+Reading needs org:member, configuring org:admin (ADR-906, open decision D-906-2).
+
+- Endpoint: `GET /v1/orgs/{org}/issue-types`
+  - Right: org:member
+  - Body / response: `?archived=true` → `{built_in:[{issue_type, level, icon}], types:[issue_type_own], icons:[code], colors:[name]}`: the five built-in types, the live own types (with `archived` the archived ones as well) newest first, at most 100, the stored bound; `icons` and `colors` are the closed lists a type takes.
+    `issue_type_own {type_id, level, icon, color|null, created_by, created_at, archived_at|null}`
+- Endpoint: `PUT /v1/orgs/{org}/issue-types/{type_id}`
+  - Right: org:admin
+  - Body / response: `{level, icon, color?}` → `{type}`: a new own type under the client-chosen UUIDv7, or the new icon and colour of a stored one; its level never changes (`400` at `/level`); a code outside the closed lists is `400` at its pointer; beyond 50 live or 100 stored types `413 quota_exceeded`, scope `org`
+- Endpoint: `POST /v1/orgs/{org}/issue-types/{type_id}/archive`, `…/unarchive`
+  - Right: org:admin
+  - Body / response: `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/types`
+  - Right: org:member
+  - Body / response: → `{topic: {topic_id, listed, types:[{issue_type, type_id|null, hidden}], offered, hidden}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT).
+    A route of its own beside `GET …/topics/{topic}/work`: the list is read and written whole by admins and grows to 105 entries, while `topic_work` is the small summary of a topic that `GET …/topics/work` pages through
+- Endpoint: `PUT /v1/orgs/{org}/topics/{topic}/types`
+  - Right: org:admin
+  - Body / response: `{types:[{issue_type, type_id?, hidden?}]}` → the same: the full list, each built-in code or own type once (`400` at `/types/<i>`), a stored entry never left out and at least one not hidden (`400` at `/types`), a new own type only a live one (`400` at `/types/<i>/type_id`)
+- Endpoint: `POST /v1/orgs/{org}/topics/{topic}/keys/start`
+  - Right: org:admin
+  - Body / response: `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start);
+    every task of the topic, in every workgroup, gets a number - first the named ones with theirs (each a task of the topic the admin reads, each task and number once, else `400` at the item and nothing is written), then the others by creation from the highest named number on.
+    A number is 1 to 999999999 (`task_key_number`; above it `400` at the item); a start whose numbers would pass 999999999 - the highest named number plus the topic's other tasks - is `409 conflict` with `detail.reason` `keys_exhausted` and writes nothing.
+    It names no last number
+- Endpoint: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
+  - Right: org:member
+  - Body / response: → `{task_id, current}`: the task the key names, by its current key or one it had before it left the topic (`current` false), for a caller who reads the task; anything else, also a number out of form - not 1 to 999999999 in decimal digits without a leading zero, judged by its length before it is converted, whatever its length - `404 not_found`
+
+**The task fields.**
+`PUT /v1/tasks/{task}/fields` (§4.6) takes `issue_type` (`epic`, `story`, `task`, `bug`,
+`subtask`, or `custom` with `type_id`, an own type of the organization; a built-in code clears `type_id`), `parent_id`
+(a task of the same workgroup, `400` at `/parent_id` for another workgroup, an unknown task or the task itself) and
+`color` (an epic's badge colour, `400` at `/color` on another level).
+A type the task does not hold yet must be offered
+by its topic (`400` at `/issue_type` or `/type_id`); a topic whose list offers only own types archived since offers
+like a topic without a list (the five built-in types and the live own types), so archiving a type never leaves a
+topic offering nothing.
+The hierarchy has three levels: a parent is exactly one level above (epic → standard →
+sub-task), a sub-task has a parent and its parent's topic, an epic has none, a task with children keeps its level -
+else `409 conflict` with `detail.reason` `hierarchy`.
+A parent holds at most 500 children (`413 quota_exceeded`, scope
+`task`).
+A task that moves to another topic takes its sub-tasks with it: each gets an audit row `task.fields` with
+`cause` `parent_moved`, the topic and every other value the move changed on it - `status`, `status_id` and
+`resolution_id` (the workflow of the new topic) and `key_number` (its key in the new topic, null for none); the moved
+task's own row names `key_number` likewise, and a status the workflow set without the request naming it.
+A task that
+leaves the level epic loses its colour in the same request (audited as `color: null`); `epic_id` is derived when a row
+is read and stored nowhere.
+**Watchers (ADR-906 §9):** a change of any of the four fields tells the task's watchers `task.changed` (the field
+registry's `notifies`, no `notify_kind`), once per request; a sub-task that follows its parent to another topic, and a
+sub-task whose epic changes with its story, tell their watchers nothing - no person changed them.
+
+**The row and the per-reader object.**
+While the feature is on `task_row` carries `issue_type`, `type_id`,
+`parent_id`, `color`, `epic_id` (derived from the parents when the row is read) and `key {topic_id, number}|null` (its
+current key; the prefix is the client's, from `topic.key`), and `task_reader` carries `children {total, todo,
+inProgress, completed}`, the hub's count of the task's children.
+The children are the task list with the query
+`parent = <task>`; the query fields `type`, `own_type`, `parent`, `epic` and `key` and the list function
+`childrenOf(task)` are entered in the query language (§4.18).
+`GET /v1/orgs/{org}/topics/{topic}/work` answers `keys`
+(`{started_by, started_at, adopted}|null`).
+The condition `children_done` (every child completed) joins the condition
+catalog of §4.6.7.
+
+**Concurrent writes.**
+Every writer takes the locks in one order (`agent_hub.workitems.store.LOCK_ORDER`): the
+workgroup's advisory lock of its trees, then the organization's lock of its keys, then the base's order of
+`append_events` and the rows of tasks, and the global audit lock last.
+The trigger `task_tree` takes the tree lock for
+every change of a parent, a level or a topic, the trigger `task_key_assign` the keys lock for every insert with a topic
+and every topic change; the routes take them first: `PUT /v1/tasks/{task}/fields` - after it checked that the task
+exists and that the caller may write it (`404`, `403`, without a lock, so a caller without the right takes no lock of
+a foreign workgroup or organization; checked again under the task's row lock) - before the task's row - the tree
+lock only for a request that names `parent_id`, `issue_type`, `type_id`, `topic_id` or `color`, the keys lock only for
+one that names `topic_id` or `parent_id`; `POST /v1/tasks` with a `topic_id` the keys lock before its events and its
+audit row; a start of keys the keys lock before its reads.
+Every other write of a task's fields (status, urgency,
+assignee, resolution, ...) takes neither and waits for no tree.
+So the checks of a hierarchy request (levels, children,
+the bound of children, the parent's topic) read what every earlier change committed, two such changes are judged one
+after the other - no cycle, fourth level, story under a story or sub-task on another topic than its parent can come of
+them - and no two writers of this release wait for each other in a circle.
+Where the database still ends a transaction
+for a deadlock or a serialization failure (only beside the previous hub code during a rollout or after a rollback,
+which takes the triggers' locks after its audit row or its task's row), and where the trigger refuses what the route's
+check missed, the fields route, the create of a task with a topic and the start of keys answer `409 conflict` with
+`detail.reason` `hierarchy`, never a failure; the request may be sent again.
+What serializes: hierarchy requests of
+one workgroup among themselves; requests with `topic_id` or `parent_id`, creates with a topic and starts of keys of
+one organization among themselves - in both switch states (switched off only `topic_id` of the fields route and of a
+create exists of these).
+**Switched off**, a sub-task (made while the feature was on) keeps its parent's
+topic: `topic_id` for it is refused with that same `409` (integrity stays on, invariant 10, and no request is answered
+or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
+and a parent's move takes its sub-tasks along, each audited with `cause` `parent_moved`.
+
+**Keys for every writer.**
+A task that enters a topic with started keys gets its next number from the trigger
+`task_key_assign`, whoever writes it; one that leaves ends its key, which keeps resolving to it; a number is never
+given twice.
+A start and an insert or move run one wholly before the other (the organization's lock of its keys).
+A
+key number is 1 to 999999999 for every writer - the route, the contract `task_key_number`, the CHECKs of
+`hub.task_key.number` and `hub.topic_key_counter.last`, the trigger and the agent tool hold the same value: nine
+digits a person reads and types, room for any adopted number list, and within a 32-bit integer for every client.
+A
+topic whose numbers reached it numbers no further task: a task that would enter it - `PUT /v1/tasks/{task}/fields`
+with `topic_id` or `parent_id` (also for the sub-tasks that follow), `POST /v1/tasks` with a `topic_id`, any statement
+of another writer - is refused (`409 conflict`, `detail.reason` `keys_exhausted`; the trigger's constraint
+`task_key_exhausted`), never numbered beyond it and never left without a key.
+A key is written `<prefix>-<number>` as
+the grammar of ADR-906 §6 has it: leading zeros of the number are taken (`SEC-012` names the number 12).
+A topic keeps
+at most ten former prefixes: a rename beyond that drops the oldest, whose keys in old texts then resolve no more.
+The
+agent tool resolves a key through the topic that holds its prefix now before one that held it before; two topics that
+hold it alike are an error naming both (`key_ambiguous`), never a guess.
+
+**Audit:** `issue_type.put`, `issue_type.archive`, `issue_type.unarchive`, `topic.types`, `topic.keys_start`
+(`adopted`, the named tasks, and `numbered`, the others it numbered) on the organization, target the type or topic;
+the reads append `read.org.issue_types`, `read.org.topic.types` and `read.org.topic.key`.
+The new fields of a task, and
+what a request's triggers changed on the task and its sub-tasks (`status`, `status_id`, `resolution_id`,
+`key_number`), are audited in `task.fields`.
 
 ### 4.7 Operations (read-only for browsers)
 
@@ -2966,8 +3107,10 @@ receive → browser frame: p95 < 300 ms on LAN.
     An order made for such a runner is a placement that counts for the next choice; an order for an older runner, which reads past the field and still chooses itself, is recorded as not applied.
     A new order is announced with the hint `reconcile`)`}],pending_prompts:[{task_id,session_id,scope_id,scope_seq,event_id}],delivered_prompt_event_ids:{session_id:[event_id]}` (last 100 per active session)`,requests:[{request_id}],pings:[{ping_id,session_id,kind,level,ref,created_at}]` (undelivered rows of
     `session_ping`)`,credentials_changed:[owner_id],rotation_pending:[…],github_defaults:[{scope,scope_id,identity_id}],github_enablement:[{identity_id,wg_id}],quota_poll_owners:[owner_id],platform_budget:{usd_per_org_day,spent_today_by_org}|null,model_fallback:{api:4},dfx_keys?:{requests:[{request_id,org_id,device_id,device_kem,headroom_usd}],keys:[{key_ref,org_id,device_id,headroom_usd,disabled,revoke}]},dfx_key_held?:[{org_id,key_ref,envelope,issuer_device_id}],prompt_queue?:{via_agent:[event_id],withdrawn:[event_id]},restore_reports?:true,contexts?:{api,max_object_bytes,log_max_object_bytes},hub_time}`;
-    `contexts`: the hub's limits of one checkpoint and one log, and the sign that it takes `size` with a chunk upload and refuses an object declared above its limit at the first chunk (ADR-111, addendum "a refused checkpoint stores nothing"; a runner sends `size` only to a hub that sends it);
-    `context_refused` (instead of `context`, §4.6.3): the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
+    `contexts`: the hub's limits of one checkpoint and one log, and the sign that it takes `size` with a chunk upload and refuses an object declared above its limit at the first chunk (ADR-111, addendum "a refused checkpoint stores nothing"; a runner sends `size` only to a hub that sends it); `contexts.api` 1: the limits and `size` alone;
+    2 (ADR-072 addendum 2026-12-12): the hub also takes a checkpoint without workspace in `session.context_restored` - `workspace` `git` or `git_unsaved` with `unsaved` (the number of files git did not hold, null when not counted) - and stores `context_reason` `workspace_from_git` or `workspace_unsaved`;
+    a runner names those only to a hub with `api` 2 or more and reports `full` or `partial` without `unsaved` to an older one); `context_refused` (instead of `context`, §4.6.3):
+    the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
@@ -3647,10 +3790,11 @@ JSON bodies except tar streams.
 - Endpoint: `POST /v1/sessions/{id}/files/export`
   - Request → Response: `{dir,paths?:[…],known?:[…],head?}` → `application/x-tar` + header `X-Manifest-Sha256`; regular files only, symlinks are reported in the manifest as skipped; each manifest file names its `mode` (`100755` when its owner execute bit is set, else `100644`; HOT-62); `head` (ADR-390): only the first `head` bytes of each file, the manifest's size and sha256 of the bytes sent
 - Endpoint: `POST /v1/sessions/{id}/context/export`
-  - Request → Response: `{workspace_max_bytes,transcript_max_bytes}` → `application/x-tar`: context archive v1 (ADR-072 §2: `context.json`, `transcript/…`, `work/…`); any state with directories;
+  - Request → Response: `{workspace_max_bytes,transcript_max_bytes,trees?}` → `application/x-tar`: context archive v1 (ADR-072 §2 and addendum 2026-12-12: `context.json`, `transcript/…`, never the workspace - the hub stores no copies of code;
+    `trees` `[{dir,files,format?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`: `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
+    without it `workspace: "omitted_too_large"` with zero counts and no `unsaved`, not counted - never `empty`, a complete state for an older runner; `workspace_max_bytes` is no longer used); any state with directories;
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the session folder's key, added before the guest reads (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable` with `detail.cause` `folder_key`);
-    workspace over its limit left out (`omitted_too_large`), transcript over its limit `413 size_exceeded`, no conversation or no complete turn yet (no `user` and `assistant` record, after a bounded wait for a quiet transcript) `409 state_conflict`;
-    any other failure `503 unavailable` with `detail.cause` (`file_changed`, `owner_unknown`, `out_of_memory` or the error number of a failed file operation such as `enospc`; CHECKPOINT-CAUSE)
+    transcript over its limit `413 size_exceeded`, no conversation or no complete turn yet (no `user` and `assistant` record, after a bounded wait for a quiet transcript) `409 state_conflict`; any other failure `503 unavailable` with `detail.cause` (`file_changed`, `owner_unknown`, `out_of_memory` or the error number of a failed file operation such as `enospc`; CHECKPOINT-CAUSE)
 - Endpoint: `POST /v1/contexts/{id}/stage`
   - Request → Response: body `application/x-tar` (a context archive, ≤ 16 GiB; every transcript `.jsonl` line complete JSON) → `{files,bytes}`; root-only staging for the session `{id}` that `POST /v1/sessions` with `restore` creates;
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`
@@ -4628,6 +4772,10 @@ Events written before 2026-12-12 keep their content (E-66); the contracts accept
     org scope, header `wg=""`, `task=""`, `ref` = the workflow ID; written by an admin (right `org_admin`); the newest event of a `ref` wins; not delivered to devices; the hub takes the kind only while the feature `work_management` is on (`kind_not_allowed` otherwise, and no read names it), stored events stay
 - Kind: `resolution.profile`
   - Body: `{name}` (the name of a resolution, 1–60 characters on one line, ADR-906 §1; the built-in resolution has none); like `workflow.profile`, `ref` = the resolution ID
+- Kind: `type.profile`
+  - Body: `{name}` (the name of an own issue type, 1–60 characters on one line, ADR-906 §2; a built-in type has none, its name is the client's); `ref` = the type ID, org admin
+- Kind: `topic.key`
+  - Body: `{key, former_keys}` (the key prefix of a topic, an upper-case letter and up to nine upper-case letters or digits, and up to ten former prefixes, which keep old keys resolving, ADR-906 §2); `ref` = the topic ID, org admin; the sealing client checks the form and that no other topic of the organization holds the prefix
 - Kind: `task.meta`
   - Body: `{title,description?,github_org?,github_repo?}` (`github_*`: the task's GitHub organisation and repository `owner/name`, `""` clears; readers take each field from the newest `task.meta` that carries it; KOR-77, ADR-107 §4); header `session=""`, `ref=""`
 - Kind: `task.fields`

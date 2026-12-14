@@ -5,7 +5,8 @@ Status: working basis, 2026-12-08, read at `develop` c8fe593; the change of the 
 Line
 numbers in the items refer to c8fe593, except CT-08, CT-09 and GU-35, which refer to d20d3fd, SE-37, which
 refers to fc9d22e (#778 replaced the method it named), and the items of
-`additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request.
+`additions-develop.md` and `additions-review.md`, which refer to the merged head of this pull request; the line numbers of every item in a module the pull request of the ADR-072 addendum of 2026-12-12 (a checkpoint holds no workspace) changed - `contexts/` of the runner and the guest, `taskwipe/wipe.py`, `github/checkout.py`, `guestlink/client.py`, `subagents/guest_features.py`,
+`control_routes/context.py` - refer to that pull request's head, here and in the additions files.
 The device modules `develop` added up to fc9d22e (the skill sets of
 ADR-433, the continuation after a model limit) were read and added as well
 ([additions-develop.md](runner-logic-inventory/additions-develop.md), AD-01 to AD-04); changes of `develop` to modules
@@ -259,28 +260,29 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: threshold, local-state, admit
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (368), `_checkpoint` (251); `src/agent_runner/contexts/restore.py` `Restorer._limits` (712); `src/agent_runner/contexts/archive.py` `limits_for` (144)
-  - Decides: up to which size a workspace is saved (else `omitted_too_large`), up to which transcript size a session can be saved at all (else `impossible`), and which archive a restore accepts.
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (488), `_checkpoint` (296); `src/agent_runner/contexts/restore.py` `Restorer._limits` (906); `src/agent_runner/contexts/archive.py` `limits_for` (183)
+  - Decides: up to which transcript size a session can be saved at all (else `impossible`) and which archive a restore accepts.
+    No workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds the export of an older guest, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`, `git_unsaved` uncounted); until then it decided up to which size a workspace was saved.
   - Package: WP-11
 - ID: CT-05
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/contexts/checkpoint.py` `_ended` (172), `Checkpointer._drop` (412), `flush_vm` (457), `vm_pending` (468); `src/agent_runner/contexts/store.py` `drop_due` (221), `checkpoint_holds` (258), `_hold` (284), `fallback_times` (300); `src/agent_runner/contexts/vm_retire.py` `RETIRE_HOOKS` (50)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `_ended` (208), `Checkpointer._drop` (576), `flush_vm` (621), `vm_pending` (632); `src/agent_runner/contexts/store.py` `drop_due` (243), `checkpoint_holds` (282), `_hold` (308), `fallback_times` (324); `src/agent_runner/contexts/vm_retire.py` `RETIRE_HOOKS` (50)
   - Decides: whether a failed checkpoint means "nothing to save", "impossible on this VM" or "dropped", and from that whether a VM is held back from a golden switch or `vm replace` (`checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`).
   - Package: WP-11
 - ID: CT-14
   - Risk: high
   - Verdict: moves
   - Kind: schedule, threshold, fallback
-  - Where: `src/agent_runner/contexts/restore.py` `Restorer.amend` (407-498), `wait_final` (539), `_settled` (556), `_wait_hub` (568)
+  - Where: `src/agent_runner/contexts/restore.py` `Restorer.amend` (576-668), `wait_final` (709), `_settled` (726), `_wait_hub` (738)
   - Decides: how long a starting session waits for the last checkpoint of the session it continues (default 180 s), polling the local store or `GET /v1/device/state`, and that it continues "stale" when the wait runs out; no wait after a device failure.
   - Package: WP-11
 - ID: CT-15
   - Risk: high
   - Verdict: moves
   - Kind: choose, rank
-  - Where: `src/agent_runner/contexts/restore.py` `order_key` (300), `choose` (308), `Restorer.amend` (407-498), `candidates` (585); `src/agent_runner/contexts/store.py` `objects_of_task` (501)
+  - Where: `src/agent_runner/contexts/restore.py` `order_key` (466), `choose` (474), `Restorer.amend` (576-668), `candidates` (755); `src/agent_runner/contexts/store.py` `objects_of_task` (524)
   - Decides: which checkpoint a session restores: it ranks its own cached objects (also ones the hub refused or never got) against the hub's `context` (own session, then source, then by session time), and after a hub `context_refused` may still pick a local-only object.
   - Package: WP-11
 - ID: CT-23
@@ -392,7 +394,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: measure-decide, local-state
-  - Where: `src/agent_runner/github/checkout.py` `check` (84-85); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
+  - Where: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (86-87); `src/agent_runner/github/merge_base.py` `check` (363-366)
   - Decides: records in the operation's pre-check data whether a repository is public; `workvm/public_ci.py` (other group) later refuses `test.run` and `agent a38 run` from this local record.
   - Package: WP-27
 - ID: GA-12
@@ -619,7 +621,8 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, local-state
   - Where: `src/agent_runner/config.py` `_INTEGERS` (162-166); used in `contexts/env.py` (111-115)
-  - Decides: How often a working session is checkpointed, above which size a workspace is left out or a transcript cannot be saved, how large the local cache is, and how long a restore waits for the final checkpoint.
+  - Decides: How often a working session is checkpointed, above which size a transcript cannot be saved (no workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds an older guest's export and decides whether its unsaved files are counted;
+    until then it decided above which size a workspace was left out), how large the local cache is, and how long a restore waits for the final checkpoint.
   - Package: WP-00
 - ID: MI-09
   - Risk: high
@@ -1194,7 +1197,7 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: admit, policy-check, local-state, fallback
-  - Where: `src/agent_runner/contexts/restore.py` `Restorer._refuse` (629), `Restorer.restore` (651), `Restorer.amend` (407-424), `Restorer.fallback` (518-519), `_family` (860), `_crossed_unbound` (869), `refused_reason` (897), `MODEL_FAMILY_LINE` (162); `src/agent_runner/contexts/store.py` `crossed` (440), `access_of` (426);
+  - Where: `src/agent_runner/contexts/restore.py` `Restorer._refuse` (799), `Restorer.restore` (821), `Restorer.amend` (576-668), `Restorer.fallback` (688-705), `_family` (1054), `_crossed_unbound` (1063), `refused_reason` (1091), `MODEL_FAMILY_LINE` (172); `src/agent_runner/contexts/store.py` `crossed` (463), `access_of` (449);
     `src/agent_runner/sessions/events.py` `fail` (64-65), `CROSSED_REASON` (33)
   - Decides: that a checkpoint is not restored when its session failed with `model_not_allowed` on this device (the local mark `model_crossed`), when that session ran before the binding existed on a model of the other family than its access, or when its family (the local row, else the family the hub named) differs from the restoring session's;
     that after the hub's `context_refused` with reason `model_family` a cached checkpoint may still be chosen; and that the session then starts a new conversation with a harness line worded on the device.
@@ -1420,70 +1423,72 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (99), `mark_periodic` (124); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (606); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
+  - Where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (786); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
   - Decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600), and that an orchestrator session or an "impossible" session is never due.
   - Package: WP-11
 - ID: CT-04
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (124), `Checkpointer._postpone` (427), `_take_safely` (436); `src/agent_runner/contexts/store.py` `postpone` (318)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (591), `_take_safely` (600); `src/agent_runner/contexts/store.py` `postpone` (342)
   - Decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
   - Package: WP-11
 - ID: CT-07
   - Risk: medium
   - Verdict: moves
   - Kind: measure-decide, local-state
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._watch_turn` (300), `_missed_end` (314); `src/agent_runner/contexts/archive.py` `_line_facts` (220)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._watch_turn` (429), `_missed_end` (443); `src/agent_runner/contexts/archive.py` `_line_facts` (271)
   - Decides: that a `working` session whose conversation ended with a final answer and did not change between two exports is probably idle, and sends the guest the control action `end_turn`.
   - Package: WP-11
 - ID: CT-08
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose
-  - Where: `src/agent_runner/contexts/gitpart.py` `HISTORY` (67), `REBUILDABLE` (69), `_scan` (307), `_rebuildable` (343), `_decide` (353), `reduce` (408); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (269)
-  - Decides: which files are not stored in a checkpoint: files equal to the pushed commit, untracked directories named `node_modules`, `.venv`, `__pycache__` and five more, and - since develop d20d3fd (#797), for every archive, also one without a base - the agent program's file history (`HISTORY`, `transcript/file-history/`).
+  - Where: `src/agent_runner/contexts/gitpart.py` `HISTORY`, `REBUILDABLE`, `_rebuildable`, `UnsavedCount`, `kept`, `strip` (since the ADR-072 addendum of 2026-12-12; `_scan`, `_decide` and `reduce` were removed); `src/agent_guest/contexts.py` `Unsaved`, `unsaved`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint`
+  - Decides: which files are not stored in a checkpoint - since the ADR-072 addendum of 2026-12-12 none of the workspace (the hub stores no copies of code, rule E-67), also from an older guest's archive (`strip`), and never the agent program's file history (`HISTORY`) - and which files count as unsaved (`UnsavedCount`, the guest's `Unsaved`):
+    untracked directories named `node_modules`, `.venv`, `__pycache__` and five more and the bundles of `github.bundle` do not.
+    Until then: files equal to the pushed commit and those directories were left out.
   - Package: WP-11
 - ID: CT-12
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, fallback
-  - Where: `src/agent_runner/contexts/checkpoint.py` `_expired` (189), `Checkpointer.upload` (476), `Checkpointer._expired` (510), `_retry` (543), `upload_round` (550); `src/agent_runner/contexts/store.py` `uploads` (490)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `_expired` (252), `Checkpointer.upload` (640), `Checkpointer._expired` (690), `_retry` (723), `upload_round` (730); `src/agent_runner/contexts/store.py` `uploads` (538)
   - Decides: from error codes and JSON pointers whether an upload is retried, whether the hub "expired" it (then a new checkpoint is taken), or whether the object is `refused` for good and stays only on this device; 8 uploads per pass, oldest first.
   - Package: WP-11
 - ID: CT-13
   - Risk: medium
   - Verdict: moves
   - Kind: threshold, local-state, schedule
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (563)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (743)
   - Decides: that the newest object per task is always kept, older ones go once they are no longer uploading, and above `CONTEXT_CACHE_MIB` (default 20 480) the oldest non-newest objects go whatever their state, also ones not uploaded yet.
   - Package: WP-11
 - ID: CT-17
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/contexts/restore.py` `compatible` (318), `Restorer.restore` (651-710)
+  - Where: `src/agent_runner/contexts/restore.py` `compatible` (484), `Restorer.restore` (821-883)
   - Decides: that a checkpoint is refused (`version_incompatible`, fresh start) when the VM's agent is older than the highest version written in the transcript.
   - Package: WP-11
 - ID: CT-18
   - Risk: medium
   - Verdict: moves
   - Kind: fallback, policy-check
-  - Where: `src/agent_runner/contexts/restore.py` `Restorer.fallback` (518), `restored_line` (351), `fit_note` (246), `pending_text` (217), `Restorer._where` (500)
+  - Where: `src/agent_runner/contexts/restore.py` `Restorer.fallback` (688), `restored_line` (519), `fit_note` (358), `pending_text` (299), `Restorer._where` (670)
   - Decides: that on any restore failure the session starts fresh with an instruction to read the task's messages, and which sentence the agent gets about where it continues, what is missing and what was cut.
   - Package: WP-11
 - ID: CT-21
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, schedule, fallback, retry-policy
-  - Where: `src/agent_runner/contexts/prlinks.py` `register` (44), `_stored_adopted` (83), `_post` (110), `round` (138); `src/agent_runner/contexts/store.py` `settle_own_adoptions` (570), `pr_link_work` (595)
+  - Where: `src/agent_runner/contexts/prlinks.py` `register` (44), `_stored_adopted` (83), `_post` (110), `round` (138); `src/agent_runner/contexts/store.py` `settle_own_adoptions` (618), `pr_link_work` (643)
   - Decides: whether a session counts as creator or adopter of a pull request, that an adoption is registered only after `LINK_WAIT_S`, that an own re-adoption is settled without registration, and that the link is sent without its sealed body when the hub refuses the field.
   - Package: WP-28
 - ID: CT-22
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose, schedule, retry-policy
-  - Where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (688), `read_before` (725), `involvement_work` (670)
+  - Where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
   - Decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
   - Package: WP-28
 - ID: CT-26
@@ -1588,7 +1593,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, local-state, policy-check
-  - Where: `src/agent_runner/taskwipe/wipe.py` `SWEEP_S` (157), `SWEEP_BATCH` (159), `HELD` (161), `Wiper.note` (704), `Wiper.sweep` (747-781), `Wiper.naming` (791); `src/agent_runner/taskwipe/hubstate.py` `task_state` (21-32); `src/agent_runner/taskwipe/reconcile.py` `step` (70)
+  - Where: `src/agent_runner/taskwipe/wipe.py` `SWEEP_S` (177), `SWEEP_BATCH` (179), `HELD` (181), `Wiper.note` (737), `Wiper.sweep` (780-814), `Wiper.naming` (824); `src/agent_runner/taskwipe/hubstate.py` `task_state` (21-32); `src/agent_runner/taskwipe/reconcile.py` `step` (70)
   - Decides: that every 600 s the device asks the hub about up to 20 tasks it holds rows or keys of that the desired state does not list, in turn by task ID; that `closed`, and also `gone` (a `404`), records the task for an irreversible wipe; and that a task learned closed and no longer named is asked about again before each audit.
   - Package: WP-17
 - ID: EB-03
@@ -1647,7 +1652,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: local-state, fallback
-  - Where: `src/agent_runner/github/checkout.py` `modes_kept` (94), `base_sha` (110), `keeps_modes` (88), `checkout` (205-211), `import_tar` (158), `CHANGES_REFUSALS` (155)
+  - Where: `src/agent_runner/github/checkout.py` `modes_kept` (95), `base_sha` (111), `keeps_modes` (89), `checkout` (189-217), `import_tar` (159), `CHANGES_REFUSALS` (156)
   - Decides: the parent of a commit on a new branch (the session's latest checkout on this device), whether the workspace directory "holds git's modes", and the fallback from an import of changes to a whole-tree import when the guest refuses.
   - Package: WP-27
 - ID: GA-13
@@ -2025,7 +2030,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, measure-decide, local-state
-  - Where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (65, 76)
+  - Where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (76-111)
   - Decides: when the directories, user and harness file of an ended session are removed: a subagent at once; a main session 1 h after an export that began after its end, 15 min under disk pressure (below 30 % free), 7 days in any case; every minute.
   - Package: WP-10
 - ID: GU-22
@@ -2054,7 +2059,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, choose
-  - Where: `src/agent_guest/contexts.py` `_transcript` (423)
+  - Where: `src/agent_guest/contexts.py` `_transcript` (397)
   - Decides: which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks.
   - Package: WP-11
 - ID: MI-04
@@ -2715,7 +2720,7 @@ covers that.
   - Risk: medium
   - Verdict: removed
   - Kind: fallback, local-state, threshold
-  - Where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (209), `expand` (579), `_expand` (601), `_moved` (640); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (66)
+  - Where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (230), `expand` (791), `_expand` (813), `_moved` (852); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (71)
   - Decides: that committed files left out of a checkpoint are restored only from this device's own encrypted copies, and that a repository with a missing copy is restored as "pending" (changes under `restore-pending/`, the agent must check out itself).
   - Package: WP-11
 - ID: CT-11
@@ -2729,7 +2734,7 @@ covers that.
   - Risk: medium
   - Verdict: removed
   - Kind: local-state, admit, threshold
-  - Where: `src/agent_runner/contexts/store.py` `restore_failures` (394), `restore_refused` (404), `mark_restore_failed` (378); `src/agent_runner/contexts/restore.py` `Restorer.restore` (651), `observe` (913)
+  - Where: `src/agent_runner/contexts/store.py` `restore_failures` (417), `restore_refused` (427), `mark_restore_failed` (401); `src/agent_runner/contexts/restore.py` `Restorer.restore` (821), `observe` (1107)
   - Decides: that a checkpoint is skipped at the next start after a failed start from it and never used again after 2 such failures on this device.
   - Package: WP-11
 - ID: CT-30
@@ -3101,7 +3106,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/contexts/archive.py` `_checked_place` (323), `_link_ok` (297), `inspect` (335, 377)
+  - Where: `src/agent_runner/contexts/archive.py` `_checked_place` (374), `_link_ok` (348), `inspect` (407-466)
   - Decides: that an archive with a protected workspace name, a link leaving the workspace or a conversation without a complete turn (`context_incomplete`) is never sealed or restored.
   - Package: WP-11
 - ID: CT-43
@@ -3130,7 +3135,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: admit, local-state, fallback
-  - Where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (208), `Checkpointer.upload` (490-498), `Checkpointer._send` (531-533); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (265), `Checkpointer.upload` (640-648), `Checkpointer._send` (650-688); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
   - Decides: that after a `quota_exceeded` of scope `object` naming `detail.quota.limit`, every later checkpoint of the same session with a larger sealed size is not sent and ends `refused` (`upload_skipped`), staying only on this device; the first oversized checkpoint of every other session is still sent.
   - Package: WP-11
 - ID: DX-01
@@ -3152,7 +3157,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: retry-policy, threshold, schedule
-  - Where: `src/agent_runner/taskwipe/wipe.py` `WAIT_S` (131), `RETRY_S` (133), `RETRY_MAX_S` (134), `HOLD_MAX_S` (135), `retry_delay` (658), `Wiper.attempt` (805-836), `Wiper._wait` (903), `Wiper._fail` (912); `src/agent_runner/taskwipe/guest.py` `purge` (41)
+  - Where: `src/agent_runner/taskwipe/wipe.py` `WAIT_S` (151), `RETRY_S` (153), `RETRY_MAX_S` (154), `HOLD_MAX_S` (155), `retry_delay` (691), `Wiper.attempt` (838-876), `Wiper._wait` (944), `Wiper._fail` (953); `src/agent_runner/taskwipe/guest.py` `purge` (41)
   - Decides: that a waiting wipe checks its preconditions every 30 s; that a precondition still holding 86 400 s after the close counts as a failed attempt (`held_<gate>`); that a failed attempt waits `30 s x 2^(attempts-1)`, at most 3600 s, and is retried forever; and that the audit is written only on the first failure and on each new reason.
   - Package: WP-17
 - ID: EB-07
@@ -3208,7 +3213,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: fallback
-  - Where: `src/agent_runner/github/checkout.py` `check` (66-74); `src/agent_runner/github/bundle.py` `check` (76-84)
+  - Where: `src/agent_runner/github/checkout.py` `check` (67-86); `src/agent_runner/github/bundle.py` `check` (76-84)
   - Decides: that an absent `ref` means the repository's default branch, and resolves branch, tag or short SHA to one commit that becomes the dedupe field.
   - Package: WP-27
 - ID: GA-21
@@ -3603,15 +3608,18 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: choose, local-state
-  - Where: `src/agent_runner/contexts/checkpoint.py` `current_key` (129); `src/agent_runner/sync/seal.py` `StoreSealer.seal` (74)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `current_key` (165); `src/agent_runner/sync/seal.py` `StoreSealer.seal` (74)
   - Decides: that checkpoints, logs, pull-request links and events are sealed with the highest epoch key this device holds (for events: at or above the epoch the hub refused).
   - Package: WP-17
 - ID: CT-24
   - Risk: low
   - Verdict: removed
   - Kind: local-state, schedule
-  - Where: `src/agent_runner/contexts/gittree.py` `record_checkout` (67), `record_commit` (73), `record_push` (103), `bases` (113), `prune` (129)
-  - Decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded), and that the record is deleted after 30 days untouched.
+  - Where: `src/agent_runner/contexts/gittree.py` `record_checkout` (79), `record_commit` (85), `record_push` (115), `bases` (125), `tips` (161), `adopt_references` (188), `touch` (202), `prune` (217); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (374), `Checkpointer._readopt` (410);
+    `src/agent_runner/contexts/store.py` `checkpoint_references` (232) (since the ADR-072 addendum of 2026-12-12)
+  - Decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace),
+    and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended;
+    every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
   - Package: WP-11
 - ID: CT-29
   - Risk: low
@@ -3786,21 +3794,21 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule, threshold
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (445); `src/agent_runner/contexts/offload.py` `pool` (58); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (156)
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (609); `src/agent_runner/contexts/offload.py` `pool` (127); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (160)
   - Decides: at most 4 exports and 2 archive walks at once, 16 due checkpoints per pass oldest first, a pass every 15 s.
   - Package: -
 - ID: CT-06
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, local-state
-  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (251)
-  - Decides: that an archive whose content hash equals the last one is not sealed and uploaded again.
+  - Where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (296)
+  - Decides: that an archive whose content hash (transcript members, and since the ADR-072 addendum of 2026-12-12 also `unsaved` of `context.json` and an older guest's `git.json`) equals the last one is not sealed and uploaded again - only when the state of that checkpoint is known (`DueSession.archive_state`, else it is taken anew); it then writes that state again.
   - Package: -
 - ID: CT-19
   - Risk: low
   - Verdict: stays
   - Kind: retry-policy, fallback
-  - Where: `src/agent_runner/contexts/restore.py` `Restorer._hub` (729), `restore_with_retry` (614)
+  - Where: `src/agent_runner/contexts/restore.py` `Restorer._hub` (923), `restore_with_retry` (784)
   - Decides: that a transient hub failure is retried 1 s doubling to 15 s until the deadline of CT-14, and that a cached copy that fails its checks is fetched once more from the hub.
   - Package: -
 - ID: CT-25
@@ -3909,7 +3917,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: schedule, threshold
-  - Where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (573)
+  - Where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (775)
   - Decides: acknowledged journal records leave after 24 h; a pending call unanswered for 1 h is expired (`pending_expired`, a later answer is refused `not_found`); a staged context unused for 6 h is deleted.
   - Package: -
 - ID: GU-23
@@ -3930,7 +3938,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide, admit
-  - Where: `src/agent_guest/contexts.py` `settle` (401), `has_turn` (320), `waits_for_input` (348); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
+  - Where: `src/agent_guest/contexts.py` `settle` (373), `has_turn` (292), `waits_for_input` (320); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
   - Decides: that an export waits for a quiet transcript and refuses one without a complete turn; that `end_turn` is carried out only when the conversation was quiet for 60 s and the pane shows an input box; that a second interrupt within 2 s sends no key; that `suspend` works only from `idle` or `prompt_delivering`.
   - Package: -
 - ID: GU-28
@@ -4065,7 +4073,7 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: fallback, choose
-  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (143-165, 356); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
+  - Where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
   - Decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working).
   - Package: -
 - ID: SE-14

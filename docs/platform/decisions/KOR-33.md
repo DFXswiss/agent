@@ -71,6 +71,9 @@ repository, then the note of the former `agent-core` repository.
    VM due; bounded 120 s), a stopped VM with due checkpoints is restarted instead of replaced.
 5. **Dedupe on content** (no. 11): the hash covers only transcript and workspace members (path, kind, execute bit,
    link target, content), not `context.json`.
+   Status 2026-12-12: a checkpoint carries no workspace members any more
+   (ADR-072 addendum); an older guest's are removed by the runner, and an identical export keeps the stored state of
+   the checkpoint it equals.
 6. **Upload outcomes** (nos. 6, 7, 12): transport/`unavailable`/`rate_limited` retried; `404` on the first chunk = hub
    without the route (or session): `refused`, no further uploads of it, the newest stays local; `404` after accepted
    chunks or commit refused for missing chunks = expired upload: object `refused` (local copy kept), the checkpoint

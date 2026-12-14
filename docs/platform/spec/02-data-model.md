@@ -235,7 +235,9 @@ Size limits from `04-crypto.md` E8.
     read as `session_row.binding` and handed to the device as `binding`, to a successor with `failover_of` as well, and the parent's binding to a child whose parent runs on another device for which neither its task nor its request named a model (`requested_model`, ADR-818 §5) while the child has no binding of its own, ADR-631 §7;
     the child's device still drops a listed binding for a child whose request named a model, as its safeguard)
   - Notes: `context_*`: how a main session continued the conversation (ADR-072 §7, KOR-33): `fallback` always with a fallback reason (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` - the checkpoint's session was served across provider families, ADR-791, hub migration `0101_session_model_binding`;
-    `context_overflow` - the checkpoint's session failed `context_overflow`, ADR-064 section 1a, hub migration `20261210234751_context_overflow_fallback`); `restored` with no reason or `workspace_partial`/`workspace_omitted`/`golden_switch` (the session's VM was switched to a newer golden while it was paused, ADR-093 §4); null with no reason (checked by the constraint `session_context_reason`)
+    `context_overflow` - the checkpoint's session failed `context_overflow`, ADR-064 section 1a, hub migration `20261210234751_context_overflow_fallback`);
+    `restored` with no reason or `workspace_partial`/`workspace_omitted`/`golden_switch` (the session's VM was switched to a newer golden while it was paused, ADR-093 §4)/`workspace_from_git`/`workspace_unsaved` (a checkpoint without workspace: the code comes back from git, and with `workspace_unsaved` changes git did not hold are lost or were not counted;
+    ADR-072 addendum 2026-12-12, hub migration `20261212145950_context_reason_from_git`); null with no reason (checked by the constraint `session_context_reason`)
 - Table: `task_attention` [P]
   - Columns: `task_id` PK, `org_id`, `wg_id`, `owner_id`, `category` CHECK in (`needs_decision`,`blocked`,`working`,`done`), `reason` (code), `ref_kind` CHECK in (`operation`,`session`) NULL, `ref_id` NULL, `since`, `seq` ≥ 1, `subagents_total`, `subagents_active` (subagent sessions not `stopped`/`failed`), `updated_at`; CHECK (`ref_kind` NULL) = (`ref_id` NULL);
     indexes (`org_id`,`category`,`since` DESC,`task_id` DESC), (`wg_id`,`category`,`since`), (`owner_id`,`category`,`wg_id`); `event` gets the partial index (`task_id`,`received_at` DESC) WHERE `kind` = `prompt`
@@ -453,8 +455,9 @@ main session failed and no retry is pending; `closed` only by user action.
     Only complete objects are listed or downloaded.
     Newest first = (`session.created_at` of its session, `id`) descending (`03-api.md` §4.6.3); beyond `AGENT_HUB_CONTEXT_KEEP` per task (default 1, `agent_hub.config.DEFAULT_CONTEXT_KEEP`; 3 before HOT-37 part 2;
     each at most `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB since 2026-12-08, a log `AGENT_HUB_LOG_MAX_OBJECT_BYTES`) they are deleted (moved to the archives, §2.10) at the next commit (never one pinned for a successor that has none of its own, HOT-37, ADR-111 §1);
-    a checkpoint holds the transcript, a git reference (`git.json`) and only what git does not hold (the runner leaves out the files of the pushed commit it knows); the checkpoints and logs of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago leave the table by the job `storage.context_retention`;
-    no bundle of `github.bundle` enters a checkpoint (ADR-111 addendum 2026-12-08, point C); uploads without a chunk for 6 h leave it by the job `contexts.expire`; since E-66 every such delete is a move into `context_object_removed` / `context_chunk_removed` (§2.10).
+    a checkpoint holds the transcript and a git reference (`git.json` v2: repository, branch, pushed and unpushed commit per repository directory) and no workspace - the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12; until then it held what git did not hold);
+    the checkpoints and logs of a task closed `AGENT_HUB_CONTEXT_CLOSED_DAYS` (default 30) days ago leave the table by the job `storage.context_retention`; no bundle of `github.bundle` enters a checkpoint (ADR-111 addendum 2026-12-08, point C); uploads without a chunk for 6 h leave it by the job `contexts.expire`;
+    since E-66 every such delete is a move into `context_object_removed` / `context_chunk_removed` (§2.10).
     Quota sums count every object of the org in the live table (except a released `workspace` object)
 - Table: `context_chunk`
   - Columns: (`object_id` → `context_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.11), `sha256` bytea
@@ -600,6 +603,60 @@ task's category in the workflow of its topic becomes NULL; `resolution_id` becom
 completed; `status_at` is `created_at` on an insert that names none, and on a change of the category or of
 `status_id` that the statement did not time itself the `state_at` of a statement that changes the state, else the
 time of the transaction.
+
+#### 2.4.7 Issue types, the hierarchy and keys (WM-03, ADR-906 §2)
+
+Migration `20261212172315_issue_types` (`-- requires: 20261211180655_workflows`).
+IDs, codes, numbers and times only;
+the name of an own type and the key prefix of a topic are sealed events of the organization (`type.profile`,
+`topic.key`).
+An organization, user or topic ID has no foreign key (as in §2.4.6).
+Nothing is deleted: the writer role
+has `SELECT`, `INSERT`, `UPDATE` on the four tables, and every overwritten value is kept (§2.10).
+
+- Table: `issue_type`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `level` text NOT NULL CHECK in (`epic`,`standard`,`subtask`), `icon` text NOT NULL CHECK in the closed list of icon codes (`agent_hub.workitems.codes.ICONS`, `issue_icon` of `contracts/common.json`), `color` text NULL CHECK in the eight label colours, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL,
+    `archived_at` timestamptz NULL; index `issue_type_org` (`org_id`, `id` DESC)
+  - Notes: an own issue type of an organization; `level` is set once; an archived type stays on its tasks and is offered no more; at most 50 live and 100 stored per organization
+- Table: `topic_type`
+  - Columns: `id` uuid PK (the hub's), `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, `issue_type` text NOT NULL CHECK in (`epic`,`story`,`task`,`bug`,`subtask`,`custom`), `type_id` uuid NULL FK `issue_type`, `position` integer NOT NULL CHECK ≥ 0, `hidden_at` timestamptz NULL; CHECK `topic_type_custom` (`type_id` set exactly for `custom`);
+    unique index `topic_type_one` (`topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)); index `topic_type_topic` (`topic_id`, `position`, `id`)
+  - Notes: the types a topic offers, in their order; a topic without rows offers the five built-in types; a type taken out of the offer is hidden, never removed; at most 105 rows per topic (one per built-in and stored own type)
+- Table: `topic_key_counter`
+  - Columns: `topic_id` uuid PK, `org_id` uuid NOT NULL, `last` bigint NOT NULL DEFAULT 0 CHECK 0 to 999999999, `adopted` integer NOT NULL DEFAULT 0 CHECK ≥ 0, `started_by` uuid NOT NULL, `started_at` timestamptz NOT NULL; index `topic_key_counter_org` (`org_id`, `topic_id` DESC)
+  - Notes: exists from the start of a topic's keys; `last` is the highest number given, `adopted` the number of tasks the start named with their numbers; a cursor, its history is `task_key`
+- Table: `task_key`
+  - Columns: (`topic_id`, `number`) PK, `number` bigint NOT NULL CHECK 1 to 999999999 (the highest key number, `KEY_NUMBER_MAX`), `task_id` uuid NOT NULL FK `task`, `org_id` uuid NOT NULL, `assigned_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; unique index `task_key_open` (`task_id`) WHERE `ended_at` IS NULL; index `task_key_task` (`task_id`, `assigned_at`)
+  - Notes: every key number a task was given in a topic; a number is never given twice; a task that leaves the topic ends its key, which keeps resolving to it
+
+`task` gains four columns: `issue_type` text NOT NULL DEFAULT `'task'` CHECK in the six codes (every existing task is
+a Task, by the column's default, without a rewrite of its row), `type_id` uuid NULL FK `issue_type` (CHECK
+`task_type_custom`: set exactly for `custom`; index `task_type_id` WHERE NOT NULL), `parent_id` uuid NULL FK `task`
+(index `task_parent` (`parent_id`, `created_at` DESC, `id` DESC) WHERE NOT NULL) and `color` text NULL CHECK in the
+eight label colours.
+The epic of a task is derived when its row is read (`epic_id`, ADR-906 §2: its parent when that
+is of level epic, for a sub-task its parent's parent) and stored nowhere.
+The function `hub.task_level(issue_type,
+type_id)` answers the level of a type (EXECUTE for the writer).
+
+Three triggers keep the rows valid for every writer - this release, the previous hub code and whatever the feature
+switch says (ADR-906 §12, invariants 6 and 10):
+
+- `task_tree` (BEFORE INSERT OR UPDATE OF `parent_id`, `issue_type`, `type_id`, `topic_id`, `wg_id`, `color`) refuses
+  (`check_violation`, constraint `task_tree_workgroup` or `task_tree_level`) a parent of another workgroup, a parent
+  that is not exactly one level above, a sub-task without a parent and a level change of a task with children; it
+  repairs a sub-task's topic to its parent's and clears `color` on a task that is no epic.
+  A parent the same statement
+  inserts later (the restore of a backup) is checked by the foreign key at the end of the statement.
+- `task_subtask_topic` (AFTER UPDATE OF `topic_id`) gives the sub-tasks of a moved task its topic.
+- `task_key_assign` (AFTER INSERT OR UPDATE OF `topic_id`, acting when a task enters or leaves a topic) takes the
+  organization's advisory lock of its keys (`agent_hub.workitems.store.KEY_LOCK`, which every start of keys takes
+  first), ends the task's open key of another topic and, when the new topic has a counter, gives the next number; a
+  counter that reached 999999999 refuses the task (`check_violation`, constraint `task_key_exhausted`) instead of
+  numbering it beyond or leaving it without a key.
+
+The history triggers `issue_type_history`, `topic_type_history`, `task_key_history` and `task_history_tree` (watching
+`issue_type`, `type_id`, `parent_id`, `color`, `topic_id` of `task`) keep every overwritten value (§2.10).
 
 ### 2.5 Operations
 
@@ -1069,7 +1126,10 @@ S4a, `20261212012623_host_bridge`),
 `workflow`, `workflow_status`, `workflow_transition`, `resolution`, `topic_workflow` (ADR-906 §1: archived or
 overwritten by their next change, `20261211180655_workflows`), `task` again (trigger `task_history_workflow`,
 w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
-`community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
+`issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
+`20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
+`color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
+an epic), `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
 
 **Pattern A – `<table>_removed`** (migration `20261210092541_removed_archives`) for `context_object`, `context_chunk`,

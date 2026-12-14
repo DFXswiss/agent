@@ -6,7 +6,7 @@ the device reads the hub's event feed, judges an owner's hooks live and decides 
 title and label (DW-01). #816 confirms a fork's conflict on the current base tip and lets the device conclude from its own rows that a fork's pull request was moved (DW-04). #852 skips checkpoint uploads by a limit the hub named once (DW-05).
 The rest extend existing items or decide nothing: #834 gives a CI check the loss bound of test runs (MQ-09); #846 the guest's default wait of 30 s (AG-01); #851 no draft notice to a subagent (GU-22); #844 `brief` by default (GB-25); #759 keeps a stopped work VM and its disk while the volume is away instead of deleting it (WV-22, an interlock on the device's own disk);
 #815 gives the hub client two lanes, a deadline per attempt and a rebuild of a stuck pool (transport, `not-decisions.json`); #832 lets the guest's tools take an object as JSON text (format); #837 renames a migration.
-Line numbers refer to ceded4c.
+Line numbers refer to ceded4c, except those in modules the pull request of the ADR-072 addendum of 2026-12-12 changed, which refer to its head (see the inventory's status line).
 
 ## Modules
 
@@ -82,7 +82,7 @@ Line numbers refer to ceded4c.
 - risk: low
 
 ### DW-05  The device skips a session's checkpoint upload by a limit an earlier refusal named
-- where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (208), `Checkpointer.upload` (490-498), `Checkpointer._send` (531-533); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
+- where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (265), `Checkpointer.upload` (640-648), `Checkpointer._send` (650-688); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
 - names: `agent_runner.contexts.checkpoint:_object_limit`, `agent_runner.contexts.env:ContextEnv.object_limits`
 - kind: admit, local-state, fallback
 - decides: that after a `quota_exceeded` of scope `object` naming `detail.quota.limit`, every later checkpoint of the same session with a larger sealed size is not sent and ends `refused` (`upload_skipped`), staying only on this device; the first oversized checkpoint of every other session is still sent.

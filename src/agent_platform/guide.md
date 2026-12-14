@@ -576,6 +576,28 @@ agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <work
 # moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
 ```
 
+Issue types, the hierarchy and keys (ADR-906 §2, behind the same switch).
+A task is an epic, a story, a task, a bug, a
+sub-task or an own type of the organization; an epic holds standard tasks, a standard task holds sub-tasks, a tree
+lives in one workgroup.
+A topic whose keys were started gives each task a key `<prefix>-<number>`; every command that
+names a task (`--task`, `--parent`) takes the key as well as the ID, and every task object carries `key` beside its
+handle.
+
+```sh
+agent-platform type list --org <org_id>                               # built-in and own types, icon codes, colours
+agent-platform type save --org <org_id> --level standard --icon feature --name Feature   # admins; --type <id> changes one
+agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
+agent-platform type unarchive --org <org_id> --type <type_id>
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
+agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
+agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
+agent-platform task children --task SEC-3                            # the children with the hub's progress
+agent-platform task key --key SEC-12                                  # the task a key names, also a former key
+# refused with hub_refused/conflict reason hierarchy: a parent not one level above, a sub-task without a parent
+```
+
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs.

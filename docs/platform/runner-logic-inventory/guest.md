@@ -409,7 +409,7 @@
 - risk: low
 
 ### GU-20  The guest deletes ended sessions on its own schedule
-- where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (65, 76)
+- where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (76-111)
 - names: `agent_guest.sessions:RETENTION_SECONDS`, `agent_guest.sessions:SAVED_GRACE_SECONDS`, `agent_guest.sessions:PRESSURE_SETTLE_SECONDS`, `agent_guest.sessions:DISK_PRESSURE_FREE_FRACTION`, `agent_guest.sessions:CLEANUP_INTERVAL_SECONDS`, `agent_guest.sessions:SessionManager.cleanup`, `agent_guest.sessions:SessionManager.released_at`, `agent_guest.sessions:SessionManager.short_of_disk`,
   `agent_guest.sessions:SessionManager.saved`
 - kind: schedule, threshold, measure-decide, local-state
@@ -424,7 +424,7 @@
 - risk: medium
 
 ### GU-21  Housekeeping thresholds of the guest journal and stagings
-- where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (573)
+- where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (775)
 - names: `agent_guest.journal:RETENTION_SECONDS`, `agent_guest.journal:PENDING_SECONDS`, `agent_guest.journal:Journal.prune_pending`, `agent_guest.control:PRUNE_SECONDS`, `agent_guest.contexts:STAGE_TTL_SECONDS`, `agent_guest.contexts:MAX_STAGE_BYTES`
 - kind: schedule, threshold
 - decides: acknowledged journal records leave after 24 h; a pending call unanswered for 1 h is expired (`pending_expired`, a later answer is refused `not_found`); a staged context unused for 6 h is deleted.
@@ -507,7 +507,7 @@
 - risk: low
 
 ### GU-27  The guest checks a runner request against what it sees
-- where: `src/agent_guest/contexts.py` `settle` (401), `has_turn` (320), `waits_for_input` (348); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
+- where: `src/agent_guest/contexts.py` `settle` (373), `has_turn` (292), `waits_for_input` (320); `src/agent_guest/control_routes/control.py` `end_turn` (112), `interrupt` (83), `suspend` (99)
 - names: `agent_guest.contexts:SETTLE_SECONDS`, `agent_guest.contexts:SETTLE_MAX_SECONDS`, `agent_guest.contexts:settle`, `agent_guest.contexts:has_turn`, `agent_guest.contexts:waits_for_input`, `agent_guest.control_routes.control:END_TURN_QUIET_SECONDS`, `agent_guest.control_routes.control:BUSY_MARK`, `agent_guest.control_routes.control:INTERRUPT_GAP_SECONDS`,
   `agent_guest.control_routes.control:SUSPENDABLE`, `agent_guest.control_routes.control:end_turn`
 - kind: measure-decide, admit
@@ -620,7 +620,7 @@
 - risk: medium
 
 ### GU-35  Which files of the conversation the guest exports into a context archive
-- where: `src/agent_guest/contexts.py` `_transcript` (423)
+- where: `src/agent_guest/contexts.py` `_transcript` (397)
 - names: `agent_guest.contexts:_transcript`
 - kind: policy-check, choose
 - decides: which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks.

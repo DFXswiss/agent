@@ -38,7 +38,8 @@ FREE = {"extensions": {"contract": False}}
 def _reader(actor: Actor, task: str) -> dict[str, Any]:
     response = actor.browser.get(f"/v1/tasks/{task}")
     assert response.status_code == 200, response.text
-    return dict(response.json()["reader"])
+    # the part of the watchers: other areas add their own fields (`children`, ADR-906 section 2, WM-03)
+    return {key: value for key, value in response.json()["reader"].items() if key in ("task_id", "watching")}
 
 
 def test_a_person_watches_and_stops_watching(board: Board) -> None:

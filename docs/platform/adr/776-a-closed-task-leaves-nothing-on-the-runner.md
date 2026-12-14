@@ -107,11 +107,13 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    `runner.github_archive_use` or `runner.context_blob_use` (migration `0081_task_wipe`) names for this task and for
    no other task of the device.
    `github.archives.plain` records the task before it takes an archive (a wipe that
-   removes it meanwhile leaves the hard link in the operation's scratch); a checkpoint records every blob of its bases
-   before its reduction.
-   The blobs go under the store's exclusive lock, taken before the usage is read: a checkpoint
-   or restore holding the shared lock holds the attempt (`blobs`), and a checkpoint that records after the read
-   stores its blobs again.
+   removes it meanwhile leaves the hard link in the operation's scratch).
+   Until the ADR-072 addendum of 2026-12-12 a
+   checkpoint recorded every blob of its bases before its reduction; since then no checkpoint records, writes or locks
+   a blob, and only the restore of a checkpoint sealed before (`git.json` v1) reads the store.
+   The blobs go under the
+   store's exclusive lock, taken before the usage is read: a restore holding the shared lock holds the attempt
+   (`blobs`).
    The usage rows go in step 4.
    In the bulk-file pool, never on the event loop.
 4. In one transaction: every row of every table of the schema `runner` (but `task_wipe`, `schema_version` and
