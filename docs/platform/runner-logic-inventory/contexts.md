@@ -114,7 +114,8 @@
 - where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (488), `_checkpoint` (296); `src/agent_runner/contexts/restore.py` `Restorer._limits` (906); `src/agent_runner/contexts/archive.py` `limits_for` (183)
 - names: `agent_runner.contexts.env:ContextEnv.workspace_bytes`, `agent_runner.contexts.env:ContextEnv.transcript_bytes`, `agent_runner.config:context_workspace_mib`, `agent_runner.config:context_transcript_mib`, `agent_runner.contexts.archive:MAX_ENTRIES`, `agent_runner.contexts.archive:limits_for`, `agent_runner.contexts.archive:archive_bytes`
 - kind: threshold, local-state, admit
-- decides: up to which transcript size a session can be saved at all (else `impossible`) and which archive a restore accepts. No workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds the export of an older guest, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`, `git_unsaved` uncounted); until then it decided up to which size a workspace was saved.
+- decides: up to which transcript size a session can be saved at all (else `impossible`) and which archive a restore accepts.
+  No workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds the export of an older guest, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`, `git_unsaved` uncounted); until then it decided up to which size a workspace was saved.
 - inputs: `AGENT_RUNNER_CONTEXT_WORKSPACE_MIB`, `AGENT_RUNNER_CONTEXT_TRANSCRIPT_MIB` (both default 4096), the constant 200 000 entries.
 - hub knows today: nothing of the limits; it has its own quota at upload (`quota_exceeded`, `size_exceeded` in `src/agent_hub/contexts/store.py`).
 - two devices differ: a checkpoint taken on a device with larger limits is refused on a device with smaller ones (`size_exceeded` becomes `context_invalid`), so the session starts without its state.
@@ -138,7 +139,8 @@
 
 ### CT-05  Checkpoint ledger: drop outcomes and whether a VM may be replaced
 - where: `src/agent_runner/contexts/checkpoint.py` `_ended` (208), `Checkpointer._drop` (576), `flush_vm` (621), `vm_pending` (632); `src/agent_runner/contexts/store.py` `drop_due` (243), `checkpoint_holds` (282), `_hold` (308), `fallback_times` (324); `src/agent_runner/contexts/vm_retire.py` `RETIRE_HOOKS` (50)
-- names: `agent_runner.contexts.checkpoint:NOTHING_REFUSALS`, `agent_runner.contexts.checkpoint:NOTHING_ARCHIVES`, `agent_runner.contexts.checkpoint:IMPOSSIBLE_REFUSALS`, `agent_runner.contexts.checkpoint:_ended`, `agent_runner.contexts.store:drop_due`, `agent_runner.contexts.store:DROP_OUTCOMES`, `agent_runner.contexts.store:COMPLETE_STATES`, `agent_runner.contexts.store:checkpoint_holds`, `agent_runner.contexts.store:_hold`, `agent_runner.contexts.store:_TURNS`, `agent_runner.contexts.store:fallback_times`, `agent_runner.contexts.checkpoint:Checkpointer.flush_vm`, `agent_runner.contexts.checkpoint:Checkpointer.vm_pending`, `agent_runner.contexts.vm_retire:pending`, `agent_runner.contexts.vm_retire:checkpoints`, `agent_runner.contexts.vm_retire:fallbacks`
+- names: `agent_runner.contexts.checkpoint:NOTHING_REFUSALS`, `agent_runner.contexts.checkpoint:NOTHING_ARCHIVES`, `agent_runner.contexts.checkpoint:IMPOSSIBLE_REFUSALS`, `agent_runner.contexts.checkpoint:_ended`, `agent_runner.contexts.store:drop_due`, `agent_runner.contexts.store:DROP_OUTCOMES`, `agent_runner.contexts.store:COMPLETE_STATES`, `agent_runner.contexts.store:checkpoint_holds`,
+  `agent_runner.contexts.store:_hold`, `agent_runner.contexts.store:_TURNS`, `agent_runner.contexts.store:fallback_times`, `agent_runner.contexts.checkpoint:Checkpointer.flush_vm`, `agent_runner.contexts.checkpoint:Checkpointer.vm_pending`, `agent_runner.contexts.vm_retire:pending`, `agent_runner.contexts.vm_retire:checkpoints`, `agent_runner.contexts.vm_retire:fallbacks`
 - kind: admit, policy-check, local-state
 - decides: whether a failed checkpoint means "nothing to save", "impossible on this VM" or "dropped", and from that whether a VM is held back from a golden switch or `vm replace` (`checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`).
 - inputs: guest refusal codes, local accepted-prompt count, local `runner.context_session` and `runner.context_object` rows, local failed-restore marks.
@@ -179,7 +181,9 @@
 - where: `src/agent_runner/contexts/gitpart.py` `HISTORY`, `REBUILDABLE`, `_rebuildable`, `UnsavedCount`, `kept`, `strip` (since the ADR-072 addendum of 2026-12-12; `_scan`, `_decide` and `reduce` were removed); `src/agent_guest/contexts.py` `Unsaved`, `unsaved`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint`
 - names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:HISTORY`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:strip`, `agent_runner.contexts.gittree:tips`, `agent_guest.contexts:Unsaved`
 - kind: policy-check, choose
-- decides: which files are not stored in a checkpoint - since the ADR-072 addendum of 2026-12-12 none of the workspace (the hub stores no copies of code, rule E-67), also from an older guest's archive (`strip`), and never the agent program's file history (`HISTORY`) - and which files count as unsaved (`UnsavedCount`, the guest's `Unsaved`): untracked directories named `node_modules`, `.venv`, `__pycache__` and five more and the bundles of `github.bundle` do not. Until then: files equal to the pushed commit and those directories were left out.
+- decides: which files are not stored in a checkpoint - since the ADR-072 addendum of 2026-12-12 none of the workspace (the hub stores no copies of code, rule E-67), also from an older guest's archive (`strip`), and never the agent program's file history (`HISTORY`) - and which files count as unsaved (`UnsavedCount`, the guest's `Unsaved`):
+  untracked directories named `node_modules`, `.venv`, `__pycache__` and five more and the bundles of `github.bundle` do not.
+  Until then: files equal to the pushed commit and those directories were left out.
 - inputs: the device's record of pushed commits per repository directory (`gittree.tips`), the fixed name list, the workspace (guest) or an older guest's archive content.
 - hub knows today: the restore outcome (`git`/`git_unsaved`, the number of unsaved files).
 - two devices differ: a runner or guest version with another list counts other directories as unsaved; nothing of the workspace is stored on either.
@@ -255,7 +259,8 @@
 
 ### CT-14  Waiting for the final checkpoint before a restore
 - where: `src/agent_runner/contexts/restore.py` `Restorer.amend` (576-668), `wait_final` (709), `_settled` (726), `_wait_hub` (738)
-- names: `agent_runner.contexts.restore:Restorer.wait_final`, `agent_runner.contexts.restore:Restorer._settled`, `agent_runner.contexts.restore:Restorer._wait_hub`, `agent_runner.contexts.restore:SETTLED_STATES`, `agent_runner.contexts.restore:LOCAL_STEP_S`, `agent_runner.contexts.restore:HUB_STEP_S`, `agent_runner.contexts.env:ContextEnv.wait_s`, `agent_runner.config:context_wait_seconds`, `agent_runner.contexts.restore:_source`
+- names: `agent_runner.contexts.restore:Restorer.wait_final`, `agent_runner.contexts.restore:Restorer._settled`, `agent_runner.contexts.restore:Restorer._wait_hub`, `agent_runner.contexts.restore:SETTLED_STATES`, `agent_runner.contexts.restore:LOCAL_STEP_S`, `agent_runner.contexts.restore:HUB_STEP_S`, `agent_runner.contexts.env:ContextEnv.wait_s`, `agent_runner.config:context_wait_seconds`,
+  `agent_runner.contexts.restore:_source`
 - kind: schedule, threshold, fallback
 - decides: how long a starting session waits for the last checkpoint of the session it continues (default 180 s), polling the local store or `GET /v1/device/state`, and that it continues "stale" when the wait runs out; no wait after a device failure.
 - inputs: `AGENT_RUNNER_CONTEXT_WAIT_SECONDS`, local source session state, the desired state's `resume_from`, `failovers`, `context`.
@@ -307,7 +312,8 @@
 
 ### CT-18  The emergency path and the sentences told to the agent
 - where: `src/agent_runner/contexts/restore.py` `Restorer.fallback` (688), `restored_line` (519), `fit_note` (358), `pending_text` (299), `Restorer._where` (670)
-- names: `agent_runner.contexts.restore:Restorer.fallback`, `agent_runner.contexts.restore:REASONS`, `agent_runner.contexts.restore:RESTORE_FAILED_LINE`, `agent_runner.contexts.restore:STALE_TEXT`, `agent_runner.contexts.restore:WORK_VM_TEXT`, `agent_runner.contexts.restore:restored_line`, `agent_runner.contexts.restore:fit_note`, `agent_runner.contexts.restore:NOTE_MAX`, `agent_runner.contexts.restore:Restorer._where`
+- names: `agent_runner.contexts.restore:Restorer.fallback`, `agent_runner.contexts.restore:REASONS`, `agent_runner.contexts.restore:RESTORE_FAILED_LINE`, `agent_runner.contexts.restore:STALE_TEXT`, `agent_runner.contexts.restore:WORK_VM_TEXT`, `agent_runner.contexts.restore:restored_line`, `agent_runner.contexts.restore:fit_note`, `agent_runner.contexts.restore:NOTE_MAX`,
+  `agent_runner.contexts.restore:Restorer._where`
 - kind: fallback, policy-check
 - decides: that on any restore failure the session starts fresh with an instruction to read the task's messages, and which sentence the agent gets about where it continues, what is missing and what was cut.
 - inputs: the failure reason, the manifest's author device, local VM records, failover entry.
@@ -346,7 +352,8 @@
 
 ### CT-21  Registering a pull-request link (created or adopted, when, fallback for an older hub)
 - where: `src/agent_runner/contexts/prlinks.py` `register` (44), `_stored_adopted` (83), `_post` (110), `round` (138); `src/agent_runner/contexts/store.py` `settle_own_adoptions` (618), `pr_link_work` (643)
-- names: `agent_runner.contexts.prlinks:register`, `agent_runner.contexts.prlinks:_stored_adopted`, `agent_runner.contexts.prlinks:_post`, `agent_runner.contexts.store:ADOPTED`, `agent_runner.contexts.store:OWN_CREATION`, `agent_runner.contexts.store:ADOPTED_WAIT_S`, `agent_runner.contexts.store:settle_own_adoptions`, `agent_runner.contexts.store:pr_link_work`, `agent_runner.contexts.checkpoint:RETRY_CODES`
+- names: `agent_runner.contexts.prlinks:register`, `agent_runner.contexts.prlinks:_stored_adopted`, `agent_runner.contexts.prlinks:_post`, `agent_runner.contexts.store:ADOPTED`, `agent_runner.contexts.store:OWN_CREATION`, `agent_runner.contexts.store:ADOPTED_WAIT_S`, `agent_runner.contexts.store:settle_own_adoptions`, `agent_runner.contexts.store:pr_link_work`,
+  `agent_runner.contexts.checkpoint:RETRY_CODES`
 - kind: policy-check, schedule, fallback, retry-policy
 - decides: whether a session counts as creator or adopter of a pull request, that an adoption is registered only after `LINK_WAIT_S`, that an own re-adoption is settled without registration, and that the link is sent without its sealed body when the hub refuses the field.
 - inputs: this device's `runner.operation` rows only, the workgroup key, hub answers.
@@ -359,7 +366,8 @@
 
 ### CT-22  Who took part in a pull request (role and which pull request a push belongs to)
 - where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
-- names: `agent_runner.contexts.involvement:NUMBERED`, `agent_runner.contexts.involvement:BRANCHED`, `agent_runner.contexts.involvement:UNMOVED`, `agent_runner.contexts.involvement:RESOLVE_WINDOW`, `agent_runner.contexts.involvement:target`, `agent_runner.contexts.involvement:register`, `agent_runner.contexts.store:pull_of_branch`, `agent_runner.contexts.store:read_before`, `agent_runner.contexts.store:own_creation`, `agent_runner.contexts.store:INVOLVEMENT_TYPES`
+- names: `agent_runner.contexts.involvement:NUMBERED`, `agent_runner.contexts.involvement:BRANCHED`, `agent_runner.contexts.involvement:UNMOVED`, `agent_runner.contexts.involvement:RESOLVE_WINDOW`, `agent_runner.contexts.involvement:target`, `agent_runner.contexts.involvement:register`, `agent_runner.contexts.store:pull_of_branch`, `agent_runner.contexts.store:read_before`,
+  `agent_runner.contexts.store:own_creation`, `agent_runner.contexts.store:INVOLVEMENT_TYPES`
 - kind: policy-check, choose, schedule, retry-policy
 - decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
 - inputs: this device's `runner.operation` rows, the local clock.
@@ -372,7 +380,8 @@
 
 ### CT-23  Polling the outcome of pull requests
 - where: `src/agent_runner/contexts/outcomes.py` `WORK` (66), `due` (120), `_read` (142), `_links` (210), `_store_answer` (251), `round` (308); `src/agent_runner/contexts/tasks.py` `loop` (72)
-- names: `agent_runner.contexts.outcomes:ROUND_S`, `agent_runner.contexts.outcomes:RECHECK`, `agent_runner.contexts.outcomes:READS_PER_ROUND`, `agent_runner.contexts.outcomes:PAGE`, `agent_runner.contexts.outcomes:WORKING`, `agent_runner.contexts.outcomes:due`, `agent_runner.contexts.outcomes:_read`, `agent_runner.contexts.outcomes:_links`, `agent_runner.contexts.outcomes:_store_answer`, `agent_runner.contexts.outcomes:round`
+- names: `agent_runner.contexts.outcomes:ROUND_S`, `agent_runner.contexts.outcomes:RECHECK`, `agent_runner.contexts.outcomes:READS_PER_ROUND`, `agent_runner.contexts.outcomes:PAGE`, `agent_runner.contexts.outcomes:WORKING`, `agent_runner.contexts.outcomes:due`, `agent_runner.contexts.outcomes:_read`, `agent_runner.contexts.outcomes:_links`, `agent_runner.contexts.outcomes:_store_answer`,
+  `agent_runner.contexts.outcomes:round`
 - kind: schedule, rank, admit, choose, threshold
 - decides: which pull requests are read at GitHub and when (every 5 min, each at most every 15 min, 20 per round, oldest check first, never while a session of the task works here), with whose identity and whether that person may still act, and when a task's reports end.
 - inputs: this device's operations and sessions, workgroup settings, the membership log, GitHub's answer, the hub's answer per task.
@@ -384,10 +393,14 @@
 - risk: high
 
 ### CT-24  Device-local record of what git holds, and its retention
-- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (79), `record_commit` (85), `record_push` (115), `bases` (125), `tips` (161), `adopt_references` (188), `touch` (202), `prune` (217); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (374), `Checkpointer._readopt` (410); `src/agent_runner/contexts/store.py` `checkpoint_references` (232) (since the ADR-072 addendum of 2026-12-12)
-- names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:tips`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:adopt_references`, `agent_runner.contexts.gittree:touch`, `agent_runner.contexts.gittree:KEEP_DAYS`, `agent_runner.contexts.gittree:prune`, `agent_runner.contexts.checkpoint:Checkpointer._readopt`, `agent_runner.contexts.store:checkpoint_references`
+- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (79), `record_commit` (85), `record_push` (115), `bases` (125), `tips` (161), `adopt_references` (188), `touch` (202), `prune` (217); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (374), `Checkpointer._readopt` (410);
+  `src/agent_runner/contexts/store.py` `checkpoint_references` (232) (since the ADR-072 addendum of 2026-12-12)
+- names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:tips`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:adopt_references`, `agent_runner.contexts.gittree:touch`, `agent_runner.contexts.gittree:KEEP_DAYS`,
+  `agent_runner.contexts.gittree:prune`, `agent_runner.contexts.checkpoint:Checkpointer._readopt`, `agent_runner.contexts.store:checkpoint_references`
 - kind: local-state, schedule
-- decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace), and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended; every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
+- decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace),
+  and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended;
+  every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
 - inputs: results of `github.checkout`, `github.commit`, `github.push` executed on this device; the references of a restored checkpoint (`adopt_references`) and of the session's newest checkpoint (`checkpoint_refs`); the session's state (`runner.session`).
 - hub knows today: the references only inside the sealed checkpoint (`git.json` v2), which it cannot read.
 - two devices differ: since the ADR-072 addendum of 2026-12-12 no device stores any of the workspace; a device without the record (after a move to a device that did not restore the checkpoint) names no repository and counts the workspace's files as unsaved until the session checks its repositories out again; before it, such a device stored the whole workspace (CT-08, CT-09).
@@ -398,7 +411,8 @@
 
 ### CT-25  Push pacing and the hedged second request
 - where: `src/agent_runner/sync/push.py` `Pusher._rate_limit` (328), `hedge_after` (460), `_may_hedge` (468), `_post` (473), `run` (614)
-- names: `agent_runner.sync.push:MAX_ITEMS`, `agent_runner.sync.push:MAX_BATCH_BYTES`, `agent_runner.sync.push:MIN_INTERVAL_S`, `agent_runner.sync.push:HEDGE_MIN_S`, `agent_runner.sync.push:HEDGE_FACTOR`, `agent_runner.sync.push:HEDGE_WINDOW`, `agent_runner.sync.push:HEDGE_SPACING_S`, `agent_runner.sync.push:HEDGE_MAX_BYTES`, `agent_runner.sync.push:IDLE_POLL_S`, `agent_runner.sync.push:Pusher.hedge_after`
+- names: `agent_runner.sync.push:MAX_ITEMS`, `agent_runner.sync.push:MAX_BATCH_BYTES`, `agent_runner.sync.push:MIN_INTERVAL_S`, `agent_runner.sync.push:HEDGE_MIN_S`, `agent_runner.sync.push:HEDGE_FACTOR`, `agent_runner.sync.push:HEDGE_WINDOW`, `agent_runner.sync.push:HEDGE_SPACING_S`, `agent_runner.sync.push:HEDGE_MAX_BYTES`, `agent_runner.sync.push:IDLE_POLL_S`,
+  `agent_runner.sync.push:Pusher.hedge_after`
 - kind: schedule, measure-decide, threshold
 - decides: batch size, one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
 - inputs: fixed constants, measured answer times.
@@ -411,7 +425,8 @@
 
 ### CT-26  Self-repair of the outbox numbering (items declared lost, hub position adopted)
 - where: `src/agent_runner/sync/push.py` `Pusher._gap` (347), `_realign` (366), `_conflict` (391), `_conflict_reason` (421); `src/agent_runner/sync/outbox.py` `realign` (482), `adopt_after_loss` (525), `rewind` (472)
-- names: `agent_runner.sync.push:Pusher._gap`, `agent_runner.sync.push:Pusher._realign`, `agent_runner.sync.push:Pusher._conflict`, `agent_runner.sync.push:Pusher._conflict_reason`, `agent_runner.sync.push:LOSS_LIMIT`, `agent_runner.sync.push:Pusher.conflict_repairable`, `agent_runner.sync.push:Pusher.probe`, `agent_runner.sync.outbox:realign`, `agent_runner.sync.outbox:adopt_after_loss`, `agent_runner.sync.outbox:LOST_ALERT`, `agent_runner.sync.outbox:CONFLICT_ALERT`
+- names: `agent_runner.sync.push:Pusher._gap`, `agent_runner.sync.push:Pusher._realign`, `agent_runner.sync.push:Pusher._conflict`, `agent_runner.sync.push:Pusher._conflict_reason`, `agent_runner.sync.push:LOSS_LIMIT`, `agent_runner.sync.push:Pusher.conflict_repairable`, `agent_runner.sync.push:Pusher.probe`, `agent_runner.sync.outbox:realign`, `agent_runner.sync.outbox:adopt_after_loss`,
+  `agent_runner.sync.outbox:LOST_ALERT`, `agent_runner.sync.outbox:CONFLICT_ALERT`
 - kind: fallback, threshold, local-state
 - decides: after `origin_seq_gap` or `origin_seq_conflict` whether the device renumbers its items and gives pruned ones up as lost, whether a conflict is a "lost tail" after a power cut (only before the first answered push of the process, at most 500 items ahead) or real.
 - inputs: hub refusals, the hub's `last_origin_seq` (it is asked to confirm), the local outbox, in-memory flags of this process.
@@ -483,7 +498,8 @@
 - hub knows today: the hub owns the value (`AGENT_HUB_DEVICE_FAILOVER_SECONDS`; `src/agent_hub/device/state.py`, `src/agent_hub/failover/sweep.py`) and may omit it.
 - two devices differ: with the local default a cut-off device goes on acting outside for sessions the hub already moved (hub time shorter than 300 s), or stops too early.
 - verdict: stays
-- why: only the device can stop itself when it cannot reach the hub (a safety interlock that refuses loudly); `MAX_FAILOVER_SECONDS` only checks the form of the hub's value. The local default was split off as RV-01 by Review 2.
+- why: only the device can stop itself when it cannot reach the hub (a safety interlock that refuses loudly); `MAX_FAILOVER_SECONDS` only checks the form of the hub's value.
+  The local default was split off as RV-01 by Review 2.
 - adr538: none
 - risk: medium
 
@@ -502,7 +518,8 @@
 
 ### CT-33  Size and limits of the device's own database
 - where: `src/agent_runner/store/pool.py` `store_size` (418), `session_connections` (407), `read_connections` (413), `open_store` (444), `StorePool.putconn` (355); `src/agent_runner/store/cluster.py` `ensure_connections` (429), `ensure_files` (466), `ensure_durable` (410)
-- names: `agent_runner.store.pool:store_size`, `agent_runner.store.pool:session_connections`, `agent_runner.store.pool:SESSION_CONNECTIONS`, `agent_runner.store.pool:MIB_PER_SESSION_CONNECTION`, `agent_runner.store.pool:READ_SHARE`, `agent_runner.store.pool:WRITE_WAIT_S`, `agent_runner.store.pool:READ_WAIT_S`, `agent_runner.store.pool:LARGE_MESSAGE_BYTES`, `agent_runner.config:store_connections`, `agent_runner.store.cluster:FILES_PER_BACKEND`, `agent_runner.store.cluster:durable_wal_sync_method`
+- names: `agent_runner.store.pool:store_size`, `agent_runner.store.pool:session_connections`, `agent_runner.store.pool:SESSION_CONNECTIONS`, `agent_runner.store.pool:MIB_PER_SESSION_CONNECTION`, `agent_runner.store.pool:READ_SHARE`, `agent_runner.store.pool:WRITE_WAIT_S`, `agent_runner.store.pool:READ_WAIT_S`, `agent_runner.store.pool:LARGE_MESSAGE_BYTES`, `agent_runner.config:store_connections`,
+  `agent_runner.store.cluster:FILES_PER_BACKEND`, `agent_runner.store.cluster:durable_wal_sync_method`
 - kind: measure-decide, threshold, local-state
 - decides: the number of database connections from the host's memory (or `STORE_CONNECTIONS`), the read lane's share, how long a request waits, when a connection is retired, and the cluster's durability and file limits.
 - inputs: host memory, the setting, the server's `max_connections`.
@@ -567,7 +584,8 @@
 
 ### CT-38  The read scope of a session, decided on the device
 - where: `src/agent_runner/queries/rights.py` `decide` (109), `ReadScope.outside_reach` (148), `require_org` (155), `readable` (178), `read_scope` (195); `src/agent_runner/queries/common.py` `workgroup` (57), `known_task` (104); `src/agent_runner/queries/device_api.py` `task` (207-223)
-- names: `agent_runner.queries.rights:read_scope`, `agent_runner.queries.rights:decide`, `agent_runner.queries.rights:ReadScope.readable`, `agent_runner.queries.rights:ReadScope.require_org`, `agent_runner.queries.rights:ReadScope.require_workgroup`, `agent_runner.queries.rights:ReadScope.outside_reach`, `agent_runner.queries.rights:FiguresOnly`, `agent_runner.queries.rights:NotServed`, `agent_runner.queries.rights:ANALYSIS_PROFILE`, `agent_runner.queries.common:workgroup`, `agent_runner.queries.common:known_task`
+- names: `agent_runner.queries.rights:read_scope`, `agent_runner.queries.rights:decide`, `agent_runner.queries.rights:ReadScope.readable`, `agent_runner.queries.rights:ReadScope.require_org`, `agent_runner.queries.rights:ReadScope.require_workgroup`, `agent_runner.queries.rights:ReadScope.outside_reach`, `agent_runner.queries.rights:FiguresOnly`, `agent_runner.queries.rights:NotServed`,
+  `agent_runner.queries.rights:ANALYSIS_PROFILE`, `agent_runner.queries.common:workgroup`, `agent_runner.queries.common:known_task`
 - kind: policy-check, admit
 - decides: for every platform read whether the session may read the organization level, its own or another workgroup, or a task: owner and instructing person must both have access, the profile's reach and the "figures only" rule of an analysis apply, and the device must serve the workgroup.
 - inputs: the device's verified copy of the membership log at the moment of the call, the support roster, the session's owner, the instructing person, the session's profile.
@@ -580,7 +598,8 @@
 
 ### CT-39  The device's own projection of chat and whiteboards
 - where: `src/agent_runner/queries/consumers.py` `keep_read_event` (22); `src/agent_runner/queries/projection.py` `keepable` (93), `messages` (170), `_replay` (224), `_first_with_id` (238), `entries` (251)
-- names: `agent_runner.queries.consumers:keep_read_event`, `agent_runner.queries.projection:KINDS`, `agent_runner.queries.projection:keepable`, `agent_runner.queries.projection:messages`, `agent_runner.queries.projection:_replay`, `agent_runner.queries.projection:_first_with_id`, `agent_runner.queries.projection:entries`, `agent_runner.queries.projection:device_label`, `agent_runner.queries.projection:BUDGET`, `agent_runner.queries.projection:MAX_ENTRIES`, `agent_runner.queries.projection:MAX_ENTRY_TEXT`, `agent_runner.queries.projection:MAX_MESSAGE_TEXT`
+- names: `agent_runner.queries.consumers:keep_read_event`, `agent_runner.queries.projection:KINDS`, `agent_runner.queries.projection:keepable`, `agent_runner.queries.projection:messages`, `agent_runner.queries.projection:_replay`, `agent_runner.queries.projection:_first_with_id`, `agent_runner.queries.projection:entries`, `agent_runner.queries.projection:device_label`,
+  `agent_runner.queries.projection:BUDGET`, `agent_runner.queries.projection:MAX_ENTRIES`, `agent_runner.queries.projection:MAX_ENTRY_TEXT`, `agent_runner.queries.projection:MAX_MESSAGE_TEXT`
 - kind: local-state, policy-check, threshold
 - decides: what a session sees as a task's chat and as a whiteboard: replayed from the events this device happened to receive and can open, with its own rules for which entry wins, withdrawn prompts, cuts at 768 KiB, 1000 entries and text lengths.
 - inputs: `runner.read_event` (only what the device's inbox delivered while it was assigned), held epoch keys, `runner.prompt_withdrawal`.
@@ -606,7 +625,8 @@
 
 ### CT-41  Limits and filters the device applies to hub answers for a session
 - where: `src/agent_runner/queries/analysis_api.py` `period` (174), `checked` (238), `audit_row` (299), `_page` (317), `_groups` (326), `_fetch` (333); `src/agent_runner/queries/device_api.py` `task_row` (98), `tasks` (140), `_session` (177), `_operation` (194)
-- names: `agent_runner.queries.analysis_api:MAX_DAYS`, `agent_runner.queries.analysis_api:MAX_POINTS`, `agent_runner.queries.analysis_api:MAX_GROUPS`, `agent_runner.queries.analysis_api:MAX_LIMIT`, `agent_runner.queries.analysis_api:DEFAULT_LIMIT`, `agent_runner.queries.analysis_api:ACTION_RE`, `agent_runner.queries.analysis_api:TOKEN_RE`, `agent_runner.queries.analysis_api:MAX_DETAIL_KEYS`, `agent_runner.queries.analysis_api:audit_row`, `agent_runner.queries.analysis_api:checked`, `agent_runner.queries.analysis_api:_fetch`, `agent_runner.queries.device_api:task_row`, `agent_runner.queries.device_api:MAX_SESSIONS`, `agent_runner.queries.device_api:MAX_OPERATIONS`, `agent_runner.queries.tools.list_operations:ERROR_CODES`
+- names: `agent_runner.queries.analysis_api:MAX_DAYS`, `agent_runner.queries.analysis_api:MAX_POINTS`, `agent_runner.queries.analysis_api:MAX_GROUPS`, `agent_runner.queries.analysis_api:MAX_LIMIT`, `agent_runner.queries.analysis_api:DEFAULT_LIMIT`, `agent_runner.queries.analysis_api:ACTION_RE`, `agent_runner.queries.analysis_api:TOKEN_RE`, `agent_runner.queries.analysis_api:MAX_DETAIL_KEYS`,
+  `agent_runner.queries.analysis_api:audit_row`, `agent_runner.queries.analysis_api:checked`, `agent_runner.queries.analysis_api:_fetch`, `agent_runner.queries.device_api:task_row`, `agent_runner.queries.device_api:MAX_SESSIONS`, `agent_runner.queries.device_api:MAX_OPERATIONS`, `agent_runner.queries.tools.list_operations:ERROR_CODES`
 - kind: policy-check, threshold, fallback
 - decides: the longest period (92 days), most points and groups, which audit rows and detail values reach the model ("no free text through the audit"), that unknown error codes and model IDs become null, and that a hub `403`/`404` is shown as an empty list.
 - inputs: tool arguments, the hub's answers, lists copied into the runner.
@@ -645,11 +665,19 @@
 
 ## Notes
 
-- **Three clusters cover most of the group.** (a) Checkpoint and restore (CT-01, 03, 04, 05, 12 to 18) form one work package: the hub needs a checkpoint ledger per session (due, attempts, committed, complete, pinned, failed starts) and should send period, limits and the object to restore. CT-14, CT-15 and CT-16 must be done together; CT-16 disappears once CT-15 is done. (b) Pull requests (CT-21, 22, 23, 24) all depend on ADR-538 P4, but only CT-23 is named there; CT-21 and CT-22 need to be added to P4's scope. (c) Session reads (CT-38 to CT-43) are P7's "platform read tools answered by the central executor"; CT-38 and CT-39 are the high-risk ones and could be pulled forward.
-- **Hub code that already decides the same thing:** `src/agent_hub/contexts/store.py` (`newest`, `_NEWEST_FIRST`, `complete_checkpoint`, `STALE_UPLOAD`, `expire`) for CT-05, 12, 13, 15; `src/agent_hub/contexts/start_failures.py` (`FAILURES_MAX`, `refused`, `offered`) for CT-16; `src/agent_hub/outbox/pacing.py` for CT-25; `src/agent_hub/sessions/derive.py` (`resync_step`) for the resync in `sync/resync.py`; `src/agent_hub/device/state.py` and `failover/sweep.py` for CT-31.
-- **Decisions that never reach the hub at all:** CT-27 (`sync_fatal`) reports its state through the very channel it stops; CT-11 (`log_key_missing`), CT-35 (disk minimum and judgement) and CT-36 (dropped samples) are visible only in the device log or textfile. These need a reporting path before or with the move.
-- **Device settings in this group that change behaviour across devices:** `CONTEXT_INTERVAL_SECONDS` (CT-01), `CONTEXT_WORKSPACE_MIB` and `CONTEXT_TRANSCRIPT_MIB` (CT-03), `CONTEXT_CACHE_MIB` (CT-09, CT-13), `CONTEXT_WAIT_SECONDS` (CT-14), `VM_DISK_FREE_MIN_MIB` (CT-35), `STORE_CONNECTIONS` (CT-33, stays), `TEXTFILE_DIR` (sink only, no decision), and the GitHub and operator settings read in `ws.features` (CT-32).
-- **Dependencies on other groups:** `reserve_mib` (CT-34) and `vm_disk_free_min_mib` (CT-35) are the values the placement uses in `vm.room.judge`; `checkpoint_holds` (CT-05) feeds `vm.golden_switch`; the instructing person of a read (CT-38) is captured in `credentials.acting`; `guest_features.code_for`/`answer_for` adapt answers to the guest's version. The items here cover only the part inside this group.
-- **Kept as "stays" on purpose, without an item:** signature and manifest verification (`sync/http.py` `verify_answer` with `TIME_WINDOW_S` and the pinned hub key, `restore.py` `fetch_verified`, `_author_key`) are zero-trust checks that protect the device from the hub; reconnect backoff, the heartbeat every 15 s, the hint buffer of 256 with its overflow to one `reconcile`, the connect order reconcile, push, pull, the LISTEN wake and the stale-connection resend are transport; `sync/resync.py` re-sends the session's own current state after a refusal; `store/tasks.py`, `metrics/loopwatch.py` and the pool sizing watch the device's own processes; `metrics/vm.py` `GUEST_TIMEOUT_S` (2 s) and `metrics/session.py` `RETENTION_S` bound a measurement.
+- **Three clusters cover most of the group.** (a) Checkpoint and restore (CT-01, 03, 04, 05, 12 to 18) form one work package: the hub needs a checkpoint ledger per session (due, attempts, committed, complete, pinned, failed starts) and should send period, limits and the object to restore.
+  CT-14, CT-15 and CT-16 must be done together; CT-16 disappears once CT-15 is done. (b) Pull requests (CT-21, 22, 23, 24) all depend on ADR-538 P4, but only CT-23 is named there; CT-21 and CT-22 need to be added to P4's scope. (c) Session reads (CT-38 to CT-43) are P7's "platform read tools answered by the central executor"; CT-38 and CT-39 are the high-risk ones and could be pulled forward.
+- **Hub code that already decides the same thing:** `src/agent_hub/contexts/store.py` (`newest`, `_NEWEST_FIRST`, `complete_checkpoint`, `STALE_UPLOAD`, `expire`) for CT-05, 12, 13, 15; `src/agent_hub/contexts/start_failures.py` (`FAILURES_MAX`, `refused`, `offered`) for CT-16; `src/agent_hub/outbox/pacing.py` for CT-25;
+  `src/agent_hub/sessions/derive.py` (`resync_step`) for the resync in `sync/resync.py`; `src/agent_hub/device/state.py` and `failover/sweep.py` for CT-31.
+- **Decisions that never reach the hub at all:** CT-27 (`sync_fatal`) reports its state through the very channel it stops; CT-11 (`log_key_missing`), CT-35 (disk minimum and judgement) and CT-36 (dropped samples) are visible only in the device log or textfile.
+  These need a reporting path before or with the move.
+- **Device settings in this group that change behaviour across devices:** `CONTEXT_INTERVAL_SECONDS` (CT-01), `CONTEXT_WORKSPACE_MIB` and `CONTEXT_TRANSCRIPT_MIB` (CT-03), `CONTEXT_CACHE_MIB` (CT-09, CT-13), `CONTEXT_WAIT_SECONDS` (CT-14), `VM_DISK_FREE_MIN_MIB` (CT-35), `STORE_CONNECTIONS` (CT-33, stays), `TEXTFILE_DIR` (sink only, no decision),
+  and the GitHub and operator settings read in `ws.features` (CT-32).
+- **Dependencies on other groups:** `reserve_mib` (CT-34) and `vm_disk_free_min_mib` (CT-35) are the values the placement uses in `vm.room.judge`; `checkpoint_holds` (CT-05) feeds `vm.golden_switch`; the instructing person of a read (CT-38) is captured in `credentials.acting`; `guest_features.code_for`/`answer_for` adapt answers to the guest's version.
+  The items here cover only the part inside this group.
+- **Kept as "stays" on purpose, without an item:** signature and manifest verification (`sync/http.py` `verify_answer` with `TIME_WINDOW_S` and the pinned hub key, `restore.py` `fetch_verified`, `_author_key`) are zero-trust checks that protect the device from the hub;
+  reconnect backoff, the heartbeat every 15 s, the hint buffer of 256 with its overflow to one `reconcile`, the connect order reconcile, push, pull, the LISTEN wake and the stale-connection resend are transport; `sync/resync.py` re-sends the session's own current state after a refusal; `store/tasks.py`, `metrics/loopwatch.py` and the pool sizing watch the device's own processes;
+  `metrics/vm.py` `GUEST_TIMEOUT_S` (2 s) and `metrics/session.py` `RETENTION_S` bound a measurement.
 - **CT-28 holds two parts under one verdict:** the retention stays; the one-time purge of recordings can be removed.
-- **Not verified:** the hub files were read only by their function and constant names, not line by line, so "hub knows today" names the file where the matching rule lives but not its exact behaviour. Nothing was executed.
+- **Not verified:** the hub files were read only by their function and constant names, not line by line, so "hub knows today" names the file where the matching rule lives but not its exact behaviour.
+  Nothing was executed.

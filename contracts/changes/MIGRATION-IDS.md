@@ -12,12 +12,14 @@ Decision: ADR-504 section 9 (contract) and section 6 (findings).
 - `migration_check.added[].version` and `migration_check.overlaps[].version` lose the maximum 9999; the maximum is the
   largest ID of 14 digits, 99999999999999.
 - `migration_check.added[]` adds the optional `late`: for a new ID below the highest ID of its series on the base, that
-  highest ID (the migration applies after it on existing databases). Absent for every other migration.
+  highest ID (the migration applies after it on existing databases).
+  Absent for every other migration.
 
 Fixtures (`fixtures/requests/github.pull_status.response/`): `valid/migration-ids.json` (suggested IDs, `requires`, a
 late migration, an ID overlap), `invalid/migrations-late-not-an-id.json` (`late` below the first ID) and
 `invalid/migrations-version-too-large.json` (a version of 15 digits).
 
 ## Rollout
-Hub and web client first, the agent tool (`agent_platform.pullstate`) with them, runners last. Until a runner runs the
+Hub and web client first, the agent tool (`agent_platform.pullstate`) with them, runners last.
+Until a runner runs the
 new code it sends no ID, no `requires` and no `late` (it has none to send), so the new clients accept its answers.

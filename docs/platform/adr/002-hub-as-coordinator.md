@@ -13,11 +13,13 @@ Status: Accepted (2026-11-21)
 - The hub creates **metadata rows** for tasks, sessions and operations (`02-data-model.md` §2.4–2.5) when a browser submits a task or a runner registers an operation.
 - The hub runs the deterministic scheduler of `03-api.md` §4.6.2 and chooses the device for every new session.
 - The hub decides operations (rights, type, limits, duplicates; checks H1–H6 of `03-api.md` §8.3) before execution, and creates child sessions for accepted `subagent.request` operations.
-- The hub never authors **content** events: every event is written and signed by a browser or a device. Execution (VMs, sessions, GitHub calls) stays on the execution device, as in DESIGN §19.1 / `AGENTS.md` ("scripts execute").
+- The hub never authors **content** events: every event is written and signed by a browser or a device.
+  Execution (VMs, sessions, GitHub calls) stays on the execution device, as in DESIGN §19.1 / `AGENTS.md` ("scripts execute").
 
 ## Consequences
 - A single place enforces rights and duplicate protection across devices.
-- The hub becomes availability-critical for starting work and executing operations (register-then-execute, ADR-012). Running sessions continue offline; operations wait up to 10 min.
+- The hub becomes availability-critical for starting work and executing operations (register-then-execute, ADR-012).
+  Running sessions continue offline; operations wait up to 10 min.
 - Scheduling logic must be deterministic and fully tested (same inputs → same device).
 
 ## Alternatives considered
