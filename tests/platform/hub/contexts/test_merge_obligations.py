@@ -575,9 +575,10 @@ def test_an_outside_merge_without_review_2_opens_an_obligation_whatever_one_revi
     """The incident: a core pull request into develop by an opener listed in `one_review_authors` (the account that
     opens the platform's pull requests) merged on GitHub with Review 1 only. The hub's job opens the obligation for
     the responsible task - `one_review_authors` waives no Review 2 (ADR-1153) - and only Review 2 of the merged head
-    meets it."""
+    meets it - of the model `develop` names, which only the device's facts know."""
     task, session = checkpoints.outbox.session()
     repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
     idle(checkpoints, task, session)
     core_pull(checkpoints, repo, 7, review1=CLEAN, review2=NONE)
     core_task(checkpoints, repo, 7, task)
@@ -586,11 +587,62 @@ def test_an_outside_merge_without_review_2_opens_an_obligation_whatever_one_revi
     assert kinds(checkpoints) == [("facts", "hub", "ok", "missing", None, None)]
     [found] = owed_of(checkpoints, task)
     assert found.state == "review"
-    core_pull(checkpoints, repo, 7, review1=CLEAN, review2=CLEAN)  # Review 2 of the merged head, clean
-    assert sweep(checkpoints) == 0
+    core_pull(checkpoints, repo, 7, review1=CLEAN, review2=CLEAN)  # a Review 2 of the merged head, clean
+    # the hub knows no model: its clean facts keep the obligation open, never met
+    assert sweep(checkpoints) == 1
     [found] = owed_of(checkpoints, task)
-    assert found.state == "met"
-    assert [row[0] for row in kinds(checkpoints)] == ["facts", "facts", "met"]
+    assert found.state == "review"
+    assert [row[0] for row in kinds(checkpoints)] == ["facts", "facts"]
+    # the device reads the model `develop` names on Review 2: met
+    status, body = report(checkpoints, merged(session, "ok", "clean", pull={"repo": REPO, "number": 7}))
+    assert status == 200
+    assert obligation(body)["state"] == "met"
+    assert body["items"][0]["task"] == {"task_id": task, "state": "completed"}
+    assert [row[:2] for row in kinds(checkpoints)][-3:] == [("linked", None), ("facts", "device"), ("met", None)]
+    assert sweep(checkpoints) == 0
+
+
+def test_a_review_2_of_another_model_keeps_open_what_the_hub_saw_clean(checkpoints: Checkpoints) -> None:
+    """The hub saw a clean Review 2 of the merged head, the device reads it as of another model than `develop` names
+    (`model`): the obligation stays `review` and the task open, until a Review 2 of that model is there."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    assert link(checkpoints, session)[0] == 200
+    idle(checkpoints, task, session)
+    core_pull(checkpoints, repo, 7, review1=CLEAN, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    assert sweep(checkpoints) == 1
+    core_pull(checkpoints, repo, 7, review1=CLEAN, review2=CLEAN)
+    assert sweep(checkpoints) == 1
+    status, body = report(checkpoints, merged(session, "ok", "model", pull={"repo": REPO, "number": 7}))
+    assert status == 200
+    owed = obligation(body)
+    assert (owed["state"], owed["instruct"]) == ("review", True)
+    assert body["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "obligation"}
+    assert kinds(checkpoints)[-1][:4] == ("facts", "device", "ok", "model")
+    assert "met" not in [row[0] for row in kinds(checkpoints)]
+    assert sweep(checkpoints) == 1  # the hub's clean facts do not lift the device's
+    [found] = owed_of(checkpoints, task)
+    assert found.state == "review"
+    # Review 2 again, with the model: met
+    status, body = report(checkpoints, merged(session, "ok", "clean", pull={"repo": REPO, "number": 7}))
+    assert obligation(body)["state"] == "met"
+    assert body["items"][0]["task"] == {"task_id": task, "state": "completed"}
+
+
+def test_the_hub_names_the_bases_whose_review_2_model_the_approval_policy_names(repo_root: Any) -> None:
+    """`MODEL_BASES` equals the bases of the shipped approval policy that name `review2_model`; an obligation of
+    another base closes on the hub's clean facts."""
+    policy = json.loads((repo_root / "src/agent_runner/github/approval-policy.json").read_text("utf-8"))
+    bases = sorted(name for name, base in policy["bases"].items() if base.get("review2_model"))
+    assert sorted(obligations.MODEL_BASES) == bases
+    clean = obligations.Facts("ok", "clean")
+    assert obligations.state_of(clean, defect_seen=False, fixed=False, met=False) == "met"
+    assert obligations.state_of(clean, defect_seen=False, fixed=False, met=False, model_unknown=True) == "review"
+    # after a defect, the merged fix closes it whatever the model
+    found = obligations.Facts("ok", "defects")
+    assert obligations.state_of(found, defect_seen=True, fixed=True, met=False, model_unknown=True) == "met"
+    assert obligations.state_of(found, defect_seen=True, fixed=False, met=False, model_unknown=True) == "fix"
 
 
 def test_a_review_2_defect_at_a_merged_core_head_needs_a_merged_core_fix(checkpoints: Checkpoints) -> None:

@@ -70,7 +70,8 @@ UUID7_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
 STATE_RE = re.compile("open|obligation")
 """`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` lists only the links the hub keeps as open
-(`store.OPEN_FILTER`); absent lists every link."""
+(`store.OPEN_FILTER`), `obligation` only the links whose merge obligation is open (`obligations.OPEN_FILTER`,
+ADR-1153); absent lists every link."""
 Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]

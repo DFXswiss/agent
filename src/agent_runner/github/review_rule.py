@@ -53,10 +53,12 @@ NO_GUARD = 0
 OK, MISSING, STALE, UNREAD = "ok", "missing", "stale", "unread"
 CLEAN, DEFECTS, MODEL = "clean", "defects", "model"
 NONE = "none"
+"""Both words of a merge into a base whose rule asks no A38 reviews (`agent_runner.contexts.obligations`)."""
 ANCESTRY_UNAVAILABLE = "review ancestry unavailable"
 """The guard's reason and status (`agent_cli.a38_review`) when it could not read which heads a review covers: the facts
 are `unread`, never `missing`."""
-"""Both words of a merge into a base whose rule asks no A38 reviews (`agent_runner.contexts.obligations`)."""
+V2 = "a38-review/v2"
+"""The schema of a review block whose pass lanes name their model number (`model_named`)."""
 PASSING = frozenset({CLEAN})
 """The values of `review2` that let a merge pass."""
 CODES: Mapping[str, str] = {
@@ -114,8 +116,11 @@ def review1_of(first: Mapping[str, Any] | None, reasons: list[str]) -> str:
 
 
 def model_named(payload: Mapping[str, Any], model: str) -> bool:
-    """Whether every pass lane of the review block names `model` as its model number (schema `a38-review/v2`; a v1
-    block names none, so it never does)."""
+    """Whether every pass lane of the review block names `model` as its model number (schema `a38-review/v2`). A v1
+    block never does: the guard counts a v1 pass lane only with exactly `id`, `result` and `status`
+    (`agent_cli.a38_review._validate_lanes`), so a `model_number` there is no model it recorded."""
+    if payload.get("schema") != V2:
+        return False
     lanes = payload.get("lanes")
     found = lanes if isinstance(lanes, list) else []
     passes = [lane for lane in found if isinstance(lane, Mapping) and lane.get("result") == "pass"]

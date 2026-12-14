@@ -72,7 +72,8 @@ def test_an_unreadable_ancestry_refuses_as_unreadable_and_reports_unread(second:
         ("clear", second(2), FABLE, "defects"),  # defects that do not block the merge still count
         ("blocking", None, FABLE, "defects"),
         ("clear", second(model="claude-opus-5-5"), FABLE, "model"),
-        ("clear", second(schema="a38-review/v1"), FABLE, "clean"),  # v1 lanes may name a model number too
+        ("clear", second(schema="a38-review/v1"), FABLE, "model"),  # the guard records no model in a v1 lane
+        ("clear", second(schema="a38-review/v1"), None, "clean"),  # no model named by the base: v1 is enough
         ("clear", {"body": "no block"}, FABLE, "missing"),
         ("clear", None, FABLE, "missing"),
         ("absent", None, FABLE, "missing"),
@@ -98,7 +99,9 @@ def test_review_2_is_the_guards_newest_second_run_judged_strictly(
     ],
 )
 def test_the_model_must_be_named_on_every_pass_lane(payload: dict[str, Any], expected: bool) -> None:
-    assert review_rule.model_named(payload, FABLE) is expected
+    assert review_rule.model_named({"schema": "a38-review/v2", **payload}, FABLE) is expected
+    # a v1 block names no model the guard recorded, whatever its lanes carry
+    assert review_rule.model_named({"schema": "a38-review/v1", **payload}, FABLE) is False
 
 
 @pytest.mark.parametrize(

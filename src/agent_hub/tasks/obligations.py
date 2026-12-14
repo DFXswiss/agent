@@ -51,6 +51,11 @@ those of the hub - and the steps:
   and no fix pull request merged yet;
 - `met`: both reviews are there and, when Review 2 found a defect, a fix pull request merged (`fixed`).
 
+The hub's facts know no model. Where the base of the merged pull request names the model of Review 2 (`MODEL_BASES`,
+`review2_model` of the approval policy) and no device reported facts, they open an obligation or keep it open but never
+let it close on a Review 2 without a defect: it stays `review` until a device's facts - which read the model - say
+`clean`. After a Review 2 defect, a merged fix pull request closes it from either source.
+
 A fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen
 (`defect_at`, the first `facts` step with `review2` `defects`), whenever it was opened: a link of the task merged after
 it (`outcome_at`), or a core pull request of the same repository into the same base whose task links name the task,
@@ -110,6 +115,9 @@ DEVICE, HUB = "device", "hub"
 REVIEWED_BASES = ("develop",)
 """The bases the shipped approval policy asks A38 reviews for (`agent_runner/github/approval-policy.json` `bases` with
 `reviews: a38`; the hub may not import the runner, a test keeps both equal)."""
+MODEL_BASES = ("develop",)
+"""The bases the shipped approval policy names the model of Review 2 for (`review2_model` of `bases`; a test keeps both
+equal): there the hub's facts, which know no model, never close an obligation (module docstring, "State")."""
 LOOKBACK = timedelta(days=1)
 """How far back the job looks for a merge the hub recorded (`hub.core_pull_change` `merged`)."""
 LOCK_KEY = 1153_0001
@@ -187,6 +195,9 @@ class Obligation:
     defect_at: datetime | None = None
     """When a Review 2 defect was first seen (the first `facts` step with `review2` `defects`): a fix pull request
     merged after it (module docstring, "State")."""
+    model_base: bool = False
+    """The base of its core pull request names the model of Review 2 (`MODEL_BASES`): the hub's facts alone never
+    close it (module docstring, "State")."""
 
     @property
     def facts(self) -> Facts:
@@ -195,22 +206,33 @@ class Obligation:
 
     @property
     def state(self) -> str:
-        return state_of(self.facts, defect_seen=self.defect_seen, fixed=self.fix is not None, met=self.met)
+        return state_of(
+            self.facts,
+            defect_seen=self.defect_seen,
+            fixed=self.fix is not None,
+            met=self.met,
+            model_unknown=self.device is None and self.model_base,
+        )
 
 
-def state_of(facts: Facts, *, defect_seen: bool, fixed: bool, met: bool) -> str:
-    """The state of an obligation (module docstring, "State")."""
+def state_of(facts: Facts, *, defect_seen: bool, fixed: bool, met: bool, model_unknown: bool = False) -> str:
+    """The state of an obligation (module docstring, "State"); `model_unknown`: only the hub's facts are there and
+    the base names the model of Review 2, so a Review 2 without a defect is not yet known to count."""
     if met:
         return MET
     if not facts.reviewed:
         return REVIEW
-    if (defect_seen or facts.review2 == "defects") and not fixed:
-        return FIX
-    return MET
+    if defect_seen or facts.review2 == "defects":
+        return MET if fixed else FIX
+    return REVIEW if model_unknown else MET
 
 
-_COLUMNS = "o.id, o.org_id, o.wg_id, o.task_id, o.epoch, o.tag, o.repo_id, o.number, o.opened_at"
-_OBLIGATION = f"SELECT {_COLUMNS} FROM hub.merge_obligation o WHERE {{where}} ORDER BY o.opened_at, o.id"
+_COLUMNS = "o.id, o.org_id, o.wg_id, o.task_id, o.epoch, o.tag, o.repo_id, o.number, o.opened_at, p.base"
+_OBLIGATION = (
+    f"SELECT {_COLUMNS} FROM hub.merge_obligation o LEFT JOIN hub.core_pull p ON p.repo_id = o.repo_id"
+    " AND p.number = o.number WHERE {where} ORDER BY o.opened_at, o.id"
+)
+"""The obligations `where` names, with the base of their core pull request (`Obligation.model_base`)."""
 _LINKED = (
     "EXISTS (SELECT 1 FROM hub.merge_obligation_step s WHERE s.obligation_id = o.id AND s.kind = 'linked'"
     " AND s.epoch = {epoch} AND s.tag = {tag})"
@@ -253,6 +275,7 @@ def _built(connection: Connection, row: Sequence[Any]) -> Obligation:
         met=any(step[1] == "met" for step in steps),
         seq=int(steps[-1][0]) if steps else 0,
         defect_at=defect_at,
+        model_base=row[9] in MODEL_BASES,
     )
 
 
