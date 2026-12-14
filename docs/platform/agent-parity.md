@@ -771,8 +771,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `test list --session|--task`, `test show --session|--task`, `test log --session|--task --offset --limit --output`
   - State: done
 - Action: platform-browser
-  - Screen: screens/session (tab Browser: action record with pictures, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44)
-  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output`, `browser frames --session --output --follow --kbps --seconds`
+  - Screen: screens/session (tab Browser: action record as text, live picture, bandwidth), screens/task (chat card of the browser session; ADR-085, KOR-44; no pictures in the record since the amendment of 2026-12-12)
+  - Command: `browser list --session|--task`, `browser show --session --browser`, `browser frames --session --browser --output --kbps --seconds` (live)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)

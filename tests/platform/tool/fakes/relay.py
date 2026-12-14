@@ -14,7 +14,9 @@
   accepted only while its root is active and is itself no follow-up (`400 params_invalid`,
   `agent_hub.requests.store`); a `telegram.link` of the user's agent is taken as the hub takes it (the hosted
   orchestrator's agent, which the hub refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
-- `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry and the responses in `seq` order;
+- `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry, the responses in `seq` order and the relayed
+  `picture` of a check for humans (`relay_picture`, `verify`; the hub's rule: only while the request is active and
+  until the response after its `verify`, ADR-100 amendment of 2026-12-12);
 - `GET /v1/me/devices` without seeded rows lists the devices the logs make eligible (assigned to a workgroup the user
   can access), online unless named in `offline`, with the `features` set for them.
 
@@ -98,12 +100,55 @@ def respond(hub: HubFake, request: str, body: object, *, final: bool = False, si
     }
     envelope = seal_response(header, user.identity.kem_public(), body_json(body), device.sig)
     stored["responses"].append({"seq": header["seq"], "envelope": envelope, "created_at": now_ms_text()})
+    shown = stored.get("picture")
+    if shown is not None and shown["after_seq"] + 1 < header["seq"]:  # the hub keeps it only until the next step
+        stored["picture"] = None
     stored["state"] = "answered" if final else "delivered"
     if final:  # a final response to any request of a chain answers the whole chain, as the hub does
         root = stored["follows"] or request
         for other in relay(hub).requests.values():
             if other["request_id"] == root or other["follows"] == root:
                 other["state"] = "answered"
+
+
+@dataclass(frozen=True)
+class Picture:
+    """A scripted picture of a check for humans: into the hub's relay, not a response (`relay_picture`)."""
+
+    frame: int
+    image: Json
+
+
+def relay_picture(
+    hub: HubFake, request: str, body: object, *, frame: int, seq: int | None = None, final: bool = False
+) -> None:
+    """The picture of a check for humans into the hub's relay as the runner posts it (`POST
+    /v1/device/requests/{id}/picture`, `agent_hub.requests.store.post_picture`; ADR-100 amendment of 2026-12-12): a
+    response envelope of the request's device with `seq` = `frame` (or, to forge one, `seq`) and `final`; the view
+    names the newest one while its `verify` is the newest response."""
+    stored = relay(hub).requests[request]
+    device = hub.platform_devices[stored["device_id"]]
+    user = hub.users[stored["user"]]
+    header = {
+        "v": 1,
+        "id": uuid7(),
+        "user": user.id,
+        "device": stored["device_id"],
+        "kind": stored["kind"],
+        "in_reply_to": request,
+        "seq": frame if seq is None else seq,
+        "final": final,
+        "ts": now_ms_text(),
+        "enc_alg": ENC_ALG,
+    }
+    envelope = seal_response(header, user.identity.kem_public(), body_json(body), device.sig)
+    stored["picture"] = {"frame": frame, "envelope": envelope, "after_seq": len(stored["responses"])}
+
+
+def verify(hub: HubFake, request: str, frame: int, image: Json) -> None:
+    """A check for humans as the runner answers it: the picture into the relay, then the response `verify {frame}`."""
+    relay_picture(hub, request, {"frame": frame, "image": image}, frame=frame)
+    respond(hub, request, {"step": "verify", "frame": frame})
 
 
 def opened(hub: HubFake, request: str) -> object:
@@ -221,6 +266,9 @@ def install(hub: HubFake) -> None:
         answers = found.script.get(header["kind"])
         for answer, final in answers.pop(0) if answers else []:
             given = answer(opened(hub, cast(str, header["id"]))) if callable(answer) else answer
+            if isinstance(given, Picture):
+                verify(hub, cast(str, header["id"]), given.frame, given.image)
+                continue
             respond(hub, cast(str, header["id"]), given, final=final)
         return 200, {"request_id": header["id"], "state": found.requests[cast(str, header["id"])]["state"]}
 
@@ -229,7 +277,9 @@ def install(hub: HubFake) -> None:
         if stored is None or stored["user"] != request.user:
             return 404, {"error": "not_found"}
         keys = ("request_id", "kind", "device_id", "state", "created_at", "expires_at", "responses")
-        return 200, {key: stored[key] for key in keys}
+        shown = stored.get("picture") if stored["state"] in ACTIVE else None
+        picture = None if shown is None else {"frame": shown["frame"], "envelope": shown["envelope"]}
+        return 200, {**{key: stored[key] for key in keys}, "picture": picture}
 
     hub.override("r_devices", devices)
     hub.add_route("POST", r"/v1/device-requests", create)

@@ -5,7 +5,7 @@
 //
 // Task 1: the session opens the platform browser on the site, signs in through the form (the password is masked in
 // the record), waits while the user watches the page live (desktop or phone, by the project), downloads the report
-// and closes the browser: every action is in the record with the picture after it, the file came down once, the VM
+// and closes the browser: every action is in the record as text, without a picture, the file came down once, the VM
 // is deleted with `browser_closed`, and no live frame is posted before anybody watches or after the viewer left.
 // Task 2: a tool call opens the browser implicitly, the browser VM is stopped by force, the next action answers that
 // the browser was started again (a fresh VM, `restarted`), and the browser is left alone until the idle teardown
@@ -105,7 +105,8 @@ test('@E2E-66 @needs-vm @needs-workvm the platform browser signs in, downloads, 
   await expectAnswerInChat(page, 'The report is in the workspace kz63-answer-p4s8d2f6.');
   expect(await orchestrator.call('GET', '/site')).toEqual({ logins: 1, failed_logins: 0, downloads: 1 });
 
-  // The record: every action with the picture after it; the password masked.
+  // The record: every action as text, never a picture (the hub stores no pictures, ADR-085 amendment of
+  // 2026-12-12); the password masked.
   const actions = await taskBodies(page, orchestrator, onboarded, task, 'browser.action');
   const tools = actions.map((body) => body.tool);
   expect(tools).toEqual(expect.arrayContaining(['browser_type', 'browser_snapshot', 'browser_download']));
@@ -117,10 +118,18 @@ test('@E2E-66 @needs-vm @needs-workvm the platform browser signs in, downloads, 
   expect(JSON.stringify(actions)).not.toContain(PASSWORD);
   for (const body of actions) {
     expect(body.ok).toBe(true);
-    const image = body.image as { type: string; width: number; data: string } | null;
-    expect(image?.type).toBe('image/jpeg');
-    expect(image!.width).toBeLessThanOrEqual(960);
+    expect(Object.keys(body)).not.toContain('image');
+    expect(Object.keys(body)).not.toContain('image_omitted');
   }
+  // The hub holds the record sealed and cannot read it: what it stores is only as large as the text of an action
+  // (a picture of the page took tens of KiB per action).
+  const largest = (
+    await orchestrator.hubQuery<{ n: number }>(
+      `SELECT coalesce(max(size), 0)::int AS n FROM hub.event WHERE kind = 'browser.action' AND task_id = '${uuid(task)}'`,
+    )
+  )[0]!.n;
+  expect(largest).toBeGreaterThan(0);
+  expect(largest).toBeLessThan(4096);
   const download = actions.find((body) => body.tool === 'browser_download')!;
   expect(String(download.url)).toContain('/account');
   const states = await taskBodies(page, orchestrator, onboarded, task, 'browser.state');

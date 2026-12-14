@@ -1983,6 +1983,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
+    # the relayed picture of a check for humans of a login, the newest only (ADR-100 amendment of 2026-12-12, migration
+    # 20261212144627_request_pictures)
+    "request_picture": [("request_id", U), ("frame", INT), ("after_seq", INT), ("envelope", T), ("received_at", TS)],
     # what the hub deletes or overwrites (rule E-66, migration 20261210092540_row_history)
     "row_history": [
         ("id", U),
@@ -2013,7 +2016,9 @@ for _table in ARCHIVED:
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
-UNLOGGED = ("browser_watch", "browser_live")
+UNLOGGED = ("browser_watch", "browser_live", "request_picture")
+"""Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
+(ADR-100 amendment of 2026-12-12) - in no write-ahead log and no backup."""
 
 APPEND_ONLY = (
     "membership_entry",

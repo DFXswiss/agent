@@ -199,7 +199,7 @@ must survive in a repository (committed and pushed), in your answer or in the ta
 For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page on the
 internet - use the platform browser with the `mcp__platform__browser_*` tools.
 It runs in a browser VM of its own:
-every action is recorded with a picture of the page and the user can watch it live.
+every action is recorded as text and the user can watch it live.
 
 1. The first `browser_*` call opens it.
    Request `browser.open` with `mcp__platform__request_operation` only for an

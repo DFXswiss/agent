@@ -632,6 +632,36 @@ def test_a_checkpoint_without_a_repository_leaves_out_workspace_and_file_history
     run(rig, body)
 
 
+def test_the_conversation_of_a_guest_without_the_rule_reaches_the_hub_without_its_pictures(rig: Rig) -> None:
+    """ADR-072 addendum 2026-12-12 "a checkpoint holds no picture": a guest without `CHECKPOINT-EXCLUDE` exports the
+    pictures of its conversation and its screenshots; the hub gets neither - the workspace leaves as every workspace,
+    and the runner replaces every picture of the conversation by the hub's placeholder (`gitpart.strip`). A guest with
+    the change cleaned its conversation itself: the runner leaves it byte for byte."""
+    picture = json.dumps(
+        {"type": "user", "message": {"content": [{"type": "image", "source": {"data": "iVBORw0KGgoPICTURE="}}]}}
+    ).encode()
+    conversation = TURN + picture + b"\n"
+    screenshot = b"\x89PNG screenshot bytes"
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        ck.guest.archives[sid] = archive(work={".browser/screenshots/a.png": screenshot}, transcript=conversation)
+        stored = uploaded(ck, await checkpoint_object(ck, sid))
+        assert b"iVBORw0KGgoPICTURE=" not in stored
+        assert screenshot not in stored
+        cleaned = entries(stored)[CONVERSATION] or b""
+        placeholder = checkpoint.exclude_rule(ck.pk.kit.session_env.desired)["image_placeholder"]  # type: ignore[index]
+        assert json.loads(cleaned.split(b"\n")[2])["message"]["content"] == [{"type": "text", "text": placeholder}]
+        # a guest with the rule: what it exported is what the hub gets
+        await guest_changes(ck, guest_features.EXCLUDE.name)
+        ck.guest.archives[sid] = archive(work={}, transcript=conversation + TURN)
+        stored = uploaded(ck, await checkpoint_object(ck, sid))
+        assert entries(stored)[CONVERSATION] == conversation + TURN
+
+    run(rig, body)
+
+
 async def sealed_before(ck: Any, sid: str, path: Path) -> str:
     """A checkpoint of `path` sealed and uploaded as a runner before 2026-12-12 did (the archive as `gitpart.reduce`
     wrote it): the restore of today must still take it."""
