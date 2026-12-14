@@ -33,6 +33,8 @@ const MOBILE_SPECS = [
   'theme.spec.ts',
   // the start page of net free (ADR-1189) on a phone too
   'start-net-free.spec.ts',
+  // the shared parts of work management (ADR-906 section 10, WM-06): keys, ticket parts, moves on a phone too
+  'work-parts.spec.ts',
 ].map((name) => `**/e2e/${name}`);
 /** Device specs that also run on the phones (the waiting card of KOR-25 and the platform browser must work on a phone). */
 const MOBILE_DEVICE_SPECS = [

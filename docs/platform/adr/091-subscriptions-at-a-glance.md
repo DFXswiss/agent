@@ -408,11 +408,14 @@ subscriptions of the operator, records measured by the central executor, and end
        as on the list and is left out of the line just after now (1 ms, so the point at now stays the list's figure).
        The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count); the page
        says it in one sentence below the chart, never folded, and the (i) explains it; the agent tool prints it.
+       Each item of `held` also names its subscriptions by their keys, in the order of the list.
        So
        the line reaches 100 % (or the value of the subscriptions that recover) and never ends lower unexplained.
        Not
        chosen: keeping them at 0 % in the line – that is the value the list will show if nobody acts, but it hides
        which subscriptions hold the line down and makes "when 100 % again" never come.
+       A refused record of the caller asks its owner for a login in its `need` (`provider_refused`, 03-api.md §4.8),
+       unless the measuring device stored a need of its own.
    - **One time axis, "now" in its middle** (2026-12-04: "Der Jetzt-Balken soll immer in der Mitte sein, also die linke
      und die rechte Seite von Jetzt soll immer gleich sein.
      Wenn ich 24 Stunden auswähle, will ich 24 Stunden links, 24
@@ -442,6 +445,18 @@ subscriptions of the operator, records measured by the central executor, and end
      milestones over the next 7 days (the milestones of the page) and `held`, the subscriptions that do not recover
      without an action (since 2026-12-12), as the hub gives them (§3e); `subscriptions summary` names the milestones of
      each category and, as `not_recovering` and at the end of its line, those subscriptions per reason.
+     Both name each of those subscriptions by its name; from a hub that sends no keys in `held` they name none.
+     In `not_recovering` and in `held` one of them also carries the command that logs it in again as `next`, exactly
+     when its entry of `subscriptions list` has that command as `next`; the line never holds a command.
+     Those names and that command are the tool's own: the page's sentence below the chart gives the count per reason, a
+     written exception of `docs/platform/agent-parity.md` (`subscriptions-summary`, `subscriptions-preview`), because the
+     page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or
+     check" with three of those that ask their owner for a login or a check in the open, up to ten more behind its own
+     closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of
+     the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on
+     a click –, while the tool's summary is one answer of its own, and an agent must know which one to log in without a
+     second call.
+     `subscriptions summary` also gives the hub's `owner_requests` – the figure "Action needed" and the subscriptions behind it, each named with `next` as above – as `owner_requests` and as its line "Action needed: n (names)", which `subscriptions list` carries as well; from an older hub neither.
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.
@@ -469,6 +484,9 @@ subscriptions of the operator, records measured by the central executor, and end
      The page renders it and computes nothing (the client computation is removed); the tool prints
      it: `agent-platform subscriptions summary [--fable] [--sort]` with every figure and one line per category as the
      page shows it, `subscriptions list` the same lines, `subscriptions history` the hub's course and preview.
+     The tool's own additions are the names of the subscriptions that do not recover, in that line, in `not_recovering`
+     and in `held` of `subscriptions history --preview`, and their login command as `next` in `not_recovering` and in
+     that `held` (§3d); every figure stays the page's.
      The
      guide tells agents to use `subscriptions summary` for every "how much is left" question and never to compute it.
    - **What only the owner can see comes with the query** (§1: the hub never sees names or bodies): the IDs of the

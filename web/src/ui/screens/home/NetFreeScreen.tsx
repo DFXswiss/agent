@@ -74,7 +74,7 @@ export function HomeNetFreeScreen() {
       {page !== null && page.entries.size > 0 && (
         <>
           <Overview
-            figures={[free(overviewCounts(page.entries, page.variant).workspace)]}
+            figures={[free(overviewCounts(page.entries, page.variant, page.asking).workspace)]}
             testId="home.netfree.overview"
           />
           <NetFreeChart

@@ -39,10 +39,12 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
   const read = useSummary(rows, rangeId, fable ? 'fable' : 'general');
   if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
+  // the subscriptions that ask their owner to act, as the hub names them (the same in both variants)
+  const asking = read.summary?.asking ?? null;
   // the list joined with the figures of the variant, once both are there
   const page = useMemo(
-    () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant) }),
-    [rows, variant],
+    () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant), asking }),
+    [rows, variant, asking],
   );
   // the page lists subscriptions: also while the variant just switched to is read (its figures follow), so the switch,
   // the search and the order stay where they are
