@@ -540,8 +540,9 @@ ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
         ),
         "metric_sample": (
             "a sample the rollup of its 5-minute bucket did not take in: a work VM sample that did not run"
-            " (rollup.ran), a sample received after the newest sample its bucket's live rollup took in"
-            " (metric_rollup.received_through; NULL for a rollup written before the column counts as not known),"
+            " (rollup.ran), a sample received after the newest sample its bucket's live rollup took in under the"
+            " pass's late-commit bound (metric_rollup.received_through, at most the pass's start minus"
+            " rollup.LATE_COMMIT_SECONDS; NULL for a rollup written before the column counts as not known),"
             " a sample of a bucket without a live rollup; kept 90 days (class sample-unrolled-expired)"
         ),
     }

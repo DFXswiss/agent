@@ -134,7 +134,7 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 - `sample-archive` (`metric_sample_removed`): archived raw samples that the rollup of their 5-minute bucket took in: the
   rollup exists (live, or archived where `metric_rollup_removed` exists), the sample counts for a rollup (a stopped work
   VM's does not) and was received no later than the rollup's `received_through` (the newest receipt the rollup pass
-  took in, migration `20261214164822_narrow_archives`).
+  took in under its late-commit bound, migration `20261214164822_narrow_archives`).
   A rollup written before that column has none and counts as not known: its samples are not in this class.
 - `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in as `sample-archive` knows
   it, taken more than 90 days ago - so the archived samples whose rollup predates `received_through` stay up to 90

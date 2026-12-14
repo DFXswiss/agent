@@ -16,8 +16,10 @@
   log, live or archived, and a chunk of a live object whose ID the archive holds too); a live successor is found
   through the index `context_object_task`, never by reading the live table; no receipt and no nonce is archived; a
   sample its bucket's rollup took in goes (the pass takes in up to the newest receipt of the bucket), a work VM
-  sample that did not run, a sample received after the rollup became final (a stalled pass), a sample of another
-  kind's rollup and a sample without a rollup stay; rollups are archived as before, with `received_through`;
+  sample that did not run, a sample received after the rollup became final (a stalled pass), a sample that committed
+  after the pass that read a newer one (the late-commit bound), a sample of another kind's rollup and a sample whose
+  own bucket has no rollup stay; a recompute raises `received_through`; rollups are archived as before, with
+  `received_through`;
 - the trigger's literals match the Python they copy (`rollup.ran`, `BUCKET_SECONDS`); `ran` also accepts a NULL
   state, which `metric_sample.state NOT NULL` never stores, so only this comparison pins that part.
 """
@@ -37,7 +39,7 @@ from psycopg import sql
 from agent_hub.db import migrate
 from agent_hub.db.migrate import MigrationFileError, compose, load_migrations, run_migrate
 from agent_hub.http.nonces import insert_nonce, purge_nonces
-from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP, ran, roll_up
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, LATE_COMMIT_SECONDS, ROLLUP, bucket_start, ran, roll_up
 from agent_hub.storage.classes import SUPERSEDED
 from agent_hub.storage.history import (
     ARCHIVED,
@@ -410,6 +412,9 @@ def test_an_upload_older_than_a_complete_checkpoint_keeps_its_chunks(store: Stor
     store.checkpoint(session)
     delete(store, upload)
     assert archived_objects(store) == {upload}
+    # Review 1 of d863f013: the class `checkpoint-superseded` keeps the archived upload as well (`r.state`)
+    query = f"SELECT count(*) FROM hub.context_chunk_removed t WHERE t.object_id = %s AND {SUPERSEDED}"
+    assert store.rows(query, upload) == [(0,)]
 
 
 def test_a_newer_log_supersedes_no_checkpoint(store: Store) -> None:
@@ -594,6 +599,80 @@ def test_the_pass_takes_in_up_to_its_newest_receipt(store: Store) -> None:
     assert rows == [(2, later)]
     store.execute("DELETE FROM hub.metric_sample")
     assert store.count("metric_sample_removed") == 0
+
+
+def test_only_the_rollup_of_the_samples_own_bucket_takes_it_in(store: Store) -> None:
+    """Review 1 of d863f013 (`r.ts = <bucket>`): the rollup of an earlier bucket of the same entity, whose
+    `received_through` is after the sample's `received_at`, does not take in a sample of a bucket without a rollup."""
+    bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(hours=8)
+    later = bucket + timedelta(seconds=BUCKET_SECONDS)
+    rollup(store, "device", "earlier-only", bucket, later + timedelta(minutes=10))
+    insert_sample(
+        store.hub,
+        "device",
+        "earlier-only",
+        later + timedelta(seconds=30),
+        str(DEVICE),
+        received_at=later + timedelta(seconds=40),
+    )
+    store.execute("DELETE FROM hub.metric_sample")
+    assert archived_samples(store) == {"earlier-only"}
+
+
+def test_a_recompute_raises_what_the_rollup_took_in(store: Store) -> None:
+    """Review 1 of d863f013 (`ON CONFLICT ... received_through = EXCLUDED.received_through`): a second pass over a
+    bucket that can still be updated takes in a sample that arrived after the first pass and raises `received_through`
+    to it, so deleting both samples copies neither."""
+    bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
+    first = bucket + timedelta(seconds=30)
+    insert_sample(store.hub, "device", "again", first, str(DEVICE), received_at=first + timedelta(seconds=5))
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, bucket + timedelta(minutes=10))
+    second_received = bucket + timedelta(minutes=8)
+    insert_sample(store.hub, "device", "again", first + timedelta(seconds=15), str(DEVICE), received_at=second_received)
+    store.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", bucket)
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, bucket + timedelta(minutes=12))  # the bucket is not final yet: recomputed
+    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'again'")
+    assert rows == [(2, second_received)]
+    store.execute("DELETE FROM hub.metric_sample")
+    assert store.count("metric_sample_removed") == 0
+
+
+def database_clock(store: Store) -> datetime:
+    [(found,)] = store.rows("SELECT statement_timestamp()")
+    assert isinstance(found, datetime)
+    return found
+
+
+def test_a_sample_committed_after_the_pass_that_read_a_newer_one_is_archived(store: Store) -> None:
+    """Review 1 of d863f013: `received_at` is the start of the inserting transaction, not its commit. Sample S starts
+    before S2 but commits after the pass that took in S2; that was the last recompute of the bucket, so the next pass
+    finds the bucket final, never takes S in and prunes it. `received_through` stays under the pass's late-commit bound
+    (its start minus `LATE_COMMIT_SECONDS`, `TAKEN_IN_THROUGH`), so the trigger copies S. The passes run on the hub
+    clock (`now`), the bound on the database clock, which also sets `received_at`."""
+    clock = database_clock(store)
+    bucket = bucket_start(clock - timedelta(hours=6, minutes=55))
+    s2_received, s_received = clock - timedelta(seconds=60), clock - timedelta(seconds=120)
+    insert_sample(
+        store.hub, "device", "late-commit", bucket + timedelta(seconds=30), str(DEVICE), received_at=s2_received
+    )
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, clock)  # the bucket's last recompute: takes in S2
+    [(samples, through)] = store.rows(
+        "SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'late-commit'"
+    )
+    assert samples == 1
+    assert through <= clock - timedelta(seconds=LATE_COMMIT_SECONDS) + timedelta(seconds=5)
+    # S commits now, with the `received_at` of its earlier start
+    insert_sample(
+        store.hub, "device", "late-commit", bucket + timedelta(seconds=45), str(DEVICE), received_at=s_received
+    )
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, clock + timedelta(minutes=15))  # the bucket is final: S is not taken in, both are pruned
+    assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = 'late-commit'") == [(1,)]
+    assert store.count("metric_sample") == 0
+    assert s_received in {row[0] for row in store.rows("SELECT received_at FROM hub.metric_sample_removed")}
 
 
 def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None:

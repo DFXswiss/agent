@@ -1377,7 +1377,7 @@ class Estate:
                 (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
             ),
             ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
-            # a nonce that left the replay window (moved to its archive)
+            # a nonce that left the replay window (deleted without a copy since decision B of 2026-12-14)
             (
                 "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'old-nonce', %s)",
                 (now - timedelta(hours=1),),

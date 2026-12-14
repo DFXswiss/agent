@@ -2587,7 +2587,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile; die schon gespeicherten Zeilen dieser Klassen entfernt das Werkzeug `agent-hub storage-cleanup` nur von Hand (DFXswiss/agent#1127).
     Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
     Die Produktion behält ihre Archivzeilen: `agent-hub migrate` vermerkt `20261214104832_drop_unneeded_archives` als angewendet, ohne sie auszuführen, wenn auch die Wiederherstellung ansteht (`agent_hub.db.migrate.RECORDED_ONLY`, DFXswiss/agent#1224); danach greift die Eingrenzung.
-    Rohmesswerte gelten als aufgenommen, wenn sie zählen und spätestens zum Zeitpunkt `metric_rollup.received_through` empfangen wurden, dem neuesten Empfang, den der Rollup ihres Fensters aufgenommen hat; ein Rollup ohne diesen Wert gilt als unbekannt.
+    Rohmesswerte gelten als aufgenommen, wenn sie zählen und spätestens zum Zeitpunkt `metric_rollup.received_through` empfangen wurden, dem neuesten Empfang, den der Rollup ihres Fensters aufgenommen hat, unter der Spätcommit-Grenze des Laufs; ein Rollup ohne diesen Wert gilt als unbekannt.
+    Die Grenze: `received_through` ist höchstens der Start des Laufs minus `LATE_COMMIT_SECONDS` (300 s), denn `received_at` ist der Start der schreibenden Transaktion, nicht ihr Commit (`agent_hub.monitoring.rollup.TAKEN_IN_THROUGH`).
 
 <a id="e-67"></a>
 

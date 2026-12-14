@@ -28,9 +28,10 @@
 --   later either: the newer one's metadata in `context_object_removed` supersedes it.
 -- - `metric_sample` -> `metric_sample_removed`: a sample unless the rollup of its 5-minute bucket took it in: it counts
 --   for a rollup (`agent_hub.monitoring.rollup.ran`, here on `OLD`) and its `received_at` is at most the new column
---   `metric_rollup.received_through` of that bucket's rollup, the newest `received_at` the rollup pass took in
---   (`agent_hub.monitoring.rollup.ROLLUP`). A rollup written before this column (NULL) counts as not known: the sample
---   is copied. So a work VM sample that did not run, a sample that arrived after its bucket's rollup became final (a
+--   `metric_rollup.received_through` of that bucket's rollup, the newest `received_at` the rollup pass took in under
+--   its late-commit bound: at most the pass's start minus `LATE_COMMIT_SECONDS`
+--   (`agent_hub.monitoring.rollup.TAKEN_IN_THROUGH`), since `received_at` is the start of the inserting transaction,
+--   not its commit. A rollup written before this column (NULL) counts as not known: the sample is copied. So a work VM sample that did not run, a sample that arrived after its bucket's rollup became final (a
 --   stalled pass included) and a sample of a bucket without a rollup are copied; #1127's class
 --   `sample-unrolled-expired` keeps them 90 days.
 -- - `metric_rollup` -> `metric_rollup_removed`: every rollup, as before, now with `received_through` (the archive gets
