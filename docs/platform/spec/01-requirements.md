@@ -1742,6 +1742,13 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     a task is pinned to its combination (program, family, access kind) for its whole life without fallback (`combination_unavailable`); every workgroup has an editable default combination.
   - Status: offen
   - Where: ADR-1027; behind the feature switch `multi_agent`; runs only once the relay part of ADR-538 P3 that carries a model key is deployed
+- ID: E-82
+  - Ref: [E-82](../KONZEPT.md#e-82)
+  - Rule (short): Whoever creates a task chooses how it is handled: to-do only (nothing starts), one session, or an orchestrator session that writes no code itself - it coordinates, starts executing subagents, accepts their results, runs the reviews and merges - and the platform, not only the prompt, refuses it every operation and tool that writes or runs code.
+    The models of the three roles (orchestrator, executor, single session) are a setting of each organization; a new organization starts with DFX's setting.
+  - Status: teilweise
+  - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling`, on in dev;
+    with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

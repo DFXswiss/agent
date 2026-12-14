@@ -27,6 +27,11 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   step (the task page switches them on one by one in that order, then the entry); `agent-platform modes list` prints
   `needs_all` after `needs:`.
   The data files never carry it.
+- A task's handling (`todo`, `session`, `orchestrator`; ADR-1012, 03-api.md §4.15a) is no mode: the orchestrator
+  session's no-own-code rule narrows a session, which only a rights profile does (ADR-098 §1), so it is the computed
+  built-in profile `task_orchestrator`.
+  Every mode can be switched on for such a task as for any other; the catalogue
+  entry `orchestrator` of ADR-098 §1 stays free for its "plan, packages, helpers" driver.
 
 ## 2. Choosing and switching off
 

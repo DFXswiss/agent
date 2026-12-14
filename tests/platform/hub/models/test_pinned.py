@@ -131,8 +131,10 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     assert found["agent_combinations"] == combinations.published()
     assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]  # the migration wrote no row
     first, _session = desk.started()
-    # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`
-    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(None)}
+    # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
+    # a default without a model leaves the task the organization's role model of its handling, which the combination
+    # allows (ADR-1012 section 4 with the owner's decisions of 2026-12-13: DFX's single-session model)
+    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
     # an admin changes the default: audited, and the task created before keeps its combination
     response = _put(keys, CODEX_KEY)
     assert response.status_code == 200, response.text
@@ -852,7 +854,9 @@ def test_a_captured_task_and_an_analysis_run_only_the_first_program(keys: Keys) 
     body = {"task_id": window, "wg_id": desk.wg, "events": events, "start": True}
     opened = writer.browser.post("/v1/tasks", json=body)
     assert opened.status_code == 200, opened.text
-    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(None)}
+    # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
+    # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
+    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(SUBSCRIPTION_MODEL)}
     fresh = new_id()
     named_window = writer.browser.post(
         "/v1/tasks",

@@ -97,45 +97,191 @@ acceptance criteria and dependencies are in [work-packages.md](runner-logic-inve
 Two packages
 are their own tasks already and only referenced here.
 
-| Package | Title | Items | Depends on | State |
-|---|---|---|---|---|
-| [WP-00](runner-logic-inventory/work-packages.md) | Foundation: the `decisions` of the desired state, and the device settings that become its fields | 9 | none | planned |
-| [WP-01](runner-logic-inventory/work-packages.md) | The hub names the VM of a session and orders the life cycle of session VMs | 19 | WP-00, WP-LOAD | planned |
-| [WP-02](runner-logic-inventory/work-packages.md) | The hub names the image version, orders golden switches and updates of the device | 11 | WP-00, WP-01 | planned |
-| [WP-03](runner-logic-inventory/work-packages.md) | Work VMs: the hub owns the queue, the sizes, the scope and the life cycle | 21 | WP-00, WP-04, WP-LOAD | planned |
-| [WP-04](runner-logic-inventory/work-packages.md) | Browser VMs and screen connections: start, idle time, restart and record limits from the hub | 6 | WP-00, ADR-538 P7 (WV-33) | planned |
-| [WP-05](runner-logic-inventory/work-packages.md) | Dedicated Macs: the hub holds the stock, the queue and every release | 12 | WP-00, ADR-538 P4 (VM-48, VM-50, VM-55) | planned |
-| [WP-06](runner-logic-inventory/work-packages.md) | Session start, failure classes and recovery are decided by the hub | 15 | WP-00, WP-01, WP-SUB, ADR-538 P3 (SE-21), ADR-538 P4 (SE-11, MI-30), ADR-538 P7 (SE-22) | planned |
-| [WP-07](runner-logic-inventory/work-packages.md) | Prompt order, idle suspend, resume and subagents follow the hub's orders | 22 | WP-00, WP-01, WP-06, WP-SUB, ADR-538 P3 (SE-28), ADR-538 P7 (SE-32, SE-59, AS-01) | planned |
-| [WP-08](runner-logic-inventory/work-packages.md) | Operations: checks, settings, expiry and retry schedule arrive with the operation | 15 | WP-00, WP-07, ADR-538 P1 (SE-42, SE-64), ADR-538 P4 (SE-40, SE-43, SE-44, SE-46), ADR-538 P7 (SE-41, SE-50, CR-58) | planned |
-| [WP-09](runner-logic-inventory/work-packages.md) | Rights profiles: the hub sends the effective profile, a missing one fails closed | 3 | WP-00, ADR-538 P7 (MI-32) | planned |
-| [WP-10](runner-logic-inventory/work-packages.md) | The guest takes its tools, rights, limits and rules from the session start | 15 | WP-00, WP-06, WP-09, ADR-538 P4 (GU-22, GU-24), ADR-538 P7 (GU-06, GU-07, AG-01) | planned |
-| [WP-11](runner-logic-inventory/work-packages.md) | Checkpoints and restores: the hub holds the ledger and names the object | 20 | WP-06, WP-00, ADR-538 P4 (CT-24), ADR-538 P7 (CT-07, CT-08, CT-09, CT-11, CT-17, CT-18, CT-20) | planned |
-| [WP-12](runner-logic-inventory/work-packages.md) | Working-mode drivers and pings run at the hub | 7 | WP-00, WP-07, ADR-538 P4 (MI-26), ADR-538 P7 (MI-28) | planned |
-| [WP-13](runner-logic-inventory/work-packages.md) | Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions | 7 | WP-00, ADR-538 P4 (MI-22, MI-24) | planned |
-| [WP-14](runner-logic-inventory/work-packages.md) | Billing: the hub attributes runtime and orders every credit stop | 5 | WP-00 | planned |
-| [WP-15](runner-logic-inventory/work-packages.md) | The acting person of a turn is stamped by the party that verifies the prompt | 5 | WP-00, WP-07 (AR-05), ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally) | planned |
-| [WP-16](runner-logic-inventory/work-packages.md) | Telemetry: the device reports raw measurements, the hub judges them | 6 | WP-00, ADR-538 P6 (CT-37) | planned |
-| [WP-17](runner-logic-inventory/work-packages.md) | Outbox and sync: the hub orders every repair; sealing remnants leave the device | 9 | WP-00, WP-11, ADR-538 P4 and P6 (CT-32), ADR-538 P7 (CT-10, CT-29, CT-30) | planned |
-| [WP-18](runner-logic-inventory/work-packages.md) | Platform read tools: scope, projection and limits are decided centrally | 7 | WP-00, ADR-538 P7 | planned |
-| [WP-19](runner-logic-inventory/work-packages.md) | Checks of work VM content: the declared size and the test-run holds are reported as metadata | 4 | WP-00, WP-03, ADR-538 P7 | planned |
-| [WP-20](runner-logic-inventory/work-packages.md) | CI: the central side holds the open heads and hands a device single jobs | 26 | WP-00, WP-LOAD, ADR-538 P4, ADR-538 P7 (MQ-03, MQ-04, MQ-05, MQ-07) | planned |
-| [WP-21](runner-logic-inventory/work-packages.md) | Model relay: one central table of limits, exhaustion, budget, catalogue and prices | 23 | WP-25, WP-06, WP-00, WP-22, WP-SUB, WP-31, ADR-538 P3 | planned |
-| [WP-22](runner-logic-inventory/work-packages.md) | Pausing, continuing and retrying a session for model reasons is ordered by the hub | 4 | WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35) | planned |
-| [WP-23](runner-logic-inventory/work-packages.md) | DFX keys: no device elects itself issuer | 5 | WP-00, ADR-538 P3 | planned |
-| [WP-24](runner-logic-inventory/work-packages.md) | Quota measurement, renewal and the credential caches: the hub names who measures and when | 11 | WP-00, WP-21, WP-26, ADR-538 P2, ADR-538 P5 (MQ-52, CR-12), ADR-538 P6 (CR-07, CR-09) | planned |
-| [WP-25](runner-logic-inventory/work-packages.md) | Logins: program, sandbox, mailbox, time limits and checks are parameters of the request | 15 | WP-00, WP-31, ADR-538 P2, ADR-538 P6 (CR-17, CR-21, CR-26) | planned |
-| [WP-26](runner-logic-inventory/work-packages.md) | GitHub identity and connection: one resolution, made centrally | 31 | WP-00, ADR-538 P4, ADR-538 P5 (GA-34), ADR-538 P6 (GA-26, GA-33, GB-09, GB-10, GB-11) | planned |
-| [WP-27](runner-logic-inventory/work-packages.md) | GitHub workspace transfers: commit, checkout, merge preparation, push and rebase under one rule set | 36 | WP-00, WP-26, WP-28, WP-29, ADR-538 P4, ADR-538 P7 (GA-10) | planned |
-| [WP-28](runner-logic-inventory/work-packages.md) | Branch keeper, conflict watch, moved-target check, outcomes and pull-request links run centrally | 27 | WP-00, WP-07, WP-11, ADR-538 P4 | planned |
-| [WP-29](runner-logic-inventory/work-packages.md) | Merge gate and text rules: the hub holds verdicts, criteria and the rule texts | 16 | WP-00, WP-19, WP-20, WP-28, ADR-538 P4, ADR-538 P7 (GU-31) | planned |
-| [WP-30](runner-logic-inventory/work-packages.md) | GitHub request budget and answer cache are held once per account | 9 | WP-00, WP-29, WP-27, ADR-538 P4, ADR-538 P6 (GA-15) | planned |
-| [WP-31](runner-logic-inventory/work-packages.md) | Mail, debug sign-in, Pages deployments and released credentials: one central release check | 12 | WP-00, ADR-538 P4, ADR-538 P7 (CR-34, CR-46) | planned |
-| [WP-32](runner-logic-inventory/work-packages.md) | Key, wrap and setting remnants that leave the device with the strip | 8 | WP-16, WP-02, WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61) | planned |
-| [WP-33](runner-logic-inventory/work-packages.md) | Organization skill sets: the source, the pin and the read are decided centrally | 3 | WP-00, WP-26, ADR-538 P4, ADR-538 P7 | planned |
-| [WP-34](runner-logic-inventory/work-packages.md) | Telegram bridge: the hub names the server of a bot, the central executor admits, links, delivers and mirrors | 16 | WP-00, WP-07, WP-13, WP-17, WP-24, ADR-538 P4, ADR-538 P6 (TG-05, TG-12), ADR-538 P7 (TG-06, TG-07, TG-08, TG-13, TG-14) | planned |
-| [WP-LOAD](runner-logic-inventory/work-packages.md) | One load score per device | 16 | - | own task, pull request #819 |
-| [WP-SUB](runner-logic-inventory/work-packages.md) | The hub chooses the subscription of a session | 11 | - | own task, pull request #818 |
+- Package: [WP-00](runner-logic-inventory/work-packages.md)
+  - Title: Foundation: the `decisions` of the desired state, and the device settings that become its fields
+  - Items: 9
+  - Depends on: none
+  - State: planned
+- Package: [WP-01](runner-logic-inventory/work-packages.md)
+  - Title: The hub names the VM of a session and orders the life cycle of session VMs
+  - Items: 19
+  - Depends on: WP-00, WP-LOAD
+  - State: planned
+- Package: [WP-02](runner-logic-inventory/work-packages.md)
+  - Title: The hub names the image version, orders golden switches and updates of the device
+  - Items: 11
+  - Depends on: WP-00, WP-01
+  - State: planned
+- Package: [WP-03](runner-logic-inventory/work-packages.md)
+  - Title: Work VMs: the hub owns the queue, the sizes, the scope and the life cycle
+  - Items: 21
+  - Depends on: WP-00, WP-04, WP-LOAD
+  - State: planned
+- Package: [WP-04](runner-logic-inventory/work-packages.md)
+  - Title: Browser VMs and screen connections: start, idle time, restart and record limits from the hub
+  - Items: 6
+  - Depends on: WP-00, ADR-538 P7 (WV-33)
+  - State: planned
+- Package: [WP-05](runner-logic-inventory/work-packages.md)
+  - Title: Dedicated Macs: the hub holds the stock, the queue and every release
+  - Items: 12
+  - Depends on: WP-00, ADR-538 P4 (VM-48, VM-50, VM-55)
+  - State: planned
+- Package: [WP-06](runner-logic-inventory/work-packages.md)
+  - Title: Session start, failure classes and recovery are decided by the hub
+  - Items: 15
+  - Depends on: WP-00, WP-01, WP-SUB, ADR-538 P3 (SE-21), ADR-538 P4 (SE-11, MI-30), ADR-538 P7 (SE-22)
+  - State: planned
+- Package: [WP-07](runner-logic-inventory/work-packages.md)
+  - Title: Prompt order, idle suspend, resume and subagents follow the hub's orders
+  - Items: 22
+  - Depends on: WP-00, WP-01, WP-06, WP-SUB, ADR-538 P3 (SE-28), ADR-538 P7 (SE-32, SE-59, AS-01)
+  - State: planned
+- Package: [WP-08](runner-logic-inventory/work-packages.md)
+  - Title: Operations: checks, settings, expiry and retry schedule arrive with the operation
+  - Items: 15
+  - Depends on: WP-00, WP-07, ADR-538 P1 (SE-42, SE-64), ADR-538 P4 (SE-40, SE-43, SE-44, SE-46), ADR-538 P7 (SE-41, SE-50, CR-58)
+  - State: planned
+- Package: [WP-09](runner-logic-inventory/work-packages.md)
+  - Title: Rights profiles: the hub sends the effective profile, a missing one fails closed
+  - Items: 3
+  - Depends on: WP-00, ADR-538 P7 (MI-32)
+  - State: planned
+- Package: [WP-10](runner-logic-inventory/work-packages.md)
+  - Title: The guest takes its tools, rights, limits and rules from the session start
+  - Items: 15
+  - Depends on: WP-00, WP-06, WP-09, ADR-538 P4 (GU-22, GU-24), ADR-538 P7 (GU-06, GU-07, AG-01)
+  - State: planned
+- Package: [WP-11](runner-logic-inventory/work-packages.md)
+  - Title: Checkpoints and restores: the hub holds the ledger and names the object
+  - Items: 20
+  - Depends on: WP-06, WP-00, ADR-538 P4 (CT-24), ADR-538 P7 (CT-07, CT-08, CT-09, CT-11, CT-17, CT-18, CT-20)
+  - State: planned
+- Package: [WP-12](runner-logic-inventory/work-packages.md)
+  - Title: Working-mode drivers and pings run at the hub
+  - Items: 7
+  - Depends on: WP-00, WP-07, ADR-538 P4 (MI-26), ADR-538 P7 (MI-28)
+  - State: planned
+- Package: [WP-13](runner-logic-inventory/work-packages.md)
+  - Title: Hosted orchestrator: the hub judges every relayed request and owns the pairing's exemptions
+  - Items: 7
+  - Depends on: WP-00, ADR-538 P4 (MI-22, MI-24)
+  - State: planned
+- Package: [WP-14](runner-logic-inventory/work-packages.md)
+  - Title: Billing: the hub attributes runtime and orders every credit stop
+  - Items: 5
+  - Depends on: WP-00
+  - State: planned
+- Package: [WP-15](runner-logic-inventory/work-packages.md)
+  - Title: The acting person of a turn is stamped by the party that verifies the prompt
+  - Items: 5
+  - Depends on: WP-00, WP-07 (AR-05), ADR-538 P4 (CR-03, CR-04), ADR-538 P7 (the prompt is verified centrally)
+  - State: planned
+- Package: [WP-16](runner-logic-inventory/work-packages.md)
+  - Title: Telemetry: the device reports raw measurements, the hub judges them
+  - Items: 6
+  - Depends on: WP-00, ADR-538 P6 (CT-37)
+  - State: planned
+- Package: [WP-17](runner-logic-inventory/work-packages.md)
+  - Title: Outbox and sync: the hub orders every repair; sealing remnants leave the device
+  - Items: 9
+  - Depends on: WP-00, WP-11, ADR-538 P4 and P6 (CT-32), ADR-538 P7 (CT-10, CT-29, CT-30)
+  - State: planned
+- Package: [WP-18](runner-logic-inventory/work-packages.md)
+  - Title: Platform read tools: scope, projection and limits are decided centrally
+  - Items: 7
+  - Depends on: WP-00, ADR-538 P7
+  - State: planned
+- Package: [WP-19](runner-logic-inventory/work-packages.md)
+  - Title: Checks of work VM content: the declared size and the test-run holds are reported as metadata
+  - Items: 4
+  - Depends on: WP-00, WP-03, ADR-538 P7
+  - State: planned
+- Package: [WP-20](runner-logic-inventory/work-packages.md)
+  - Title: CI: the central side holds the open heads and hands a device single jobs
+  - Items: 26
+  - Depends on: WP-00, WP-LOAD, ADR-538 P4, ADR-538 P7 (MQ-03, MQ-04, MQ-05, MQ-07)
+  - State: planned
+- Package: [WP-21](runner-logic-inventory/work-packages.md)
+  - Title: Model relay: one central table of limits, exhaustion, budget, catalogue and prices
+  - Items: 23
+  - Depends on: WP-25, WP-06, WP-00, WP-22, WP-SUB, WP-31, ADR-538 P3
+  - State: planned
+- Package: [WP-22](runner-logic-inventory/work-packages.md)
+  - Title: Pausing, continuing and retrying a session for model reasons is ordered by the hub
+  - Items: 4
+  - Depends on: WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35)
+  - State: planned
+- Package: [WP-23](runner-logic-inventory/work-packages.md)
+  - Title: DFX keys: no device elects itself issuer
+  - Items: 5
+  - Depends on: WP-00, ADR-538 P3
+  - State: planned
+- Package: [WP-24](runner-logic-inventory/work-packages.md)
+  - Title: Quota measurement, renewal and the credential caches: the hub names who measures and when
+  - Items: 11
+  - Depends on: WP-00, WP-21, WP-26, ADR-538 P2, ADR-538 P5 (MQ-52, CR-12), ADR-538 P6 (CR-07, CR-09)
+  - State: planned
+- Package: [WP-25](runner-logic-inventory/work-packages.md)
+  - Title: Logins: program, sandbox, mailbox, time limits and checks are parameters of the request
+  - Items: 15
+  - Depends on: WP-00, WP-31, ADR-538 P2, ADR-538 P6 (CR-17, CR-21, CR-26)
+  - State: planned
+- Package: [WP-26](runner-logic-inventory/work-packages.md)
+  - Title: GitHub identity and connection: one resolution, made centrally
+  - Items: 31
+  - Depends on: WP-00, ADR-538 P4, ADR-538 P5 (GA-34), ADR-538 P6 (GA-26, GA-33, GB-09, GB-10, GB-11)
+  - State: planned
+- Package: [WP-27](runner-logic-inventory/work-packages.md)
+  - Title: GitHub workspace transfers: commit, checkout, merge preparation, push and rebase under one rule set
+  - Items: 36
+  - Depends on: WP-00, WP-26, WP-28, WP-29, ADR-538 P4, ADR-538 P7 (GA-10)
+  - State: planned
+- Package: [WP-28](runner-logic-inventory/work-packages.md)
+  - Title: Branch keeper, conflict watch, moved-target check, outcomes and pull-request links run centrally
+  - Items: 27
+  - Depends on: WP-00, WP-07, WP-11, ADR-538 P4
+  - State: planned
+- Package: [WP-29](runner-logic-inventory/work-packages.md)
+  - Title: Merge gate and text rules: the hub holds verdicts, criteria and the rule texts
+  - Items: 16
+  - Depends on: WP-00, WP-19, WP-20, WP-28, ADR-538 P4, ADR-538 P7 (GU-31)
+  - State: planned
+- Package: [WP-30](runner-logic-inventory/work-packages.md)
+  - Title: GitHub request budget and answer cache are held once per account
+  - Items: 9
+  - Depends on: WP-00, WP-29, WP-27, ADR-538 P4, ADR-538 P6 (GA-15)
+  - State: planned
+- Package: [WP-31](runner-logic-inventory/work-packages.md)
+  - Title: Mail, debug sign-in, Pages deployments and released credentials: one central release check
+  - Items: 12
+  - Depends on: WP-00, ADR-538 P4, ADR-538 P7 (CR-34, CR-46)
+  - State: planned
+- Package: [WP-32](runner-logic-inventory/work-packages.md)
+  - Title: Key, wrap and setting remnants that leave the device with the strip
+  - Items: 8
+  - Depends on: WP-16, WP-02, WP-00, ADR-538 P5 (CR-52), ADR-538 P6, ADR-538 P7 (CR-50, CR-57, SE-61)
+  - State: planned
+- Package: [WP-33](runner-logic-inventory/work-packages.md)
+  - Title: Organization skill sets: the source, the pin and the read are decided centrally
+  - Items: 3
+  - Depends on: WP-00, WP-26, ADR-538 P4, ADR-538 P7
+  - State: planned
+- Package: [WP-34](runner-logic-inventory/work-packages.md)
+  - Title: Telegram bridge: the hub names the server of a bot, the central executor admits, links, delivers and mirrors
+  - Items: 17
+  - Depends on: WP-00, WP-07, WP-13, WP-17, WP-24, ADR-538 P4, ADR-538 P6 (TG-05, TG-12), ADR-538 P7 (TG-06, TG-07, TG-08, TG-13, TG-14, TG-15)
+  - State: planned
+- Package: [WP-LOAD](runner-logic-inventory/work-packages.md)
+  - Title: One load score per device
+  - Items: 16
+  - Depends on: -
+  - State: own task, pull request #819
+- Package: [WP-SUB](runner-logic-inventory/work-packages.md)
+  - Title: The hub chooses the subscription of a session
+  - Items: 11
+  - Depends on: -
+  - State: own task, pull request #818
 
 Each package removes its names from its own allow-list file (`tests/platform/runner_decisions/<package>.json`) and
 lowers that file's `ceiling` in the same pull request.
@@ -3520,6 +3666,13 @@ covers that.
   - Where: `src/agent_runner/telegram/client.py` `Pause` (175), `TelegramClient._call` (343), `TelegramClient._retry_after` (406); `src/agent_runner/telegram/bot.py` `pause_of` (123); `src/agent_runner/telegram/bridge.py` `_settle_updates` (245)
   - Decides: that a `429` without a named wait pauses the bot 30 s, that no wait exceeds one hour, and that the pause covers poller, mirror and fixed texts of one bot in this daemon's memory only.
   - Package: WP-34
+- ID: TG-15
+  - Risk: low
+  - Verdict: moves
+  - Kind: retry-policy, threshold, admit
+  - Where: `src/agent_runner/telegram/questions.py` `answer_of`, `close_owed`, `CLOSE_ATTEMPTS`; `src/agent_runner/telegram/store.py` `claim_answer`, `QUESTION_RETAIN_S`, `prune_questions`
+  - Decides: which vote or press of a linked account answers an orchestrator's question (ADR-993: the first one in any chat it went to), that the poll or buttons of an answered question are closed with at most eight failed attempts, and that a question's row and sealed texts are kept 30 days.
+  - Package: WP-34
 - ID: VM-18
   - Risk: low
   - Verdict: moves
@@ -5934,6 +6087,10 @@ covers that.
   - Items: EC-01, TG-06
 - Module: `src/agent_runner/telegram/mirror.py`
   - Items: TG-02, TG-13, TG-14
+- Module: `src/agent_runner/telegram/questionform.py`
+  - Items: none - a format: the question block the agent tool writes and its check (ADR-993), no rule of its own
+- Module: `src/agent_runner/telegram/questions.py`
+  - Items: TG-15
 - Module: `src/agent_runner/telegram/receipts.py`
   - Items: TG-14
 - Module: `src/agent_runner/telegram/reconcile.py`
@@ -5941,7 +6098,7 @@ covers that.
 - Module: `src/agent_runner/telegram/requests.py`
   - Items: none - handler table of the device request `telegram.link`, no rule of its own
 - Module: `src/agent_runner/telegram/store.py`
-  - Items: TG-01, TG-03, TG-07, TG-14
+  - Items: TG-01, TG-03, TG-07, TG-14, TG-15
 - Module: `src/agent_runner/telegram/tasks.py`
   - Items: TG-02
 - Module: `src/agent_runner/telegram/texts.py`

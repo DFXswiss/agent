@@ -202,8 +202,15 @@ Size limits from `04-crypto.md` E8.
 
 - Table: `task`
   - Columns: `id` PK, `org_id`, `wg_id`, `owner_id`, `github_identity` NULL (KOR-47), `state` CHECK in (`scheduling`,`starting`,`working`,`idle`,`failed`,`closed`), `state_reason` NULL, `created_at`, `state_at`, `last_activity_at`, `closed_at` NULL, `placement_device_id` NULL, `placement_vm_id` NULL (the chosen device and VM, ADR-075 §6), `number` bigint (KOR-52:
-    1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`))
-  - Notes: title only in `task.meta` events, the main agent's name only in `task.agent_name` events
+    1, 2, 3 … per organization, set by the trigger `task_number` from `task_counter`; UNIQUE (`org_id`,`number`)), `handling` text NOT NULL default `session` CHECK in (`todo`,`session`,`orchestrator`) (ADR-1012 §1, hub migration `20261212092241_task_handling`: how the task is handled;
+    a task that never had a session was set `todo`), `model_by_role` boolean NOT NULL default false (the same migration: the hub stored the task's `model_id` as the role model of its handling, ADR-1012 §4; cleared by a person's `PUT /v1/tasks/{task}/model`; while set the model is a preference: neither
+- Table: required nor counted as chosen for the placement), and `session.requested_by_role` boolean NOT NULL default false (the
+- Table: same migration: the session's `requested_model` is the executor model the hub chose for an orchestrator session's
+- Table: child, a preference likewise)
+  - Columns: title only in `task.meta` events, the main agent's name only in `task.agent_name` events
+- Table: `org_task_handling`
+  - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
+  - Notes: the organization's role models and preselected handling; no row = DFX's defaults; written only by `agent_hub.handling.settings`; exported with the org
 - Table: `task_transition` [AO]
   - Columns: (`task_id`,`seq`) PK, `state`, `reason`, `at`, `by_id`
 - Table: `task_link`
@@ -1126,6 +1133,7 @@ S4a, `20261212012623_host_bridge`),
 `workflow`, `workflow_status`, `workflow_transition`, `resolution`, `topic_workflow` (ADR-906 §1: archived or
 overwritten by their next change, `20261211180655_workflows`), `task` again (trigger `task_history_workflow`,
 w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
+`org_task_handling` (ADR-1012 §4: overwritten by an admin's next change, `20261212092241_task_handling`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
@@ -1345,6 +1353,9 @@ wipe never changes the identity (legacy rule).
 - Table: `telegram_notice` (runner migration `0077_telegram`)
   - Columns: (`owner_id`,`user_id`) PK, `sent_at`
   - Notes: the end-to-end notice was sent once into the chat of that linked Telegram account (once per account, not per link)
+- Table: `telegram_question` (runner migration `20261211193735_telegram_question`, ADR-993)
+  - Columns: (`owner_id`,`bot_id`,`chat_id`,`message_id`) PK, `session_id`, `draft_id`, `kind` (`poll`|`buttons`), `poll_id` (unique per owner and bot), `sent_date`, `texts_ct`, `answer_update`, `closed`, `close_attempts`, `created_at`, `updated_at`
+  - Notes: a question of the hosted orchestrator the mirror sent as a poll or as answer buttons, per chat: the question and its options sealed with the storage key (purpose `telegram_question`), the update that answered it first in any of its chats, and whether its poll was stopped or its buttons taken off; pruned after 30 days
 - Table: `browser_session` (KOR-44, migration 0028)
   - Columns: `browser_id` PK (`br-<12 hex>`), `operation_id` NULL (implicit open), `session_id`, `task_id`, `org_id`, `wg_id`, `workvm_id` NULL, `state` CHECK in (`open`,`closed`), `seq`, `frame_seq`, `idle_seconds`, `url`, `ready_ms`, `implicit`, `opened_at`, `last_call_at`, `closed_at`, `close_reason`
   - Notes: one open row per session (unique partial index); a row stays open across a lost VM or a restart (13-work-vm.md §13.2); `runner.workvm` scope `browser` holds its VM

@@ -581,8 +581,8 @@ New audit actions: `auth.method_add`,
   - Right: wg:write
   - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`;
     `model_id` (KONZEPT E-65, ADR-641 §1): the task's model, stored as `task.model_id` (also for a captured task, for its first start), a model the catalog allows for some access kind (`400 params_invalid` at `/model_id`; null is no model ID: `400 request_invalid`;
-    a device without the feature `task.model` refuses nothing: the task's sessions go only to a device that announced it, else it waits `device_outdated`, §4.6.2, ADR-641 §2 as amended 2026-12-12), and a repetition names the same (`409 id_conflict`); without it the owner's default applies; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7;
-    `409 no_device` is no longer answered).
+    a device without the feature `task.model` refuses nothing: the task's sessions go only to a device that announced it, else it waits `device_outdated`, §4.6.2, ADR-641 §2 as amended 2026-12-12), and a repetition names the same (`409 id_conflict`);
+    without it the owner's default applies - else, while the feature `task_handling` is on, the organization's role model of the task's handling (§4.15a, ADR-1012 §4), and a repetition without `model_id` matches that stored role model; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7; `409 no_device` is no longer answered).
     `placement` (else automatic; `"automatic"` the same, one request – a repetition compares it with no stored choice): a device only from a platform operator (rule E-78 point 6), a preference the scheduler leaves when that device cannot take the task (§4.6.2), audited as `task.placement`;
     `403 placement_forbidden` for a caller without the platform role `operator` or a device that is not a candidate of the workgroup, `409 placement_invalid` for a device a platform operator closed for new sessions (pointer `/placement/device_id`, ADR-075 addendum 11) or a VM that is not a live VM of the workgroup on that device (pointer `/placement/vm_id`);
     `github_identity` (KOR-47, ADR-078 §3, ADR-113): an own record of the caller, or a company record of the task's own organization that is enabled for the task's workgroup (`github_enablement`) while the caller is an active member of that organization and the organization is not private, else `403 identity_forbidden`;
@@ -2723,7 +2723,12 @@ derived from the class of every type (`contracts/ops/classes.json`), and `analys
 reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input` - besides
 capturing tasks and managing other sessions through its
 agent tool, whose hub writes are limited to `agents/scope.ORCHESTRATION_WRITES`; the hosted orchestrator's task gets it
-at creation and keeps it, and no task with it changes or clears it); own profiles belong to an organization or a
+at creation and keeps it, and no task with it changes or clears it), and `task_orchestrator` (ADR-1012 §2: the classes
+`read`, `delegate`, `ask`, `review`, `merge` and of `write` and `run` only `profiles.model.COORDINATION_WRITES`'
+coordinating types - never a commit, push, rebase, branch, pull request, test run, work VM, Mac, scan report,
+`web.request` or `browser.input`; computed as the innermost snapshot of a main session of a task whose `handling` is
+`orchestrator`, never stored, never inherited by its children, never assigned by a person or a `subagent.request`,
+`403 forbidden` with `detail.reason: "task_orchestrator"` / `rights_denied`); own profiles belong to an organization or a
 workgroup and resolve in the order workgroup, organization, built-in (built-in names are reserved).
 Besides operation
 types, `operations` may hold a **right** (`contracts/ops/classes.json` `rights`, ADR-912): `browser.input` (class `run`,
@@ -2732,7 +2737,7 @@ valid only next to `browser.open`) is what the browser tools that act in a page 
 
 - Endpoint: `GET /v1/workgroups/{wg}/agent-profiles`
   - Right: wg:read
-  - Purpose: `{profiles:[{name,operations,reads,scope:"builtin"|"org"|"wg",updated_at}], classes:{type:class}}` (read resource `workgroup.agent_profiles`)
+  - Purpose: `{profiles:[{name,operations,reads,scope:"builtin"|"org"|"wg",updated_at}], classes:{type:class}}` (read resource `workgroup.agent_profiles`); the built-in `task_orchestrator` only while the feature `task_handling` is on (ADR-1012 §6)
 - Endpoint: `PUT /v1/workgroups/{wg}/agent-profiles/{name}`
   - Right: wg:write
   - Purpose: `{operations,reads}` → `{}`; unknown types `400 request_invalid` with pointers, a built-in name `400 request_invalid` `/name`; audited `agent_profile.set`
@@ -2751,8 +2756,10 @@ Assignments are snapshots: a later change of a definition never changes them.
 The **effective profile** of a session
 is the intersection of the task's snapshot and every snapshot along its chain of parents (a child started with a
 `profile` of its own keeps it in `session.agent_profile`): the types all allow, the narrowest reach.
-Task and session
-rows carry `agent_profile` (null without).
+The one exception
+(ADR-1012 §2): the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
+as its innermost snapshot, computed from the task's handling and never stored, so its children do not inherit it.
+Task and session rows carry `agent_profile` (null without).
 The device state carries the section `agent_profiles` (§6.1).
 
 ### 4.14 Support **(new, ADR-096)**
@@ -2807,6 +2814,62 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 transaction (ways as above).
 The task row carries `modes` (`task_mode` list) while at least one is on.
 `AGENT_HUB_MODES_TEST` (`0`/`1`, default `0`) is a hub setting of §2.
+
+### 4.15a Task handling **(new, ADR-1012, rule E-82; feature switch `task_handling`)**
+
+A task's `handling` is `todo` (only the task), `session` (one session works on it) or `orchestrator` (a main session
+with the computed built-in profile `task_orchestrator`, §4.13).
+The task row always carries it (`task_row.handling`).
+
+- Method and path: `POST /v1/tasks`
+  - Auth, right: browser, `wg:write`
+  - Answer: optional `handling`: a captured task (only `task.meta`, no `start`) only `todo` (the default); with the prompt or `start: true` `session` or `orchestrator`, default the organization's `default_handling` (`session` when that is `todo`); `orchestrator: true` and `analysis` only `session`; else `400 request_invalid` at `/handling`; a repetition names the same value (`409 id_conflict`);
+    audit `task.create` with `handling` when the request named it.
+    While the feature is off the field is refused at `/handling`.
+    A task with its prompt or `start` and no `model_id` (the handling named or preselected) stores the organization's `session_model` or `orchestrator_model` as its model when the feature is on - whatever the devices announced, no device gate decides it:
+    a role model (`model_by_role`) is a preference, the placement treats the task like one without a model, and the session does not require it (ADR-1012 §4); the hosted orchestrator's task and an analysis keep the owner's default.
+    While the feature is off no preselection applies: `session`
+- Method and path: `PUT /v1/tasks/{task}/handling`
+  - Auth, right: browser, `task:write`
+  - Answer: body `{handling}` → `{task}`; `409 conflict` with `detail.reason: "running"` while a main session of the task has not ended; `403 forbidden` with `detail.reason` `orchestrator` (the hosted orchestrator's task) or `analysis`; a closed task `409 conflict` with `detail.reason: "closed"`; `todo` for a task that already had a main session `409 conflict` with `detail.reason: "started"`;
+    a change between `session` and `orchestrator` of a task whose model the hub stored as a role model (`model_by_role`) stores the new role's model (audit `task.model`), a model the person chose stays (`PUT /v1/tasks/{task}/model` clears the mark); audit `task.handling {handling}` (none for an unchanged value); the `task` frame.
+    Feature route
+- Method and path: `GET /v1/orgs/{org}/task-handling`
+  - Auth, right: browser, `org:member`
+  - Answer: `{settings: {orchestrator_model, executor_model, session_model, default_handling}, defaults: {the same four}, stored, set_at}` (read resource `org.task_handling`); `defaults` are DFX's (`claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-5`, `session`), `settings` the organization's row or the defaults, `stored` whether a row exists, `set_at` its time or null.
+    Feature route
+- Method and path: `PUT /v1/orgs/{org}/task-handling`
+  - Auth, right: browser, `org:admin`
+  - Answer: body with all four values → the answer of `GET`; a model the catalog allows for no access kind `400 params_invalid` at the field (the rule of ADR-641 §1); an unknown handling `400 request_invalid`; an unchanged setting writes nothing; audit `org.task_handling` with the changed values.
+    Feature route
+
+The first prompt (or `start_agent`) of a `todo` task makes it `session` in the same transaction (audit
+`task.handling`); the first prompt of a captured task stores the role model of its handling when the task has no
+model (while the feature is on).
+A role model (`model_by_role`) and the executor model of a subagent of an orchestrator
+task (`session.requested_by_role`) are preferences, not choices (ADR-1012 §4): the placement treats the task like one
+without a model (any eligible device, also one without `task.model`; never `device_outdated` or `model_not_allowed`
+for it), and the device state and the access decision name it without `model_required`, so the owner's fallback
+settings apply.
+A person's model (`PUT /v1/tasks/{task}/model`, which clears the mark, or a `model_id` of the request)
+stays required and placed by ADR-641 §2.
+The `executor_model` is stored as `session.requested_model` of every subagent of an
+`orchestrator` task whose request names no `model_id`, at any depth - a child of the main session and a child of a
+subagent that runs on the executor model; a subagent below one whose request named its own model follows that one
+(its binding, ADR-791), unless a person chose the task's model, which it then runs on (required, no parent binding)
+(`child_model` of §8.3).
+`GET /v1/config` names the switch in
+`features.task_handling`.
+
+With the agent combinations of §4.6.8 (ADR-1027; ADR-1012 §7, the owner's decisions of 2026-12-13): (a) a task that
+names no `model_id` takes the model of its workgroup's default combination when that names one - a choice, as
+ADR-1027 stores it -, and the role model of its handling only when it gets no model at all; (b) an `orchestrator` task
+runs only `claude-code`, like a captured task: `POST /v1/tasks` with `orchestrator` (named or preselected) and another
+`agent_program` is `400 request_invalid` at `/agent_program`, a workgroup default of another program gives it
+`claude-code`, and `PUT /v1/tasks/{task}/handling` with `orchestrator` for a task pinned to another program is `409
+combination_unavailable` with `detail.reason: "profile"` (`session` and `todo` take any program); (c) a role model and
+the executor model are stored only where the task's combination allows the model (`model_allowed` of §4.6.8), else
+none - a task pinned to `codex-app-server`, or to `openrouter`/`platform`, gets no Claude role model.
 
 ### 4.16 Platform key **(new, ADR-470, rule E-50)**
 
@@ -3092,11 +3155,14 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `{device_id,kind:"org"|"platform",invite_id,pub:{kem,sig},entry?` (org: `accept` entry with `sig`+`inv_sig`)`,enroll_sig?,inv_sig?` (platform)`,agent_version,os,arch,capacity}` → `{state:"active"|"pending_certification",org_id?}`
 - Endpoint: `GET /v1/device/state`
   - Right: device:any
-  - Request → Response: pending device → `{state:"pending_certification",hub_time}`; active device → desired state: `{state:"active",last_origin_seq,orgs:[{org_id,log_head}],assigned:[{org_id,wg_id}],sessions:[{session_id,task_id,org_id,wg_id,state,parent_session_id,depth,owner_id,model_access_pref,model_id_pref,model_required?` (the task's model as `model_id_pref` with `model_required: true` when
-    one is chosen for the task, a required model the session runs on only where the catalog allows it; else, for a child whose parent runs on another device, the model its parent runs on, not required (ADR-631 §7); else the owner's default;
+  - Request → Response: pending device → `{state:"pending_certification",hub_time}`; active device → desired state: `{state:"active",last_origin_seq,orgs:[{org_id,log_head}],assigned:[{org_id,wg_id}],sessions:[{session_id,task_id,org_id,wg_id,state,parent_session_id,depth,owner_id,model_access_pref,model_id_pref,model_required?` (the model a child's `subagent.request` asked for,
+    or the hub chose for it - the executor model of a subagent of an orchestrator task at any depth whose request named no model (`session.requested_model`, ADR-818 §5, ADR-1012 §4) -, else the task's model when one is chosen for the task, as `model_id_pref`;
+    with `model_required: true` - a required model the session runs on only where the catalog allows it - only for a model a person chose (the request's `model_id` or a person's model of the task), never for the executor model or a role model the hub chose (a preference, `access.REQUIRED_MODEL`, ADR-1012 §4);
+    else, for a child whose parent runs on another device, the model its parent runs on, not required (ADR-631 §7); else the owner's default;
     KONZEPT E-65, ADR-641 §2)`,binding?:{family,model_id}` (ADR-791: the provider family `claude`|`openrouter` and the model the session is bound to for its lifetime, set by the hub with its first order of a model access that a runner carries out (ADR-818 §11:
     the hub decides only inside the bound family and for the bound model, and a child session nobody chose a model for takes its parent's binding), else by its first transition that reported a model access, else that of the session it continues after a device failure or a failed attempt, `failover_of`,
-    else - for a child whose parent runs on another device and for which neither its task nor its `subagent.request` named a model (`requested_model`, ADR-818 §5) - its parent's binding (ADR-791 §2; the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
+    else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none) nor its `subagent.request` named a model (`requested_model`, ADR-818 §5) - its parent's binding (ADR-791 §2;
+    the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?,vm_new_allowed?` (no longer sent,
     ADR-075 addendum 2)`,vm_dedicated?,task_closed?,orchestrator_kept?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
     the model access the hub decided for it - `{seq,kind:"subscription"|"api_key"|"platform"|null,source?:"own"|"shared"|"file",subscription_id?,file?,wait:{until,dfx_choice}|null,cause:{trigger,reason,former?:{access,why,until}}}`; `seq` grows with every new order of the session;
@@ -4363,8 +4429,10 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Window: –
   - Result: `{login}` of the connected account
 - Type: `subagent.request`
-  - Params: `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
-  - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`)
+  - Params: `{purpose,prompt,model_id?,github_identity?,profile?}` (`github_identity`: the child session's identity, usable by the task owner, else `identity_forbidden`; KOR-47; `profile`: the child's rights profile, within the requesting session's effective rights and never the built-in `orchestrator` (ADR-320 §3) or `task_orchestrator`;
+    for the main session of an `orchestrator` task checked against its ceiling without the computed `task_orchestrator` (ADR-1012 §2), else `rights_denied`, ADR-094 §1 – registered as `child_profile`)
+  - Formal checks (runner): purpose 1–200, prompt 1–32768 chars; `model_id` from the allowed list of the parent session's access kind (checked by the runner against the model catalog ⇒ `model_not_allowed`);
+    without it, a subagent of an `orchestrator` task at any depth prefers the organization's `executor_model` - a preference, not required (`session.requested_by_role`, ADR-1012 §4) - and a subagent below one whose request named its own model follows that one, unless a person chose the task's model, which it then runs on; a `model_id` of the request is required
   - Dedupe fields: parent session, sha256(purpose‖prompt)
   - Window: 10 min
   - Result: `{session_id}` (hub creates the child session; H4 limits are the hub's settings depth, running children per task and children per task, ADR-088 §2, `limit_exceeded`; the request is the child's first instruction, `instruction_id` = its operation ID)

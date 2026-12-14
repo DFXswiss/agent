@@ -709,6 +709,15 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/home, screens/tasks, screens/task (the list of the model picker: per model and access whether it is offered now and why not, the models the provider does not offer, the default; ADR-641 section 4)
   - Command: `models --org`
   - State: done
+- Action: task-handling
+  - Screen: screens/home, screens/tasks, screens/task (how a task is handled - to-do only, one session or an orchestrator session: chosen in the dialog "New task" / "Task erfassen", shown and changed on the tab "Details" while no main session runs, without a choice the organization's preselection applied by the hub, a column and a filter of the task overview; behind the switch `task_handling`;
+    ADR-1012 section 5)
+  - Command: `task create --handling`, `task capture --handling`, `task start --handling`, `task handling --task --handling`, `task show --task`, `task list --wg|--org`
+  - State: done
+- Action: org-task-handling
+  - Screen: screens/task-handling (the page "Task handling": the organization's orchestrator, executor and single-session models and the preselected handling, with DFX's defaults and where each applies; an admin edits, a member reads; behind the switch `task_handling`; ADR-1012 section 4)
+  - Command: `org task-handling --org`, `org task-handling --org --set`
+  - State: done
 - Action: task-view
   - Screen: screens/task (chat)
   - Command: `task show`
@@ -1317,6 +1326,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: model-quotas, subscriptions-list
 - Route: `GET /v1/orgs/{org}/models`
   - Actions: models-list
+- Route: `GET /v1/orgs/{org}/task-handling`
+  - Actions: org-task-handling
+- Route: `PUT /v1/orgs/{org}/task-handling`
+  - Actions: org-task-handling
 - Route: `GET /v1/orgs/{org}`
   - Actions: key-rotation
 - Route: `GET /v1/orgs/{org}/catch-up`
@@ -1378,7 +1391,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `GET /v1/stream`
   - Actions: session-follow, platform-browser
 - Route: `POST /v1/tasks`
-  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model
+  - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling
 - Route: `PUT /v1/tasks/{task}/fields`
   - Actions: task-fields, tasks-table
 - Route: `POST /v1/tasks/{task}/links`
@@ -1411,6 +1424,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-github-identity
 - Route: `PUT /v1/tasks/{task}/model`
   - Actions: task-model
+- Route: `PUT /v1/tasks/{task}/handling`
+  - Actions: task-handling
 - Route: `POST /v1/tasks/{task}/prompts/{event}/withdraw`
   - Actions: task-prompt-withdraw
 - Route: `GET /v1/tasks/{task}/queue`

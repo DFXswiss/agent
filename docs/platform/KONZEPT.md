@@ -3470,6 +3470,44 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   das dieselbe Aufgabe vorher baut: #1028 (P2) und #1029 (P3 Teil 1, Boot-Schlüssel), dann #1030 (P3 Teil 2, das Relay
   mit einer Schnittstelle je Providerfamilie), danach #1027.
 
+<a id="e-82"></a>
+
+### E-82 – Beim Erfassen wählt die Person, wie die Aufgabe bearbeitet wird; die Modelle der Rollen stellt der Workspace ein
+
+- **Datum:** 2026-12-12
+- **Regel:**
+  1. **Drei Wege.**
+     Beim Erfassen einer Aufgabe entscheidet die Person zwischen (a) nur To-do – nur die Aufgabe, es
+     passiert nichts (das heutige Erfassen ohne Agent); (b) an eine Session geben – eine Session bearbeitet sie
+     direkt; (c) an eine Orchestrator-Session geben – eine Session, der verboten ist, selbst Code zu schreiben: sie
+     koordiniert nur, startet ausführende Agenten (Subagenten), nimmt deren Ergebnisse ab, lässt die Reviews laufen
+     und merged.
+  2. **Die Plattform setzt das Verbot durch,** nicht nur der Prompt: das Rechteprofil der Orchestrator-Session lehnt
+     alles ab, was Code schreibt oder ausführt, und lässt die Koordination zu.
+  3. **Modelle je Rolle sind eine Einstellung des Workspace** (der Organisation).
+     Voreinstellung eines neuen
+     Workspace (= die Einstellung von DFX): Orchestrator `claude-fable-5-2`, Ausführender `claude-opus-5-5`,
+     einzelne Session `claude-opus-5-5`.
+     Ein Team kann sie ändern.
+- **Wortlaut:** „When a task is created, the person decides between: 1.
+  To-do only: just a task, nothing happens. 2.
+  Give it to a session: one session works on it directly. 3.
+  Give it to an orchestrator session: a session that is
+  forbidden to write code itself; it only coordinates, starts executing agents (subagents), accepts their results,
+  runs the reviews and merges.
+  Which models play which role is a setting of each workspace (organization).
+  Defaults
+  for new workspaces (= DFX's setting): orchestrator model claude-fable-5-2, executor model claude-opus-5-5,
+  single-session model claude-opus-5-5.“
+  (Auftrag des Auftraggebers vom 2026-12-12, über den Agenten erteilt.)
+- **Bezug:** [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md); baut auf [ADR-107](adr/107-captured-tasks.md)
+  (Erfassen), [ADR-094](adr/094-rights-profiles-and-agent-roles.md) (Rechteprofile) und
+  [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
+- **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11), an in `dev`.
+  Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
+  Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
+  mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
