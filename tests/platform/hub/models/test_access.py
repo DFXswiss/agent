@@ -334,7 +334,9 @@ def _further(
     """A further subscription of `owner` released for the organization (or `orgs`, or the pool) with a reading whose
     five-hour window is `used` percent full (or with `windows`; without either: never read); its record ID. The record
     is sealed under the owner's `CK` epoch 1 and signed by the owner's registered identity, so it verifies by the
-    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead."""
+    hub's verdict (`agent_hub.subscriptions.verdict`); `forged` signs it with a stranger's key instead. The record is
+    written now, at the hub's time, as the credential routes write it (`agent_hub.models.limits` judges a refusal by
+    that time)."""
     record = uuid7()
     header, ct, sig = _sealed(keys, record, owner, forged=forged)
     keys.execute(
@@ -345,8 +347,8 @@ def _further(
         header,
         ct,
         sig,
-        T0,
-        T0,
+        keys.hub.clock(),
+        keys.hub.clock(),
     )
     keys.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, %s, %s, %s)",

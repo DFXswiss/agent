@@ -1769,6 +1769,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
 - ID: E-86
   - Ref: [E-86](../KONZEPT.md#e-86)
+  - Rule (short): A whole Mac mini is booked by a workgroup for at least 24 hours (Apple's macOS licence, section 3A(ii)) and charged for at least 24 hours to its organization; inside the booking one session of the workgroup holds it and any other session of the workgroup takes it at any time, without a new minimum and without an erase; it never goes to another workgroup during the booking.
+  - Status: teilweise
+  - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_hub.scheduler.load`, `agent_runner.mac.manager`, `web/src/ui/screens/wg-settings/MacBookingSection.tsx`, `agent-platform wg mac-booking`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`).
+    Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
+- ID: E-87
+  - Ref: [E-87](../KONZEPT.md#e-87)
   - Rule (short): No API call of the hub takes longer than 100 ms at the hub, from the request received to the last byte of the answer handed to the transport, for every request of every route and every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
   - Status: offen
   - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions in [KONZEPT part D](../KONZEPT.md#d-offen)
