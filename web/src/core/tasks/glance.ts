@@ -7,7 +7,7 @@
 // what the database holds"); nothing here keeps an answer across loads.
 //
 // - `glanceOf(value)`: a `glance` of the contract (the checks of the glance's own fields; the task row, attention
-//   record and usage are passed on as the hub answered them), else null.
+//   record are passed on as the hub answered them, the usage totals in the store's form of `taskUsageOf`), else null.
 // - `loadTaskGlance`: `GET /v1/tasks/{task}/glance`; null for `404 not_found` (an unknown task, one the user may not
 //   read, or a hub whose feature `task_glance` is off).
 import { HubError } from '../net/signedFetch';
@@ -15,7 +15,7 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import type { AttentionRow } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
-import type { TaskUsage } from '../store/slices/usage';
+import { type TaskUsage, taskUsageOf } from '../store/slices/usage';
 
 export const GLANCE_STATES = ['working', 'waiting', 'done', 'failed'] as const;
 export type GlanceState = (typeof GLANCE_STATES)[number];
@@ -227,7 +227,7 @@ const isPull = shaped({
 const isGlance = shaped({
   task: isRecord,
   attention: orNull(isRecord),
-  usage: isRecord,
+  usage: (value) => taskUsageOf(value) !== null,
   state: oneOf(GLANCE_STATES),
   state_since: isTime,
   last_step: orNull(isStep),
@@ -240,7 +240,10 @@ const isGlance = shaped({
 
 /** A `glance` of the contract, else null (module docstring). */
 export function glanceOf(value: unknown): Glance | null {
-  return isGlance(value) ? (value as Glance) : null;
+  if (!isGlance(value)) return null;
+  // the wire's `task_usage` (snake_case) as the store keeps it (`TaskUsage`), the one form the client reads
+  const glance = value as Record<string, unknown>;
+  return { ...glance, usage: taskUsageOf(glance.usage)! } as unknown as Glance;
 }
 
 const glancePath = (task: string) => `/v1/tasks/${encodeURIComponent(task)}/glance`;

@@ -11,7 +11,9 @@
 // (`TaskModel`, ADR-641; the model the main session runs on is shown once, in the head of the conversation); for a
 // task whose monitor exists, the monitor block with pause and resume for writers (`TaskMonitor`, ADR-940 P4); how
 // the task is handled, changed by a writer of an open task (`TaskHandling`, ADR-1012); last the milestones the task
-// belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on).
+// belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on). While the head of the page
+// shows the task at a glance (`screens/task/glance/`), the summary leaves out what the head shows (number, title,
+// workgroup, the agent's state, creator and creation; 06-web.md section 12.3b).
 // Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
 // as well, "Claude Code" and "Chat" follow it. The fields stack in one column on a phone
@@ -36,6 +38,7 @@ import { TaskMilestones } from '../../milestones/TaskMilestones';
 import { knownPersonName } from '../../names/names';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { AgentStateLine } from '../../screens/home/AgentStateLine';
+import { useGlanceShown } from '../../screens/task/glance/context';
 import { TaskFields } from '../../screens/task/TaskFields';
 import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
@@ -217,6 +220,8 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const agent = record?.agent_state;
   const changed = lastChange(row);
   const time = (value: string) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now });
+  // the head of the page shows the task at a glance: its fields are not repeated here (06-web.md section 12.3b)
+  const glance = useGlanceShown();
   return (
     <section
       className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
@@ -227,27 +232,31 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
         {t('task.details.heading')}
       </h2>
       <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-        <Item label={t('task.details.number')} testId="task.details.number">
-          {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
-        </Item>
-        <Item label={t('task.details.title')} testId="task.details.title" state={title.status}>
-          {title.status === 'verified' && title.text}
-          {title.status === 'missing' && t('tasks.title.loading')}
-          {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}
-        </Item>
-        <Item label={t('task.details.workgroup')} testId="task.details.workgroup">
-          {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
-        </Item>
-        <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
-          {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
-          <AgentStateLine attention={record} now={now} testId="task.details.agent" />
-        </Item>
-        <Item label={t('task.details.created-by')} testId="task.details.created-by">
-          {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
-        </Item>
-        <Item label={t('task.details.created')} testId="task.details.created">
-          <time dateTime={row.created_at}>{time(row.created_at)}</time>
-        </Item>
+        {!glance && (
+          <>
+            <Item label={t('task.details.number')} testId="task.details.number">
+              {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
+            </Item>
+            <Item label={t('task.details.title')} testId="task.details.title" state={title.status}>
+              {title.status === 'verified' && title.text}
+              {title.status === 'missing' && t('tasks.title.loading')}
+              {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}
+            </Item>
+            <Item label={t('task.details.workgroup')} testId="task.details.workgroup">
+              {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
+            </Item>
+            <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
+              {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
+              <AgentStateLine attention={record} now={now} testId="task.details.agent" />
+            </Item>
+            <Item label={t('task.details.created-by')} testId="task.details.created-by">
+              {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
+            </Item>
+            <Item label={t('task.details.created')} testId="task.details.created">
+              <time dateTime={row.created_at}>{time(row.created_at)}</time>
+            </Item>
+          </>
+        )}
         <Item label={t('task.details.changed')} testId="task.details.changed">
           {/* the hub's `last_change_at`; an older hub sends none */}
           {changed === null ? t('tickets.panel.none') : <time dateTime={changed}>{time(changed)}</time>}
