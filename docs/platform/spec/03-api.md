@@ -2794,7 +2794,14 @@ The one exception
 (ADR-1012 §2): the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
 as its innermost snapshot, computed from the task's handling and never stored, so its children do not inherit it.
 Task and session rows carry `agent_profile` (null without).
-The device state carries the section `agent_profiles` (§6.1).
+The device state carries the section `agent_profiles` (§6.1): the effective profile of every session of the device and
+what every name resolves to in each assigned workgroup.
+To a device that announced `profile.tools` a profile there and in the registration's `child_profile` also carries what the hub decided a device applies beyond the types
+(`contracts/common.json#/$defs/device_agent_profile`, rule E-76, ADR-1012 §2), each field only when set:
+`withheld_tools` (the agent's own tools the guest withholds), `brief` (the brief of the rules the guest gives a main
+session) and `children_at_hub` (the runner leaves the check of a child profile to the hub) - for the computed
+`task_orchestrator` `["Edit","NotebookEdit","Write"]`, `"orchestrator_session"` and `true`, so only the main session of
+a task handled by an orchestrator session gets them; an older device gets the profile without them.
 
 ### 4.14 Support **(new, ADR-096)**
 

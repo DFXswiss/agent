@@ -91,6 +91,12 @@ the browser tools that act in a page to the right `browser.input`. The hub sends
 read-only lookups only to such a device and without them to any other (`agent_hub.profiles.device_state.for_device`),
 whose older test ("the name and no operation type") would otherwise no longer find the hosted orchestrator.
 
+`profile.tools` (rule E-76, ADR-1012 section 2): the runner reads what a device applies to a session beyond the types
+of its profile - `withheld_tools`, `brief` and `children_at_hub` of `contracts/common.json#/$defs/device_agent_profile`
+- and hands the first two to a guest that knows them. The hub adds them to a profile of the device state and of
+`child_profile` only for such a device (`agent_hub.profiles.device_state.device_json`): the parser of an older runner
+refuses unknown fields of a profile.
+
 `agent.codex-app-server` and `agent.antigravity-cli` (ADR-1027 section 6): the device runs the agent program in its
 guests - announced only with an attested golden that contains the program. The hub places a session of a task pinned
 to such a program only on a device that announced the program's feature, on every path that places one
@@ -143,15 +149,18 @@ MODEL_ACCESS_ORDER = "model.access_order"
 """The runner obeys the access order of a session and chooses no model access itself (ADR-818 section 5)."""
 ORCHESTRATOR_LOOKUPS = "orchestrator.lookups"
 """The runner knows the hosted orchestrator's read-only lookups and the right `browser.input` (ADR-912)."""
+PROFILE_TOOLS = "profile.tools"
+"""The runner reads `withheld_tools`, `brief` and `children_at_hub` of a profile (rule E-76, ADR-1012 section 2)."""
 AGENT_CODEX = "agent.codex-app-server"
 """The device runs the program `codex-app-server` (ADR-1027 section 6)."""
 AGENT_ANTIGRAVITY = "agent.antigravity-cli"
 """The device runs the program `antigravity-cli` (ADR-1027 section 6)."""
 MAX_FEATURES = 40
-"""Room for every token a runner announces (at most 36 since `agent.codex-app-server` and `agent.antigravity-cli`,
-ADR-1027, and ADR-538 steps P2 and P3: the 26 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, and
-`orchestrator.lookups`, ADR-912, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
-`agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
+"""Room for every token a runner announces (at most 37 since `profile.tools`, ADR-1012, `agent.codex-app-server` and
+`agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 27 of `agent_runner.sync.ws.FEATURES` with
+`telegram`, ADR-706, `orchestrator.lookups`, ADR-912, and `profile.tools`, the three GitHub ways and `ci.checks`
+after a CI area, ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings,
+the two
 `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces and the two runtime features of an
 attested golden) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a
 hub test keeps the runner's full announcement whole."""

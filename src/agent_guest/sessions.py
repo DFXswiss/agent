@@ -645,6 +645,7 @@ class SessionManager:
             runtime_max_sec=limits["runtime_max_sec"],
             restarted=restarted,
             profile_name=None if profile is None else profile.get("name"),
+            brief=None if profile is None else profile.get("brief"),
         )
 
     def _fact_lines(self, data: Mapping[str, Any]) -> list[str]:

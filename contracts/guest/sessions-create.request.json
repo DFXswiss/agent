@@ -217,13 +217,13 @@
     "profile": {
       "anyOf": [
         {
-          "$ref": "../common.json#/$defs/agent_profile"
+          "$ref": "../common.json#/$defs/device_agent_profile"
         },
         {
           "type": "null"
         }
       ],
-      "description": "the session's effective rights profile (ADR-094 section 3; guest 0.4.0 and later): the guest does not offer the work VM and browser tools whose type it does not allow and records an operation of another type as locally rejected (rights_denied); absent or null: every right"
+      "description": "the session's effective rights profile (ADR-094 section 3; guest 0.4.0 and later): the guest does not offer the work VM and browser tools whose type it does not allow and records an operation of another type as locally rejected (rights_denied); with the change ADR-1012-tools also withheld_tools, which it neither offers nor allows, and brief, the brief it gives a main session (rule E-76, ADR-1012 section 2) - the runner sends those two only to such a guest and never children_at_hub; absent or null: every right"
     },
     "fs_key": {
       "type": "string",
