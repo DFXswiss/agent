@@ -954,6 +954,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
+  **Ausnahme von [E-61](#e-61)** (2026-12-14): Solange der Schalter `start_net_free` an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite; alles andere der Abos bleibt auf „Meine Abos“ ([ADR-1189](adr/1189-start-page-net-free.md)).
 
 <a id="e-31"></a>
 
@@ -2357,6 +2358,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-642](adr/642-every-view-in-one-place.md): der Navigationsbaum mit Kategorien und
   Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
   Adressen und die Prüfung `web/tests/ui/one-place.test.tsx`.
+- **Ausnahme (2026-12-14) – Netto frei auf der Startseite:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14, zur Seite „Meine Abos“): „Netto frei (DFX Workspace) 8,1 % diese zahl gehört auf die startseite.“ · „Netto frei im Verlauf als diagramm ebenfalls“ · „das was heute auf der startseite ist kann weg“
+  - **Geltungsbereich:** Solange der Schalter `start_net_free` (`src/agent_hub/features.json`) an ist, stehen die Kennzahl „Netto frei (DFX Workspace)“ und das Diagramm „Netto frei im Verlauf“ auch auf der Startseite `/o/:org`.
+    Beide kommen aus derselben Antwort des Hubs und aus derselben Komponente wie auf „Meine Abos“; nichts wird ein zweites Mal berechnet.
+    Alles andere der Abos bleibt an seinem einen Ort, der Seite „Meine Abos“; die Startseite verlinkt dorthin.
+  - **Umsetzung:** [ADR-1189](adr/1189-start-page-net-free.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module mit diesem Entscheid als Grund.
 
 <a id="e-62"></a>
 

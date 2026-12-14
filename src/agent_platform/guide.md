@@ -593,7 +593,7 @@ agent-platform task overview --overview no-agent   # open tasks: working | waiti
 ```
 
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
-tells them at once (notification, "Waiting for me" on the start page) and they answer on the task's whiteboard or
+tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
 Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
 findings and decisions about the content of a pull request.
@@ -2579,6 +2579,9 @@ agent-platform task prompt --task <task_id> --text "Use PostgreSQL."      # answ
 agent-platform task prompt --task <task_id> --approve [--text "Go ahead."]  # or --decline
 agent-platform task model-consent --task <task_id>                       # quota_choice: continue on DFX access
 ```
+
+While the web client's start page shows net free of DFX Workspace (feature `start_net_free`), its situation view,
+tiles and numbers are reached from "Tasks" instead.
 
 `blocked/quota_wait` waits for model quota and continues by itself at `wait_until` (no agent works on it meanwhile; a
 session waits only while no subscription it may use is usable).

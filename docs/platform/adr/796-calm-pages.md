@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptions` (section 8: the charts open at
 the top, the list closed; C6, C2 and the row of section 5)
+Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while the feature `start_net_free` is on, the start page of WP-1 is the start page of net free.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -547,6 +548,14 @@ For this page only, therefore:
 Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged.
 C3
 holds and the guard still checks the route, C2 aside (point 6); its measurement waits for the course of "net free".
+
+### 9. Amendment 2026-12-14: the start page of net free
+
+The owner ordered on 2026-12-14 that the figure "Net free (DFX Workspace)" of "My subscriptions" and its course stand on the start page, and that what the start page showed before can go (quoted in [ADR-1189](1189-start-page-net-free.md)).
+While the feature `start_net_free` (`src/agent_hub/features.json`) is on, the landing page `/o/:org` of WP-1 (section 6) is therefore the start page of net free of ADR-1189: the heading, the link to "My subscriptions", that one figure and the chart "Net free over time" open below it.
+The exception of section 8 point 1 to C6 holds for this chart on that page as well.
+The situation view's parts are not removed: ADR-1189 §5 lists each of them with its place, and the sub-pages `/o/:org/situation` and `/o/:org/people` of WP-1 stay.
+While the switch is off, WP-1 holds as built.
 
 ## Consequences
 
