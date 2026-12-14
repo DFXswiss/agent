@@ -2185,8 +2185,11 @@ Reading needs org:member, configuring org:admin
 `task_row.rank` (while the feature is on) is the task's position in the one order of its organization:
 base-36 digits compared byte by byte, at most 40 characters, never ending in `0`.
 Every task has one from its insert
-on (the trigger `task_rank_assign`: the next value of the sequence `hub.task_rank_seq`, above every rank before it); the existing tasks were ranked by creation.
-Once the sequence has no rank left (five tiers of 36^7 values), `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank`.
+on (the trigger `task_rank_assign`: the next value of the sequence `hub.task_rank_seq`, above every rank of a new task's form taken or stored before it); the existing tasks were ranked by creation.
+A rank of that form written from outside the hub's moves - a restore, a statement with an explicit rank - moves the sequence above it in the same trigger, so the next create stands after it.
+Once the sequence has no rank left (five tiers of 36^7 values), and when a create draws a value a concurrent explicit writer stored first, `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
+Every rank of a new task's form is a fixed boundary: a move takes its rank right after its lower neighbour and below the next rank of that form above it, and a spread re-ranks only moved tasks between two neighbouring ranks of that form.
+So a new task, committed or still in flight, stands after every task that stood before it when it took its value; a move "to the end" (after the last task the mover sees) stands before a create that commits later.
 `PUT /v1/tasks/{task}/fields` takes the write-only `rank {before_task_id | after_task_id}`: the anchor is a task of the
 organization the caller reads, not the task itself (`400` at `/rank` otherwise, invariant 2); with `status_id` or
 `status` in the same request it is the drop of a card on a board, applied whole or not at all; the answer's row names
@@ -2212,7 +2215,7 @@ order and the audit lock): the fields route for a request that names `rank` (aft
 lock, before the task's row) and `POST /v1/tasks/rank` before the rows it moves.
 So every gap is read as the previous move left it and no two moves take one rank.
 No insert takes it: the trigger `task_rank_assign` gives a new task the next value of a sequence, which no other
-insert takes, and a move never takes a rank of that form and never goes beyond the rank the next new task takes.
+insert takes, and a move never takes a rank at or above the next rank of that form above its gap.
 A create of a task and the registration of a `person.request` therefore wait for no move, in either state of the
 switch, and close no circle with a writer that takes the audit lock first - the previous hub code included; creates of
 one organization still follow each other from their insert to their commit on the row of its task counter, as before

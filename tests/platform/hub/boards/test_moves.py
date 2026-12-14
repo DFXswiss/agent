@@ -161,7 +161,8 @@ def test_many_tasks_are_moved_in_the_order_named(desk: Desk) -> None:
 def test_a_moved_task_that_keeps_its_rank_is_not_audited(desk: Desk) -> None:
     anchor, nxt, kept, mover = _tasks(desk, 4)
     # `kept` already stands where the plan of the move puts the second task named: inside the gap after the anchor
-    planned = rank.spread(rank_of(desk, anchor), rank_of(desk, nxt), 2)
+    low = rank_of(desk, anchor)
+    planned = rank.spread(low, rank.limit(low, rank_of(desk, nxt)), 2)
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", planned[1], kept)
     response = rank_many(desk, [mover, kept], after=anchor)
     assert response.status_code == 200, response.text

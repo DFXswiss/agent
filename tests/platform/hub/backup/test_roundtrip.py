@@ -169,6 +169,30 @@ def test_a_restored_hub_serves_the_same_heads_and_continues(
     assert result["head"]["seq"] > restored_audit[0]
 
 
+def test_a_task_created_on_a_restored_hub_stands_after_every_restored_task(
+    estate: Estate, target_hub: HubHarness
+) -> None:
+    """ADR-906 section 3 (WM-05): the restore writes the exported ranks, and the trigger `task_rank_assign` moves the
+    sequence of new ranks above every rank of a new task's form among them, so the first task created on the restored
+    hub is answered 200 and stands after every restored task of its organization."""
+    scene = estate.scene
+    with target_hub.pool.connection() as connection:
+        restored_ranks = [
+            str(row[0])
+            for row in connection.execute("SELECT rank FROM hub.task WHERE org_id = %s", (scene.org,)).fetchall()
+        ]
+    assert restored_ranks
+    writer = target_hub.client(scene.writer.browser.key)
+    task = new_id()
+    meta = scene.wg_event(scene.writer, "task.meta", task=task, scope_id=scene.wg, wg=scene.wg)
+    response = writer.post("/v1/tasks", json={"task_id": task, "wg_id": scene.wg, "events": [meta]})
+    assert response.status_code == 200, response.text
+    with target_hub.pool.connection() as connection:
+        found = connection.execute("SELECT rank FROM hub.task WHERE id = %s", (task,)).fetchone()
+    assert found is not None
+    assert all(str(found[0]) > other for other in restored_ranks)
+
+
 def test_the_export_holds_the_checkpoint_and_the_whole_audit_chain(estate: Estate) -> None:
     data = estate.export()
     audit = rows_of(data, "audit")

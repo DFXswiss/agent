@@ -654,10 +654,19 @@ the contract changes `contracts/changes/WM-05.md`).
   deferrable constraint `task_rank_unique`).
   The migration ranked the existing tasks of each organization by creation;
   the trigger `task_rank_assign` gives every new task, for every writer and whatever the switch says (invariants 6 and
-  10), the next value of one sequence of the hub (`hub.task_rank_seq`, `hub.rank_insert`): above every rank before
-  it, never taken twice, and without a lock.
-  A move takes the midpoint of the gap it goes into, never a rank of a new task's form and never one beyond the rank the
-  next new task takes, so a new task still stands after every task before it.
+  10), the next value of one sequence of the hub (`hub.task_rank_seq`, `hub.rank_insert`): above every rank of that
+  form taken before it, never taken twice, and without a lock.
+  A rank of that form written from outside - a restore, a statement with an explicit rank - moves the sequence above
+  it in the same trigger (`hub.rank_value`, `hub.rank_advance`), so the next new task stands after it; a create that
+  still meets a stored rank (a concurrent explicit writer) is `409 conflict` (`rank`) and may be sent again.
+  The rule of the order beside creates in flight: every rank of a new task's form (of any value, whether a task holds
+  it, holds it in a transaction not committed yet, or nobody does) is a fixed boundary no move and no spread crosses.
+  A moved task takes the midpoint of its gap below the next rank of that form above the gap's lower end
+  (`agent_hub.boards.rank.limit`); a spread re-ranks only moved tasks strictly between two neighbouring ranks of that
+  form.
+  So a new task, committed or still in flight, stands after every task that stood before it when it took its value,
+  and an older task stands after it only when it was moved behind it or behind a task created later.
+  "At the end" means right after the last task the mover sees: a create that commits later sorts after the moved task.
   Once the sequence has no rank left (five tiers of 36^7 values) a create is `409 conflict` (`rank`), never a failure.
   Why a sequence and no lock: the first build ranked a new task after the last of its organization under the
   organization's lock, which every create then held from before its events to its commit - creates of one

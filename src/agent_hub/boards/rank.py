@@ -8,14 +8,20 @@ characters long and never ending in `0`: between any two ranks there is then alw
   the existing tasks of an organization the heads `STEP`, `2 * STEP`, ... in the order of their creation.
 - **The rank of a new task** comes from one sequence of the hub, `hub.task_rank_seq` (`inserted`, its SQL twin
   `hub.rank_insert` of the trigger `task_rank_assign`): a head, and beyond the seven digits a head behind `TIER`s of
-  `z`, so every new rank is greater than every earlier one of every organization. It needs no lock: two inserts never
-  take the same value, and a task inserted later stands after every task inserted before it.
-- **A move never takes the form of a new task's rank** (`insert_form`, `clear`): a new rank that is not committed yet
-  is invisible to a move, which therefore must not take a value a new task can hold. And no move goes beyond the
-  rank the next new task takes (`bound`), so a new task still stands after every moved one.
+  `z`, so every new rank is greater than every rank of that form taken before it. It needs no lock: two inserts never
+  take the same value. A rank of that form written from outside - a restore, a statement with an explicit rank -
+  moves the sequence above it (the trigger `task_rank_assign`, `number`), so the next new rank is above it as well.
+- **The ranks of a new task's form are fixed boundaries** (`ceiling`, `floor`, `limit`): a new rank that is not
+  committed yet is invisible to a move, which therefore never takes a rank at or above the next rank of that form
+  above the lower end of its gap. A moved task stands right after its lower neighbour and below every rank of that
+  form above it, so a new task - committed or still in flight - stands after every task that stood before it when it
+  took its value, and an older task stands after it only when it was moved behind it or behind a task created later.
+  "At the end" means right
+  after the last task the mover sees; a create that commits later sorts after the moved task.
 - **A spread.** A rank longer than `MAX` is never stored: when the midpoint of a gap would be longer, the hub gives a
   run of neighbours new ranks spread evenly over a wider gap (`spread`; `agent_hub.boards.ranks`), which keeps their
-  order.
+  order - only moved tasks strictly between two neighbouring ranks of a new task's form (`floor`, `ceiling`), never a
+  task that holds such a rank and never across one.
 
 The module is pure: no database, no clock.
 """
@@ -95,10 +101,51 @@ def insert_form(value: str) -> bool:
     return len(value) % len(TIER) == 0 and value.endswith(SUFFIX) and value[: -len(TIER)] == "z" * (len(value) - 8)
 
 
-def bound(following: int) -> str:
-    """The rank the next new task takes, `following` the next value of the sequence: every move stays below it. Once
-    the sequence passed `INSERTS` no new task takes a rank any more, and the bound is the greatest text of the form."""
-    return inserted(following) if following < INSERTS else "z" * MAX
+def number(value: str) -> int | None:
+    """The value of the sequence whose rank `value` is (`inserted`), None for a rank of any other form
+    (`hub.rank_value`, its SQL twin, which the trigger `task_rank_assign` uses to keep the sequence above every such
+    rank stored)."""
+    if not insert_form(value) or len(value) > MAX or not FORM.fullmatch(value):
+        return None
+    tier = len(value) // len(TIER) - 1
+    return int(tier * HEADS + _head_number(value[-len(TIER) : -1]))
+
+
+def ceiling(low: str) -> str | None:
+    """The smallest rank of a new task's form (`inserted` of any value, of any tier) above `low` ("" for the start of
+    all ranks), None above the last one. A move and a spread never take a rank at or above it (`limit`): every rank of
+    that form is a fixed boundary no move crosses, whether a task holds it, holds it in a transaction not committed yet,
+    or nobody does."""
+    for tier in range(MAX // len(TIER)):
+        prefix = TIER * tier
+        if not low.startswith(prefix):  # `low` is below the whole tier (the prefix is all `z`)
+            return prefix + head(0)
+        rest = low[len(prefix) :]
+        found = _head_number(rest)
+        if head(found) > rest:
+            return prefix + head(found)
+        if found + 1 < HEADS:
+            return prefix + head(found + 1)
+    return None
+
+
+def floor(low: str) -> str:
+    """The greatest rank of a new task's form at or below `low`, "" when there is none: the lower boundary of the band
+    `low` lies in. A spread re-ranks only tasks strictly between `floor` and `ceiling` of its gap's lower end."""
+    if number(low) is not None:
+        return low
+    above = ceiling(low)
+    last = INSERTS if above is None else int(number(above) or 0)
+    return "" if last == 0 else inserted(int(last) - 1)
+
+
+def limit(low: str, high: str | None) -> str:
+    """The upper end of the gap above `low` that a move may take ranks from: `high` (None: no task above), but never at
+    or above `ceiling(low)` - so a moved task stays below every rank of a new task's form above `low`, a new task's
+    insert that has not committed yet included, and a create that commits later sorts after a move "to the end"."""
+    top = ceiling(low)
+    candidates = [value for value in (high, top) if value is not None]
+    return min(candidates) if candidates else "z" * MAX
 
 
 def clear(values: list[str], high: str) -> list[str]:

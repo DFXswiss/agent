@@ -2286,9 +2286,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_level",),
             ("task_number",),
             # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: a head, the rank of a new
-            # task from the sequence, the rank of every insert, the status a task stands in on a board)
+            # task from the sequence, the rank of every insert, the status a task stands in on a board; the value of a
+            # rank of a new task's form and the sequence moved above it when such a rank is written explicitly)
+            ("rank_advance",),
             ("rank_head",),
             ("rank_insert",),
+            ("rank_value",),
             ("task_rank_assign",),
             ("board_status_key",),
             ("task_status",),

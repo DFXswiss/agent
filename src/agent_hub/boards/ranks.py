@@ -20,13 +20,17 @@ one lock order `agent_hub.workitems.store.LOCK_ORDER`) from before the rows of t
 the fields route for a request that names `rank` (`agent_hub.workitems.store.lock_fields`) and the route of many before
 the rows it moves. So every gap is read as the previous move left it, and two moves never take the same rank. An insert
 takes no lock: the trigger `task_rank_assign` gives a new task the next value of the sequence `hub.task_rank_seq`
-(`agent_hub.boards.rank.inserted`), which no other insert takes and no move takes either - a move never takes a rank
-of that form and never goes beyond the rank the next new task takes (`bound`, `agent_hub.boards.rank.clear`). A write of
-other fields takes no rank lock.
+(`agent_hub.boards.rank.inserted`), which no other insert takes. A move cannot see a new task that has not committed,
+so it never takes a rank at or above the next rank of a new task's form above the lower end of its gap
+(`agent_hub.boards.rank.limit`): the moved task stands right after the task before it, and every new task whose rank
+lies above that task - committed or still in flight - stays after it. A write of other fields takes no rank lock.
 
 **A spread.** When the midpoint of a gap would be longer than `agent_hub.boards.rank.MAX`, the hub gives the moved tasks
 and a run of their neighbours - `SPREAD_START` on each side of the gap, doubled up to `SPREAD_MAX` until the ranks fit -
-new ranks spread evenly over the wider gap around them (`plan`). The order of the neighbours stays as it was. Each
+new ranks spread evenly over the wider gap around them (`plan`), all inside the band of the gap's lower end between two
+neighbouring ranks of a new task's form (`agent_hub.boards.rank.floor`, `ceiling`): no task holding such a rank is
+re-ranked and none is passed, so a spread beside a create in flight never puts a task after it. The order of the
+neighbours stays as it was. Each
 neighbour whose rank changes - also one the caller cannot read or write: an integrity change of the order, like the
 container rule of invariant 1 - gets an audit row `task.rank` with `cause` `spread` under the actor of the request and
 its frame; the answer names none of them (invariant 2). The uniqueness of the ranks is checked at the commit for such a
@@ -62,6 +66,8 @@ takes it."""
 EXHAUSTED = "task_rank_exhausted"
 """The constraint name with which the trigger `task_rank_assign` refuses an insert once the sequence has no rank
 left (`agent_hub.boards.rank.INSERTS`)."""
+UNIQUE = "task_rank_unique"
+"""The constraint of one rank per organization."""
 MOVE_MAX = 100
 """The most tasks one request of `POST /v1/tasks/rank` moves."""
 SPREAD_START, SPREAD_MAX = 50, 1600
@@ -107,6 +113,11 @@ def concurrent() -> Iterator[None]:
         yield
     except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
         raise conflict() from None
+    except psycopg.errors.UniqueViolation as error:
+        # a rank a writer from outside the hub's moves stored meanwhile (an explicit rank of a statement)
+        if error.diag.constraint_name == UNIQUE:
+            raise conflict() from None
+        raise
 
 
 @contextmanager
@@ -116,23 +127,12 @@ def inserting() -> Iterator[None]:
     `agent_hub.tasks.requests`)."""
     try:
         yield
-    except psycopg.errors.CheckViolation as error:
-        if error.diag.constraint_name == EXHAUSTED:
+    except (psycopg.errors.CheckViolation, psycopg.errors.UniqueViolation) as error:
+        # `UNIQUE`: the value the insert took was written as an explicit rank by a concurrent writer before the
+        # sequence moved above it (the trigger `task_rank_assign`); the request may be sent again and takes a new one
+        if error.diag.constraint_name in (EXHAUSTED, UNIQUE):
             raise conflict() from None
         raise
-
-
-def bound(connection: Connection) -> str:
-    """The rank the next new task takes (`agent_hub.boards.rank.bound`), read from the sequence without taking a
-    value: every move stays below it."""
-    found = cast(
-        tuple[int],
-        connection.execute(
-            "SELECT CASE WHEN is_called THEN last_value + %s ELSE last_value END FROM hub.task_rank_seq",
-            (rank.INSERT_STEP,),
-        ).fetchone(),
-    )
-    return rank.bound(int(found[0]))
 
 
 def _next(connection: Connection, org: UUID, mark: str, *, above: bool, excluded: Sequence[UUID]) -> str | None:
@@ -146,17 +146,21 @@ def _next(connection: Connection, org: UUID, mark: str, *, above: bool, excluded
     return None if found is None else str(found[0])
 
 
-def gap(connection: Connection, org: UUID, anchor_rank: str, after: bool, excluded: Sequence[UUID]) -> tuple[str, str]:
-    """`(low, high)`: the gap the moved tasks go into, beside the anchor - `low` "" at the start of all ranks, `high`
-    the rank the next new task takes (`bound`) after the last one -, the ranks of the moved tasks left out."""
+def gap(
+    connection: Connection, org: UUID, anchor_rank: str, after: bool, excluded: Sequence[UUID]
+) -> tuple[str, str | None]:
+    """`(low, high)`: the gap between the tasks the mover sees beside the anchor - `low` "" at the start of all ranks,
+    `high` None after the last one -, the ranks of the moved tasks left out. A move takes its ranks only below
+    `rank.limit(low, high)` (`plan`)."""
     if after:
-        return anchor_rank, _next(connection, org, anchor_rank, above=True, excluded=excluded) or bound(connection)
+        return anchor_rank, _next(connection, org, anchor_rank, above=True, excluded=excluded)
     return _next(connection, org, anchor_rank, above=False, excluded=excluded) or "", anchor_rank
 
 
 def fill(low: str, high: str, count: int) -> list[str]:
-    """`count` ranks in ascending order inside the gap: before the first rank the heads before it, inside a gap the
-    even spread of its midpoints (`agent_hub.boards.rank`); none of the form of a new task's rank (`rank.clear`)."""
+    """`count` ranks in ascending order inside the gap (`high` already limited, `rank.limit`): before the first rank the
+    heads before it, inside a gap the even spread of its midpoints (`agent_hub.boards.rank`); none of the form of a new
+    task's rank (`rank.clear`)."""
     if not low:
         found = [rank.before(high)]
         while len(found) < count:
@@ -178,37 +182,46 @@ def _run(
     inclusive: bool,
     excluded: Sequence[UUID],
     limit: int,
+    band: str,
 ) -> list[tuple[UUID, str]]:
     """Up to `limit` tasks `(id, rank)` next to `mark` on one side (ascending above, descending below), `mark` itself
-    included when `inclusive`; the `excluded` tasks left out."""
+    included when `inclusive`; the `excluded` tasks left out, and only inside the band: below strictly above `band`
+    (`rank.floor`, "" for none), above strictly below it (`rank.ceiling`)."""
     if mark is None:
         return []
     op = (">=" if inclusive else ">") if above else ("<=" if inclusive else "<")
+    edge = "<" if above else ">"
     order = "ASC" if above else "DESC"
     found = connection.execute(
-        f"SELECT id, rank FROM hub.task WHERE org_id = %s AND rank {op} %s AND NOT (id = ANY(%s::uuid[]))"
-        f" ORDER BY rank {order} LIMIT %s",
-        (org, mark, list(excluded), limit),
+        f"SELECT id, rank FROM hub.task WHERE org_id = %s AND rank {op} %s AND rank {edge} %s"
+        f" AND NOT (id = ANY(%s::uuid[])) ORDER BY rank {order} LIMIT %s",
+        (org, mark, band, list(excluded), limit),
     ).fetchall()
     return [(row[0], str(row[1])) for row in found]
 
 
 def plan(
-    connection: Connection, org: UUID, low: str, high: str, *, moved: Sequence[UUID], current: Sequence[str]
+    connection: Connection, org: UUID, low: str, high: str | None, *, moved: Sequence[UUID], current: Sequence[str]
 ) -> Plan:
-    """The ranks of `moved` (their `current` ranks beside them) in the gap `(low, high)`: the ranks of `fill` when they
-    fit, else a spread with the neighbours (module docstring). A planned rank never equals the current rank of the same
+    """The ranks of `moved` (their `current` ranks beside them) in the gap `(low, high)` below `rank.limit`: the ranks
+    of `fill` when they fit, else a spread with the neighbours (module docstring). A spread stays inside the band of
+    `low` - strictly between `rank.floor(low)` and `rank.ceiling(low)` -, so it never re-ranks a task that holds a rank
+    of a new task's form and never takes a task across one. A planned rank never equals the current rank of the same
     task when neighbours change, so the move is a stored change of every task whose rank changes."""
     count = len(moved)
-    ranks = fill(low, high, count)
+    top = rank.limit(low, high)
+    ranks = fill(low, top, count)
     if _fits(ranks):
         return Plan(ranks)
+    floor, ceiling = rank.floor(low), rank.limit(low, None)
     width = SPREAD_START
     while width <= SPREAD_MAX:
-        below = _run(connection, org, low or None, above=False, inclusive=True, excluded=moved, limit=width + 1)
-        above = _run(connection, org, high, above=True, inclusive=True, excluded=moved, limit=width + 1)
-        outer_low = below[width][1] if len(below) > width else ""
-        outer_high = above[width][1] if len(above) > width else bound(connection)
+        below = _run(
+            connection, org, low or None, above=False, inclusive=True, excluded=moved, limit=width + 1, band=floor
+        )
+        above = _run(connection, org, top, above=True, inclusive=True, excluded=moved, limit=width + 1, band=ceiling)
+        outer_low = below[width][1] if len(below) > width else floor
+        outer_high = above[width][1] if len(above) > width else ceiling
         window = [*reversed(below[:width]), *[(task, "") for task in moved], *above[:width]]
         found = _spread_window(window, outer_low, outer_high, start=len(below[:width]), current=current)
         if found is not None:
@@ -358,9 +371,9 @@ def move_many(
     return {"ranks": [{"task_id": str(task), "rank": new} for task, new in zip(tasks, planned.ranks, strict=True)]}
 
 
-def in_place(low: str, high: str, current: Sequence[str]) -> bool:
+def in_place(low: str, high: str | None, current: Sequence[str]) -> bool:
     """Whether the moved tasks, with their `current` ranks in the order named, already stand in the gap `(low, high)`
-    in that order: a repetition of the move changes nothing. The gap was read without the moved tasks (`gap`), so no
-    other task stands between them then."""
-    inside = all(low < found < high for found in current)
+    (`high` None: after the last task) in that order: a repetition of the move changes nothing. The gap was read
+    without the moved tasks (`gap`), so no other task the mover sees stands between them then."""
+    inside = all(low < found and (high is None or found < high) for found in current)
     return inside and list(current) == sorted(current)

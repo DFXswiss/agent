@@ -101,7 +101,7 @@ def test_a_create_waits_for_no_move_and_stands_after_it(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
         ranks.lock_ranks(connection, desk.org)  # type: ignore[arg-type]
         low, high = ranks.gap(connection, desk.org, rank_of(desk, last), True, [UUID(first)])  # type: ignore[arg-type]
-        moved = ranks.fill(low, high, 1)[0]
+        moved = ranks.fill(low, rank.limit(low, high), 1)[0]
         connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (moved, first))
         started = time.monotonic()
         created = capture(desk)

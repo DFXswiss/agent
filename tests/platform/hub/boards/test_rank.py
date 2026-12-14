@@ -70,10 +70,47 @@ def test_the_form_of_a_new_task_s_rank() -> None:
         assert not rank.insert_form(value), value
 
 
-def test_the_bound_of_a_move() -> None:
-    assert rank.bound(rank.STEP) == "0000100i"
-    assert rank.bound(rank.INSERTS) == "z" * rank.MAX
-    assert all(rank.valid(value) for value in (rank.bound(0), rank.bound(rank.INSERTS)))
+def test_the_number_of_a_new_task_s_rank() -> None:
+    for value in (0, 1, rank.STEP, rank.HEADS - 1, rank.HEADS, 3 * rank.HEADS + 77, rank.INSERTS - 1):
+        assert rank.number(rank.inserted(value)) == value
+    for other in ("", "0000100", "0000100r", "zzzzzzzy0000000i", "0000100ii", "ABCDEFGi", "z" * 40 + "0000000i"):
+        assert rank.number(other) is None, other
+
+
+@pytest.mark.parametrize(
+    ("low", "ceiling", "floor"),
+    [
+        ("", "0000000i", ""),
+        ("0000000", "0000000i", ""),
+        ("0000000i", "0000001i", "0000000i"),
+        ("0000000j", "0000001i", "0000000i"),
+        ("0000100i", "0000101i", "0000100i"),
+        ("00001", "0000100i", "00000zzi"),
+        ("0000100ixxxxxxx1", "0000101i", "0000100i"),
+        ("zzzzzzzi", "zzzzzzzz0000000i", "zzzzzzzi"),
+        ("zzzzzzzs", "zzzzzzzz0000000i", "zzzzzzzi"),
+        ("zzzzzzzz", "zzzzzzzz0000000i", "zzzzzzzi"),
+        ("zzzzzzzz00001x", "zzzzzzzz00001x0i", "zzzzzzzz00001wzi"),
+        ("z" * 39 + "i", None, "z" * 39 + "i"),
+        ("z" * 40, None, "z" * 39 + "i"),
+    ],
+)
+def test_the_band_of_a_move(low: str, ceiling: str | None, floor: str) -> None:
+    """The ranks of a new task's form around a rank: the boundaries no move and no spread crosses."""
+    assert rank.ceiling(low) == ceiling
+    assert rank.floor(low) == floor
+    if ceiling is not None:
+        assert rank.number(ceiling) is not None
+        assert low < ceiling
+    assert floor <= low
+
+
+def test_the_upper_end_of_a_move() -> None:
+    assert rank.limit("0000100i", "0000200i") == "0000101i"  # the next rank of the form, not the next task
+    assert rank.limit("0000100i", "0000100s") == "0000100s"  # a moved task below it
+    assert rank.limit("0000100i", None) == "0000101i"  # the end: below a create in flight
+    assert rank.limit("z" * 40, None) == "z" * rank.MAX
+    assert rank.limit("z" * 39, "z" * 40) == "z" * 39 + "i"
 
 
 def test_a_move_never_takes_the_form_of_a_new_task_s_rank() -> None:
