@@ -39,6 +39,7 @@ FILE: dict[str, Any] = {
         "task_handling": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "direct_messages": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "milestones": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "mac_booking": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
 ALL = frozenset(
@@ -52,6 +53,7 @@ ALL = frozenset(
         "task_handling",
         "direct_messages",
         "milestones",
+        "mac_booking",
     }
 )
 """The features on in `dev` and for a hub outside the three environments."""
@@ -90,6 +92,7 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
         features.TASK_HANDLING,
         features.DIRECT_MESSAGES,
         features.MILESTONES,
+        features.MAC_BOOKING,
     ],
 )
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
@@ -136,6 +139,7 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
         "task_handling",
         "direct_messages",
         "milestones",
+        "mac_booking",
     )
     assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -174,10 +178,11 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: cost_monitoring, device_retirement, direct_messages, milestones, multi_agent,"
-            " repo_overview, task_handling, work_management, workspace_usage",
+            "features misses keys: cost_monitoring, device_retirement, direct_messages, mac_booking, milestones,"
+            " multi_agent, repo_overview, task_handling, work_management, workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "mac_booking"), drop=True), "features misses keys: mac_booking"),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),

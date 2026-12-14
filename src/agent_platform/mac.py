@@ -12,6 +12,10 @@ and the chat item `mac.state`).
 - `mac restore --device --box`: the device request `mac.restore` (the emergency path, ADR-325 section 6b); the device
   answers `done` with the box's state (`erasing`, or `failed` with the reason) or `failed` (`forbidden` for anyone
   who is not an operator of the device's dedicated Macs).
+- `wg mac-booking --wg [--end BOOKING]` (ADR-1106): the workgroup's booking of a dedicated Mac as the hub serves it
+  (`GET /v1/workgroups/{wg}/mac-booking`: state, minimum period, end, holders), or its end by a member once the minimum
+  period passed (`POST .../mac-booking/end`). A booked Mac's `mac.state` events carry scope `workgroup` and, for a move
+  between the workgroup's sessions, reason `moved`.
 """
 
 from __future__ import annotations
@@ -22,7 +26,9 @@ from typing import Any, cast
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import choose_device, finish, submit, wait
+from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_all, pull
+from agent_platform.hub import segment
 from agent_platform.orgs import find_org
 from agent_platform.sessions import session_row
 from agent_platform.workvm import (
@@ -37,6 +43,7 @@ from agent_platform.workvm import (
     _time,
     now_ms,
 )
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import WG
 
 STATE_KIND = "mac.state"
@@ -54,6 +61,7 @@ REASONS = (
     "credit_exhausted",
     "failed",
     "timeout",
+    "moved",
 )
 
 
@@ -68,7 +76,7 @@ def _name(value: object) -> bool:
 STATE_SHAPE: Mapping[str, Check] = {
     "mac_id": _pattern(r"mac-[0-9a-f]{8}"),
     "state": _one_of(*STATES),
-    "scope": _one_of("task", "session"),
+    "scope": _one_of("task", "session", "workgroup"),
     "purpose": _purpose,
     "box": _nullable(_pattern(r"[a-z][a-z0-9-]{0,31}")),
     "model": _nullable(_name),
@@ -147,6 +155,50 @@ def _macs(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return session_macs(account, args.session)
 
 
+BOOKING_KEYS = frozenset(
+    {
+        "booking_id",
+        "state",
+        "device_id",
+        "minimum_hours",
+        "created_at",
+        "started_at",
+        "minimum_until",
+        "ends_at",
+        "ended_at",
+        "ended_by",
+        "minimum_charged",
+        "holders",
+    }
+)
+
+
+def _booking(answer: object) -> dict[str, Any]:
+    """`{booking}` as the hub serves it (`workgroup-mac-booking.response`), else `response_invalid`."""
+    if not isinstance(answer, dict) or set(answer) != {"booking"}:
+        raise unverified("response_invalid")
+    booking = answer["booking"]
+    if booking is not None and (
+        not isinstance(booking, dict) or set(booking) != BOOKING_KEYS or not isinstance(booking["holders"], list)
+    ):
+        raise unverified("response_invalid")
+    return dict(answer)
+
+
+def wg_mac_booking(account: Account, wg: str, end: str | None = None) -> dict[str, Any]:
+    """The workgroup's booking of a dedicated Mac, or its end by a member (module docstring)."""
+    if not is_uuid7(wg) or (end is not None and not is_uuid7(end)):
+        raise PlatformError("invalid_argument")
+    target = f"/v1/workgroups/{segment(wg)}/mac-booking"
+    if end is None:
+        return {"wg_id": wg, **_booking(account.call("GET", target))}
+    return {"wg_id": wg, **_booking(account.call("POST", f"{target}/end", {"booking_id": end}))}
+
+
+def _wg_booking(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return wg_mac_booking(account, args.wg, args.end)
+
+
 def _restore(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """The device request `mac.restore`: the DFU restore of a box from the device that controls it (ADR-325 §6b)."""
     prepared = submit(account, choose_device(account, args.device), RESTORE_KIND, {"box": args.box})
@@ -178,3 +230,16 @@ def register(tree: Tree) -> None:
     sub.add_argument("--device", help="the device that controls the box (default: the only eligible one)")
     sub.add_argument("--box", required=True)
     sub.add_argument("--wait", type=int, default=60, help="seconds to wait for the device's answer")
+    group = tree.group("wg", "workgroups")
+    sub = tree.command(
+        group,
+        "mac-booking",
+        _wg_booking,
+        "the workgroup's booking of a whole Mac mini (at least 24 hours): state, end, the agent that holds it; --end"
+        " ends it once the 24 hours passed (members with write access)",
+        writes=True,
+        example="agent-platform wg mac-booking --wg <wg_id>",
+        words="mac macmini buchung 24 stunden mindestdauer arbeitsgruppe workspace beenden booking minimum end",
+    )
+    sub.add_argument("--wg", required=True)
+    sub.add_argument("--end", metavar="BOOKING_ID", help="end this booking now (only after its minimum period)")

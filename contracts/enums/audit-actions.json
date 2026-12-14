@@ -1202,6 +1202,14 @@
       "group": "read"
     },
     {
+      "action": "mac_booking.end",
+      "group": "settings"
+    },
+    {
+      "action": "read.workgroup.mac_booking",
+      "group": "read"
+    },
+    {
       "action": "github.primary",
       "group": "credential"
     },

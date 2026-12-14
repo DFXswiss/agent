@@ -553,6 +553,8 @@ ADR1027_AUDIT = "workgroup.agent_default"
 ADR1012_AUDIT = "task.handling org.task_handling"
 """ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
+ADR1106_AUDIT = "mac_booking.end"
+"""A member ends the booking of a dedicated Mac after its minimum period (ADR-1106)."""
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""

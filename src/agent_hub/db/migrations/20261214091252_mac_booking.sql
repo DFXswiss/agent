@@ -38,17 +38,23 @@ CREATE UNIQUE INDEX mac_booking_live ON hub.mac_booking (wg_id) WHERE state IN (
 CREATE INDEX mac_booking_device ON hub.mac_booking (device_id, state);
 
 CREATE TABLE hub.mac_booking_holder (
+    operation_id    uuid        PRIMARY KEY,
     booking_id      uuid        NOT NULL REFERENCES hub.mac_booking (id),
     seq             integer     NOT NULL CHECK (seq >= 1),
     session_id      uuid        NOT NULL,
     task_id         uuid        NOT NULL,
-    operation_id    uuid        NOT NULL UNIQUE,
     assigned_at     timestamptz NOT NULL,
     unassigned_at   timestamptz,
     reason          text        CHECK (reason IN ('moved', 'released', 'ended')),
     release_operation_id uuid   UNIQUE,
-    PRIMARY KEY (booking_id, seq),
+    UNIQUE (booking_id, seq),
     CHECK ((unassigned_at IS NULL) = (reason IS NULL)),
     CHECK ((reason = 'released') = (release_operation_id IS NOT NULL))
 );
 CREATE UNIQUE INDEX mac_booking_holder_open ON hub.mac_booking_holder (booking_id) WHERE unassigned_at IS NULL;
+
+REVOKE ALL ON hub.mac_booking, hub.mac_booking_holder FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.mac_booking, hub.mac_booking_holder TO {writer};
+
+CREATE TRIGGER mac_booking_history AFTER UPDATE OR DELETE ON hub.mac_booking
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'id', '', 'state,minimum_until,ends_at,ended_at,ended_by', '');

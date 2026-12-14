@@ -3963,7 +3963,13 @@
           ]
         },
         "scope": {
-          "$ref": "../ops/objects.json#/$defs/workvm_scope"
+          "type": "string",
+          "enum": [
+            "task",
+            "session",
+            "workgroup"
+          ],
+          "description": "task or session (ADR-325), or workgroup: a Mac of the workgroup's booking (ADR-1106); the event's session is its holder, released with reason moved when the Mac went to another session of the workgroup"
         },
         "purpose": {
           "type": "string",
@@ -4032,7 +4038,8 @@
                 "task_closed",
                 "credit_exhausted",
                 "failed",
-                "timeout"
+                "timeout",
+                "moved"
               ]
             },
             {

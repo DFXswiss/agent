@@ -1,0 +1,120 @@
+# ADR-1106: A whole Mac mini is booked by a workgroup for at least 24 hours and moved between its agents at any time
+
+Status: Accepted (2026-12-14) · Decision of the owner · Rule [E-84](../KONZEPT.md#e-84)
+Amends [ADR-325](325-dedicated-mac.md) (a dedicated Mac per task or session, without a minimum period).
+Depends on ADR-1085 (pull request 1085) for the price list format (`per_package_hour`, `mac_packages`).
+
+## Context
+
+The owner, 2026-12-14, verbatim:
+
+> „das mit den 24h ist korrekt, der mac soll für mindestens 24h gebucht werden müssen, er kann dann aber innerhalb vom workspace einem agenten zugewiesen werden, und der wechsel innerhalb des workflows ist jederzeit möglich. de buchung läuft auf workspace ebene“
+
+Apple's software licence agreement for macOS (macOS Tahoe 26, `https://www.apple.com/legal/sla/docs/macOSTahoe.pdf`, read on 2026-12-14; the same section exists since macOS Big Sur) allows leasing only under section 3, "Leasing for Permitted Developer Services".
+Section 3A reads, in the part that matters here:
+
+> "You may lease or sublease a validly licensed version of the Apple Software in its entirety to an individual or
+> organization (each, a “Lessee”) provided that all of the following conditions are met:
+> (i) the leased Apple Software must be used for the sole purpose of providing Permitted Developer Services and each
+> Lessee must review and agree to be bound by the terms of this License;
+> (ii) each lease period must be for a minimum period of twenty-four (24) consecutive hours;
+> (iii) during the lease period, the End User Lessee must have sole and exclusive use and control of the Apple Software
+> and the Apple-branded hardware on which it is installed, except that you, as the party leasing the Apple Software
+> (“Lessor”), may provide administrative support for the Apple Software; [...]"
+
+The same section defines Permitted Developer Services as "continuous integration services, including but not limited to software development, building software from source, automated testing during software development, and running necessary developer tools to support such activities".
+
+ADR-325 built the dedicated Mac as a work VM: ordered by a task or a session for 15 minutes to a week, billed to the second, erased after every release.
+That breaks clause (ii) for every allocation shorter than a day, and it ties the Mac to one task where the owner wants it to belong to the workspace.
+
+## Decision
+
+### 1. At least 24 hours
+
+A dedicated Mac is booked for at least `LICENCE_MINIMUM_HOURS` = 24 consecutive hours (clause (ii)).
+The price list may set a longer minimum (`runtime.mac_minimum_hours`), never a shorter one: the hub refuses a list below 24.
+Reason: the licence allows no shorter lease, and a minimum in the price list lets the owner charge more without a code change.
+
+### 2. The booking belongs to the workgroup
+
+"Workspace" is the workgroup.
+A booking (`hub.mac_booking`) names its workgroup, its organization and the device whose stock holds the box; it is not bound to a task or a session.
+Reason: on the platform, members, rights, devices and bookings of capacity are organized per workgroup, and charges go to its organization (ADR-062); a task or a session ends long before 24 hours, an organization spans several workgroups whose members must not see each other's Mac.
+
+- The first `mac.request` of a session of a workgroup without a live booking creates the booking (`pending`); it starts (`active`) when that operation succeeded, and its minimum period runs from then.
+- The booking ends at `ends_at`: the request's duration from its start, never before the minimum period ends; a later `mac.request` of the workgroup extends it to its own duration from now.
+- A member with write access ends it earlier, but only once the minimum period passed (`POST /v1/workgroups/{wg}/mac-booking/end`, `409 conflict` with `minimum_not_passed` before).
+- `mac.release` never ends a booking: it only lets the agent's hold go (section 3).
+- A request that failed or expired leaves the booking `void`; nothing is charged.
+
+Reason for "only a member ends it, only after the minimum": an agent's release must not end what the workgroup paid for, and an end before 24 hours would break clause (ii).
+
+### 3. Assigned to one agent, moved at any time
+
+Inside the booking the Mac is held by exactly one session of the workgroup at a time (`hub.mac_booking_holder`, one row per hold).
+
+- **Move:** a `mac.request` of another session of the same workgroup moves the Mac to it at once, with no new booking, no new minimum period and the end only extended.
+  Reason: the owner's „der wechsel innerhalb des workflows ist jederzeit möglich“; `mac.request` is the operation an agent already has, so no new operation type, no new right and no new tool are needed.
+- **What a move does to the Mac:** the running jobs of the previous holder are ended (TERM, then recorded; a job that does not end is `lost`), and the previous holder no longer reaches the Mac.
+  The box is **not** erased: its account, its files and `/workspace` stay.
+  Reason: the booking and its data belong to the workgroup, so passing the Mac on inside the workgroup is no change of customer; clause (iii) concerns the lessee, which is the workgroup's organization.
+- **Release:** `mac.release` of the holder ends its hold; the booking goes on without a holder until its end, and the next `mac.request` of the workgroup takes it.
+  The end of the holder's session or the close of its task lets the Mac go the same way.
+- **Erase:** the box is erased and set up again, as ADR-325 §6 and §7 describe, only when the booking ends.
+
+### 4. Charging
+
+- When the booking starts, the hub books one charge of the minimum period: `minimum_hours` Mac hours, on the booking's organization and workgroup.
+- A Mac hour costs `mac_packages` × `per_package_hour` (12 × 0.072 = 0.864 USD in the list of ADR-1085), derived from the package price and never a second number; a list without the package price uses its `per_hour.mac` (stored history).
+  So the minimum is 24 × 0.864 = 20.736 USD.
+- The runner meters the booked Mac as before (`vm_kind` `mac`, borne by the holder, else by the session that booked it).
+  The hub charges only the part of these items after the minimum period, at the Mac hour, so a booking ended after one hour costs the minimum, and one held 30 hours the minimum plus six hours.
+- Charged to the booking's organization, whichever session of the workgroup holds the Mac or whether one holds it.
+- Nothing is charged while billing is off: without a price list in force, or on a device that is not a platform device (the gating of every charge of ADR-062); a booking started then is never charged later.
+
+### 5. Never another customer
+
+During a running booking the box never goes to another workgroup or organization.
+
+- The hub looks a booking up by the requesting session's workgroup only, and refuses to assign a holder of another workgroup (`store.OtherWorkgroup`).
+- The runner keeps the box `assigned` for the whole booking, so its allocation never hands it out, and refuses a holder of another workgroup itself (`records.set_holder` matches the workgroup; `rights_denied` for such an order): the hub is not trusted with it.
+- A `mac.request` of the workgroup from a session on another device than the box's controller is `rejected` with `workvm_unavailable`, because only the controller's runner steers the box.
+
+### 6. The hub decides, the runner carries it out
+
+Following [E-76](../KONZEPT.md#e-76) and [ADR-820](820-a-device-decides-nothing.md), the hub decides the booking, its holder, its minimum and its end:
+
+- the runner names the request's duration in plaintext in the registration (`mac_booking.duration_minutes`), because the hub never sees the parameters;
+- the hub answers the order (`mac_booking`: `booking_id`, `ends_at`, `minimum_hours`; for a release only `booking_id`), which the runner carries out;
+- the device state lists the live bookings of the device's stock (`mac_bookings`), and the runner ends a booked Mac at `ends_at` there, never before its minimum period.
+
+The runner no longer ends a booked Mac for idleness, and for used-up credit only after the minimum period, which is paid.
+
+### 7. Feature switch
+
+The hub switch `mac_booking` (`src/agent_hub/features.json`, ADR-906 §11) is on in `dev` and `local` and off in `stg` and `prd`.
+It switches the booking decisions of the registration, the device-state section and the two routes.
+The runner announces `mac.booking`, and the hub answers an order only to such a runner.
+While the switch is off, or towards an older runner, a Mac is ordered per task or session as ADR-325 built it.
+Reason: switches are hub-only and cannot switch runner code, so the runner's part is inert until the hub sends an order, and the new behaviour reaches staging and production only with a one-line change of the file.
+
+## Consequences
+
+- A workgroup pays at least 20.736 USD for each booking, also when it used the Mac for minutes.
+- One box serves one workgroup for at least a day; a stock of `n` boxes serves at most `n` workgroups at once.
+- The box is erased once per booking instead of once per task, which saves erase cycles inside a workgroup.
+- Data of one agent stay on the Mac for the next agent of the same workgroup; an agent that needs a clean Mac cleans `/workspace` itself.
+- Only sessions on the controller's device work on the Mac; placing the workgroup's sessions there is left to the scheduler (open point).
+- The web view of the booking is the hub's route; its page in the web client follows in its own change (open point).
+
+## Alternatives considered
+
+- **The organization as the "workspace":** rejected, because the members of one workgroup must not reach the Mac of another workgroup of the same organization, and capacity is placed per workgroup.
+- **A new operation `mac.assign`:** rejected for now, because `mac.request` already expresses "give me the Mac", and every agent and profile have it.
+- **Erase between agents:** rejected, because the booking's data belong to the workgroup, and an erase costs 15 to 40 minutes and an operator's confirmation (ADR-325 §7).
+- **Charging the minimum at the end:** rejected, because the lease begins at the start, and a charge then does not depend on an end the hub may learn late.
+
+## Deviation from DESIGN.md and the concept
+
+ADR-325 §2 (durations from 15 minutes, scope task or session) and §5 (release by idleness, session end and task close) no longer apply to a booked Mac.
+KONZEPT is extended by E-84.

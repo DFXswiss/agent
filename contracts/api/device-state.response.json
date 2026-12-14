@@ -1827,6 +1827,47 @@
             "routed"
           ],
           "additionalProperties": false
+        },
+        "mac_bookings": {
+          "type": "array",
+          "description": "ADR-1106, only while the switch mac_booking is on: the live bookings of a dedicated Mac whose box is in this device's stock, oldest first; the runner ends a booked Mac at its booking's ends_at, never before minimum_until, and ends one the list no longer names once its minimum period passed. The presence of the field tells the runner that the hub decides bookings (it names the duration of a mac.request in its registration)",
+          "items": {
+            "type": "object",
+            "properties": {
+              "booking_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "wg_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "minimum_until": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "ends_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "holder_session_id": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "booking_id",
+              "wg_id",
+              "minimum_until",
+              "ends_at",
+              "holder_session_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 1000
         }
       },
       "required": [

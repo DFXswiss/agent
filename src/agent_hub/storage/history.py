@@ -437,6 +437,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking): a request extends the end, the start moves the minimum
+        # period, a member's end overwrites the end (macbooking/store.py)
+        "mac_booking": (Kept(WG, ("id",), watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by")),),
         "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
@@ -701,6 +704,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; a request moves forward once per state (waiting, taken, answered or failed): taken_at,"
             " agent_id, outcome, sealed and finished_at are set once each, every step is also in the audit"
             " (host.use; 20261212012623_host_bridge, hostbridge/service.py)",
+        ),
+        "mac_booking_holder": (
+            "kept",
+            "never deleted; a holder row is ended once (unassigned_at, reason and the releasing operation set"
+            " together), a new holder adds a row (20261214091252_mac_booking, macbooking/store.py)",
         ),
         "access_decision": (
             "kept",

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/mac_booking.end.json",
+  "title": "audit detail mac_booking.end",
+  "description": "detail of audit rows with action mac_booking.end: a member of the workgroup ended its booking of a dedicated Mac after the minimum period (ADR-1106 section 5); the workgroup is target_id (target_kind workgroup), the device whose stock holds the box device_id. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "booking_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "minimum_until": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "booking_id",
+    "minimum_until"
+  ],
+  "additionalProperties": false
+}

@@ -168,6 +168,7 @@ def test_an_unknown_type_with_a_well_formed_name_is_sent_as_is() -> None:
 
 
 UUID = "01930005-0000-7000-8000-000000000001"
+BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_hours": 24}
 
 
 @pytest.mark.parametrize(
@@ -188,6 +189,15 @@ UUID = "01930005-0000-7000-8000-000000000001"
         ),
         ({"state": "denied", "error_code": "limit_exceeded"}, Decision("denied", error_code="limit_exceeded")),
         ({"state": "rejected", "error_code": "params_invalid"}, Decision("rejected", error_code="params_invalid")),
+        # ADR-1106: the booking order of mac.request and of the holder's mac.release
+        (
+            {"state": "accepted", "mac_booking": BOOKED},
+            Decision("accepted", mac_booking=BOOKED),
+        ),
+        (
+            {"state": "accepted", "mac_booking": {"booking_id": UUID}},
+            Decision("accepted", mac_booking={"booking_id": UUID}),
+        ),
     ],
 )
 def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
@@ -212,6 +222,14 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "denied"},
         {"state": "denied", "error_code": "Bad"},
         {"state": "rejected", "error_code": "x", "duplicate_of": UUID},
+        {"state": "accepted", "mac_booking": "x"},
+        {"state": "accepted", "mac_booking": {"booking_id": 1}},
+        {"state": "accepted", "mac_booking": {"booking_id": "nope"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "more": 1}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "ends_at": 1}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "ends_at": "tomorrow"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": 23}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": True}},
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:
@@ -221,6 +239,15 @@ def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> Non
 
 def test_refused_is_its_own_decision_state() -> None:
     assert register.REFUSED not in register.STATES
+
+
+def test_the_hub_books_macs_only_with_its_section() -> None:
+    """ADR-1106: the runner names the duration of a mac.request only towards a hub whose desired state carries
+    `mac_bookings` (the switch `mac_booking` is on there)."""
+    assert register.hub_books_macs({"mac_bookings": []})
+    assert not register.hub_books_macs({"mac_bookings": None})
+    assert not register.hub_books_macs({})
+    assert not register.hub_books_macs(None)
 
 
 def test_a_stored_registration_is_sent_again_after_a_restart(rig: Rig) -> None:
