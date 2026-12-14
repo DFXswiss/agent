@@ -71,6 +71,34 @@ def test_place_and_fill_fit_whenever_the_gap_has_room() -> None:
             else:
                 assert placed is None, (low, high, count)
                 assert not _valid(low, high, filled, count), (low, high, count)
+                assert _counted(low, high) < count, (low, high, count)
+
+
+def _edges() -> list[tuple[str, str]]:
+    """At every length 1..`MAX`: a rank of that length and the value right above it, two above it, one unit of its own
+    length above it, and a head one value above it - the gaps where the room is smallest or a prefix is near."""
+    chooser = random.Random(906)
+    found: list[tuple[str, str]] = []
+    for length in range(1, rank.MAX + 1):
+        low = "".join(chooser.choice(rank.DIGITS) for _ in range(length - 1)) + chooser.choice(rank.DIGITS[1:])
+        start = rank.value(low)
+        for distance in (1, 2, 3, rank.BASE ** (rank.MAX - length), rank.BASE ** (rank.MAX - length) + 1):
+            if start + distance < rank.BASE**rank.MAX:
+                found.append((low, rank.text(start + distance)))
+    return [(low, high) for low, high in found if low < high]
+
+
+@pytest.mark.parametrize("count", range(1, ranks.MOVE_MAX + 1))
+def test_fill_fits_every_count_at_every_length_or_the_gap_has_no_room(count: int) -> None:
+    """`fill` answers `count` ranks strictly increasing inside the gap and within `MAX`, or the gap holds fewer than
+    `count` ranks - counted value by value wherever `rank.room` says so."""
+    for low, high in _edges():
+        filled = ranks.fill(low, high, count)
+        if rank.room(low, high) >= count:
+            assert _valid(low, high, filled, count), (low, high, count, filled)
+        else:
+            assert _counted(low, high) < count, (low, high, count)
+            assert rank.place(low, high, count) is None, (low, high, count)
 
 
 def test_place_takes_the_shortest_ranks_of_equal_parts() -> None:
@@ -112,10 +140,10 @@ def _ok(answer: object) -> None:
     assert getattr(answer, "status_code", None) == 200, getattr(answer, "text", answer)
 
 
-@pytest.mark.parametrize("count", [2, 3, 10])
+@pytest.mark.parametrize("count", [2, 3, 10, 100])
 def test_a_move_of_several_after_a_neighbour_one_unit_above_fits(desk: Desk, count: int) -> None:
-    """The reviewer's deterministic case: `b` stands one unit of the 40th digit above `a`; a move of 2, 3 or 10 tasks
-    after `a` spreads and is answered 200 with the order kept - also again afterwards."""
+    """The reviewer's deterministic case: `b` stands one unit of the 40th digit above `a`; a move of 2, 3, 10 or
+    100 tasks after `a` spreads and is answered 200 with the order kept - also again afterwards."""
     a, b = capture(desk), capture(desk)
     movers = [capture(desk) for _ in range(count)]
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", rank_of(desk, a).ljust(39, "0") + "1", b)
@@ -162,6 +190,28 @@ def test_the_reviewers_loop_of_4000_requests_is_never_refused(desk: Desk, monkey
         else:
             answer = move(desk, current[-1], before=current[0])
             current = [current[-1], *current[:-1]]
+        if answer.status_code != 200:
+            refused.append((step, answer.status_code, answer.text))
+    assert refused == []
+    assert order(desk, tasks) == current
+
+
+def test_alternating_moves_of_ten_are_never_refused(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """32 tasks, 300 requests of `POST /v1/tasks/rank` with ten tasks each, alternating: the last ten after the first
+    task, then the ten after the first before the last task - two gaps filled again and again, none refused."""
+    monkeypatch.setattr(desk.hub.app.state.hub.limiter, "hit", lambda _kind, _identity: None)
+    tasks = [capture(desk) for _ in range(32)]
+    current = order(desk, tasks)
+    refused = []
+    for step in range(300):
+        if step % 2 == 0:
+            named, anchor = current[-10:], current[0]
+            answer = rank_many(desk, named, after=anchor)
+            current = [anchor, *named, *current[1:-10]]
+        else:
+            named, anchor = current[1:11], current[-1]
+            answer = rank_many(desk, named, before=anchor)
+            current = [current[0], *current[11:-1], *named, anchor]
         if answer.status_code != 200:
             refused.append((step, answer.status_code, answer.text))
     assert refused == []
