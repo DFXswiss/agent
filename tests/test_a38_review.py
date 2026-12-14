@@ -2512,6 +2512,108 @@ def test_markdown_relaxation_reports_both_record_heads() -> None:
     }
 
 
+MERGED = "2" * 40
+"""The base commit a merge-only head took in (ADR-1193)."""
+
+
+class _MergeApi(_GateApi):
+    """A head that is a merge of ``MERGED`` (in the base) into the reviewed head ``OTHER``."""
+
+    def __init__(self, compares: dict[str, object], parents: object = None) -> None:
+        super().__init__(
+            {BASE: "2026-07-01T00:00:00Z", OTHER: "2026-08-01T00:00:00Z", HEAD: "2026-09-01T00:00:00Z"},
+            compares,
+        )
+        self.parents = [{"sha": OTHER}, {"sha": MERGED}] if parents is None else parents
+
+    def request(self, method: str, path: str, **kwargs: object) -> tuple[int, dict, dict]:
+        status, data, headers = super().request(method, path, **kwargs)
+        if path == f"/repos/o/r/commits/{HEAD}":
+            data = {**data, "parents": self.parents}
+        return status, data, headers
+
+
+def _merge_api(**overrides: object) -> _MergeApi:
+    compares: dict[str, object] = {
+        f"/repos/o/r/compare/{OTHER}...{HEAD}": _ahead(_markdown_files("src/app.py", "src/lib.py")),
+        f"/repos/o/r/compare/{BASE}...{OTHER}": _ahead(),
+        f"/repos/o/r/compare/{MERGED}...{BASE}": _ahead(),
+        f"/repos/o/r/compare/{MERGED}...{HEAD}": _ahead(_markdown_files("src/app.py")),
+        f"/repos/o/r/compare/{MERGED}...{OTHER}": (
+            200,
+            {"status": "diverged", "ahead_by": 1, "behind_by": 1, "files": _markdown_files("src/app.py")},
+            {},
+        ),
+    }
+    compares.update({f"/repos/o/r/compare/{key}": value for key, value in overrides.items()})
+    return _MergeApi(compares)
+
+
+def _reduced_first_run() -> dict:
+    """The reduced review: one defect-free first run that names exactly the merge-only head."""
+    return _comment(_body(_pass_payload(lanes=_run("a"))), cid=9, user=10, created="2026-09-02T00:00:00Z")
+
+
+def test_merge_only_head_keeps_the_second_run_after_a_reduced_review() -> None:
+    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
+    record: dict = {}
+    ok, reasons = _gate(_merge_api(), [_ancestor_first_run(), second, _reduced_first_run()], record=record)
+    assert ok is True, reasons
+    assert record["first_head"] == HEAD
+    assert record["second_head"] == OTHER
+
+
+def test_merge_only_head_still_needs_its_own_first_run() -> None:
+    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
+    ok, reasons = _gate(_merge_api(), [_ancestor_first_run(), second])
+    assert ok is False
+    assert reasons == [f"review head {OTHER[:12]} is not the current head {HEAD[:12]}"]
+
+
+def test_a_blocking_second_run_of_the_reviewed_head_still_blocks_the_merge_only_head() -> None:
+    payload = _v2_second(blocks_merge=True, defects=1)
+    payload["head"] = OTHER
+    second = _second_run_comment(payload, cid=8, created="2026-08-03T00:00:00Z")
+    ok, reasons = _gate(_merge_api(), [_ancestor_first_run(), second, _reduced_first_run()])
+    assert ok is False
+    assert reasons == [BLOCKING_REVIEW_REASON]
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {f"{MERGED}...{HEAD}": _ahead(_markdown_files("src/app.py", "src/other.py"))},
+        {f"{MERGED}...{BASE}": (404, {}, {})},
+        {f"{MERGED}...{HEAD}": (500, {}, {})},
+    ],
+    ids=["own-change-in-the-merge", "merged-parent-not-in-base", "unreadable"],
+)
+def test_a_head_that_is_not_merge_only_keeps_the_full_second_run(overrides: dict) -> None:
+    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
+    ok, reasons = _gate(_merge_api(**overrides), [_ancestor_first_run(), second, _reduced_first_run()])
+    assert ok is False
+    assert reasons == [f"review head {OTHER[:12]} is not the current head {HEAD[:12]}"]
+
+
+def test_a_merge_only_head_whose_reviewed_commit_time_is_unreadable_is_not_carried() -> None:
+    api = _merge_api()
+    second = _ancestor_second_run(cid=8, created="2026-08-03T00:00:00Z")
+    from agent_cli import a38_review
+
+    calls: list[str] = []
+    real = a38_review._head_committed_at
+
+    def flaky(api_: object, repo: str, sha: str) -> str | None:
+        calls.append(sha)
+        return None if sha == OTHER and calls.count(OTHER) > 1 else real(api_, repo, sha)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(a38_review, "_head_committed_at", flaky)
+        ok, reasons = _gate(api, [_ancestor_first_run(), second, _reduced_first_run()])
+    assert ok is False
+    assert reasons == [f"review head {OTHER[:12]} is not the current head {HEAD[:12]}"]
+
+
 def test_first_on_head_at_is_the_oldest_counted_first_run_that_names_the_head() -> None:
     """ADR-655: the local CI run must start after this comment; a newer comment never hides an older one."""
     older = _comment(_body(_pass_payload(lanes=_run("a"))), cid=2, user=10, created="2026-09-02T00:00:00Z")

@@ -1,0 +1,414 @@
+"""The class of a head against its last reviewed head and the reduced review's start text (ADR-1193)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from agent_cli import a38
+from agent_cli.a38_errors import RateLimitError
+from agent_cli.a38_head_class import (
+    AHEAD,
+    FULL,
+    MARKDOWN,
+    MAX_STEPS,
+    MERGE,
+    OTHER,
+    SAME,
+    SAME_COMMIT,
+    GitHubReader,
+    GitReader,
+    Imports,
+    Scope,
+    classify,
+    diff_of,
+    imports_of,
+    python_imports,
+    scope_of,
+    script_imports,
+    start_text,
+)
+from agent_cli.a38_review import COMPLIANCE_PROMPT
+
+pytestmark = pytest.mark.no_pg
+
+D, H, P2, BASE, M1, C1 = ("d" * 40, "a" * 40, "2" * 40, "e" * 40, "4" * 40, "c" * 40)
+
+
+class FakeReader:
+    def __init__(self, parents: dict[str, tuple[str, ...] | None], compares: dict[tuple[str, str], tuple]) -> None:
+        self._parents = parents
+        self._compares = compares
+
+    def parents(self, sha: str) -> tuple[str, ...] | None:
+        return self._parents.get(sha)
+
+    def compare(self, earlier: str, later: str) -> tuple[str, list[str] | None]:
+        return self._compares.get((earlier, later), (OTHER, None))
+
+
+def _merge_reader(**changes: tuple) -> FakeReader:
+    compares = {
+        (D, H): (AHEAD, ["src/app.py", "src/base.py"]),
+        (P2, BASE): (AHEAD, []),
+        (P2, H): (AHEAD, ["src/app.py"]),
+        (P2, D): (OTHER, ["src/app.py", "docs/a.md"]),
+    }
+    compares.update({tuple(key.split("_")): value for key, value in changes.items()})
+    return FakeReader({H: (D, P2)}, compares)
+
+
+def test_same_head_and_identical_compare_are_same() -> None:
+    assert classify(FakeReader({}, {}), reviewed=H, head=H, base=BASE) == SAME
+    assert classify(FakeReader({}, {(D, H): (SAME_COMMIT, [])}), reviewed=D, head=H, base=BASE) == SAME
+
+
+def test_markdown_only_change_is_markdown() -> None:
+    reader = FakeReader({}, {(D, H): (AHEAD, ["docs/a.md", "README.md"])})
+    assert classify(reader, reviewed=D, head=H, base=BASE) == MARKDOWN
+
+
+@pytest.mark.parametrize(
+    "compare",
+    [(OTHER, ["src/app.py"]), (AHEAD, None)],
+    ids=["not-contained", "unreadable"],
+)
+def test_unrelated_or_unreadable_change_is_full(compare: tuple) -> None:
+    assert classify(FakeReader({}, {(D, H): compare}), reviewed=D, head=H, base=BASE) == FULL
+
+
+def test_a_clean_merge_of_the_base_is_merge() -> None:
+    assert classify(_merge_reader(), reviewed=D, head=H, base=BASE) == MERGE
+
+
+def test_a_merge_that_changes_a_file_the_branch_never_touched_is_full() -> None:
+    reader = _merge_reader(**{f"{P2}_{H}": (AHEAD, ["src/app.py", "src/other.py"])})
+    assert classify(reader, reviewed=D, head=H, base=BASE) == FULL
+
+
+def test_a_merged_parent_outside_the_base_is_full() -> None:
+    assert classify(_merge_reader(**{f"{P2}_{BASE}": (OTHER, [])}), reviewed=D, head=H, base=BASE) == FULL
+
+
+def test_the_base_itself_as_merged_parent_counts() -> None:
+    assert classify(_merge_reader(**{f"{P2}_{BASE}": (SAME_COMMIT, [])}), reviewed=D, head=H, base=BASE) == MERGE
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [(f"{P2}_{H}", (OTHER, ["src/app.py"])), (f"{P2}_{H}", (AHEAD, None)), (f"{P2}_{D}", (OTHER, None))],
+    ids=["merge-not-ahead", "merge-unreadable", "branch-unreadable"],
+)
+def test_unreadable_merge_facts_are_full(key: str, value: tuple) -> None:
+    assert classify(_merge_reader(**{key: value}), reviewed=D, head=H, base=BASE) == FULL
+
+
+def test_markdown_commit_after_a_merge_is_still_merge() -> None:
+    reader = _merge_reader(**{f"{D}_{C1}": (AHEAD, ["docs/a.md"])})
+    reader._parents = {C1: (H,), H: (D, P2)}
+    reader._compares[(D, C1)] = (AHEAD, ["src/app.py", "docs/a.md"])
+    reader._compares[(H, C1)] = (AHEAD, ["docs/a.md"])
+    assert classify(reader, reviewed=D, head=C1, base=BASE) == MERGE
+
+
+@pytest.mark.parametrize(
+    "own",
+    [(AHEAD, ["src/app.py"]), (AHEAD, None), (OTHER, ["docs/a.md"])],
+    ids=["code", "unreadable", "not-ahead"],
+)
+def test_an_own_commit_that_is_not_markdown_only_is_full(own: tuple) -> None:
+    reader = _merge_reader()
+    reader._parents = {C1: (H,), H: (D, P2)}
+    reader._compares[(D, C1)] = (AHEAD, ["src/app.py"])
+    reader._compares[(H, C1)] = own
+    assert classify(reader, reviewed=D, head=C1, base=BASE) == FULL
+
+
+@pytest.mark.parametrize("parents", [None, (), (D, P2, M1)], ids=["unreadable", "root", "octopus"])
+def test_unreadable_or_odd_parents_are_full(parents: tuple | None) -> None:
+    reader = _merge_reader()
+    reader._parents = {H: parents}
+    assert classify(reader, reviewed=D, head=H, base=BASE) == FULL
+
+
+def test_a_line_longer_than_the_walk_is_full() -> None:
+    chain = [f"{i:040x}" for i in range(1, MAX_STEPS + 3)]
+    parents = {sha: (chain[i + 1],) for i, sha in enumerate(chain[:-1])}
+    compares = {(chain[i + 1], sha): (AHEAD, ["docs/x.md"]) for i, sha in enumerate(chain[:-1])}
+    compares[(chain[-1], chain[0])] = (AHEAD, ["src/app.py"])
+    reader = FakeReader(parents, compares)
+    assert classify(reader, reviewed=chain[-1], head=chain[0], base=BASE) == FULL
+
+
+# --- GitHubReader --------------------------------------------------------------------------------------------------
+
+
+class Api:
+    def __init__(self, answers: dict[str, object]) -> None:
+        self.answers = answers
+
+    def request(self, method: str, path: str, **_kwargs: object) -> tuple[int, object, dict]:
+        answer = self.answers.get(path, (404, {}))
+        if isinstance(answer, BaseException):
+            raise answer
+        status, data = answer
+        return status, data, {}
+
+
+def _files(*names: str) -> list[dict[str, str]]:
+    return [{"status": "modified", "filename": name} for name in names]
+
+
+def test_github_reader_reads_parents() -> None:
+    api = Api({f"/repos/o/r/commits/{H}": (200, {"parents": [{"sha": D}, {"sha": P2}]})})
+    assert GitHubReader(api, "o/r").parents(H) == (D, P2)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (404, {}),
+        (200, []),
+        (200, {"parents": "x"}),
+        (200, {"parents": [{"sha": "nope"}]}),
+        (200, {"parents": ["x"]}),
+        RuntimeError("down"),
+    ],
+    ids=["missing", "not-a-dict", "not-a-list", "bad-sha", "not-an-entry", "error"],
+)
+def test_github_reader_unreadable_parents_are_none(answer: object) -> None:
+    assert GitHubReader(Api({f"/repos/o/r/commits/{H}": answer}), "o/r").parents(H) is None
+
+
+def test_github_reader_refuses_a_malformed_sha_without_asking() -> None:
+    reader = GitHubReader(Api({}), "o/r")
+    assert reader.parents("HEAD") is None
+    assert reader.compare("HEAD", H) == (OTHER, None)
+
+
+def test_github_reader_raises_a_rate_limit() -> None:
+    api = Api({f"/repos/o/r/commits/{H}": RateLimitError("limit", retry_at=None)})
+    with pytest.raises(RateLimitError):
+        GitHubReader(api, "o/r").parents(H)
+
+
+@pytest.mark.parametrize(
+    "data,expected",
+    [
+        ({"status": "ahead", "behind_by": 0, "files": _files("a.py")}, (AHEAD, ["a.py"])),
+        ({"status": "identical", "behind_by": 0, "files": []}, (SAME_COMMIT, [])),
+        ({"status": "ahead", "behind_by": 2, "files": _files("a.py")}, (OTHER, ["a.py"])),
+        ({"status": "diverged", "behind_by": 1, "files": _files("a.py")}, (OTHER, ["a.py"])),
+        ({"status": "ahead", "behind_by": 0}, (AHEAD, None)),
+        ({"status": "ahead", "behind_by": 0, "files": _files(*[f"f{i}" for i in range(300)])}, (AHEAD, None)),
+    ],
+    ids=["ahead", "identical", "behind", "diverged", "no-files", "cut"],
+)
+def test_github_reader_compares(data: dict, expected: tuple) -> None:
+    api = Api({f"/repos/o/r/compare/{D}...{H}": (200, data)})
+    assert GitHubReader(api, "o/r").compare(D, H) == expected
+
+
+def test_github_reader_unreadable_compare_is_other() -> None:
+    assert GitHubReader(Api({}), "o/r").compare(D, H) == (OTHER, None)
+
+
+# --- imports -------------------------------------------------------------------------------------------------------
+
+
+def test_python_imports_resolve_relative_and_absolute_names() -> None:
+    source = "import os\nfrom . import sib\nfrom .mod import x\nfrom ..up import y\nfrom pkg.lib import z\n"
+    names = python_imports(source, "src/agent_cli/file.py")
+    assert {"os", "src.agent_cli", "src.agent_cli.sib", "src.agent_cli.mod", "src.up", "pkg.lib", "pkg.lib.z"} <= names
+
+
+def test_python_imports_of_a_top_level_file_and_a_broken_file() -> None:
+    assert python_imports("from . import x\n", "top.py") == {"x"}
+    assert python_imports("def (:\n", "src/a.py") == set()
+
+
+def test_script_imports_are_relative_paths() -> None:
+    found = script_imports("import a from './a';\nconst b = import('../lib/b');\nimport 'pkg';\n", "web/src/x.ts")
+    assert {"web/src/a.ts", "web/lib/b/index.ts"} <= found
+    assert not any("pkg" in path for path in found)
+
+
+def test_imports_reach_their_files() -> None:
+    py = imports_of("src/agent_cli/a.py", "from . import readme_only\n")
+    assert py.reach("src/agent_cli/readme_only.py")
+    assert py.reach("src/agent_cli/__init__.py")
+    assert not py.reach("src/agent_cli/other.py")
+    ts = imports_of("web/src/x.tsx", "import a from './a';\n")
+    assert ts.reach("web/src/a.tsx") and not ts.reach("web/src/b.tsx")
+    assert imports_of("docs/a.md", "import x") == Imports()
+
+
+# --- GitReader, scope and start text on a real repository ----------------------------------------------------------
+
+
+def _run(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _commit(repo: Path, files: dict[str, str], message: str) -> str:
+    for name, text in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    _run(repo, "add", "-A")
+    _run(repo, "commit", "-q", "-m", message)
+    return _run(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture()
+def history(tmp_path: Path) -> dict[str, object]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _run(repo, "init", "-q", "-b", "develop")
+    _run(repo, "config", "user.email", "t@example.invalid")
+    _run(repo, "config", "user.name", "t")
+    app = "# a\n# b\n# c\nfrom .lib import f\n"
+    _commit(repo, {"pkg/app.py": app, "pkg/lib.py": "def f():\n    return 1\n", "pkg/far.py": "x = 1\n"}, "Base.")
+    _run(repo, "checkout", "-q", "-b", "feature")
+    reviewed = _commit(repo, {"pkg/app.py": app + "VALUE = f()\n"}, "Feature.")
+    _run(repo, "checkout", "-q", "develop")
+    base = _commit(
+        repo,
+        {"pkg/lib.py": "def f():\n    return 2\n", "pkg/far.py": "x = 2\n", "pkg/app.py": app.replace("# a", "# A")},
+        "Develop.",
+    )
+    _run(repo, "checkout", "-q", "feature")
+    _run(repo, "merge", "-q", "--no-edit", "develop")
+    merged = _run(repo, "rev-parse", "HEAD")
+    return {"repo": repo, "reviewed": reviewed, "base": base, "merged": merged}
+
+
+def test_git_reader_on_a_merge(history: dict) -> None:
+    repo, reviewed, merged, base = history["repo"], history["reviewed"], history["merged"], history["base"]
+    reader = GitReader(repo)
+    assert reader.parents(merged) == (reviewed, base)
+    assert reader.parents("0" * 40) is None
+    assert reader.compare(merged, merged) == (SAME_COMMIT, [])
+    assert reader.compare("0" * 40, merged) == (OTHER, None)
+    assert reader.compare(reviewed, merged)[0] == AHEAD
+    assert reader.compare(merged, reviewed)[0] == OTHER
+    assert classify(reader, reviewed=reviewed, head=merged, base=base) == MERGE
+
+
+def test_git_reader_failed_diff_is_unreadable(history: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_cli import a38_head_class
+
+    real = a38_head_class._git
+
+    def broken(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if args[0] == "diff":
+            return subprocess.CompletedProcess(args, 1, "", "boom")
+        return real(repo, *args)
+
+    monkeypatch.setattr(a38_head_class, "_git", broken)
+    assert GitReader(history["repo"]).compare(history["reviewed"], history["merged"]) == (OTHER, None)
+
+
+def test_scope_of_a_merge_names_the_files_and_what_they_import(history: dict) -> None:
+    repo = history["repo"]
+    scope = scope_of(repo, reviewed=history["reviewed"], head=history["merged"], base=history["base"])
+    assert scope.head_class == MERGE
+    assert scope.merges == [{"merge": history["merged"], "branch": history["reviewed"], "base": history["base"]}]
+    assert scope.files == ["pkg/app.py"]
+    assert scope.dependencies == ["pkg/lib.py"]
+    text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=7)
+    assert text.startswith(COMPLIANCE_PROMPT + "\n")
+    assert "reduced review of head" in text and "pull request #7" in text
+    assert "pkg/lib.py" in text and "pkg/far.py" not in text
+    diff = diff_of(repo, scope)
+    assert "return 2" in diff and "x = 2" not in diff
+
+
+def test_scope_of_a_markdown_head(history: dict) -> None:
+    repo = history["repo"]
+    head = _commit(repo, {"docs/a.md": "Text.\n"}, "Docs.")
+    scope = scope_of(repo, reviewed=history["merged"], head=head, base=history["base"])
+    assert (scope.head_class, scope.files) == (MARKDOWN, ["docs/a.md"])
+    assert "only Markdown changed" in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+    assert "Text." in diff_of(repo, scope)
+
+
+def test_scope_of_a_full_head_keeps_the_full_review(history: dict) -> None:
+    repo = history["repo"]
+    head = _commit(repo, {"pkg/app.py": "VALUE = 3\n"}, "Code.")
+    scope = scope_of(repo, reviewed=history["merged"], head=head, base=history["base"])
+    assert scope.head_class == FULL and scope.files == [] and diff_of(repo, scope) == ""
+    text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+    assert "Review the complete diff of this pull request." in text
+
+
+def test_merge_scope_without_files_has_no_diff_and_names_none() -> None:
+    scope = Scope(MERGE, D, H, merges=[{"merge": H, "branch": D, "base": P2}])
+    assert diff_of(Path("/nonexistent"), scope) == ""
+    assert "changed: none." in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+
+
+def test_scope_skips_a_file_the_head_deleted(history: dict) -> None:
+    repo = history["repo"]
+    _run(repo, "checkout", "-q", "develop")
+    base = _commit(repo, {"pkg/lib.py": "def f():\n    return 4\n"}, "Develop again.")
+    _run(repo, "checkout", "-q", "feature")
+    _run(repo, "rm", "-q", "pkg/far.py")
+    _run(repo, "commit", "-q", "-m", "Drop far.")
+    reviewed = _run(repo, "rev-parse", "HEAD")
+    _run(repo, "merge", "-q", "--no-edit", "develop")
+    head = _run(repo, "rev-parse", "HEAD")
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base)
+    assert scope.head_class == MERGE and scope.dependencies == ["pkg/lib.py"]
+
+
+def test_first_parent_walk_stops_at_a_root(tmp_path: Path) -> None:
+    from agent_cli.a38_head_class import _first_parent_merges
+
+    repo = tmp_path / "r"
+    repo.mkdir()
+    _run(repo, "init", "-q")
+    _run(repo, "config", "user.email", "t@example.invalid")
+    _run(repo, "config", "user.name", "t")
+    only = _commit(repo, {"a.txt": "a"}, "Root.")
+    assert _first_parent_merges(repo, "0" * 40, only) == []
+
+
+def test_review_scope_command(history: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    prompt = tmp_path / "prompt.txt"
+    code = a38.main(
+        [
+            "review-scope",
+            "--repo",
+            str(history["repo"]),
+            "--reviewed",
+            history["reviewed"],
+            "--head",
+            history["merged"],
+            "--base-sha",
+            history["base"],
+            "--pr",
+            "9",
+            "--prompt",
+            str(prompt),
+        ]
+    )
+    assert code == 0
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["class"] == MERGE and printed["files"] == ["pkg/app.py"]
+    written = prompt.read_text(encoding="utf-8")
+    assert COMPLIANCE_PROMPT in written and "```diff" in written
+
+
+def test_review_scope_command_without_prompt_or_diff(
+    history: dict, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["review-scope", "--repo", str(history["repo"]), "--reviewed", history["merged"]]
+    assert a38.main([*args, "--head", history["merged"], "--base-sha", history["base"]]) == 0
+    assert json.loads(capsys.readouterr().out)["class"] == SAME
+    prompt = tmp_path / "p.txt"
+    assert a38.main([*args, "--head", history["merged"], "--base-sha", history["base"], "--prompt", str(prompt)]) == 0
+    assert "```diff" not in prompt.read_text(encoding="utf-8")

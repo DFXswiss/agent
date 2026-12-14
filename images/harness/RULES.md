@@ -395,7 +395,9 @@ Operation types and parameter examples:
   identity's commits are signed; prefer such an identity.
   Never write co-author, sign-off or committer lines into a commit message yourself:
   `{"type": "github.list_identities", "params": {}}`
-- `github.merge_base` – bring a pull request up to date with its base: merges the base into the pull request's branch
+- `github.merge_base` – take the base into a pull request when GitHub reports a conflict, the platform names a
+  migration your branch must change, or the owner orders it (never only because the base moved; every merge is a new
+  head to review): merges the base into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose).
@@ -760,6 +762,14 @@ A new head needs a new Review 1 comment before its next full run.
   set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
   only when a person asks you to.
 - A pull request that changes only markdown files runs no suite at all.
+- A later head that only merged the base or only changed Markdown since the last reviewed head gets one reduced review,
+  not two full runs (`docs/a38.md` of DFXswiss/agent, "Reduced review of a later head").
+  In a clone of the head from `github.bundle` (with the base and the last reviewed head), run `agent a38 review-scope
+  --repo <clone> --reviewed <head of the last Review 2> --head <head> --base-sha <base> --pr <n> --prompt <file>`.
+  When it prints the class `merge` or `markdown`, start one review subagent with the text of that file as its prompt
+  and post its defect-free result as the Review 1 comment of the head; the earlier Review 2 stays valid, and the guard
+  decides that from the commits.
+  For the class `full`, run Review 1 and Review 2 in full as before.
 
 ## A task that changes a repository
 
