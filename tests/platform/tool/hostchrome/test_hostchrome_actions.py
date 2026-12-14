@@ -393,8 +393,13 @@ OWNER_OPEN = 1.0
 """When the owner's new tab opens into a `type` of this test: inside its first settling wait (`OWNER_SETTLE`), not
 0.15 s into it, before that wait - then a sleeping bridge held it only about `STILL_SECONDS` and escaped the margin in
 some runs (Review 2 of #1171 at 002ab9b)."""
-OWNER_GAP = 0.3
-"""The longest pause an owner's tab already open may make in asking its site every 50 ms while an operation runs."""
+OWNER_GAP = 0.75
+"""The longest pause an owner's tab already open may make in asking its site every 50 ms while an operation runs. It
+covers the delays a slow runner under coverage and extra load adds by itself - gaps of 0.52 to 0.63 s in a `navigate`
+(Reviews 1 and 2 of #1171), where 0.3 was the next likely failure - and stays well below the pauses it guards against:
+at 3ffb8b6 the open tab stood still about as long as the new one, about a second in a `type` and about 12 s in a
+`navigate`. A bridge that sleeps through its waits or resolves names in place holds up the new tab (`OWNER_MARGIN`) and
+the `navigate` (its bound below), not the open one: its gap stayed below 0.1 s in both simulations (#1177)."""
 
 
 def _first_beat(user_home: Path, url: str, tag: str) -> float:
