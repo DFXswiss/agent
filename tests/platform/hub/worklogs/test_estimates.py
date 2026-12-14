@@ -190,10 +190,16 @@ def test_the_sums_are_bounded_and_never_overflow(board: Board) -> None:
             store.LIVE_MAX,
         )
     most = store.LIVE_MAX * store.LOG_MAX
-    assert _read(board, children[0])[0] == {"original": store.ESTIMATE_MAX, "remaining": store.ESTIMATE_MAX,
-                                             "spent": most}
-    assert _sums(board, story)[0] == {"original": 3 * store.ESTIMATE_MAX, "remaining": 3 * store.ESTIMATE_MAX,
-                                      "spent": 3 * most}
+    assert _read(board, children[0])[0] == {
+        "original": store.ESTIMATE_MAX,
+        "remaining": store.ESTIMATE_MAX,
+        "spent": most,
+    }
+    assert _sums(board, story)[0] == {
+        "original": 3 * store.ESTIMATE_MAX,
+        "remaining": 3 * store.ESTIMATE_MAX,
+        "spent": 3 * most,
+    }
 
 
 @switched_off

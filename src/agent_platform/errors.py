@@ -541,9 +541,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--remaining` sets the remaining estimate and `--leave` leaves it: name at most one of them; nothing was "
         "logged."
     ),
-    ("invalid_argument", "note_length"): (
-        "A note of a work log has 1 to 500 characters; nothing was logged."
-    ),
+    ("invalid_argument", "note_length"): ("A note of a work log has 1 to 500 characters; nothing was logged."),
     ("invalid_argument", "started_invalid"): (
         "`--started` is a time like `2026-12-14T08:00:00.000Z` (UTC, with milliseconds); nothing was logged."
     ),

@@ -55,9 +55,7 @@ def _race(board: Board, task: str, first: Callable[[Any], None], second: Callabl
 
 def _void_now(worklog: str, user: str) -> Callable[[Any], None]:
     def run(connection: Any) -> None:
-        connection.execute(
-            "UPDATE hub.work_log SET voided_at = now(), voided_by = %s WHERE id = %s", (user, worklog)
-        )
+        connection.execute("UPDATE hub.work_log SET voided_at = now(), voided_by = %s WHERE id = %s", (user, worklog))
 
     return run
 
@@ -83,9 +81,7 @@ def test_two_edits_of_one_log_replace_it_once(board: Board) -> None:
     writer = board.scene.writer
     task = capture(board, writer)
     worklog = log(board, writer, task, 3600)["worklog"]["worklog_id"]
-    found = _race(
-        board, task, _void_now(worklog, writer.id), lambda: logged(writer, task, 600, replaces_id=worklog)
-    )
+    found = _race(board, task, _void_now(worklog, writer.id), lambda: logged(writer, task, 600, replaces_id=worklog))
     assert found == VOIDED
     assert spent(board, task) == 0
     assert board.rows("SELECT count(*) FROM hub.work_log WHERE task_id = %s", task) == [(1,)]
@@ -106,9 +102,7 @@ def test_a_void_beside_an_edit_of_one_log_counts_nothing_twice(board: Board) -> 
             (worklog,),
         )
 
-    found = _race(
-        board, task, edit, lambda: writer.browser.post(f"/v1/tasks/{task}/worklogs/{worklog}/void", json={})
-    )
+    found = _race(board, task, edit, lambda: writer.browser.post(f"/v1/tasks/{task}/worklogs/{worklog}/void", json={}))
     assert found == VOIDED
     assert spent(board, task) == 600
 

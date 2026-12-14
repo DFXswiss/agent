@@ -277,7 +277,9 @@ def _sums(reader: object, name: str) -> dict[str, Any]:
     return {key: shown(found[key]) for key in ("original", "remaining", "spent")}
 
 
-def estimate(account: Account, task: str, *, original: str | None = None, remaining: str | None = None) -> dict[str, Any]:
+def estimate(
+    account: Account, task: str, *, original: str | None = None, remaining: str | None = None
+) -> dict[str, Any]:
     """`task estimate` (module docstring)."""
     body: dict[str, Any] = {}
     if original is not None:
@@ -338,7 +340,9 @@ def register(tree: Tree) -> None:
         then="agent-platform task worklogs --task <task_id>",
     )
     sub.add_argument("--task", required=True)
-    sub.add_argument("--time", required=True, help="how long: 2w 3d 4h 30m (a day is 8h, a week 5d); a number is minutes")
+    sub.add_argument(
+        "--time", required=True, help="how long: 2w 3d 4h 30m (a day is 8h, a week 5d); a number is minutes"
+    )
     sub.add_argument("--started", help="from when, YYYY-MM-DDTHH:MM:SS.mmmZ (default now)")
     sub.add_argument("--user", help="whose work (default yours; another person's needs an admin)")
     sub.add_argument("--remaining", help="set the remaining estimate to this (default: lowered by --time)")
@@ -351,7 +355,7 @@ def register(tree: Tree) -> None:
         work.command(_worklogs),
         "the work logs of a task with their notes, or with --void the void of one",
         writes=True,
-        example="agent-platform task worklogs --task <task_id> [--void <worklog_id> [--remaining 2h]]",
+        example="agent-platform task worklogs --task <task_id> [--void <worklog_id>]",
         words="zeitbuchungen arbeitsprotokoll erfasste zeit stornieren worklogs time logged void remove",
         then="agent-platform task estimate --task <task_id>",
     )

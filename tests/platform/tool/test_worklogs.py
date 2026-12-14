@@ -112,7 +112,11 @@ def test_a_duration_is_read_in_the_units_of_work(text: str, seconds: int) -> Non
     assert worklogs.seconds_of(text, low=0, high=worklogs.ESTIMATE_MAX) == seconds
 
 
-@pytest.mark.parametrize("text", ["", "h", "1x", "1.5h", "-1h", "1 h 2", "1h,2m", "9999999999m", "１h"])
+@pytest.mark.parametrize(
+    "text",
+    # the last two: a fullwidth and an Arabic-Indic digit one, digits of other scripts that `\d` would take
+    ["", "h", "1x", "1.5h", "-1h", "1 h 2", "1h,2m", "9999999999m", chr(0xFF11) + "h", chr(0x0661) + "h"],
+)
 def test_a_duration_out_of_form_is_refused(text: str) -> None:
     with pytest.raises(PlatformError) as error:
         worklogs.seconds_of(text, low=0, high=worklogs.ESTIMATE_MAX)
@@ -198,8 +202,11 @@ def test_log_work_refuses_what_it_cannot_send(paired: Account, double: Double) -
 @pytest.mark.parametrize(
     ("status", "body", "reason"),
     [
-        (413, {"error": "quota_exceeded", "detail": {"quota": {"scope": "task", "limit": 2000, "used": 2000}}},
-         "worklog_limit"),
+        (
+            413,
+            {"error": "quota_exceeded", "detail": {"quota": {"scope": "task", "limit": 2000, "used": 2000}}},
+            "worklog_limit",
+        ),
         (409, {"error": "conflict", "detail": {"reason": "voided"}}, "worklog_voided"),
         (403, {"error": "forbidden"}, "worklog_not_yours"),
         (413, {"error": "quota_exceeded", "detail": {"quota": {"scope": "org", "limit": 1, "used": 1}}}, None),

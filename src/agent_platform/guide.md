@@ -459,7 +459,8 @@ agent-platform task log-work --task <task_id> --time "1h 30m" --note "reproduced
 # times are 2w 3d 4h 30m (a day is 8h, a week 5d; a bare number is minutes); the remaining estimate is lowered by the
 # logged time unless --remaining sets it or --leave leaves it; --started (default now), --user (another person's work
 # needs an admin); --replaces <worklog_id> corrects a log (the old one is voided); the note is sealed here
-agent-platform task worklogs --task <task_id> [--void <worklog_id> [--remaining 2h]]   # the logs with their notes
+agent-platform task worklogs --task <task_id> [--void <worklog_id>]   # the logs with their notes, or void one
+# a void leaves the remaining estimate unless --remaining <time> sets it in the same step
 agent-platform task estimate --task <task_id>   # the task's time and the hub's sums over its children
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
