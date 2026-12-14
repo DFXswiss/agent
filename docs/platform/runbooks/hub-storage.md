@@ -183,6 +183,7 @@ How it runs:
   Removing 45,000 superseded chunks (59 GB) took 247 s; a batch of 20 held the lock 48 ms on average (p99 170 ms, at
   most 1.3 s), and the writer waited 18 ms on average (p99 104 ms, at most 1.3 s).
   Every other class held it at most 12 ms on average a batch (p99 at most 36 ms).
+  The wait of the hub's writers for such a batch (up to 1.3 s above) is open under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 9).
 - Before a class removes anything it reads all of its keys once (one scan, about as long as its dry run: 11 s for
   the chunks above, 19 s for the queue versions); then only the deletes hold the lock.
 - Output, one JSON line each: `{"before": {database, tables, kinds}}`, then per class the dry run's

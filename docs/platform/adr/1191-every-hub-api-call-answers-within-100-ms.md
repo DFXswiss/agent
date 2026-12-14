@@ -27,7 +27,7 @@ The incident that led to it, as measured on 2026-12-14:
 What exists at the time of this decision and bears on the rule:
 
 - The pool of the hub process, opened by `agent_hub.app` with `agent_hub.db.pool.open_pool`: 10 connections (the default `max_size` of `open_pool`) and 30 s of waiting for one (`agent_hub.app.POOL_OPEN_TIMEOUT_SECONDS`, passed to `open_pool` as `timeout`, which is the pool's wait for a connection as well as the wait of its opening).
-- The hub's own time of an API answer in the header `Server-Timing: hub;dur=<ms>` (`agent_hub.http.headers`): it is taken when the response starts, before the body is sent.
+- The hub's own time of an API answer to a signed-in caller of a route that needs a signed caller in the header `Server-Timing: hub;dur=<ms>` (`agent_hub.http.headers`): it runs from the request's arrival at that middleware until the response starts, before the body is sent; an anonymous answer and every answer of a route open to anonymous callers name none (06-web.md section 12.2a).
 - The page budget (`CONTRIBUTING.md`, "Every page within 100 ms"; 06-web.md section 12.2a): a held page shows its content within 100 ms, and every request it waits for answers within 50 ms at the hub, checked by the volume gate for the pages of `HELD`.
 - A statement timeout of 10 s for the task queries with `query`, `tz` or `group` (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md section 4.6](../spec/03-api.md#46-tasks-and-sessions), [ADR-906](906-work-management.md) §6).
 - Tests, most of them marked `timing`, that hold single routes or the work behind them to time bounds, most of them longer than 100 ms or taken as a percentile; section 9 lists them.
@@ -50,7 +50,7 @@ Everything between start and end counts: the time the request waits inside the h
 It is taken per route and for every single request.
 Only the time of the network before the request line and headers reached the hub and after the last byte was handed to the transport does not count.
 A median, a 95th or a 99th percentile is only an aid for reports, never the bound.
-The header `Server-Timing` ends at the start of the response, so it is narrower than this measure and does not show that a call holds the rule.
+The header `Server-Timing` ends at the start of the response, so it is narrower than this measure and does not show that a call holds the rule; an anonymous answer and every answer of a route open to anonymous callers carry no such header at all.
 
 ### 3. Scope
 
@@ -174,6 +174,9 @@ Texts:
 - [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (status Proposed): it states a test of the 95th percentile below 100 ms and an alert at the 95th percentile for its routes.
   At the time of this decision neither its routes nor that test, the histogram `agent_hub_pulls_read_seconds` or the alert exist in the code (no route of `src/agent_hub` serves `pulls`, and the name of the histogram appears in no file of `src/` or `tests/`).
 - [07-testing.md](../spec/07-testing.md) PERF-06: the hub's health may take 1 s at the 95th percentile.
+- [The runbook of the hub's storage](../runbooks/hub-storage.md) (`agent-hub storage-cleanup`, `agent_hub.storage.classes`, a manual step of the operator): a batch that lifts the refuse-change trigger of an archive table or of `hub.row_history` holds a SHARE ROW EXCLUSIVE lock on that table until its commit.
+  Meanwhile the hub's own moves into that archive and every kept update of a table with a `hub.keep_row()` trigger wait for it.
+  The runbook states the measured wait of such a writer: 18 ms on average, 104 ms at the 99th percentile, at most 1.3 s; the cleanup's own bound of 2 s (`DEFAULT_LOCK_TIMEOUT_MS`) bounds only its wait for the lock, not the wait of the hub's writers.
 
 Settings of the hub without a text of the specification:
 
@@ -181,15 +184,15 @@ Settings of the hub without a text of the specification:
 - The read log: a repeated read waits up to 30 s until the first row of its key is stored (`agent_hub.http.readlog.FIRST_WAIT_SECONDS`).
 - `GET /v1/health` waits up to 2 s for a connection (`agent_hub.health.routes.PROBE_TIMEOUT_SECONDS`).
 - Advisory locks: the hub takes transaction-level advisory locks (`pg_advisory_xact_lock`) at 55 places of the Python code of `src/agent_hub` and in two triggers of migration `20261212172315_issue_types`.
-  No request path sets a `lock_timeout` (it is set only by backup, restore, migration and storage reclaim), so a request waits for such a lock without a bound; only the statements of a task query end at their statement timeout of 10 s.
-  The audit lock `AUDIT_LOCK` is taken by `agent_hub.audit.chain.append_audit` (chain.py:276), which the write audit and the first read of every read-log key run, so every request may wait for it; it is also taken at attention/store.py:253 and :338, automerge/store.py:769, capacity/marks.py:331, capacity/rebalance.py:106, capacity/stuck.py:273, contexts/watch.py:872 and :1104.
+  No request path sets a `lock_timeout` (it is set only by backup, restore, migration, storage reclaim and storage cleanup), so a request waits for such a lock without a bound; only the statements of a task query end at their statement timeout of 10 s.
+  The audit lock `AUDIT_LOCK` is taken by `agent_hub.audit.chain.append_audit` (chain.py:276), which the write audit and the first read of every read-log key run, so every request may wait for it; it is also taken at attention/store.py:253 and :338, automerge/store.py:769, capacity/marks.py:331, capacity/rebalance.py:106, capacity/stuck.py:273, contexts/watch.py:880 and :1112.
   Further `AUDIT_LOCK` places: failover/sweep.py:306 and :347, failover/watchdog.py:184, handling/settings.py:106, milestones/service.py:673 and :738, models/access.py:744, operations/jobs.py:47, operations/register.py:915, sessions/overflow.py:124, whiteboards/projection.py:134.
-  The other locks, each a global key or a key per organization, workgroup, task, user or subject: `ACCESS_LOCK` models/access.py:745; `PAIRING_LOCK` agents/store.py:213 and :373; `ATTACHMENT_LOCK` attachments/store.py:98; `EVENT_BATCH_LOCK` audit/eventbatch.py:77; `CHECKPOINT_LOCK` audit/jobs.py:33; `MIGRATE_LOCK` backup/restore.py:885 and db/migrate.py:243.
-  Also `hub.fx_rate` billing/fx.py:111, `hub.price_list` billing/prices.py:238, `hub.market_price` consumption/prices.py:140, `EPOCH_LOCK` community/distribution.py:76, `MESSAGE_LOCK` community/store.py:339, `CONTEXT_LOCK` and `COMMIT_LOCK` contexts/store.py:337 and :448, `PROMPT_LOCK` contexts/watch.py:865, tasks/queue.py:230 and tasks/service.py:780.
+  The other locks, each a global key or a key per organization, workgroup, task, user or subject: `ACCESS_LOCK` models/access.py:745; `PAIRING_LOCK` agents/store.py:213 and :373; `ATTACHMENT_LOCK` attachments/store.py:98; `EVENT_BATCH_LOCK` audit/eventbatch.py:77; `CHECKPOINT_LOCK` audit/jobs.py:33; `MIGRATE_LOCK` backup/restore.py:869 and db/migrate.py:274.
+  Also `hub.fx_rate` billing/fx.py:111, `hub.price_list` billing/prices.py:375, `hub.market_price` consumption/prices.py:140, `EPOCH_LOCK` community/distribution.py:76, `MESSAGE_LOCK` community/store.py:339, `CONTEXT_LOCK` and `COMMIT_LOCK` contexts/store.py:336 and :447, `PROMPT_LOCK` contexts/watch.py:873, tasks/queue.py:230 and tasks/service.py:780.
   Also `TASK_CREATE_LOCK` events/store.py:298, the CI check key events/store.py:410, `hub.host.<id>` hostbridge/service.py:213, `hub.loki.query` loki/service.py:60, `PLATFORM_LOG_LOCK` platform/log.py:221, the sync key pulls/sync.py:136, `hub.repo_watch` repos/store.py:194, `OWNER_LOCK` sessions/model_retry.py:56 and the day key telemetry/store.py:77.
   Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:44 and :70, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
   A lock taken only by a job still makes a request that takes the same lock wait (section 3).
-  The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at commit 2850bfc, the state of `develop` this decision was written against, and the lock keys and modules stay the way to find them when lines move.
+  The places are given as file and line of `src/agent_hub`, as the repository's documents cite code elsewhere; they hold at commit 99cda77 of `develop`, whose `src/` this pull request carries unchanged, and the lock keys and modules stay the way to find them when lines move.
 
 Tests that hold a hub route, or the work behind it, to a bound that does not fit the rule; all but `tests/platform/hub/stream/test_latency.py` are marked `timing`:
 
