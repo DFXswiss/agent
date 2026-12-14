@@ -1167,8 +1167,7 @@ A work VM whose start failed is
 requested again on the session's own device, a child session whose start failed gets no attempt elsewhere, a session
 that already worked and whose resume failed is neither avoided nor counted, and an operator's chosen device that the failed start was on is avoided like any other (`core.choose(preferred=...,
 avoid=...)`, the log names `preferred=<device>:avoided`).
-The targets of ADR-631 (a move, a child, a
-handed run) are judged without point (7): their own room test decides.
+The targets of ADR-631 (a move, a child) are judged without point (7): their own room test decides.
 The fit also
 gives the countdown estimate and nothing else: a running VM of the workgroup with room 2500 ms, a stopped one
 6500 ms, a new VM with `pool_ready > 0` 3000 ms else 8000 ms.
@@ -1344,8 +1343,7 @@ Booked is every open `release_requested` mark
 whose target it is, every main session a move created there without a VM yet - each with at least the task's need
 stored at the request (`session.release_need_mib`: its work VMs and its waiting starts, so the start that caused a cut
 stays booked after the device withdrew it) -, every child placed there whose start
-its device has not reported, every handed test run and CI check that has not started or started less than 15 s
-before the device's last heartbeat or connect (before, its VM is in no capacity sample).
+its device has not reported (no test run or CI check is handed to a device since the ADR-631, addendum of 2026-12-12).
 The room is computed before
 the global audit lock; under it only the bookings are read again and the mark or booking is written, so two hub
 processes never count the same room twice.
@@ -1866,8 +1864,7 @@ names its own in `combination_detail` (below).
   `agent.codex-app-server` respectively `agent.antigravity-cli` (only with an attested golden), at creation, retry,
   follow-up, transition, reschedule, wake, a capacity move and the failover sweep (§4.6.5; waiting with
   `scheduler.waiting ... detail=device_runtime` in the placement log).
-  A test run or CI check handed off a device runs
-  no agent program and is handed without that filter.
+  No test run or CI check is handed off a device (ADR-631, addendum of 2026-12-12).
   While no device announces the runtime the session **waits**: it
   stays `requested` (task scheduling reason `combination_unavailable`, category waiting for device) and is shown with
   `combination_detail` `device_runtime`; it is placed once a device announces the runtime.
@@ -3753,7 +3750,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: `metric_sample`
 - `item_kind`: `job_memory` **(JOB-TIMELINE)**
   - Body: `{job_id,run_id,workvm_id,session_id,started_at,ended_at,interval_ms,step_ms,peak_bytes,oom_kills,samples}` (the memory and CPU timeline of one ended job of a work VM;
-    its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample, or the device is the one the hub handed a `test.run` or CI check of that session to, open or ended, `handover.runs.handled_for`)
+    its session runs on the device, or for a CI check's job is a session of an assigned workgroup that registered the pull request, as for a `workvm` sample; no device reports a job of another device's session, since no run is handed, ADR-631, addendum of 2026-12-12)
   - Effect: `job_memory` (the first report of a job counts)
 - `item_kind`: `orchestrator_claim` **(ADR-320 §4)**
   - Body: `{session_id,pairing_id,claim:"claimed"|"missing",kept,outcome,at}` (`outcome`: an error code of the last restore the hub ordered, or null)
@@ -3958,7 +3955,8 @@ JSON bodies except tar streams.
     `&changes=true` (with `replace=true`, guest change `HOT-52-import-changes`, HOT-52 stage 4): the archive holds only changes - first member `.agent-import-changes.json` `{expect: {path: blob|null}, delete: [path]}`, then the written files;
     a file that is not as expected is `409 state_conflict` and nothing changes (a change of the session during the moves that follow is `409 state_conflict` too, with the earlier moves done: the runner then imports the whole tree); files it does not name are never opened
 - Endpoint: `POST /v1/sessions/{id}/files/export`
-  - Request → Response: `{dir,paths?:[…],known?:[…],head?,exclude?}` → `application/x-tar` + header `X-Manifest-Sha256`; `exclude` (`CHECKPOINT-EXCLUDE`, ADR-072 addendum 2026-12-12): the hub's rule for an export into the hub's storage (the copy of a handed-over `test.run`), whose entries - and the files the listed screenshot tools wrote - are neither sent nor listed;
+  - Request → Response: `{dir,paths?:[…],known?:[…],head?,exclude?}` → `application/x-tar` + header `X-Manifest-Sha256`; `exclude` (`CHECKPOINT-EXCLUDE`, ADR-072 addendum 2026-12-12): the hub's rule for an export into the hub's storage (no runner orders one since the ADR-631, addendum of 2026-12-12: a `test.run` is never handed over),
+    whose entries - and the files the listed screenshot tools wrote - are neither sent nor listed;
     regular files only, symlinks are reported in the manifest as skipped; each manifest file names its `mode` (`100755` when its owner execute bit is set, else `100644`; HOT-62); `head` (ADR-390): only the first `head` bytes of each file, the manifest's size and sha256 of the bytes sent
 - Endpoint: `POST /v1/sessions/{id}/context/export`
   - Request → Response: `{workspace_max_bytes,transcript_max_bytes,trees?,exclude?}` → `application/x-tar`: context archive v1 (ADR-072 §2 and addendum 2026-12-12: `context.json`, `transcript/…`, never the workspace - the hub stores no copies of code;
@@ -4985,9 +4983,9 @@ Texts a person or a session writes for a reader are no file contents and stay: t
 - `operation.result`: `github.get_pull_request` keeps every file's `path`, `status`, `additions`, `deletions`, never its `patch` (git holds the code: `github.checkout` or `github.bundle` of the head show it again); `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log` and `cut` with `excerpt_count` instead of `excerpts`;
   `host.exec` and `host.applescript` the sizes, flags and `stdout_sha256`/`stderr_sha256` instead of the output; `host.browser.*` the page's `ok`, `error`, `url`, `title` and `truncated` with `snapshot_sha256`, `value_sha256` and `image_format`/`image_sha256` instead of the snapshot, the evaluated value and the picture (a result answered from it has an empty snapshot and value,
   no picture and `truncated`); `host.file` a read's `content_sha256` instead of `content`; `web.request` status, headers, `body_bytes` and `body_sha256` instead of `body`; `test.run` its result without `tail`.
-- `test.run` and `workvm.run`: no `tail` and no `output` (only `output_bytes`; a longer output is the run's `log` object), `command` reduced as above (`""` when the first word is no plain word) with `command_bytes`, `command_sha256` and `command_lines` of the whole command.
+- `test.run` and `workvm.run`: no `tail` and no `output` (only `output_bytes`; the run's `log` names only the size of a longer output and where it stays, ADR-080, addendum of 2026-12-12), `command` reduced as above (`""` when the first word is no plain word) with `command_bytes`, `command_sha256` and `command_lines` of the whole command.
 
-A result another device stored reaches a session in its stored form: the original of a duplicate on another device and a `test.run` handed to another device (ADR-631 §8) answer without the content, every missing content marked (an output or a body empty and `truncated`, a pull
+A result another device stored reaches a session in its stored form: the original of a duplicate on another device answers without the content (no `test.run` is handed to another device since the ADR-631, addendum of 2026-12-12), every missing content marked (an output or a body empty and `truncated`, a pull
 request whose patches were left out `truncated` - the stored form sets it -, a job's excerpts empty and `cut`, a
 `host.file` read's content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that
 ran it).

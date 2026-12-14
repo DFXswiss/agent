@@ -209,8 +209,8 @@ Since E-66 (section 7) every "go", "pruned" and "retention" of this section mean
   The full content stays in the session's
   transcript, its workspace and git.
   **`workvm.run`** kept the first 2048 and the last characters of a job's output
-  (8192 in all) until the addendum of 2026-12-12, since which it keeps none of it (only its size); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
-  newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
+  (8192 in all) until the addendum of 2026-12-12, since which it keeps none of it (only its size); a longer output was captured whole as the run's log object (ADR-080) until then - since the
+  addendum "no copies of code" below no log is stored, and the logs stored before go 30 days after their task closed (part 2).
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
   none of them; the caps and the reduction act on everything new.
@@ -711,7 +711,7 @@ section 1) stays the owner's decision under rule E-66.
 
 Owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git".
 From then on `hub.context_object` and `hub.context_chunk` grow by checkpoints only: the hub takes no object of kind `log` (the full output of a test run, a work VM job, a job on a Mac or a CI check; ADR-080, addendum) and none of kind `workspace` (the copy of a workspace or head archive a handed test run or CI check carried; ADR-631, addendum).
-A `workvm.run` event keeps the head and tail of its output as before (section on events above); a longer output is no longer captured, its event names only the size and that the output stays on the job's machine.
+A `workvm.run` event keeps no output (section on events above); its event names only the size of the output and that it stays on the job's machine.
 The logs and workspace copies stored before stay (E-66) and are counted in the figures above; the log quota and the log limit of section B (`AGENT_HUB_LOG_*`) bound nothing any more.
 
 ## Deviation from DESIGN.md
@@ -743,7 +743,7 @@ checkpoint carries (the transcript with its tool results and tool inputs, [ADR-0
 2. **Runs.**
    `test.run` and `workvm.run` events carry no output (`tail`, `output`), only its size, and the command's
    program name as above with the whole command's size, SHA-256 and line count.
-   A longer output is still kept as the run's `log` object; that object is outside this addendum.
+   A longer output is no longer kept as a `log` object either (addendum "no copies of code" above).
 3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
    through the hub's memory only.
 4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on

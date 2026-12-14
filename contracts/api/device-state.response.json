@@ -1372,7 +1372,7 @@
         },
         "contexts": {
           "type": "object",
-          "description": "ADR-111 addendum \"a refused checkpoint stores nothing\": the hub's limits of one checkpoint and of one log (AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES, AGENT_HUB_LOG_MAX_OBJECT_BYTES). A hub that sends it accepts size in PUT /v1/device/contexts/{object}/chunks/{index} and refuses an object declared above its limit at its first chunk; the runner sends size only to such a hub. Absent from older hubs",
+          "description": "ADR-111 addendum \"a refused checkpoint stores nothing\": the hub's limit of one checkpoint (AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES); log_max_object_bytes is still sent for older runners and bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12). A hub that sends it accepts size in PUT /v1/device/contexts/{object}/chunks/{index} and refuses an object declared above its limit at its first chunk; the runner sends size only to such a hub. Absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1383,7 +1383,8 @@
               "$ref": "../common.json#/$defs/count"
             },
             "log_max_object_bytes": {
-              "$ref": "../common.json#/$defs/count"
+              "$ref": "../common.json#/$defs/count",
+              "description": "AGENT_HUB_LOG_MAX_OBJECT_BYTES, still sent for older runners; bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12)"
             },
             "exclude": {
               "$ref": "../guest/objects.json#/$defs/context_exclude",
