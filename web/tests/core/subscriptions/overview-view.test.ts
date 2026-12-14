@@ -1,11 +1,17 @@
 // U-WEB-subscriptions (KOR-68, calm pages ADR-796): how the landing page of "My subscriptions" presents the hub's
 // figures – the hub's order "least free first", the one word a row says about its use, the login a row offers and the
-// figures the page opens with. Every share and count is the hub's; the page counts only who asks the owner to act.
+// figures the page opens with. Every share and count is the hub's, also who asks the owner to act (`owner_requests`).
 import { describe, expect, it } from 'vitest';
-import { leastFreeFirst, overviewCounts, rowAction, rowState } from '../../../src/core/subscriptions/overview-view';
+import {
+  leastFreeFirst,
+  overviewCounts,
+  rowAction,
+  rowState,
+  waiting,
+} from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
-import { account, answer, entry, factor, figure, headline, iso, part, ranked, section, variant } from './answer';
+import { account, answer, asked, entry, factor, figure, headline, iso, part, ranked, section, variant } from './answer';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 
@@ -85,9 +91,12 @@ function page() {
     { headline: headline(41.5, 3, NOW), counted: 6, usable: 2, next_release: null },
   );
   const view = section('view', [part('view', 90), part('unlisted', null, 'unmeasured')]);
+  // the hub's `owner_requests` in the order of its rows (own records, token files): every own record it verifies
+  // whose need names a blocker - also the one the browser has not listed yet - and the token file that cannot be read
   const summary = parseSummary(
-    answer(
+    asked(
       NOW,
+      ['asking', 'checked', 'refused', 'unlisted', 'operator:file'],
       variant(NOW, subs, {
         sections: [workspace, view],
         orders: {
@@ -97,7 +106,7 @@ function page() {
       }),
     ),
   );
-  return { found: entries(rows, summary.general), variant: summary.general };
+  return { found: entries(rows, summary.general), variant: summary.general, asking: summary.asking };
 }
 
 describe('the rows of the overview', () => {
@@ -157,20 +166,58 @@ describe('the rows of the overview', () => {
   });
 });
 
+describe('the subscriptions waiting for their owner', () => {
+  it('are the listed ones the hub names, the least free first', () => {
+    const { found, variant: general, asking } = page();
+    // the hub's keys the page lists (the record the browser has not listed yet is left out, as `entries` leaves it
+    // out), in the order of the page; the browser adds none of its own
+    expect(waiting(found, general, asking).map((entry) => entry.row.key)).toEqual([
+      'checked',
+      'asking',
+      'operator:file',
+      'refused',
+    ]);
+    // the summary is read apart from the list: a need that arrived or ended between both reads is the hub's word
+    // all the same
+    expect(waiting(found, general, ['usable']).map((entry) => entry.row.key)).toEqual(['usable']);
+    expect(waiting(found, general, [])).toEqual([]);
+  });
+
+  it('are the rows whose status asks when an older hub names none', () => {
+    const { found, variant: general } = page();
+    expect(waiting(found, general, null).map((entry) => entry.row.key)).toEqual([
+      'checked',
+      'asking',
+      'operator:file',
+      'refused',
+    ]);
+  });
+});
+
 describe('the figures of the overview', () => {
   it("are the hub's totals of DFX Workspace, the listed subscriptions and who asks the owner to act", () => {
-    const { found, variant: general } = page();
-    const counts = overviewCounts(found, general);
+    const { found, variant: general, asking } = page();
+    const counts = overviewCounts(found, general, asking);
     expect(counts.all).toBe(12);
     expect(counts.workspace).toMatchObject({ counted: 6, usable: 2, headline: { freePercent: 41.5 } });
     // one only to look at is listed; the one the browser has not listed yet is not counted
     expect(counts.view).toBe(1);
+    // "Action needed" is the number of the waiting list's entries, whatever the hub names
     expect(counts.asking).toBe(4);
+    for (const keys of [asking, ['usable'], [], null]) {
+      expect(overviewCounts(found, general, keys).asking).toBe(waiting(found, general, keys).length);
+    }
+    expect(overviewCounts(found, general, ['usable']).asking).toBe(1);
   });
 
   it('has neither a total nor a count without the sections', () => {
     const summary = parseSummary(answer(NOW, variant(NOW, [account('a')])));
     const found = entries([row('a')], summary.general);
-    expect(overviewCounts(found, summary.general)).toEqual({ all: 1, workspace: null, view: 0, asking: 0 });
+    expect(overviewCounts(found, summary.general, summary.asking)).toEqual({
+      all: 1,
+      workspace: null,
+      view: 0,
+      asking: 0,
+    });
   });
 });

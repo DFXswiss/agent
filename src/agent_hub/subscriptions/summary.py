@@ -62,6 +62,10 @@ where its sample or one of its `thresholds` changes), null for a step in which n
 in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
 transaction (`read`) and computes afterwards (`compute`).
 
+**Requests** (`owner_requests`, once for both variants): the keys of the subscriptions that ask the caller to act
+(`owner_keys`) and their number, the figure "Action needed" of the page and its list "Waiting for your login or check";
+the tile "Needs a decision" counts by the same rule (`owner_requests`).
+
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
 left for Fable counts). Times are those of the hub's clock (`at`).
 """
@@ -239,6 +243,12 @@ class Row:
     deferred_until: int | None = None
     """The end of the hub's deferral of a token file in the state `deferred` (its `until`), also on a record that takes
     the file's reading: the preview counts it from then on (`outlook`); None otherwise."""
+    asks: bool = False
+    """It asks the caller to act (`owner_keys`): an own record the hub verifies whose need names a blocker
+    (`store.need_of`: a login or the provider's check for humans, also the login a record the provider refuses needs;
+    one the platform logs in itself has none), or a token file that cannot be read (its operator logs it in on the
+    device). A record that takes a token file's reading keeps its own; a subscription of another owner never asks
+    the caller."""
 
 
 def _order(window: Window) -> tuple[int, str]:
@@ -307,6 +317,7 @@ def file_row(entry: dict[str, Any]) -> Row:
         by_file=True,
         blocked=state == limits.BLOCKED,
         deferred_until=until if state == limits.DEFERRED else None,
+        asks=not entry["readable"],
     )
 
 
@@ -1147,6 +1158,7 @@ def _records(
                 name=query.names.get(record) if known else None,
                 entry=None,
                 blocked=_blocked(held.get(own if item["primary"] else record)),
+                asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
             )
         )
     return rows
@@ -1366,23 +1378,21 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     return Inputs(rows, records, files)
 
 
+def owner_keys(rows: Sequence[Row]) -> list[str]:
+    """The keys of the subscriptions that ask the caller to act (`Row.asks`), in the order of the rows: the one set
+    behind the figure "Action needed" and the list "Waiting for your login or check" of the page (`owner_requests` of
+    `GET /v1/me/subscriptions/summary`) and behind the tile "Needs a decision" (`owner_requests`)."""
+    return [row.key for row in rows if row.asks]
+
+
 def owner_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
     """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
-    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): every own record
-    the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans, also the
-    login a record the provider refuses needs, `store.need_of`; one the platform logs in itself has none), and for the
-    holder of the role `operator` every token file of a granted organization that cannot be read (its operator logs it
-    in)."""
-    stored = owner_records(connection, user)
-    verdicts = verdict_rule.verdicts(connection, user, stored, platform)
-    # the need as `GET /v1/me/subscriptions` names it (`store.need_of`), so the tile and the list agree
-    records = sum(
-        1
-        for row in rows_for(connection, user, now, stored)
-        if verdicts.get(UUID(row["id"])) == VERIFIED and row["need"] is not None and row["need"]["blocker"] is not None
-    )
-    files = sum(1 for entry in _files(connection, _granted(connection, user, platform), now) if not entry["readable"])
-    return records + files
+    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): `owner_keys`
+    of the caller's records and, for the holder of the role `operator`, the token files of the granted organizations.
+    Without the keys of the sealed names no token file is matched to a record, and the subscriptions of other owners
+    are not read: they never ask the caller."""
+    records = _records(connection, user, Query({}, None), now, platform)
+    return len(owner_keys(subscription_rows(records, _files(connection, _granted(connection, user, platform), now))))
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:
@@ -1401,8 +1411,10 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     if course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
         charts = {**course_charts(course, countable, lines_of(rows, at), query.span, at)}
+    asking = owner_keys(rows)
     return {
         "at": when(at),
+        "owner_requests": {"count": len(asking), "subscriptions": asking},
         "general": variant(rows, False, at, charts[False], query.ahead),
         "fable": variant(rows, True, at, charts[True], query.ahead),
     }

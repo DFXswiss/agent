@@ -43,6 +43,7 @@ import {
   part,
   preview,
   ranked,
+  requests,
   section,
   totals,
   variant,
@@ -448,6 +449,28 @@ describe('the answer', () => {
     // an older hub names no keys
     body.general.preview.lines[0].held = [{ reason: 'blocked', count: 1 }];
     expect(parseSummary(body).general.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
+  });
+
+  it('reads the keys of the subscriptions the hub names as asking the user to act, none from an older hub', () => {
+    const body = copy();
+    // an older hub sends no `owner_requests`
+    expect(parseSummary(body).asking).toBeNull();
+    // the record whose need names a blocker (the token file can be read: it asks nobody)
+    body.owner_requests = requests([id(1)]);
+    expect(parseSummary(body).asking).toEqual([id(1)]);
+    body.owner_requests = requests([]);
+    expect(parseSummary(body).asking).toEqual([]);
+    // a malformed one names none: no object, no list, a count that is not their number, a key that is no text
+    for (const value of [
+      'x',
+      { count: 0 },
+      { count: 0, subscriptions: 'x' },
+      { count: 2, subscriptions: [id(1)] },
+      { count: 1, subscriptions: [5] },
+    ]) {
+      body.owner_requests = value;
+      expect(parseSummary(body).asking).toBeNull();
+    }
   });
 
   it('leaves a malformed subscription out', () => {

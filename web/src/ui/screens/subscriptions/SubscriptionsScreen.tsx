@@ -10,7 +10,8 @@
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
 //   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
 //   else `HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
-//   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
+//   owner for a login or a check (exactly the ones "Action needed" counts, the hub's `owner_requests`: the first three
+//   in the open, the others of them behind a closed line of their own), and the list itself closed behind
 //   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
 //   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
 //   the way to the full list beside it. `?charts=1` of older links is ignored.
@@ -48,8 +49,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { formatPercent } from '../../../core/monitoring/units';
-import { leastFreeFirst, overviewCounts } from '../../../core/subscriptions/overview-view';
-import { asksOwner, LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
+import { leastFreeFirst, overviewCounts, waiting } from '../../../core/subscriptions/overview-view';
+import { LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
   entries,
@@ -81,7 +82,7 @@ import '../../../core/i18n/lazy/subscription-login';
 const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
 const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underline';
 /** The most subscriptions that need an action standing in the open below the charts, to keep the page short (ADR-796
- *  section 8 point 5); further ones are in the closed list, the hub's order. */
+ *  section 8 point 5); further ones are behind the closed line of the waiting list, in the hub's order. */
 const ACTING_LIMIT = 3;
 /** The key of the switch "Fable" in the address. */
 const FABLE_KEY = 'fable';
@@ -105,10 +106,12 @@ function useSubscriptionsPage(rangeId: string | null) {
   const read = useSummary(rows, rangeId);
   if (!figured && (read.summary !== null || read.error !== null)) setFigured(true);
   const variant = read.summary === null ? null : fable ? read.summary.fable : read.summary.general;
+  // the subscriptions that ask their owner to act, as the hub names them (the same in both variants)
+  const asking = read.summary?.asking ?? null;
   // the list joined with the figures of the variant of the switch "Fable", once both are there
   const page = useMemo(
-    () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant) }),
-    [rows, variant],
+    () => (rows === null || variant === null ? null : { variant, entries: entries(rows, variant), asking }),
+    [rows, variant, asking],
   );
   const navigate = useNavigate();
   const [search, setSearch] = useSearchParams();
@@ -238,14 +241,17 @@ function Figures({
   state,
   variant,
   found,
+  asking,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly found: ReadonlyMap<string, Entry>;
+  /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`). */
+  readonly asking: readonly string[] | null;
 }) {
   const { t, locale } = useTexts();
   const { now } = state;
-  const counts = overviewCounts(found, variant);
+  const counts = overviewCounts(found, variant, asking);
   const { workspace } = counts;
   const headline = workspace?.headline ?? null;
   const release = workspace?.nextRelease ?? null;
@@ -285,18 +291,22 @@ function Figures({
 }
 
 /** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
- *  verstecken"): only those that ask their owner for a login or a check – the ones the figure "Action needed" counts
- *  –, at most three, in the open, so the action is not hunted for; then the ten least free of the others behind one
- *  closed line "Show subscriptions (n)" ("Show the other subscriptions (n)" below the ones that need an action;
- *  `?list=1` opens it), with the way to the full list beside it. */
+ *  verstecken"): first the list "Waiting for your login or check", exactly the subscriptions the figure "Action needed"
+ *  counts (`waiting`, the hub's `owner_requests`), the first three in the open, so the action is not hunted for, the
+ *  others of them behind its own closed line "Show the other waiting ones (n)" (`?waiting=1` opens it); then the ten
+ *  least free of the other subscriptions behind one closed line "Show subscriptions (n)" ("Show the other subscriptions
+ *  (n)" below the waiting ones; `?list=1` opens it), with the way to the full list beside it. */
 function Rows({
   state,
   variant,
   found,
+  asking,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly found: ReadonlyMap<string, Entry>;
+  /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`). */
+  readonly asking: readonly string[] | null;
 }) {
   const { t, locale } = useTexts();
   const { now, onLogin, fable } = state;
@@ -305,14 +315,16 @@ function Rows({
     () => leastFreeFirst(found, variant).map((entry): OverviewEntry => ({ entry, now, onLogin })),
     [found, variant, now, onLogin],
   );
-  // the rows that ask their owner for a login or a check – the ones the figure "Action needed" counts (`asksOwner`) –
+  // the rows that ask their owner for a login or a check – the ones the figure "Action needed" counts (`waiting`) –
   // and the others, each in the hub's order: a row is shown once on the page (ADR-796 section 1). At most
-  // `ACTING_LIMIT` in the open below the two charts (ADR-796 C2), the rest of them with the others
-  const acting = useMemo(
-    () => items.filter((item) => asksOwner(item.entry.row.status)).slice(0, ACTING_LIMIT),
-    [items],
+  // `ACTING_LIMIT` of the waiting ones in the open below the two charts (ADR-796 C2), the rest of them behind the
+  // closed line of the waiting list
+  const named = useMemo(
+    () => new Set(waiting(found, variant, asking).map((entry) => entry.account.key)),
+    [found, variant, asking],
   );
-  const others = useMemo(() => items.filter((item) => !acting.includes(item)), [items, acting]);
+  const acting = useMemo(() => items.filter((item) => named.has(item.entry.account.key)), [items, named]);
+  const others = useMemo(() => items.filter((item) => !named.has(item.entry.account.key)), [items, named]);
   const all = `/subscriptions/all${fable ? `?${FABLE_KEY}=1` : ''}`;
   const shown = formatNumber(others.length, locale);
   // the way to the full list stays in sight, the list closed or open: "Show all {n}" (ADR-796 C3) or, for ten and
@@ -342,9 +354,27 @@ function Rows({
             getKey={overviewKey}
             Row={OverviewRow}
             label={t('subscriptions.acting')}
+            limit={ACTING_LIMIT}
             rowAttributes={overviewAttributes}
             testId="subscriptions.acting.list"
           />
+          {acting.length > ACTING_LIMIT && (
+            <Disclosure
+              summary={t('subscriptions.acting.more', { n: formatNumber(acting.length - ACTING_LIMIT, locale) })}
+              urlKey="waiting"
+              testId="subscriptions.acting.more"
+            >
+              <OverviewList
+                items={acting.slice(ACTING_LIMIT)}
+                getKey={overviewKey}
+                Row={OverviewRow}
+                label={t('subscriptions.acting')}
+                limit={acting.length - ACTING_LIMIT}
+                rowAttributes={overviewAttributes}
+                testId="subscriptions.acting.rest"
+              />
+            </Disclosure>
+          )}
         </section>
       )}
       {/* the closed line and the way to the full list on one row; the opened list takes a line of its own below */}
@@ -474,9 +504,9 @@ export function SubscriptionsScreen() {
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
           <LoginSection state={state} />
-          <Figures state={state} variant={page.variant} found={page.entries} />
+          <Figures state={state} variant={page.variant} found={page.entries} asking={page.asking} />
           <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} use={use} />
-          <Rows state={state} variant={page.variant} found={page.entries} />
+          <Rows state={state} variant={page.variant} found={page.entries} asking={page.asking} />
         </>
       )}
       {/* with subscriptions listed, "Add subscription" stands on the row of the closed list (`Rows`) */}

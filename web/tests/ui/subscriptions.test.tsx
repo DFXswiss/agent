@@ -29,6 +29,7 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import {
   account as sub,
   answer,
+  asked,
   entry,
   factor,
   figure,
@@ -1760,10 +1761,13 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`): without
    *  a used-up window the hub sends it not usable without a known release, the figure 0 % until a new login; the own
    *  subscription, read and refused as well, without a used-up window too; Checked: its login ends soon and the provider asks for a check for humans while its reading
-   *  is still usable; Fine: nothing needed. Every answer as the hub computes it from these rows (`rows_for`,
-   *  `need_of`, `subscription`, `totals`, `preview`). */
-  async function refusedWorld(): Promise<CredWorld> {
+   *  is still usable; Fine: nothing needed; with `expired` also two further ones whose login ended (a stored need with
+   *  the blocker `manual`) before any reading. Every answer as the hub computes it from these rows (`rows_for`,
+   *  `need_of`, `subscription`, `totals`, `preview`, `owner_keys`). */
+  async function refusedWorld(expired = false): Promise<CredWorld> {
     const t = await world();
+    const ended = { cause: 'token_expired', blocker: 'manual', since: iso(NOW - 3 * H) };
+    const later = expired ? [item(5, { need: ended }), item(6, { need: ended })] : [];
     const need = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 2 * H) };
     // the list row's `state` of a blocked one without a used-up window (`further_state`, `own_usage` of the hub)
     const blocked = { usable: false, binding: null, release: null };
@@ -1783,8 +1787,11 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
           state: { usable: true, binding: 'five_hour', release: null },
           need: { cause: 'token_expiring', blocker: 'human_check', since: iso(NOW - H) },
         }),
+        ...later,
       ],
     }));
+    await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Ended A', use: POOL });
+    await serveRecord(t, 6, { ...SUBSCRIPTION, name: 'Ended B', use: POOL });
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Refused', use: POOL });
     t.client.on(`GET /v1/subscriptions/${id(2)}`, async () => ({
       owner_id: t.me.id,
@@ -1808,10 +1815,18 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         figure: figure(60, true, NOW + 2 * H),
         factors: [factor('five_hour', 40, NOW + 2 * H, 60)],
       }),
+      // without a reading: no state, no figure, no part of the headline
+      ...(expired ? [sub(id(5)), sub(id(6))] : []),
     ];
-    const parts = [part(id(1), 0), part(id(2), 0), part(id(3), 70), part(id(4), 60)];
+    const parts = [
+      part(id(1), 0),
+      part(id(2), 0),
+      part(id(3), 70),
+      part(id(4), 60),
+      ...(expired ? [part(id(5), null, 'unmeasured'), part(id(6), null, 'unmeasured')] : []),
+    ];
     // the mean of the four figures: (0 + 0 + 70 + 60) ÷ 4
-    const counts = { headline: headline(32.5, 4, FRESH), counted: 4, usable: 2 };
+    const counts = { headline: headline(32.5, 4, FRESH), counted: expired ? 6 : 4, usable: 2 };
     // the two refused ones count at now and leave the line just after it (`held`); the others recover at their resets
     const line = {
       category: 'workspace',
@@ -1824,18 +1839,18 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       ],
       held: [{ reason: 'blocked', count: 2, subscriptions: [id(1), id(2)] }],
     };
+    // the ones without a figure last
+    const unfigured = expired ? [[id(5), id(6)]] : [];
     const general = variant(NOW, subs, {
       orders: {
-        least_free: ranked([[id(1), id(2)], id(4), id(3)]),
-        usable_again: ranked([
-          [id(3), id(4)],
-          [id(1), id(2)],
-        ]),
+        least_free: ranked([[id(1), id(2)], id(4), id(3), ...unfigured]),
+        usable_again: ranked([[id(3), id(4)], [id(1), id(2)], ...unfigured]),
       },
       sections: [section('workspace', parts, counts)],
       preview: preview(NOW, [line], [NOW, NOW + 1, NOW + 2 * H, NOW + 3 * H, NOW + 7 * DAY]),
     });
-    summary(t, answer(NOW, general));
+    // the hub names every own record it verifies whose need names a blocker, in the order of its rows
+    summary(t, asked(NOW, [id(1), id(2), id(4), ...(expired ? [id(5), id(6)] : [])], general));
     return t;
   }
 
@@ -1882,6 +1897,54 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('settings')).toBeVisible();
     expect(router.state.location.hash).toBe('#settings-credentials');
+  });
+
+  /** The waiting list is the section "Waiting for your login or check": its first three entries in the open
+   *  (`subscriptions.acting.list`), the others behind its own closed line (`subscriptions.acting.rest`). */
+  const waitingKeys = () =>
+    ['subscriptions.acting.list', 'subscriptions.acting.rest'].flatMap((testId) =>
+      [...(screen.queryByTestId(testId)?.querySelectorAll<HTMLElement>('[data-calm-item]') ?? [])].map(
+        (node) => node.dataset.key,
+      ),
+    );
+  const tile = () =>
+    screen.getByTestId('subscriptions.overview.figure.asking').querySelector('[data-tone]')!.textContent;
+
+  it('counts in "Action needed" exactly the entries of the waiting list the hub names, refused ones included', async () => {
+    const t = await refusedWorld();
+    mount(t, ALL, '/subscriptions');
+    await screen.findByTestId('subscriptions.acting.list');
+    await opened();
+    // the further and the own subscription the provider refused and the one asking for a check: all in the open
+    expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4)]));
+    expect(tile()).toBe(String(waitingKeys().length));
+    expect(screen.queryByTestId('subscriptions.acting.more')).toBeNull();
+  });
+
+  it('counts every waiting one also when more wait than stand in the open, the others behind its own line', async () => {
+    const t = await refusedWorld(true);
+    const { router } = mount(t, ALL, '/subscriptions');
+    await screen.findByTestId('subscriptions.acting.list');
+    await opened();
+    // three in the open, the hub's order (the least free first); the two without a figure behind the closed line
+    expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4)]));
+    const more = screen.getByTestId('subscriptions.acting.more');
+    expect(within(more).getByTestId('subscriptions.acting.more.toggle')).toHaveTextContent(
+      'Show the other waiting ones (2)',
+    );
+    expect(tile()).toBe('5');
+    fireEvent.click(within(more).getByTestId('subscriptions.acting.more.toggle'));
+    expect(router.state.location.search).toBe('?waiting=1');
+    // opened, the waiting list holds every subscription the figure counts, each with its login
+    expect(waitingKeys()).toHaveLength(5);
+    expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4), id(5), id(6)]));
+    expect(tile()).toBe(String(waitingKeys().length));
+    const rest = screen.getByTestId('subscriptions.acting.rest');
+    for (const node of rest.querySelectorAll<HTMLElement>('[data-calm-item]')) {
+      expect(within(node).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
+    }
+    // the others hold only the one that needs nothing: no row is shown twice
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (1)');
   });
 
   it('says on the full list that the provider refused it, with its login', async () => {

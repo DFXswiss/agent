@@ -540,3 +540,71 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     assert (found["source"], found["verdict"], found["figure"]) == ("shared", "unverifiable", None)
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["verdict"] for row in owned if row["key"] == forged] == ["unverifiable"]
+
+
+def _blocked(meter: Meter, key: str, at: datetime) -> None:
+    """A block of the provider the hub keeps for an access (`hub.access_limit` of kind `blocked`, a `401`/`403`)."""
+    meter.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'blocked', %s, NULL, %s, %s, %s, %s)",
+        new_id(),
+        key,
+        at,
+        meter.desk.org,
+        new_id(),
+        new_id(),
+        meter.hub.clock(),
+    )
+
+
+def _asking(actor: Actor) -> tuple[dict[str, Any], list[str], int]:
+    """`owner_requests` of the summary, the keys of its rows in their order and `subscription_requests` of the
+    attention summary (the tile "Needs a decision")."""
+    summary = actor.browser.get("/v1/me/subscriptions/summary")
+    assert summary.status_code == 200, summary.text
+    attention = actor.browser.get("/v1/me/attention/summary")
+    assert attention.status_code == 200, attention.text
+    answer = summary.json()
+    rows = [row["key"] for row in answer["general"]["subscriptions"]]
+    return answer["owner_requests"], rows, int(attention.json()["subscription_requests"])
+
+
+def test_the_hub_names_every_subscription_that_asks_its_owner_and_counts_exactly_them(meter: Meter) -> None:
+    """Owner, 2026-12-14: the figure "Action needed" and the list "Waiting for your login or check" show the same
+    subscriptions, refused ones included, and their number is the hub's. `owner_requests` of the summary names them
+    (`summary.owner_keys`) and its `count` is their number; the tile "Needs a decision" (`subscription_requests`) counts
+    by the same rule. They are the caller's records the hub verifies whose need names a blocker: a further and the own
+    subscription the provider refused, one whose device stored a need with a blocker - not one the platform logs in
+    again by itself, one that does not verify, one without a need or a subscription of another owner the provider
+    refused, which only its owner can log in."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    clock = meter.hub.clock()
+    refused, checked, renewing, fine = (_signed(meter, writer) for _ in range(4))
+    primary = new_id()
+    sealed_record(meter, writer, primary, primary=True)
+    forged = _signed(meter, writer, forged=True)
+    shared = _signed(meter, reader)
+    _use(meter, shared, reader, orgs=[meter.desk.org])
+    for owner, record in ((writer, refused), (writer, fine), (writer, forged), (reader, shared)):
+        assert _reading(meter, owner, record, window("five_hour", 30, meter.time(3600))) == ("ok", None)
+    assert _asking(writer)[0] == {"count": 0, "subscriptions": []}
+    for key in (refused, forged, shared, f"own:{writer.id}"):
+        _blocked(meter, key, clock - timedelta(minutes=5))
+    # the measuring device's needs: one that waits for the owner's check, one the platform renews itself
+    for record, need in (
+        (checked, {"cause": "token_refused", "blocker": "human_check"}),
+        (renewing, {"cause": "token_expiring", "blocker": None}),
+    ):
+        body = {"owner_id": writer.id, "subscription_id": record, "unavailable": True, "fetched_at": meter.time(-2)}
+        assert meter.status("quota", {**body, "need": need}, meter.low) == ("ok", None)
+    named, rows, tile = _asking(writer)
+    # the refused further one, the refused own one and the one waiting for a check, in the order of the rows
+    assert set(named["subscriptions"]) == {refused, primary, checked}
+    assert named["subscriptions"] == [key for key in rows if key in named["subscriptions"]]
+    assert named["count"] == len(named["subscriptions"]) == tile == 3
+    # every other row is listed and asks nothing: the renewing, the fine, the forged and the shared refused one
+    assert {renewing, fine, forged, shared} <= set(rows) - set(named["subscriptions"])
+    # the shared one asks only its owner, in the owner's own figure and tile
+    assert _asking(reader)[0] == {"count": 1, "subscriptions": [shared]}
+    assert _asking(reader)[2] == 1

@@ -435,6 +435,34 @@ def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: K
     assert requests() == 0
     _operator(keys, writer.id)
     assert requests() == 1
+    # the summary names it as the one subscription that asks (the figure "Action needed" and its list)
+    assert _owner_requests(writer) == {"count": 1, "subscriptions": ["operator:seat-c"]}
+    # one no device has read yet asks as well; one the provider refused that is still readable does not: the block of a
+    # token file ends with its next reading (`limits.read`), which no person brings (it counts in `held` only)
+    later, read = keys.bill.meter.time(), keys.bill.meter.time(-120)
+    resets = format_time(keys.hub.clock() + timedelta(hours=2))
+    files = [
+        *unreadable,
+        _subscription("seat-d", "usable", readable=False),
+        _subscription("seat-e", "usable", fetched_at=read, windows=[window("five_hour", 10, resets)]),
+    ]
+    assert keys.status("operator_quota", {"at": later, "subscriptions": files}) == ("ok", None)
+    # refused after its reading
+    _limit(keys, "operator:seat-e", "blocked", keys.hub.clock() - timedelta(minutes=1))
+    assert requests() == 2
+    assert _owner_requests(writer) == {"count": 2, "subscriptions": ["operator:seat-c", "operator:seat-d"]}
+    lines = _summary(writer).json()["general"]["preview"]["lines"]
+    assert [line["held"] for line in lines if line["category"] == "workspace"] == [
+        [{"reason": "blocked", "count": 1, "subscriptions": ["operator:seat-e"]}]
+    ]
+
+
+def _owner_requests(actor: Actor) -> Json:
+    """`owner_requests` of `GET /v1/me/subscriptions/summary`."""
+    response = _summary(actor)
+    assert response.status_code == 200, response.text
+    found: Json = response.json()["owner_requests"]
+    return found
 
 
 def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys: Keys) -> None:

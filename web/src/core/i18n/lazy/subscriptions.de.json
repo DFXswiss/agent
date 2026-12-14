@@ -20,6 +20,7 @@
   "list.show": "Abos anzeigen ({n})",
   "list.others": "Weitere Abos anzeigen ({n})",
   "acting": "Warten auf deine Anmeldung oder Prüfung",
+  "acting.more": "Weitere wartende anzeigen ({n})",
   "details": "Kategorien, ihre Summen und die Details jedes Abos anzeigen",
   "all.title": "Alle Abos",
   "charts": "Netto frei im Verlauf und Tokenverbrauch pro Stunde",

@@ -1,13 +1,29 @@
 // How the landing page of "My subscriptions" presents the hub's figures (`summary.ts`, ADR-091) as a calm page
 // (ADR-796): every subscription once in the hub's order "least free first", what one says in a word about whether it
-// can be used, and the figures the page opens with. Only presentation: every share, count and time is the hub's; the
-// one thing the browser counts is how many subscriptions ask their owner to act, which only it knows (their status).
+// can be used, and the figures the page opens with. Only presentation: every share, count and time is the hub's, also
+// which subscriptions ask their owner to act (`waiting`, the hub's `owner_requests`).
 import { asksOwner, type SubscriptionRow, unverifiable } from './subscriptions';
 import { type Entry, type Section, sorted, type Variant } from './summary';
 
 /** Every subscription of the page, the least free first (the hub's order `least-free`; within one rank by name). */
 export function leastFreeFirst(entries: ReadonlyMap<string, Entry>, variant: Variant): Entry[] {
   return sorted(entries, [...entries.keys()], 'least-free', variant.orders);
+}
+
+/** The subscriptions that ask their owner to act, the least free first (`leastFreeFirst`): the entries of the page
+ *  whose key the hub names in `asking` (`Summary.asking`, its `owner_requests`) – a key of a record the page has not
+ *  listed (yet) is left out, as `entries` leaves it out. The figure "Action needed" counts them and the list "Waiting for
+ *  your login or check" shows them. An older hub names none (`asking` null): then the entries whose status asks
+ *  (`asksOwner`). */
+export function waiting(
+  entries: ReadonlyMap<string, Entry>,
+  variant: Variant,
+  asking: readonly string[] | null,
+): Entry[] {
+  const named = asking === null ? null : new Set(asking);
+  return leastFreeFirst(entries, variant).filter((entry) =>
+    named === null ? asksOwner(entry.row.status) : named.has(entry.account.key),
+  );
 }
 
 /**
@@ -47,17 +63,21 @@ export interface OverviewCounts {
   readonly workspace: Section | null;
   /** How many subscriptions are only to look at. */
   readonly view: number;
-  /** How many ask their owner to act (a login or a check for humans). */
+  /** How many ask their owner to act (a login or a check for humans): the entries of `waiting`. */
   readonly asking: number;
 }
 
-export function overviewCounts(entries: ReadonlyMap<string, Entry>, variant: Variant): OverviewCounts {
+export function overviewCounts(
+  entries: ReadonlyMap<string, Entry>,
+  variant: Variant,
+  asking: readonly string[] | null,
+): OverviewCounts {
   const listed = (section: Section) => section.parts.filter((part) => entries.has(part.key)).length;
   const view = variant.sections.find((section) => section.category === 'view');
   return {
     all: entries.size,
     workspace: variant.sections.find((section) => section.category === 'workspace') ?? null,
     view: view === undefined ? 0 : listed(view),
-    asking: [...entries.values()].filter((entry) => asksOwner(entry.row.status)).length,
+    asking: waiting(entries, variant, asking).length,
   };
 }

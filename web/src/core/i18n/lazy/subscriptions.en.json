@@ -20,6 +20,7 @@
   "list.show": "Show subscriptions ({n})",
   "list.others": "Show the other subscriptions ({n})",
   "acting": "Waiting for your login or check",
+  "acting.more": "Show the other waiting ones ({n})",
   "details": "Show the categories, their totals and the details of every subscription",
   "all.title": "All subscriptions",
   "charts": "Net free over time and token use per hour",
