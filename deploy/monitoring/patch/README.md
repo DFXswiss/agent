@@ -1,7 +1,8 @@
 # Prepared patch for the infrastructure repository
 
 The monitoring assets reach the infrastructure repository as a patch that an operator of that repository applies
-and reviews there (pull request, tests, SSH-gated apply of the monitoring hub). This repository never pushes there.
+and reviews there (pull request, tests, SSH-gated apply of the monitoring hub).
+This repository never pushes there.
 
 Because this repository is public and names no machine, the patch is rendered per installation:
 
@@ -14,7 +15,8 @@ PYTHONPATH=deploy/monitoring .venv/bin/python -m agent_monitoring.patch \
 ```
 
 The checkout is only read (two `git clone --no-local` copies in a temporary directory); the second, fresh copy
-proves `git apply --check`. Apply in the infrastructure repository with `git apply agent-platform.patch`.
+proves `git apply --check`.
+Apply in the infrastructure repository with `git apply agent-platform.patch`.
 
 ## What the patch contains
 
@@ -29,7 +31,8 @@ Below the one monitoring stack of the repository (`infrastructure/*/monitoring-s
   exporter `agent_monitoring.actions_queue` (a timer of the monitoring host, a hand step, `../README.md`).
 - `grafana/provisioning/alerting/fleet-host-memory.yaml` – only for a device missing in `fleet-host-memory-absent`:
   the device in the selector and its own zero fallback (refused unless selector and fallbacks then name the same
-  hosts). The regression test `infrastructure/tests/monitoring-stack/test_fleet_host_memory_alerts.py` (watched hosts,
+  hosts).
+  The regression test `infrastructure/tests/monitoring-stack/test_fleet_host_memory_alerts.py` (watched hosts,
   expected expression) and the rule's description name the hosts too: the renderer lists these hand edits on stderr
   and as `Hand edit:` lines in the patch header; make them in the same pull request.
 - `dashboard-inventory.toml` – only for a device without a tile (keys read with `tomllib`): `inventory-tile.toml` and
@@ -48,4 +51,5 @@ And `tree/`, copied as is:
   the three dashboard UIDs).
 
 Prerequisite: the runner device is a fleet host (host baseline: node_exporter with textfile collector, Alloy push,
-host folder with `node_exporter.args`). The renderer refuses a device without `node_exporter.args`.
+host folder with `node_exporter.args`).
+The renderer refuses a device without `node_exporter.args`.

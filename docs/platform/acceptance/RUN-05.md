@@ -51,7 +51,8 @@ journal loop and `Deliverer` (idle time 3 s), two signed prompt events verified 
 Every run: the first prompt went with the start (argv), the session became `idle` (Stop hook), was suspended by the
 idle rule, the follow-up resumed it with `resume_claude_session_id` = the session's Claude session ID (`--resume`),
 was typed into the resumed TUI, accepted by the hook and answered by the double's follow-up step ("3+3 is 6, after
-2+2 was 4."); both delivery rows `accepted`. All VMs of the run prefix were deleted afterwards.
+2+2 was 4."); both delivery rows `accepted`.
+All VMs of the run prefix were deleted afterwards.
 
 ## Not available yet
 E2E-13, E2E-14 and E2E-35 do not exist yet in `agent-core` (`e2e/platform/specs/`).
