@@ -4377,6 +4377,27 @@ def test_no_document_leaves_the_gate_after_a_late_label_to_a_person(relative: st
     assert not any(normal(phrase) in normal(text) for phrase in BY_HAND)
 
 
+STALE_1145 = {
+    "docs/platform/runbooks/ci-controller.md": ("while that run is not listed or still runs, nothing is started",),
+    "src/agent_runner/ci/controller.py": ("not listed yet: not due",),
+    "contracts/api/device-operations.request.json": ("head: the pull request's current head",),
+    "docs/platform/spec/15-prerequisites.md": ("for its current head with the same number of defects",),
+    "web/scripts/error-texts.json": ("for its current head with the same", "für seinen aktuellen Head schon"),
+    "web/src/core/i18n/errors.en.json": ("for its current head with the same",),
+    "web/src/core/i18n/errors.de.json": ("für seinen aktuellen Head schon",),
+}
+"""Review 1 of #1145 at 7577fab4: the texts from before the creation window of the gate's run (a run not listed is
+due once `GATE_RUN_CREATED_S` passed) and before the review facts were keyed on the head the review names."""
+
+
+@pytest.mark.parametrize("relative", sorted(STALE_1145))
+def test_no_text_keeps_the_gate_window_or_the_review_head_of_before(relative: str) -> None:
+    text = normal((ROOT / relative).read_text(encoding="utf-8")).replace("\n", " ")
+    assert not any(normal(phrase) in text for phrase in STALE_1145[relative])
+    if relative.startswith("docs/platform/runbooks"):
+        assert normal("within `GATE_RUN_CREATED_S` (600 s) of the comment") in text
+
+
 @pytest.mark.parametrize("relative", FALLBACK_DOCS)
 def test_the_docs_state_the_dispatch_fallback_of_an_older_branch(relative: str) -> None:
     assert normal(FALLBACK_RULE) in _doc(relative)

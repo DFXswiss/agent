@@ -17,7 +17,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    gate dispatched them), and only when the comment's own gate cannot have started them (`AppGitHub.gate_due`: the
    label `ci` came after the Review 1 comment and no dispatched run of the gate since it, named `gate pr <n>
    dispatch`, is still queued or running, or the gate's own run of that comment, named `gate pr <n> comment <id>`, has
-   ended without a dispatch; not listed yet: not due),
+   ended without a dispatch; while that run is not listed within `GATE_RUN_CREATED_S` (600 s) of the comment, or
+   still runs, nothing is started, and a run not listed once that window has passed never comes, so the gate is
+   dispatched once for the head; only a block of the first review run counts as the Review 1 comment),
    so never in the window between the comment and the dispatch of its gate - also not for the platform's own Review 1,
    whose label comes right before the comment, nor while the platform's own start of the gate after it added the
    label (`pull_update.start_gate`) has not dispatched yet. A repository without the gate answers `404` (`absent`);

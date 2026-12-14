@@ -28,9 +28,10 @@ the guard's own, of a review block the guard does not read (`checked`).
   the hub keeps one live review of a kind per pull request and head (`agent_hub.operations.reviews.claim`).
 - `web_facts(params)`: the facts of a `web.request` - a request whose decoded texts (`web_texts`: the body and its
   percent and form decodings, JSON at any depth with JSON inside strings and GraphQL variables, as `label_names`
-  reads a label write, and the query string) carry the review marker in any case, or a GraphQL mutation that names a
-  comment (its strings may hide the marker in GraphQL escapes), or that do not decode to the end, is a review whose
-  other facts stay unknown, so the hub refuses it; nothing is read.
+  reads a label write, and the query string) carry the review marker in any case, or that do not decode to the end, or
+  that is a write to a GraphQL path whose texts name the word `mutation` and a comment (its strings may hide the marker
+  in GraphQL escapes; `graphql_write`), is a review whose other facts stay unknown, so the hub refuses it; nothing is
+  read.
 - `message(facts, repo, number)`: the sentence of the refusal `review_duplicate`, naming the existing comment (the hub
   answers only the code; `operations.pipeline` adds it).
 - `hub_takes_facts(desired)`: the hub takes `review_once` (`limits.api` 3); an older hub refuses the unknown field.
@@ -261,24 +262,40 @@ def web_texts(body: str, query: str) -> list[str] | None:
     return None if query_texts is None else [*found, *query_texts]
 
 
-MUTATION = re.compile(r"mutation", re.IGNORECASE)
+MUTATION = re.compile(r"\bmutation\b", re.IGNORECASE)
 COMMENT_WORD = re.compile(r"comment", re.IGNORECASE)
-"""A GraphQL mutation that names a comment (`addComment`, `updateIssueComment`, ...): its body text may carry the
-review marker in GraphQL string escapes (`\\u0041`, `\\u{41}`, a block string) the decoding does not read, so it is a
-review whose facts are unknown, as `label_names.adds_ci` reads a mutation that names a label."""
+"""A GraphQL mutation that names a comment (`addComment`, `updateIssueComment`, ...), sent as a write to a GraphQL path
+(`graphql_write`): its body text may carry the review marker in GraphQL string escapes (`\\u0041`, `\\u{41}`, a block
+string) the decoding does not read, so it is a review whose facts are unknown, as `label_names.adds_ci` reads a
+mutation that names a label. `mutation` is a word (the GraphQL keyword, not `permutation`); the comment field may be
+part of a name (`addComment`)."""
+
+
+def graphql_write(method: object, url: object) -> bool:
+    """A write (`label_names.WRITES`) to a path that names GraphQL in any reading of its percent escapes
+    (`label_names.readings`, `label_names.GRAPHQL`), as `label_names.adds_ci` tells a GraphQL request; a URL the
+    request would not take (`vaultuse.web.target`) is none."""
+    from agent_runner.vaultuse.web import target  # noqa: PLC0415 - keeps this module free of the vault's imports
+
+    found = target(url)
+    if found is None or str(method or "GET").upper() not in label_names.WRITES:
+        return False
+    readings, escaped = label_names.readings(found.path.partition("?")[0])
+    return escaped or any(label_names.GRAPHQL.search(reading) for reading in readings)
 
 
 def web_facts(params: Mapping[str, Any]) -> Facts:
     """The facts of a `web.request` (module docstring): a request whose decoded texts (`web_texts`) carry the review
-    marker in any case, or a GraphQL mutation and a comment (`MUTATION`, `COMMENT_WORD`, anywhere in them, without a
-    word boundary), or whose texts cannot be read to the end, is a review whose other facts are unknown."""
+    marker in any case, or whose texts cannot be read to the end, or a write to a GraphQL path (`graphql_write`) whose
+    texts name the word `mutation` and a comment (`MUTATION`, `COMMENT_WORD`), is a review whose other facts are
+    unknown."""
     url = params.get("url")
     query = urlsplit(url).query if isinstance(url, str) else ""
     texts = web_texts(str(params.get("body", "")), query)
     if texts is None or any(MARKER.casefold() in text.casefold() for text in texts):
         return Facts(review=True)
     joined = " ".join(texts)
-    if MUTATION.search(joined) and COMMENT_WORD.search(joined):
+    if graphql_write(params.get("method"), url) and MUTATION.search(joined) and COMMENT_WORD.search(joined):
         return Facts(review=True)
     return NOT_A_REVIEW
 

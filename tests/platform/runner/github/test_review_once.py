@@ -300,6 +300,15 @@ GRAPHQL = 'mutation C($b: String!) { addComment(input: {subjectId: "I", body: $b
 INLINE = 'mutation { addComment(input: {subjectId: "I", body: "MARKER"}) { clientMutationId } }'
 """An inline mutation whose body string is `MARKER` (replaced by the marker in GraphQL escapes)."""
 UPDATE = 'MUTATION { updateIssueComment(input: {id: "C", body: "x"}) { clientMutationId } }'
+ON_GRAPHQL = {"method": "POST", "url": "https://api.github.com/graphql"}
+
+
+def quoted(text: str, rounds: int) -> str:
+    for _round in range(rounds):
+        text = quote(text, safe="")
+    return text
+
+
 WEB_REVIEWS = [
     {"url": "https://api.github.com/repos/o/r/issues/1/comments", "body": review_body()},
     {"body": json.dumps({"body": review_body()}).replace("<", "\\u003c")},
@@ -313,17 +322,14 @@ WEB_REVIEWS = [
     {"body": review_body().lower()},  # the marker in another case
     # Review 2 of #1145 at 8f7d3f54: an inline mutation whose body string writes the marker in GraphQL escapes, which
     # no JSON or percent decoding reads - a `\u` escape, a braced `\u{...}` escape, and a block string with `\"""`
-    {"body": json.dumps({"query": INLINE.replace("MARKER", "\\u0041\\u0033\\u0038-REVIEW:v1")})},
-    {"body": json.dumps({"query": INLINE.replace("MARKER", "\\u{41}38-REVIEW:v1")})},
-    {"body": json.dumps({"query": INLINE.replace('"MARKER"', '"""A38-REV\\"""IEW:v1"""')})},
-    {"body": json.dumps({"query": UPDATE})},  # a comment mutation whose text cannot be judged: facts unknown
+    # (a write to a GraphQL path, Review 1 of #1145 at 7577fab4)
+    {**ON_GRAPHQL, "body": json.dumps({"query": INLINE.replace("MARKER", "\\u0041\\u0033\\u0038-REVIEW:v1")})},
+    {**ON_GRAPHQL, "body": json.dumps({"query": INLINE.replace("MARKER", "\\u{41}38-REVIEW:v1")})},
+    {**ON_GRAPHQL, "body": json.dumps({"query": INLINE.replace('"MARKER"', '"""A38-REV\\"""IEW:v1"""')})},
+    {**ON_GRAPHQL, "body": json.dumps({"query": UPDATE})},  # a comment mutation whose text cannot be judged
+    {"method": "put", "url": "https://ghe.example/api/%67raphql", "body": json.dumps({"query": UPDATE})},
+    {"method": "POST", "url": "https://api.github.com/" + quoted("%", 12), "body": json.dumps({"query": UPDATE})},
 ]
-
-
-def quoted(text: str, rounds: int) -> str:
-    for _round in range(rounds):
-        text = quote(text, safe="")
-    return text
 
 
 UNDECODABLE = [
@@ -353,6 +359,26 @@ def test_the_escaped_markers_escape_a_substring_search() -> None:
 @pytest.mark.parametrize("params", UNDECODABLE, ids=[str(index) for index in range(len(UNDECODABLE))])
 def test_a_web_request_that_does_not_decode_is_a_review_with_unknown_facts(params: dict[str, Any]) -> None:
     assert review_once.web_facts(params) == review_once.Facts(review=True)
+
+
+SLACK = "Please comment on the permutation test results"
+SLACK_API = {"method": "POST", "url": "https://slack.com/api/chat.postMessage"}
+NOT_GRAPHQL_COMMENTS = [
+    # Review 1 of #1145 at 7577fab4: `mutation` and `comment` outside a write to a GraphQL path, or `mutation` only
+    # inside another word, is no review
+    {**SLACK_API, "body": json.dumps({"text": SLACK})},
+    {**SLACK_API, "body": json.dumps({"text": f"mutation {SLACK}"})},
+    {"method": "GET", "url": "https://api.github.com/search/issues?q=mutation+comment", "body": ""},
+    {"method": "GET", "url": "https://api.github.com/graphql?query=" + quote(UPDATE, safe=""), "body": ""},
+    {**ON_GRAPHQL, "body": json.dumps({"query": f"query {{ x(text: {json.dumps(SLACK)}) }}"})},
+    {"url": "https://api.github.com/graphql", "body": json.dumps({"query": UPDATE})},  # no method: a GET
+    {"method": "POST", "url": "http://api.github.com/graphql", "body": json.dumps({"query": UPDATE})},  # no https
+]
+
+
+@pytest.mark.parametrize("params", NOT_GRAPHQL_COMMENTS, ids=[str(index) for index in range(len(NOT_GRAPHQL_COMMENTS))])
+def test_mutation_and_comment_outside_a_graphql_write_is_no_review(params: dict[str, Any]) -> None:
+    assert review_once.web_facts(params) == review_once.NOT_A_REVIEW
 
 
 def test_other_web_requests_are_no_review() -> None:

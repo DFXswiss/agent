@@ -1958,12 +1958,12 @@
   "review_duplicate": {
     "en": {
       "title": "This review is already on the pull request",
-      "body": "The platform posts a Review 1 or Review 2 comment once per head of a pull request. The pull request already holds a review of the same kind for its current head with the same number of defects, or the platform could not read whether it does.",
+      "body": "The platform posts a Review 1 or Review 2 comment once per head of a pull request. The pull request already holds a review of the same kind for the head it names with the same number of defects, or the platform could not read whether it does.",
       "action": "Post a new review only for a new head or with another result; the message names the existing comment."
     },
     "de": {
       "title": "Dieser Review steht schon im Pull Request",
-      "body": "Die Plattform postet einen Review-1- oder Review-2-Kommentar einmal je Head eines Pull Requests. Der Pull Request hat für seinen aktuellen Head schon einen Review derselben Art mit derselben Zahl an Mängeln, oder die Plattform konnte nicht lesen, ob er einen hat.",
+      "body": "Die Plattform postet einen Review-1- oder Review-2-Kommentar einmal je Head eines Pull Requests. Der Pull Request hat für den Head, den er nennt, schon einen Review derselben Art mit derselben Zahl an Mängeln, oder die Plattform konnte nicht lesen, ob er einen hat.",
       "action": "Poste einen neuen Review nur für einen neuen Head oder mit einem anderen Ergebnis; die Meldung nennt den bestehenden Kommentar."
     }
   },
