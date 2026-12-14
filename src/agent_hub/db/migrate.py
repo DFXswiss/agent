@@ -10,7 +10,9 @@ secrets). A migration file that breaks a rule adds the rule and every file that 
 operator must see which files to fix. The files are numbered `0001`... or carry an ID (ADR-504,
 `agent_hub.db.migration_files`); the applied versions are a set, and `hub.schema_version.version` is widened to
 `bigint` by the run itself. `agent-hub migrate --plan` (`run_plan`) only reads: the applied and the pending
-migrations, late ones marked (ADR-504 section 9).
+migrations, late ones marked (ADR-504 section 9). A retired migration (`RETIRED`, the owner's exception to the rule
+that a merged migration never changes) keeps its name; an applied row with the checksum of its former text counts as
+applied.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from importlib import resources
 from importlib.resources.abc import Traversable
+from types import MappingProxyType
 from typing import Any, LiteralString, cast
 
 import psycopg
@@ -33,11 +36,14 @@ from agent_core.record.connection import (
 from agent_hub.db.migration_files import MigrationFile, MigrationFileError, load, version_text
 
 __all__ = [
+    "RETIRED",
     "Migration",
     "MigrationChecksumMismatch",
     "MigrationFileError",
+    "applied_matches",
     "load_migrations",
     "pending",
+    "retired_aliases",
     "run_migrate",
     "run_plan",
 ]
@@ -61,6 +67,19 @@ STEP_MIGRATE = "migrate"
 """A statement of a pending migration failed, the writer role is missing, or the connection broke."""
 
 ERROR_CHECKSUM_MISMATCH = "migration_checksum_mismatch"
+
+RETIRED: Mapping[int, frozenset[str]] = MappingProxyType(
+    {
+        # 20261214104832_drop_unneeded_archives (#1133) dropped six archives; the owner retired that full drop on
+        # 2026-12-14 (decision B, ADR-111 addendum 2026-12-14) and the file became a no-op with the same name. DEV and
+        # STG had applied the text #1133 merged (this SHA-256 of its bytes, as `migration_files.read_file` computes
+        # it); production never ran it. `20261214151831_restore_archives` creates the archives again where they went.
+        20261214104832: frozenset({"0a120e49f47b8dee70c9eb9215d3998fc353982e069ce2aa96eba8710dd4969e"}),
+    }
+)
+"""Retired migrations: version -> the checksums of the texts it had when databases applied it. A merged migration is
+never changed (ADR-504); a retirement is the owner's exception, and its applied rows stay valid (`pending`). Any other
+name or checksum stays `migration_checksum_mismatch`."""
 
 # The first statements of every run (see agent_core.record.migrate.SESSION_STATEMENTS): act as the login role
 # and resolve names only in pg_catalog, with pg_temp last.
@@ -116,19 +135,39 @@ def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
     return sql.SQL(migration.text).format(database=identifier(database), writer=identifier(writer))
 
 
+def retired_aliases(migrations: Iterable[Migration]) -> dict[str, str]:
+    """The checksum of every retired text (`RETIRED`) -> the checksum of its migration's file now, for the migrations
+    given: a database or an export file that names a retired text names the same migration as the file."""
+    return {
+        retired: migration.checksum
+        for migration in migrations
+        for retired in RETIRED.get(migration.version, frozenset())
+    }
+
+
+def applied_matches(migration: Migration, name: str, checksum: str) -> bool:
+    """An applied row (`name`, `checksum`) is the migration: the same name and the file's checksum, or the checksum of
+    a retired text of that version (`RETIRED`)."""
+    if migration.name != name:
+        return False
+    return checksum == migration.checksum or checksum in RETIRED.get(migration.version, frozenset())
+
+
 def pending(migrations: list[Migration], applied: Iterable[tuple[int, str, str]]) -> list[Migration]:
     """The migrations not yet applied, in version order; MigrationChecksumMismatch when the database disagrees.
 
     `applied` holds (version, name, checksum) rows of `hub.schema_version`. Every row must have a file with the same
-    version, name and checksum (ADR-504 section 3: a set of applied versions instead of a prefix). A pending numbered
-    migration must be newer than every applied version: the numbered series stays a prefix. A pending ID may be older
-    than an applied one (a late migration); it is applied like any other.
+    version, name and checksum (ADR-504 section 3: a set of applied versions instead of a prefix); the one exception is
+    a retired text (`RETIRED`): a row with the file's name and the checksum of the text the version had when the
+    database applied it counts as applied. A pending numbered migration must be newer than every applied version: the
+    numbered series stays a prefix. A pending ID may be older than an applied one (a late migration); it is applied
+    like any other.
     """
     known = {migration.version: migration for migration in migrations}
     done: set[int] = set()
     for version, name, checksum in applied:
         migration = known.get(version)
-        if migration is None or (migration.name, migration.checksum) != (name, checksum):
+        if migration is None or not applied_matches(migration, name, checksum):
             raise MigrationChecksumMismatch()
         done.add(version)
     todo = [migration for migration in migrations if migration.version not in done]
