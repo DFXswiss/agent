@@ -726,9 +726,9 @@ packages that add them.
 - Code: `params_invalid`
   - Where: operation, request
   - Class: `input`
-  - Why it is needed: the parameters do not fit the contract
-  - Handling: the step the platform starts (E-05): the agent or client corrects the request
-  - Started by: agent, client
+  - Why it is needed: the parameters do not fit the contract; also the hub's refusal of a type that can set labels (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`) whose registration names no facts `label_ci` (fail closed, ADR-983 as amended 2026-12-14: a code a runner older than ADR-983 knows)
+  - Handling: the step the platform starts (E-05): the agent or client corrects the request; a runner that sends no facts `label_ci` is updated
+  - Started by: agent, client, operator
 - Code: `path_invalid`
   - Where: operation
   - Class: `input`
@@ -1120,8 +1120,8 @@ packages that add them.
 - Code: `label_forbidden`
   - Where: operation (`github.update_pull_request`, `github.update_issue`, `github.create_issue`, `web.request`; hub, check H3a)
   - Class: `rights`
-  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue; or a registration of such a type names no facts `label_ci` (fail closed, ADR-983)
-  - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub; an older runner is updated
+  - Why it is needed: the operation would add the label `ci` (any case, trimmed) to a pull request without a defect-free Review 1 comment of its current head, or to an issue (ADR-983); a registration that names no facts `label_ci` is refused with `params_invalid` instead
+  - Handling: the step the platform starts (E-05): the session posts Review 1 for the current head and sets `ci` only then, or leaves the label to a person on GitHub
   - Started by: agent, person
 - Code: `device_failed`
   - Where: operation (hub, after a device failure)
