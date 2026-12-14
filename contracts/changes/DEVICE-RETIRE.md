@@ -22,13 +22,12 @@ ADR-1006, 03-api.md section 4.11, 02-data-model.md section 2.1.
   An older hub does not send it.
 - `audit/device.retire.json` (`{kind, state_before, vms, requests, dfx_keys}`; the reason stays on the device row),
   `enums/audit-actions.json` (group `device`).
-- `api/config.response.json`: optional `features.device_retirement` (on in `dev` and `local`, off in `stg` and
-  `prd`); the hub always sends it, a hub older than the feature does not (a client reads its absence as off).
+- `api/config.response.json`: optional `features.device_retirement` (`src/agent_hub/features.json`); the hub always sends it, a hub older than the feature does not (a client reads its absence as off).
 - No new error code and no new session reason: the sessions of a retired device end `stopped` with `device_failed`.
 - Fixtures: `fixtures/api/platform-device-retire.{request,response}/{valid,invalid}/…`, `fixtures/audit/device.retire`,
   `fixtures/api/org-devices.response/{valid/retired.json,invalid/retired-without-reason.json}`.
 
-Rollout: the hub migration `20261212091414_device_retirement`, then the hub (feature on in `dev`, `local`), then the CLI
+Rollout: the hub migration `20261212091414_device_retirement`, then the hub (behind its switch), then the CLI
 (`agent-platform device retire`) and the web.
 An older hub answers the route `404`; an older client shows a retired org
 device as a log member with state `removed` and no presence.
