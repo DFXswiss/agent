@@ -18,6 +18,7 @@
 // one of the chart above it (`ChartProps.axis`), and it takes the focus: the arrow keys, Page Up and Page Down (a day),
 // Home and End choose a bar on the time axis (`shownBars`), whose tooltip shows and is read out
 // (a live region); a click that focuses it leaves the cursor to the mouse.
+import '../../core/i18n/lazy/monitoring';
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
