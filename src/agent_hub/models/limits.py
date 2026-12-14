@@ -80,9 +80,9 @@ rows of `hub.access_observation`, the placements of `hub.session_access`): the h
   version, the record is unproven until an answered request on it made after that end (`worked` keeps it as a row
   `success`; the request that ended the block is made at the end and does not count), at most for `CONFIRMED_WITHIN`
   after the end. While it is unproven, the decision places one session at a time on it: a further session finds it
-  deferred until `PROBATION_SPACING` (600 s, the time of one act of a session, `ONE_ACT`) after the newest placement
-  on it since the end (`agent_hub.models.access.candidates`), and waits for that or takes another access. A record that
-  really works leaves probation with the next answer of the session placed on it.
+  deferred until `PROBATION_SPACING` (600 s, the time of one act of a session, `ONE_ACT`) after the newest order made
+  since the end that runs another live session on it (`agent_hub.models.access.candidates`), and waits for that or
+  takes another access. A record that really works leaves probation with the next answer of a session on it.
 - **Confirmation**: a block made within `CONFIRMED_WITHIN` (24 hours) after an earlier block of the same record
   version was ended - by a reading or by an answered request - is confirmed: neither a reading nor an answered request
   ends it, only a new version (a new login or a renewal). 24 hours is longer than one version of a record lives
