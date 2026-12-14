@@ -110,11 +110,10 @@ const VIEWS: Readonly<Record<string, string>> = {
   // TASK-GLANCE: the task at a glance, only in the head of the task page; its pull requests (`GlancePulls`, each a
   // `PullCard`, `SHARED` with their full list) are the hub's facts of the core pull requests that no other view shows
   // (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches, revert), around
-  // the identity of the pull request that its row on the tab "Pull requests" renders (`PullName`, `KEPT`); for a pull
-  // request that tab lists, it stays the one place of the state, the conflict state, who opened it, the task's review
-  // verdict and the actions (fix conflicts, check again, unlink), the migration check, the responsible person and the
-  // auto-merge; a pull request linked by its title only has no row there, and its card is the one place of its state,
-  // conflict state and author (`TabPulls`: the task's links the reader opened, the tab's own data)
+  // the identity of the pull request that its row on the tab "Pull requests" renders (`PullName`, `KEPT`); the head is
+  // the one place of the state word and the conflict state of the pull requests it lists - while it is shown, their rows
+  // on the tab leave both out (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the
+  // actions (fix conflicts, check again, unlink), the migration check, the responsible person and the auto-merge
   TaskGlance: 'src/ui/screens/task/TaskScreen.tsx',
   GlancePulls: 'src/ui/screens/task/glance/TaskGlance.tsx',
 };
@@ -330,10 +329,10 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/pulls/PullRow.tsx', 'src/ui/screens/task/glance/GlancePulls.tsx'],
     reason:
       'the identity of a pull request rendered by one component: in its row on the tab "Pull requests" (the list ' +
-      'with its state, conflict state, opener, verdict and actions) and in its card of the task at a glance, which ' +
-      "adds the hub's facts no other view shows (branches, the A38 review comments on the head, CI, ready to merge, " +
-      'stages, revert) and shows the state, conflict state and author only for a pull request the tab does not list ' +
-      '(linked by its title only), never beside its row',
+      'with its verdict and actions) and in its card of the task at a glance, which shows its state and conflict state ' +
+      "and the hub's facts no other view shows (branches, the A38 review comments on the head, CI, ready to merge, " +
+      'stages, revert); while the head shows the card, the row on the tab leaves the state word and the conflict ' +
+      'state out, so each stands once on the page',
   },
   // TASK-GLANCE: the text of a waiting question or approval for a reader of the task, beside the answer form
   Question: {
@@ -420,6 +419,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
+  // the model of a task in the head with the task at a glance: a link to its one place, the head of the conversation
+  // (06-web.md section 12.3b, a link whose label is the one figure of the place it leads to, TASK-GLANCE)
+  '?tab=chat': ['src/ui/screens/task/glance/TaskGlance.tsx'],
+  // the task's tab "Details": the rows of the task lists, and the head with the glance for the model chosen for a task
+  // without a main session (TASK-GLANCE)
+  '?tab=details': [
+    'src/ui/screens/tasks/TableView.tsx',
+    'src/ui/screens/tasks/TaskItem.tsx',
+    'src/ui/screens/task/glance/TaskGlance.tsx',
+  ],
   // the charges total of a task (`charges.ts`): on the tab "Details", or as "Cost so far" in the head with the glance
   '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
   // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)

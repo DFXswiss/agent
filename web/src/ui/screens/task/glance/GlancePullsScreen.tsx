@@ -22,7 +22,7 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { LoadError } from '../../errors/pages';
-import { PullCard, TabPulls, useTabPulls } from './GlancePulls';
+import { PullCard } from './GlancePulls';
 import { useGlance } from './useGlance';
 
 const keyOf = (pull: GlancePull): string => `${pull.repo}#${pull.number}`;
@@ -48,12 +48,9 @@ function PullsPage({ row, attention }: { readonly row: TaskRow; readonly attenti
     ],
     [t],
   );
-  // which of them the task's tab "Pull requests" lists: their cards leave its facts to it (`GlancePulls.tsx`)
-  const tab = useTabPulls(row.org_id, row.wg_id, row.task_id);
   const glance = read.status === 'ready' ? read.glance : null;
   const pulls = glance?.pulls ?? [];
   return (
-    <TabPulls.Provider value={tab}>
       <FullListPage<GlancePull>
         title={t('glance.pulls.all.title')}
         back={{
@@ -99,7 +96,6 @@ function PullsPage({ row, attention }: { readonly row: TaskRow; readonly attenti
           </p>
         }
       />
-    </TabPulls.Provider>
   );
 }
 

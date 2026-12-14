@@ -2121,17 +2121,17 @@ It answers without scrolling and without the chat, in this order:
 - **What the task is:** its organization, its workgroup as a link and its number, then its title, who started it (the signed author, as §5.2b names it) and when.
 - **Whether it needs a decision:** a waiting question or approval is the most prominent part of the page, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
 - **What it does now:** the one state word of the glance (working, waiting, done, failed) with an icon and since when, the state line of §4.0, and the last step as a link to its operation.
-- **Its figures:** the runtime, the cost so far (the total of its charges as a link to the tab Costs, a calm word while it is read or not available) and the subagents at work.
+- **Its figures:** the runtime, the cost so far (the total of its charges as a link to the tab Costs, a calm word while it is read or not available), the model and the subagents at work.
 - **Its pull requests:** how many, and the newest ten as cards; with more, the link "Show all {n}" leads to their full list `/o/:org/t/:task/pulls` (§12.3c C3, C4).
 
 A card shows the identity of the pull request as its row on the tab "Pull requests" renders it (`PullName`: `owner/name#n` as the link to GitHub, and its title).
-Below it the card shows the branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether the hub counts it ready to merge.
+Beside it the card shows the state of the pull request (draft, open, merged, closed), below it its author and branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether it merges without a conflict and whether the hub counts it ready to merge.
 A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
 A reverted pull request names the pull request that took it back.
-For a pull request the tab "Pull requests" (§5.6) lists, its state, its conflict state, who opened it, the task's review verdict and the actions are not on the card: that tab is their one place on the task page (rule E-61, §12.3b).
-A pull request the tab does not list (linked to the task by its title only, ADR-1137 §6) has no row there, so its card shows its state, its conflict state while it is open, and its author.
-Which pull requests the tab lists only a reader with the workgroup key knows, since a link's tag and body are sealed (04-crypto.md §4.11, §4.11a): the card reads the task's links the reader opened, the tab's own data, and counts a pull request as not listed while they are not read or its link does not open.
-The task's model is not among the figures: the model the main session runs on has its one place in the head of the conversation, the model chosen for the task is on the tab "Details" (§5.2b).
+The head is the one place of the state word and the conflict state of the pull requests it lists (rule E-61, §12.3b): while it is shown, the row of such a pull request on the tab "Pull requests" leaves both out (§5.6).
+The tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
+A row is matched to a card by the repository and the number of the task's link the reader opened, since a link's tag and body are sealed and the hub cannot name it (04-crypto.md §4.11, §4.11a).
+The model is a link to its one place, whose label is the model (§12.3b, as "Cost so far" is the total of the tab Costs): the model of the main session, linked to the head of the conversation (the tab Chat); before a main session, the model chosen for the task, or "The owner's default", linked to the tab "Details" (§5.2b).
 The task's agent, the analysis badge, its placement, the agent combination, the GitHub identity, the profile, the working modes and the task menu stay in the head.
 Every value is the hub's answer; the client derives no state of its own.
 The head reads the glance when the page opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
@@ -2907,6 +2907,7 @@ Every frame
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task.
+  On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
   A pull request whose head is in another

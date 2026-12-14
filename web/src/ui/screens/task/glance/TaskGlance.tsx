@@ -9,9 +9,11 @@
 // 3. what it does now: the one state word of the glance (working, waiting, done, failed) with an icon, since when,
 //    the hub's precise state line (`AgentStateLine`) and the last step as a link to the operation;
 // 4. its figures: runtime, cost so far (what the task really cost: the total of its charges, the link to the tab
-//    "Costs"; a calm word while it is read or not available, never another figure) and the subagents at work; the
-//    model is not among them (its one place is the head of the conversation, 06-web.md section 5.2b);
-// 5. its pull requests (`GlancePulls`), the first ten and "Show all {n}" to their full list.
+//    "Costs"; a calm word while it is read or not available, never another figure), the model as a link to its one
+//    place (`ModelLink`: the head of the conversation, or the tab "Details" before a main session) and the subagents
+//    at work;
+// 5. its pull requests (`GlancePulls`) with their state and conflict state, the first ten and "Show all {n}" to their
+//    full list; while the head is shown it is the one place of both for the pull requests it lists (`GlanceListed`).
 //
 // Every value is the hub's (the glance, the task row and the attention record in the store); the client derives no
 // state. The chat, the operations and every other tab stay below, unchanged (calm pages: the overview first, the
@@ -20,6 +22,7 @@ import { type ReactNode, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd } from '../../../../core/billing/billing';
 import { exactTime } from '../../../../core/calm/time';
+import { modelName } from '../../../../core/chat/claude';
 import { parseTime } from '../../../../core/encoding/time';
 import { localTimeZone } from '../../../../core/i18n';
 import '../../../../core/i18n/lazy/glance';
@@ -118,6 +121,27 @@ function Cost({ row }: { readonly row: TaskRow }) {
   );
 }
 
+/**
+ * The model as a link to its one place (06-web.md section 12.3b: "at most a link to it, whose label may be the one
+ * figure of the place it leads to", as "Cost so far" is): the model of the main session, linked to the head of the
+ * conversation (the tab "Chat"); without a main session the model chosen for the task, linked to the tab "Details".
+ */
+function ModelLink({ row, glance }: { readonly row: TaskRow; readonly glance: Glance }) {
+  const { t } = useI18n();
+  const session = row.main_session_id !== null;
+  const base = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`;
+  return (
+    <Link
+      className="inline-flex min-h-11 min-w-11 items-center text-blue-800 underline"
+      to={session ? `${base}?tab=chat` : `${base}?tab=details`}
+      data-testid="glance.model.link"
+      data-place={session ? 'chat' : 'details'}
+    >
+      {glance.model_id === null ? t('glance.model.default') : modelName(glance.model_id)}
+    </Link>
+  );
+}
+
 function Figures({ row, glance }: { readonly row: TaskRow; readonly glance: Glance }) {
   const { t } = useI18n();
   const now = useNow(runtimeRuns(row), RUNTIME_TICK_MS);
@@ -125,7 +149,7 @@ function Figures({ row, glance }: { readonly row: TaskRow; readonly glance: Glan
   const { active, total } = glance.subagents;
   return (
     <dl
-      className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3"
+      className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4"
       aria-label={t('glance.facts')}
       data-testid="glance.facts"
     >
@@ -135,8 +159,9 @@ function Figures({ row, glance }: { readonly row: TaskRow; readonly glance: Glan
       <Figure label={t('glance.cost')} testId="glance.cost">
         <Cost row={row} />
       </Figure>
-      {/* no model here: the model the main session runs on has its one place in the head of the conversation, the
-          model chosen for the task on the tab "Details" (rule E-61, 06-web.md section 5.2b) */}
+      <Figure label={t('glance.model')} testId="glance.model">
+        <ModelLink row={row} glance={glance} />
+      </Figure>
       <Figure label={t('glance.subagents')} testId="glance.subagents">
         <span data-active={active} data-total={total}>
           {total === 0 ? t('glance.subagents.none') : t('glance.subagents.value', { active, total })}
@@ -378,7 +403,7 @@ export function TaskGlance(props: TaskGlanceProps) {
       </header>
       {glance.waiting !== null && <Waiting {...props} />}
       <State row={row} glance={glance} attention={attention} failed={failed} again={again} />
-      <GlancePulls org={row.org_id} wg={row.wg_id} task={row.task_id} pulls={glance.pulls} total={glance.pulls_total} />
+      <GlancePulls org={row.org_id} task={row.task_id} pulls={glance.pulls} total={glance.pulls_total} />
       {rest}
     </div>
   );

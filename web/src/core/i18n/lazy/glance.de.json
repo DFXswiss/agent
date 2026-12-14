@@ -19,6 +19,8 @@
   "cost": "Kosten bisher",
   "cost.loading": "Wird gelesen…",
   "cost.none": "Nicht verfügbar",
+  "model": "Modell",
+  "model.default": "Standard des Owners",
   "subagents": "Subagents bei der Arbeit",
   "subagents.value": "{active} von {total}",
   "subagents.none": "Keine",

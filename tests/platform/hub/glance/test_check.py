@@ -403,7 +403,10 @@ def test_a_release_the_hub_stores_as_merged_after_the_check_makes_the_outstandin
     assert check.run_pass(context, _App()) == framed(task)
     assert _stages(ops, repo_id, 10)["staging"] == ("reached", "release_pull", None, 11, squashed)
     assert _stages(ops, repo_id, 10)["main"] == ("outstanding", None, None, None, None)
-    # checked after the stored merge: not due again
+    # checked within STORE_SLACK of the stored merge: once more in the next pass (nothing changes), then not again
+    clock[0] += timedelta(seconds=check.PASS_SECONDS)
+    assert _due_numbers(ops, clock[0]) == [10]
+    assert check.run_pass(context, _App()) == []
     clock[0] += timedelta(seconds=check.PASS_SECONDS)
     assert _due_numbers(ops, clock[0]) == []
 
@@ -418,7 +421,8 @@ def test_only_a_newer_stored_merge_of_a_release_into_the_stage_s_branch_makes_it
     core.stage(repo_id, 10, "staging", "outstanding", checked_at=FIXED_NOW)
     core.stage(repo_id, 10, "main", "reached")
     release = {"state": "merged", "release": True, "head": "develop", "class": "release"}
-    after, before = FIXED_NOW + timedelta(seconds=1), FIXED_NOW - timedelta(seconds=1)
+    after = FIXED_NOW + timedelta(seconds=1)
+    before = FIXED_NOW - check.STORE_SLACK - timedelta(seconds=1)
     # a merged pull request that is no release, stored after the check
     core.pull(repo_id, 11, state="merged", base="staging", merged_at=minutes(30), closed_at=minutes(30))
     core.change(repo_id, 11, "merged", after)
@@ -428,13 +432,15 @@ def test_only_a_newer_stored_merge_of_a_release_into_the_stage_s_branch_makes_it
     # a release into staging merged before the pull request (it cannot carry it), stored after the check
     core.pull(repo_id, 13, base="staging", merged_at=minutes(10), closed_at=minutes(10), **release)
     core.change(repo_id, 13, "merged", after)
-    # a release into staging merged after the pull request, stored before the check, and another change of it after
+    # a release into staging merged after the pull request, stored longer than STORE_SLACK before the check, and
+    # another change of it after
     core.pull(repo_id, 14, base="staging", merged_at=minutes(30), closed_at=minutes(30), **release)
     core.change(repo_id, 14, "merged", before)
     core.change(repo_id, 14, "class", after)
     assert _due_numbers(ops, FIXED_NOW + timedelta(minutes=1)) == []
-    # the same release stored at the time of the check: the check may not have seen it
-    core.change(repo_id, 14, "merged", FIXED_NOW)
+    # the same release with a store time within STORE_SLACK before the check: its hand-off may have committed after the
+    # check read the releases
+    core.change(repo_id, 14, "merged", FIXED_NOW - check.STORE_SLACK)
     assert _due_numbers(ops, FIXED_NOW + timedelta(minutes=1)) == [10]
     # a stage that is reached is never due for it
     reached = "state = 'reached', via = 'ancestor', reached_at = %s, carrier_sha = %s"
