@@ -3568,9 +3568,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
   mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
-<a id="e-84"></a>
+<a id="e-85"></a>
 
-### E-84 – Ein ganzer Mac mini wird vom Workspace für mindestens 24 Stunden gebucht und ist jederzeit zwischen seinen Agenten wechselbar
+### E-85 – Ein ganzer Mac mini wird vom Workspace für mindestens 24 Stunden gebucht und ist jederzeit zwischen seinen Agenten wechselbar
 
 - **Datum:** 2026-12-14
 - **Regel:**

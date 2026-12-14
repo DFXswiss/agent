@@ -1,6 +1,6 @@
 # ADR-1106: A whole Mac mini is booked by a workgroup for at least 24 hours and moved between its agents at any time
 
-Status: Accepted (2026-12-14) · Decision of the owner · Rule [E-84](../KONZEPT.md#e-84)
+Status: Accepted (2026-12-14) · Decision of the owner · Rule [E-85](../KONZEPT.md#e-85)
 Amends [ADR-325](325-dedicated-mac.md) (a dedicated Mac per task or session, without a minimum period).
 Depends on ADR-1085 (pull request 1085) for the price list format (`per_package_hour`, `mac_packages`).
 
@@ -117,4 +117,4 @@ Reason: switches are hub-only and cannot switch runner code, so the runner's par
 ## Deviation from DESIGN.md and the concept
 
 ADR-325 §2 (durations from 15 minutes, scope task or session) and §5 (release by idleness, session end and task close) no longer apply to a booked Mac.
-KONZEPT is extended by E-84.
+KONZEPT is extended by E-85.

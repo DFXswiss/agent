@@ -44,7 +44,7 @@ It builds on
   runner's log lines `runner.mac assigned|released|erase_started|erased|erase_failed|setup_needed|prepare_failed`
   and, for the operator's `ready`, `runner.mac ready_refused|erase_continued`.
 
-## 2a. Booking by a workgroup (ADR-1106, rule E-84)
+## 2a. Booking by a workgroup (ADR-1106, rule E-85)
 
 While the hub switch `mac_booking` is on and the runner announced `mac.booking`, a dedicated Mac is a booking of the workgroup, not an allocation to a task or session; sections 2 and 5 then apply only where this section says nothing.
 

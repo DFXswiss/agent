@@ -1,4 +1,4 @@
-"""A dedicated Mac booked by a workgroup for at least 24 hours (ADR-1106, amending ADR-325; KONZEPT E-84).
+"""A dedicated Mac booked by a workgroup for at least 24 hours (ADR-1106, amending ADR-325; KONZEPT E-85).
 
 The booking of a whole Mac mini belongs to the workgroup, never to one session or task. The hub decides it - which
 workgroup holds the booking, for how long at least, which of its sessions holds the Mac now, when it ends - and the
