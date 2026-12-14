@@ -1491,7 +1491,7 @@ async def _carried(
     attempt: Attempt,
     reader: Callable[[], Awaitable[Read | None]],
     *,
-    seen: list[Read] | None = None,
+    seen: list[Read],
 ) -> tuple[str, str | None]:
     """The attempt under `github.merge`'s lock of the repository and base (`merge.serialised`, ADR-855 section 1): the
     base read first, then under the lock the facts read again and compared (`same`), `github.merge`'s own checks
@@ -1510,8 +1510,7 @@ async def _carried(
                 )
                 if refused is not None:
                     return refused
-                if seen is not None:
-                    seen.append(found)
+                seen.append(found)
                 called.append(await merge_call(env, target, order, found.head_sha))
     except Exception:
         if not called:
