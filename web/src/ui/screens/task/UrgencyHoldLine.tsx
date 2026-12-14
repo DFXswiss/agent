@@ -6,11 +6,16 @@
 // the figure is below the threshold, as a hold stands for its minimum time also above it (ADR-1148 section 3). Without
 // a measured figure it says so. The hub names the hold with the task (`urgency_hold` of
 // `GET /v1/tasks/{task}`, kept in the store by `loadTask`, `core/urgency/hold.ts`), read again with the task whenever
-// the page reads it (`ModelSwitchLine` reads it on every change of state; a hold pauses and resumes the session).
+// the page reads it (`ModelSwitchLine` reads it on every change of state) and, here, whenever the task's urgency or its
+// attention record changes: the live `task` frame carries the urgency of `PUT /v1/tasks/{task}/fields` (a raise that
+// leaves the hold standing changes its threshold, not the session's state), and the live `attention` frame the record
+// the hub derives with every hold that begins or ends (`blocked/urgency_hold`, ADR-1148 section 6 point 4), also for a
+// session held while idle, which stays `suspended`. No timer and no copy across reads.
 // Every number is the hub's; nothing is shown without a hold or while the feature `urgency_quota_pause` is off.
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { formatPercent } from '../../../core/monitoring/units';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { loadTask } from '../../../core/tasks/send';
 import { urgencyHold } from '../../../core/urgency/hold';
 import { urgencyQuotaPauseOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
@@ -27,6 +32,18 @@ export function UrgencyHoldLine({ row }: { readonly row: TaskRow }) {
   const on = useStore(urgencyQuotaPauseOn, app.store);
   const served = useStore((state) => state.tasks.urgencyHolds[row.task_id] ?? null, app.store);
   const hold = useMemo(() => urgencyHold(served), [served]);
+  const record = useStore((state) => {
+    const found = state.attention.rows[row.task_id];
+    return found === undefined ? '' : `${found.reason} ${found.seq}`;
+  }, app.store);
+  // the page read the task when it opened: only a change of the urgency or of the record reads it again
+  const moments = `${row.task_id} ${row.urgency ?? ''} ${record}`;
+  const seen = useRef(moments);
+  useEffect(() => {
+    if (seen.current === moments) return;
+    seen.current = moments;
+    if (on) loadTask(app.tasks, row.task_id).catch(() => null);
+  }, [app, on, row.task_id, moments]);
   if (!on || hold === null) return null;
   const percent = (value: number) => formatPercent(value / 100, locale);
   const threshold = percent(hold.threshold);

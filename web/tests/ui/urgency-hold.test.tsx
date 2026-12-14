@@ -3,17 +3,20 @@
 // subscriptions" (the hub's count per organization, each a link to its paused tasks, and the thresholds), the state of
 // a held task on its card with the next step "urgency" - and nothing of it while the feature `urgency_quota_pause` is
 // off. Every number is the hub's.
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
-import { isAttentionRow } from '../../src/core/store/slices/attention';
+import { isAttentionRow, putAttention } from '../../src/core/store/slices/attention';
 import { setConfig } from '../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { putUrgencyHold } from '../../src/core/store/slices/tasks';
+import { putTasks, putUrgencyHold } from '../../src/core/store/slices/tasks';
 import { urgencyHolds } from '../../src/core/urgency/hold';
+import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
+import { useAppEnv } from '../../src/ui/shell/context';
 import { Actions } from '../../src/ui/screens/home/Actions';
 import { AgentStateLine } from '../../src/ui/screens/home/AgentStateLine';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
@@ -33,6 +36,13 @@ const switched = (t: Pick<TaskWorld, 'store'>, on: boolean) =>
 
 const clock = (value: string) =>
   formatClock(Date.parse(value), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
+
+/** The line with the task row as the page has it: the store's, which the live frames replace. */
+function Live({ task }: { readonly task: string }) {
+  const { app } = useAppEnv();
+  const row = useStore((state) => state.tasks.tasks[task] ?? null, app.store);
+  return row === null ? null : <UrgencyHoldLine row={row} />;
+}
 
 describe('the line of the task page', () => {
   it('names the hold the hub gives: urgency, figure with its time, threshold, and how the pause ends', async () => {
@@ -82,6 +92,75 @@ describe('the line of the task page', () => {
     expect(screen.getByTestId('task.urgency-hold')).toHaveTextContent(
       /^Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %\. Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer\.$/,
     );
+  });
+
+  it('reads the task again when its urgency changes and the hold stands: the line names the new threshold', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { urgency: 'normal' });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    // the hub's answer after a raise to `high` whose threshold the figure does not reach: the hold stands
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({
+      task: { ...row, urgency: 'high' },
+      sessions: [],
+      urgency_hold: servedHold({ urgency: 'high', threshold: 3 }),
+    }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-urgency', 'normal');
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(0);
+    // the live `task` frame of `PUT /fields`: the urgency changed, the task's state and `state_at` did not
+    act(() => putTasks(t.store, [{ ...row, urgency: 'high' }]));
+    expect(await screen.findByText(/the threshold of this urgency is 3%/)).toBeVisible();
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-urgency', 'high');
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+  });
+
+  it('reads the task again when its attention record changes: a released hold disappears', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t);
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    const held = record(row.task_id, { category: 'blocked', reason: 'urgency_hold', ref_kind: 'session', seq: 4 });
+    putAttention(t.store, row.org_id, held);
+    // the hub released the hold of a session held while idle: it stays `suspended`, no state of the page changes
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [], urgency_hold: null }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.getByTestId('task.urgency-hold')).toBeVisible();
+    // the live `attention` frame of the record the hub derived with the release
+    act(() => putAttention(t.store, row.org_id, { ...held, category: 'done', reason: 'unstarted', seq: 5 }));
+    await waitFor(() => expect(screen.queryByTestId('task.urgency-hold')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+  });
+
+  it('keeps what it shows when the read fails', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { urgency: 'normal' });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    act(() => putTasks(t.store, [{ ...row, urgency: 'high' }]));
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1));
+    expect(screen.getByTestId('task.urgency-hold')).toHaveAttribute('data-urgency', 'normal');
+  });
+
+  it('reads nothing again while the feature is off', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { urgency: 'normal' });
+    switched(t, false);
+    putTasks(t.store, [row]);
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [] }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    act(() => putTasks(t.store, [{ ...row, urgency: 'high' }]));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(0);
   });
 
   it('shows nothing while the feature is off, also when a hold is stored', async () => {
