@@ -437,6 +437,12 @@ describe('reading', () => {
     // the frame's pull runs after the visit's read: let it end
     await A.engine.pullNew();
     expect(state(A).messages.find((m) => m.seq === later.seq)).toMatchObject({ removed: true, text: null });
+    // a removed row read again takes the hub's new moderator mark of its author
+    expect(state(A).messages.find((m) => m.seq === later.seq)!.moderator).toBe(false);
+    hub.moderators.add(a.id);
+    await A.engine.readLatest();
+    expect(state(A).messages.find((m) => m.seq === later.seq)).toMatchObject({ removed: true, moderator: true });
+    hub.moderators.delete(a.id);
     // a pull that failed before does not stop the visit's read, which comes after it
     hub.failWith('GET /v1/community/messages', new HubError('unavailable', 503));
     const failed = A.engine.pullNew();

@@ -128,7 +128,8 @@ export function putMessages(store: Store, messages: readonly CommunityMessage[],
 export function showLatest(store: Store, messages: readonly CommunityMessage[], patch: Partial<CommunityState> = {}) {
   store.update('community', (state) => {
     const removed = new Map(state.messages.filter((m) => m.removed).map((m) => [m.seq, m]));
-    const sorted = messages.map((m) => removed.get(m.seq) ?? m).sort((a, b) => a.seq - b.seq);
+    // the page's own removed row is the newer one (its moderator mark); a held removal wins only over content
+    const sorted = messages.map((m) => (m.removed ? m : (removed.get(m.seq) ?? m))).sort((a, b) => a.seq - b.seq);
     const newest = sorted.at(-1)?.seq ?? Infinity;
     return { ...state, ...patch, messages: [...sorted, ...state.messages.filter((m) => m.seq > newest)] };
   });
