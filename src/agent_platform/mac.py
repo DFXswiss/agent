@@ -287,9 +287,7 @@ def register(tree: Tree) -> None:
         " agents that can take it and the prices; --book books it for an agent, --assign gives it to another agent,"
         " --end ends it once the 24 hours passed (members with write access)",
         writes=True,
-        # the read, as the guide shows it: a booking needs a live agent of the workgroup (`--book <session_id>`), which
-        # the guide explains in its section on dedicated Macs
-        example="agent-platform wg mac-booking --wg <wg_id>",
+        example="agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48",
         words="mac macmini buchung buchen 24 stunden mindestdauer arbeitsgruppe workspace zuweisen agent beenden"
         " booking book assign minimum end",
     )
