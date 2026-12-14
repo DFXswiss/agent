@@ -549,6 +549,20 @@ def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool
     _run(world, body, spool=spool)
 
 
+def test_two_overlapping_checks_of_one_key_start_one_check(world: World, spool: Path) -> None:
+    """A second `check` of a key that arrives while the first is still being decided (`Area._locked`) waits for the
+    key and joins the same check; the key is released once both are done."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        first, second = await asyncio.gather(area.handle("check", request()), area.handle("check", request()))
+        assert first["check_id"] == second["check_id"]
+        assert area._keys == {}
+        await _ended(area, first["check_id"])
+
+    _run(world, body, spool=spool)
+
+
 def test_a_check_the_controller_superseded_runs_anew_when_it_is_asked_for_again(world: World, spool: Path) -> None:
     """A head or a definition of the base that comes back asks again for a check the controller cancelled as
     `superseded`: it runs anew instead of answering `cancelled`. A check cancelled for another reason is joined."""

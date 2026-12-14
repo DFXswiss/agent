@@ -11,8 +11,10 @@ names the reason on stderr), 2 on a usage or configuration error and 3 when the 
   there are any it refuses without `--confirm` (a release with start credit 0 cannot stop every organization by
   accident).
 - `price-list show`: every version, newest first, and the one in force.
-- `credit (--org ID | --all-orgs) (--add USD | --set USD) --reason TEXT`: an operator credit (settles the pending
-  charges first; history entry and audit row `credit.changed`). `--add` may be negative to correct.
+- `credit (--org ID | --all-orgs) (--add USD | --set USD | --purchase USD) --reason TEXT`: an operator credit (settles
+  the pending charges first; history entry and audit row `credit.changed`). `--add` may be negative to correct.
+  `--purchase` records credit one organization paid for (positive, kind `purchase`; the only credit whose use earns
+  referral credit, ADR-1104); with `--all-orgs` it is refused.
 - `show [--org ID]`: balance, exhausted and account columns per organization.
 - `fx set --day D --rate R --source S [--reason TEXT]`: the USD/CHF rate (CHF per 1 USD) of a day for the books; a
   further rate of the same day is a correction and needs `--reason` (bookings made keep their rate; audited
@@ -146,6 +148,8 @@ def price_list_show(connection: Any, now: datetime) -> dict[str, Any]:
 
 def credit_change(connection: Any, args: argparse.Namespace, now: datetime) -> list[dict[str, Any]]:
     if args.all_orgs:
+        if args.purchase is not None:
+            raise Refused("a purchase names one organization (--org)")
         orgs = [row[0] for row in connection.execute("SELECT id FROM hub.org ORDER BY id").fetchall()]
     else:
         if connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (args.org,)).fetchone() is None:
@@ -158,6 +162,8 @@ def credit_change(connection: Any, args: argparse.Namespace, now: datetime) -> l
         try:
             if args.add is not None:
                 account = credit.grant(connection, org, args.add, args.reason, now)
+            elif args.purchase is not None:
+                account = credit.purchase(connection, org, args.purchase, args.reason, now)
             else:
                 account = credit.set_balance(connection, org, args.set, args.reason, now)
         except credit.CreditInvalid as error:
@@ -292,6 +298,7 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     amount = change.add_mutually_exclusive_group(required=True)
     amount.add_argument("--add", type=usd)
     amount.add_argument("--set", type=usd)
+    amount.add_argument("--purchase", type=usd, help="credit the organization paid for (kind purchase, ADR-1104)")
     change.add_argument("--reason", required=True)
     change.set_defaults(handler=lambda args: _run(args, lambda c, _cfg, now: credit_change(c, args, now)))
 
