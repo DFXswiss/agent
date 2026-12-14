@@ -65,6 +65,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner import vm_size
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto import context as crypto_context
@@ -150,6 +151,10 @@ class Decision:
     next to `child_access`); None when the answer names none."""
     child_elsewhere: bool = False
     """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
+    child_vm_cpus: int | None = None
+    """`subagent.request` (ADR-1085): the size of a new VM of the child (`child_vm_cpus`, the workgroup's
+    `session_vm_cpus`; a size of some class table, the device's class judges it at the placement), None when the hub
+    names none (a hub before the field, or a runner that did not announce `vm.cpus`)."""
     milestone: dict[str, Any] | None = None
     """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
     mac_booking: dict[str, Any] | None = None
@@ -372,6 +377,7 @@ DECISION_FIELDS = frozenset(
         "child_model",
         "request_task_id",
         "child_elsewhere",
+        "child_vm_cpus",
         "milestone",
         MAC_BOOKING,
     }
@@ -426,6 +432,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         if milestone is not None and not isinstance(milestone, Mapping):
             raise ValueError("decision")
         booked = parse_booking(data.get(MAC_BOOKING))
+        cpus = data.get("child_vm_cpus")
+        if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
+            raise ValueError("decision")  # a size of some class table, only with the child
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
@@ -436,6 +445,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_access_named="child_access" in data,
             child_model=parse_model(data["child_model"]) if "child_model" in data else None,
             child_elsewhere=elsewhere is not None,
+            child_vm_cpus=cpus,
             milestone=None if milestone is None else dict(milestone),
             mac_booking=booked,
         )

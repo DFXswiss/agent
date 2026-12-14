@@ -207,7 +207,7 @@ A = {"name": "a", "command": "x", "cpus": 4}
 
 def test_a_check_of_16_cores_is_read_without_a_class_and_refused_only_by_the_class() -> None:
     """Review 2 of 856ae74 (ADR-1085 D10): the controller and the merge gate read the definition for no particular
-    device, so a size of any class passes - 16 cores, a size of M5 (#1173 names `platform` 16); a class given (the
+    device, so a size of any class passes - 16 cores, a size of M5 only; a class given (the
     runner) refuses what its table does not offer."""
     [check] = parse_checks(_document({**A, "cpus": 16}))
     assert check.cpus == 16

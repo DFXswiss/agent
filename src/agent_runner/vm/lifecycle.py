@@ -261,6 +261,10 @@ class Placement:
     """The cores of a new VM of this placement: the hub's `vm_cpus` (the workgroup's `session_vm_cpus`, a size of the
     device's class with the RAM and disk of its row, `agent_runner.vm_size`). A running or stopped VM of another size
     keeps its sessions and takes no new task (HOT-32)."""
+    decided: bool = True
+    """False for a session whose size the hub named nowhere (`ensure_vm` with `size_named` False): `cpus` is no
+    decision, only a preferred VM may take the session, and every other choice is refused `vm_start_failed`
+    `vm_size_invalid`."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
@@ -277,6 +281,21 @@ async def _ignore(_row: VmRow) -> None:
 def _aside_reason(vm_id: str, aside: set[str]) -> dict[str, str]:
     """The log detail of a preference skipped because its VM was set aside (HOT-34)."""
     return {"reason": "broken"} if vm_id in aside else {}
+
+
+def _need_size(placement: Placement) -> None:
+    """Refuse a session the hub named no size for once its preferred VMs gave none (Review 2 of #1085).
+
+    Another running VM, a restart of a stopped one and a new VM are each a choice by size. A preferred VM passed over
+    (full, closed, of an older golden: `placement.left`) is a lack of room like any other - `capacity_exhausted`, which
+    `_choose` turns into the resume's wait (`vm_full`) or its fallbacks and the hub into the child's next attempt
+    (Review 1 of #1226); only without any preferred VM is the size missing - refused, never a VM of a guessed size.
+    """
+    if placement.decided:
+        return
+    if placement.left:
+        raise RunnerError("capacity_exhausted", "room")
+    raise RunnerError("vm_start_failed", vm_size.CODE)
 
 
 @dataclass(frozen=True)
@@ -468,15 +487,19 @@ class VmManager:
         avoid: Sequence[str] = (),
         task_id: str | None = None,
         cpus: int | None = None,
+        size_named: bool = True,
     ) -> VmRow:
         """A running VM of the workgroup, booked for `session_id` (see the module docstring for the order); a new VM has
         `cpus` cores - the hub's `vm_cpus` of the placement (`sessions.desired`, a size of the table of the device's
-        class, else `vm_start_failed` `vm_size_invalid`); None only for a session the hub does not list: the pool's
-        `VM_POOL_CPUS`. With `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond` says
-        what ties the session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42: the VM a
-        start just failed on - its session starts again elsewhere). Every placement, also a refused one, is logged
-        (`vm.placement`) and counted (`placements`). A resume (`bond.vm_id`: the session has a VM already; it is not
-        booked here, `prompts.resume` moves its row once the guest took it) is held on the chosen VM instead
+        class, else `vm_start_failed` `vm_size_invalid`, logged `vm.placement`); None the pool's `VM_POOL_CPUS` for a
+        caller that places no session of the hub. `size_named` False (`desired.vm_size_choice`): a session whose size
+        the hub named nowhere - it gets a preferred VM (its own, its parent's) and nothing else; every other choice
+        would need a size, so the placement is refused `vm_start_failed` `vm_size_invalid`, never a VM of a guessed size
+        (Review 2 of #1085). With `dedicated` (a task of a test workgroup, ADR-112) a VM made for that task only. `bond`
+        says what ties the session to a preferred VM without room (HOT-48). The VMs of `avoid` are left out (HOT-42:
+        the VM a start just failed on - its session starts again elsewhere). Every placement, also a refused one, is
+        logged (`vm.placement`) and counted (`placements`). A resume (`bond.vm_id`: the session has a VM already; it is
+        not booked here, `prompts.resume` moves its row once the guest took it) is held on the chosen VM instead
         (`VmEnv.held`) until its guest runs it, so concurrent placements see its room taken (ADR-364 addendum 1).
         `task_id` is the session's task: a refusal for lack of capacity names it in the device's VM start queue
         (`admission.requesting`, VM-QUEUE), and a placement that ends with a VM ends the task's hold there
@@ -485,17 +508,19 @@ class VmManager:
             await asyncio.wait_for(self._reconciled.wait(), RECONCILE_WAIT_S)
         except TimeoutError:
             raise RunnerError("vm_start_failed", "reconcile") from None
+        logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
         try:
             # a size of the table of the device's class (12 cores only on M6, 16 only on M5)
             cores = self.env.settings.cpus if cpus is None else vm_size.cpus(cpus, self.env.settings.vm_class)
         except vm_size.VmSizeInvalid:
+            self._placed(wg_id, logged, None, Placement(), code="vm_start_failed", detail=vm_size.CODE)
             raise RunnerError("vm_start_failed", vm_size.CODE) from None
-        logged = session_id if session_id is not None or bond is None or bond.vm_id is None else bond.session_id
         resume = session_id is None and bond is not None and bond.vm_id is not None
         waited = 0.0
         with requesting(task_id or dedicated):
             while True:
-                placement = Placement(cpus=cores)
+                # no size named: the placement compares no size and ends after the preferred VMs (`Placement.decided`)
+                placement = Placement(cpus=cores, decided=size_named)
                 asked = self.env.clock()
                 async with self.lock(wg_id):
                     placement.waited_s = self.env.clock() - asked
@@ -567,6 +592,10 @@ class VmManager:
                     pass  # its instance is gone: a fresh VM of the task's own below
                 except RunnerError as exc:
                     await self._unless_aside(exc, found)  # set aside: a fresh VM of the task's own below
+        if not placement.decided:
+            # a running VM of the task is always taken above (no room check here), so this is reached only when the task
+            # has no usable VM of its own: a fresh VM needs the size the hub did not name
+            raise RunnerError("vm_start_failed", vm_size.CODE)
         golden = await records.ready_golden(env.db)
         if golden is None:
             await self._want_golden()
@@ -699,6 +728,7 @@ class VmManager:
         found, gone = await self._preferred(prefer, live, wg_id, aside, placement, bond=bond)
         if found is not None:
             return found
+        _need_size(placement)
         lost += gone
         # Room check before every placement (HOT-32): no fixed number of sessions per VM, the running VM's own measured
         # resources decide (`vm.room`); a VM of another size than the placement's `vm_cpus` takes no new session, it
@@ -845,7 +875,7 @@ class VmManager:
                 if closed and why is None:
                     self._leave(found, "cordoned", placement)  # not restarted for a session that may go elsewhere
                     continue
-                if not closed and await self._new_task_rule(found, bond, placement.cpus) is not None:
+                if not closed and await self._new_task_rule(found, bond, placement) is not None:
                     continue  # a new subagent: steps 3 and 4 judge this stopped VM as for a new task
                 try:
                     restarted = await self._restart(found)
@@ -869,7 +899,7 @@ class VmManager:
         without that room is refused with `vm_full` (ADR-364 addendum 1: never a start on a VM below its reserve).
         Otherwise the VM is left (`_leave`) - passed over as `size` or `golden` before its room is measured when the
         session is a new subagent (`_new_task_rule`; kept in `placement.sized` or `placement.outdated`)."""
-        result = None if closed else await self._new_task_rule(found, bond, placement.cpus)
+        result = None if closed else await self._new_task_rule(found, bond, placement)
         if result is None:
             # the room check of new tasks (05-runner.md section 3.3.1): a preferred VM is no exception (HOT-48)
             room = placement.rooms[found.id] = await self.env.session_room(found)
@@ -906,14 +936,15 @@ class VmManager:
         placement.left[row.id] = row
         placement.moved_from = placement.moved_from or row.id
 
-    async def _new_task_rule(self, row: VmRow, bond: Bond | None, cpus: int) -> str | None:
+    async def _new_task_rule(self, row: VmRow, bond: Bond | None, placement: Placement) -> str | None:
         """Why a new subagent passes over its preferred running VM `row` before its room is measured, the rules of a
-        new task (step 2, ADR-075 addendum 9): a VM of another size than the placement's `cpus` (`size`) or of an older
-        golden than the newest ready one (`golden`, addendum 8) takes no new session. None when it does not, and for
-        every other session: their preferences go to their VM regardless of its size and golden."""
+        new task (step 2, ADR-075 addendum 9): a VM of another size than the placement's `cpus` (`size`; not judged
+        when the hub named no size, `Placement.decided`) or of an older golden than the newest ready one (`golden`,
+        addendum 8) takes no new session. None when it does not, and for every other session: their preferences go to
+        their VM regardless of its size and golden."""
         if bond is None or not bond.new_child:
             return None
-        if not has_size(row, cpus, self.env.settings.vm_class):
+        if placement.decided and not has_size(row, placement.cpus, self.env.settings.vm_class):
             return "size"
         golden = await records.ready_golden(self.env.db)
         if golden is not None and row.golden_version != golden.version:

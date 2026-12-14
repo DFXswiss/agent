@@ -745,8 +745,8 @@ covers that.
   - Kind: choose, local-state, fallback
   - Where: `src/agent_runner/config.py` `_INTEGERS` (142-144), `load_config` (444-446); used in `vm/pool.py` (199-201), `vm/cli.py` (151-153), `vm/capacity.py` (162-177), `billing/meter.py` (99-116), `enroll/org.py` (332), `enroll/platform.py` (152)
   - Decides: The CPUs, memory and disk of every new workgroup VM (`VM_CPUS` 4, `VM_MEMORY_MIB` 8192, `VM_DISK_GIB` 20, or whatever the device's `runner.env` says).
-    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`), memory is 2048 MiB and disk 15 GiB per core (in place of `VM_DISK_GIB`),
-    and the device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair that is no package stops the runner.
+    Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) (D5, D6) the hub sends the cores of a new session VM with each placement (`vm_cpus`, the workgroup's `session_vm_cpus`; `child_vm_cpus` for a child not listed yet), memory and disk are those of that row of the device's class table (`contracts/vm/packages.json`, in place of `VM_DISK_GIB`),
+    and the device keeps only `VM_POOL_CPUS` (default 4) for the session pool and the golden image, which replaces `VM_CPUS` and `VM_MEMORY_MIB`; an old pair, or a `VM_POOL_CPUS`, that is no size of the device's class gives the pool 4 cores with a warning at every start (`runner.config_size_replaced`), never a refused start.
   - Package: WP-00
 - ID: MI-02
   - Risk: high
