@@ -64,13 +64,18 @@ describe('pullTaskRows', () => {
   });
 
   it('asks for a refused row once and stores nothing of it', async () => {
+    vi.useFakeTimers();
     const t = await taskWorld();
     const hidden = id(7);
     serves(t, [hidden], new Set([hidden]));
     pullTaskRows(t.context, [hidden]);
-    await vi.waitFor(() => expect(t.client.of(`GET /v1/tasks/${hidden}`)).toHaveLength(1));
-    await Promise.resolve();
-    pullTaskRows(t.context, [hidden]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.client.of(`GET /v1/tasks/${hidden}`)).toHaveLength(1);
+    // asked again by every render of the place, in later windows too: never read again in this sign-in
+    for (let round = 0; round < 3; round += 1) {
+      pullTaskRows(t.context, [hidden]);
+      await nextWindow(t);
+    }
     expect(t.client.of(`GET /v1/tasks/${hidden}`)).toHaveLength(1);
     expect(t.store.getState().tasks.tasks[hidden]).toBeUndefined();
   });

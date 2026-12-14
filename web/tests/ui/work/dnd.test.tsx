@@ -415,6 +415,46 @@ describe('a move the place keeps while it is not shown (option `place`)', () => 
     expect(t.store.getState().work.moves).toEqual({});
   });
 
+  it('says a kept refusal only after the place mounted (a live region that holds its text at mount says nothing)', async () => {
+    const t = await workWorld();
+    keepMove(t.store, 'list', {
+      phase: 'refused',
+      item: 'a',
+      from: 'todo',
+      to: 'inProgress',
+      reason: 'condition',
+      conditions: ['assignee_required'],
+    });
+    // the region's text at each commit: empty when it mounts, the refusal right after
+    const texts: string[] = [];
+    function Watch() {
+      const drag = useDragDrop({
+        targets: TARGETS,
+        targetName: (target) => NAMES[target]!,
+        itemName: (item) => `Task ${item}`,
+        onMove: () => Promise.resolve(),
+        place: 'list',
+      });
+      texts.push(drag.message);
+      return <Announcer drag={drag} />;
+    }
+    mountWork(t, <Watch />);
+    expect(texts[0]).toBe('');
+    expect(live()).toBe('Task a was not moved to Begun: it first needs a person.');
+  });
+
+  it('drops a kept refusal that another part of the same place dismissed', async () => {
+    const t = await workWorld();
+    const { answer, onMove } = answered();
+    mountWork(t, <Board home={{ a: 'todo' }} onMove={onMove} place="list" />);
+    dropOnBegun();
+    await act(async () => answer.refuse(CONDITION));
+    expect(screen.getByTestId('work.dnd.refused')).toBeInTheDocument();
+    // dismissed elsewhere (the list above another grouping): gone here too
+    act(() => keepMove(t.store, 'list', { phase: 'idle' }));
+    expect(screen.queryByTestId('work.dnd.refused')).toBeNull();
+  });
+
   it('keeps nothing once the hub accepted while the person was away', async () => {
     const t = await workWorld();
     const { answer, onMove } = answered();
