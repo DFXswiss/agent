@@ -70,6 +70,10 @@ a platform device that announced the feature; a read of the assignment that fail
 unreachable, `429`, `5xx`) is asked again on the sync protocol's backoff (03-api.md section 6.2, 1 s doubling to 30 s)
 or after the hub's `Retry-After`, a refusal waits for the next hint.
 An entry the executor cannot open is reported with the error `keys_missing`.
+While an organization has no reader (no central executor meets the rule above now), the hub assigns its entries to no
+device, so none is read or reported; the watched list and the overview then answer `read_error` `no_reader` for each of
+its entries (answered, not stored: the stored error of the newest report stays), so the page and the CLI show why an
+entry is not read (correction 2026-12-14: before, such an entry stayed `read_at` and `read_error` null without a cause).
 The
 hub refuses an entry or a report under an epoch the workgroup does not have (`400 params_invalid`, as the link route of
 ADR-608), and a version of a pull request is new also when only its link tags changed (a key rotation).

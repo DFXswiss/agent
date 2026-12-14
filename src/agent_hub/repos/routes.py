@@ -178,11 +178,12 @@ def _hint_reader(context: HubContext, connection: Any, org: UUID, now: datetime)
     feature=REPO_OVERVIEW,
 )
 async def get_watches(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
-    user, org_id = _user(principal), path_id(org)
+    user, org_id, now = _user(principal), path_id(org), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
-        return {"watches": store.watches(connection, org_id, user), "max": store.WATCH_MAX}
+        reader = _hint_reader(context, connection, org_id, now) is not None
+        return {"watches": store.watches(connection, org_id, user, reader=reader), "max": store.WATCH_MAX}
 
     return await _run(context, work)
 
@@ -261,13 +262,16 @@ async def get_overview(
         except HubError:
             raise _invalid("watch") from None
     with_pulls, release_only = _flag("pulls", pulls), _flag("release", release)
-    start = None if since is None else _time("since", since)
+    start, now = (None if since is None else _time("since", since)), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
         if start is not None:
             return store.changes(connection, org_id, user, start, watch=watch_id, after=after_id)
-        return store.overview(connection, org_id, user, watch=watch_id, pulls=with_pulls, release=release_only)
+        reader = _hint_reader(context, connection, org_id, now) is not None
+        return store.overview(
+            connection, org_id, user, watch=watch_id, pulls=with_pulls, release=release_only, reader=reader
+        )
 
     return await _run(context, work)
 

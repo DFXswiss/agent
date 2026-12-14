@@ -61,6 +61,7 @@ const READ_ERRORS: Readonly<Record<string, string>> = {
   repo_unreadable: 'repos.read.error.repo_unreadable',
   github_not_connected: 'repos.read.error.github_not_connected',
   keys_missing: 'repos.read.error.keys_missing',
+  no_reader: 'repos.read.error.no_reader',
 };
 
 /** The newest read of an entry: its age (the exact time on demand), "not read yet" or why it failed. */

@@ -123,7 +123,13 @@ def _new_id(now: datetime) -> UUID:
 # -- the watched list -------------------------------------------------------------------------------------------------
 
 
-def _watch_item(row: Sequence[Any]) -> dict[str, Any]:
+NO_READER = "no_reader"
+"""The `read_error` the hub answers for every entry of an organization that has no reader now (`reader_of` None): the
+hub assigns its entries to no device, so nothing reads or reports them; the page and the CLI show why (ADR-1035
+section 2). Answered, never stored: the stored error of the newest report stays as it was."""
+
+
+def _watch_item(row: Sequence[Any], *, reader: bool = True) -> dict[str, Any]:
     watch_id, wg_id, epoch, sealed, added_by, added_at, read_at, read_error = row
     return {
         "id": str(watch_id),
@@ -133,7 +139,7 @@ def _watch_item(row: Sequence[Any]) -> dict[str, Any]:
         "added_by": str(added_by),
         "added_at": format_time(added_at),
         "read_at": None if read_at is None else format_time(read_at),
-        "read_error": read_error,
+        "read_error": read_error if reader else NO_READER,
     }
 
 
@@ -150,15 +156,16 @@ def readable_wgs(connection: Connection, org: UUID, user: UUID) -> set[UUID]:
     }
 
 
-def watches(connection: Connection, org: UUID, user: UUID) -> list[dict[str, Any]]:
-    """`GET /v1/orgs/{org}/repo-watches`: the active entries of the workgroups `user` reads, oldest first."""
+def watches(connection: Connection, org: UUID, user: UUID, *, reader: bool = True) -> list[dict[str, Any]]:
+    """`GET /v1/orgs/{org}/repo-watches`: the active entries of the workgroups `user` reads, oldest first; without a
+    `reader` of the organization each with `read_error` `NO_READER`."""
     readable = readable_wgs(connection, org, user)
     rows = connection.execute(
         f"SELECT {WATCH_COLUMNS} FROM hub.repo_watch w WHERE w.org_id = %s AND w.removed_at IS NULL"
         " ORDER BY w.added_at, w.id",
         (org,),
     ).fetchall()
-    return [_watch_item(row) for row in rows if row[1] in readable]
+    return [_watch_item(row, reader=reader) for row in rows if row[1] in readable]
 
 
 def _epochs(connection: Connection, wg: UUID) -> frozenset[int]:
@@ -479,8 +486,10 @@ def _snapshots(connection: Connection, watch_ids: list[UUID]) -> dict[UUID, tupl
     return {cast(UUID, row[0]): tuple(row[1:]) for row in rows}
 
 
-def _repo(row: Sequence[Any], figures: dict[str, int], snapshot: tuple[Any, ...] | None) -> dict[str, Any]:
-    item = _watch_item(row)
+def _repo(
+    row: Sequence[Any], figures: dict[str, int], snapshot: tuple[Any, ...] | None, *, reader: bool
+) -> dict[str, Any]:
+    item = _watch_item(row, reader=reader)
     branches = dict.fromkeys(BRANCHES) if snapshot is None else dict(zip(BRANCHES, snapshot[2:5], strict=True))
     figures = {**figures, "open_issues": 0 if snapshot is None else int(snapshot[1])}
     item.update(
@@ -563,8 +572,10 @@ def overview(
     watch: UUID | None = None,
     pulls: bool = False,
     release: bool = False,
+    reader: bool = True,
 ) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/repo-overview` (module docstring); `not_found` for a `watch` the reader does not read."""
+    """`GET /v1/orgs/{org}/repo-overview` (module docstring); `not_found` for a `watch` the reader does not read;
+    without a `reader` of the organization every repository with `read_error` `NO_READER`."""
     readable = readable_wgs(connection, org, user)
     rows = [
         row
@@ -579,7 +590,7 @@ def overview(
         raise HubError("not_found")
     ids = [cast(UUID, row[0]) for row in rows]
     counts, snapshots = _counts(connection, ids), _snapshots(connection, ids)
-    repos = [_repo(row, counts[cast(UUID, row[0])], snapshots.get(cast(UUID, row[0]))) for row in rows]
+    repos = [_repo(row, counts[cast(UUID, row[0])], snapshots.get(cast(UUID, row[0])), reader=reader) for row in rows]
     totals = _zero()
     for repo in repos:
         for name, value in repo["counts"].items():

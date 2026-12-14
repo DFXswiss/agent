@@ -210,6 +210,31 @@ def test_no_central_executor_means_no_reader(desk: Desk) -> None:
         assert store.reader_of(connection, UUID(desk.scene.org), root_public(), desk.hub.clock(), 30) is None
 
 
+def _read_errors(desk: Desk) -> tuple[list[Any], list[Any]]:
+    listed = desk.scene.reader.browser.get(watches_path(desk)).json()["watches"]
+    shown = overview(desk).json()["repos"]
+    return [item["read_error"] for item in listed], [repo["read_error"] for repo in shown]
+
+
+def test_an_entry_without_a_reader_says_so(desk: Desk) -> None:
+    # production 2026-12-14: no device met the reader rule, nothing read the entry and it stayed read_at and read_error
+    # null without a cause; the hub answers `no_reader` while there is none (answered, not stored)
+    watch = added(desk)
+    assert _read_errors(desk) == (["no_reader"], ["no_reader"])
+    device = reader(desk)
+    assert _read_errors(desk) == ([None], [None])
+    assert report(desk, device, watch, error="github_not_connected").json() == {"changed": True}
+    assert _read_errors(desk) == (["github_not_connected"], ["github_not_connected"])
+    # the reader goes offline: the entry says why it is not read any more, its stored error stays
+    desk.fleet.execute(
+        "UPDATE hub.device_presence SET last_heartbeat_at = %s WHERE device_id = %s",
+        desk.hub.clock() - timedelta(hours=1),
+        device.id,
+    )
+    assert _read_errors(desk) == (["no_reader"], ["no_reader"])
+    assert desk.fleet.rows("SELECT read_error FROM hub.repo_watch WHERE id = %s", watch) == [("github_not_connected",)]
+
+
 # -- the report --------------------------------------------------------------------------------------------------------
 
 

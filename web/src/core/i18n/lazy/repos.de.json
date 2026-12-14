@@ -31,6 +31,7 @@
   "read.error.repo_unreadable": "Lesen fehlgeschlagen: der GitHub-Zugang der Plattform erreicht dieses Repository nicht",
   "read.error.github_not_connected": "Lesen fehlgeschlagen: die Workgroup hat keine GitHub-Verbindung",
   "read.error.keys_missing": "Lesen fehlgeschlagen: das lesende Gerät hat noch keinen Schlüssel dieser Workgroup",
+  "read.error.no_reader": "nicht gelesen: kein zentraler Executor der Plattform liest derzeit die Repositories dieser Organisation",
   "read.error.other": "Lesen fehlgeschlagen",
   "repo.back": "Repositories",
   "repo.search": "Pull Request suchen",
