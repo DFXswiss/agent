@@ -841,7 +841,9 @@
    "max_version": "integer"
   },
   "src/agent_runner/contexts/checkpoint.py": {
-   "MAX_ATTEMPTS": "retry"
+   "MAX_ATTEMPTS": "retry",
+   "TREE_DIRS_MAX": "answer",
+   "TREE_FILES_MAX": "answer"
   },
   "src/agent_runner/contexts/env.py": {
    "object_limits": "size"
@@ -3084,7 +3086,8 @@
   },
   "contracts/guest/session-context-export.response.json": {
    "/properties/transcript_files/maxItems": "answer",
-   "/properties/v/maximum": "integer"
+   "/properties/v/maximum": "integer",
+   "/properties/unsaved/properties/paths/maxItems": "answer"
   },
   "contracts/guest/session-credential.request.json": {
    "/$defs/budget/properties/journal_through/maximum": "integer",
@@ -3754,6 +3757,10 @@
   "contracts/api/repo-watches-list.response.json": {
    "/properties/watches/items/properties/epoch/maximum": "integer",
    "/properties/watches/maxItems": "page"
+  },
+  "contracts/guest/session-context-export.request.json": {
+   "/properties/trees/maxItems": "answer",
+   "/properties/trees/items/properties/files/maxProperties": "answer"
   }
  }
 }

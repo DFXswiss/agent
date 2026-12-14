@@ -411,6 +411,8 @@ TABLES = {
         "impossible_reason",  # 0037 (HOT-24, ADR-093 addendum)
         "impossible_turns",
         "impossible_vm_id",
+        "checkpoint_refs",  # 20261212201800_checkpoint_references (ADR-072 addendum 2026-12-12)
+        "archive_state",
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [

@@ -4108,7 +4108,7 @@
     },
     "context_reason": {
       "type": "string",
-      "description": "why a main session's continuation is noteworthy (session row context_reason, ADR-072 section 7): with context_restore fallback one of the fallback reasons; with context_restore restored workspace_partial (the conversation is complete, parts of the workspace were left out) or workspace_omitted (the workspace was too large and was not restored); with context_restore restored also golden_switch (the session's VM was switched to a newer golden while it was paused and the whole workspace came along, ADR-093 section 4)",
+      "description": "why a main session's continuation is noteworthy (session row context_reason, ADR-072 section 7): with context_restore fallback one of the fallback reasons; with context_restore restored workspace_partial (the conversation is complete, parts of the workspace were left out) or workspace_omitted (the workspace was too large and was not restored); with context_restore restored also golden_switch (the session's VM was switched to a newer golden while it was paused and the whole workspace came along, ADR-093 section 4); with context_restore restored also workspace_from_git (the checkpoint holds no workspace, git held all of it and the session checks its repositories out again, ADR-072 addendum 2026-12-12) or workspace_unsaved (the same, but changes git did not hold are lost or could not be counted)",
       "enum": [
         "context_missing",
         "context_invalid",
@@ -4119,17 +4119,21 @@
         "context_overflow",
         "workspace_partial",
         "workspace_omitted",
-        "golden_switch"
+        "golden_switch",
+        "workspace_from_git",
+        "workspace_unsaved"
       ]
     },
     "context_workspace": {
       "type": "string",
-      "description": "what a restore brought back of the workspace (audit session.context_restored, ADR-072 section 7): full, partial (some entries were left out and counted), omitted (too large, not part of the checkpoint) or empty (there was nothing)",
+      "description": "what a restore brought back of the workspace (audit session.context_restored, ADR-072 section 7): git (the checkpoint holds no workspace - the hub stores no copies of code, ADR-072 addendum 2026-12-12 - and git held all of it: the session checks its repositories out again), git_unsaved (the same, but the workspace had changes git did not hold, or they could not be counted: they are lost); for a checkpoint sealed before: full, partial (some entries were left out and counted), omitted (too large, not part of the checkpoint) or empty (there was nothing)",
       "enum": [
         "full",
         "partial",
         "omitted",
-        "empty"
+        "empty",
+        "git",
+        "git_unsaved"
       ]
     },
     "context_manifest": {
@@ -4780,7 +4784,7 @@
     },
     "vm_upgrade_hold": {
       "type": "object",
-      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing, workspace_incomplete (a paused session's newest checkpoint is due, missing or left part of the workspace out), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no free slot for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
+      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing (a paused session's newest checkpoint is due or missing), workspace_incomplete (a paused session's newest checkpoint is git_unsaved, since the ADR-072 addendum of 2026-12-12 - before, it left part of the workspace out: work git does not hold - edits not committed and pushed, files outside a repository - ends when a later checkpoint is complete (the session commits and pushes) or the session ends; a workspace that could not be counted - too many entries, a walk the kernel broke off, or no trees sent to the guest (every cause in 05-runner.md section 3.6) - ends only when the session ends: a person ends the session in its task to release the VM; a switch by hand does not override this hold, ADR-093 section 5), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no free slot for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
       "properties": {
         "reason": {
           "type": "string",
