@@ -1,0 +1,381 @@
+"""The checkpoint of a session of the second agent program (ADR-1027, the owner's decision of 2026-12-14): the same
+sealed path as the first program's - export, the runner's inspection, stage, restore -, with the rollout of its thread
+as the conversation (``agent_guest.contexts``, ``agent_runner.contexts.archive``)."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_guest import codex_runtime, contexts, sessions, transcript
+from agent_guest.control import ControlContext
+from agent_guest.files import FilesError
+from agent_guest.sandbox import unit
+from agent_guest.schema import SchemaSet
+from agent_guest.state import Session
+from agent_runner.contexts import archive
+from agent_runner.contexts.restore import compatible
+from tests.platform.guest.conftest import ControlClient
+from tests.platform.guest.sessions.conftest import SESSION, TASK
+from tests.platform.guest.sessions.test_contexts import (
+    CID,
+    OLD,
+    Entry,
+    context_json,
+    entry,
+    export,
+    members,
+    recorder,
+    stage_raw,
+    tar_of,
+)
+
+DAY = "sessions/2026/12/14"
+ROLLOUT = f"{DAY}/rollout-2026-12-14T10-00-00-{CID}.jsonl"
+OTHER = "0b7e2c1d-4a5f-4e3b-8c9d-1e2f3a4b5c6d"
+CODEX = {"agent_kind": "codex-app-server", "agent_version": codex_runtime.CAPABILITY}
+
+
+@pytest.fixture(autouse=True)
+def quiet_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rollouts here are written just before the export: no settle time."""
+    monkeypatch.setattr(contexts, "SETTLE_SECONDS", 0.0)
+
+
+def line(value: dict[str, Any]) -> bytes:
+    return json.dumps(value).encode() + b"\n"
+
+
+def message(role: str, text: str) -> dict[str, Any]:
+    kind = "input_text" if role == "user" else "output_text"
+    content = [{"type": kind, "text": text}]
+    return {"type": "response_item", "payload": {"type": "message", "role": role, "content": content}}
+
+
+def call(name: str = "mcp__platform__get_context") -> dict[str, Any]:
+    return {"type": "response_item", "payload": {"type": "function_call", "name": name, "call_id": "c1"}}
+
+
+def meta(cwd: str) -> dict[str, Any]:
+    return {"type": "session_meta", "payload": {"id": CID, "cwd": cwd}}
+
+
+def conversation(work: Path) -> bytes:
+    return (
+        line(meta(str(work)))
+        + line(message("user", "hello"))
+        + line(call())
+        + line({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "c1"}})
+        + line(message("assistant", f"I read {work}/a.txt"))
+    )
+
+
+def build_codex_session(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    *,
+    lines: bytes | None = None,
+    state: str = "idle",
+    thread: str | None = CID,
+) -> Path:
+    """A session of the second program with its state directory: the rollout of its thread, the rollout of another
+    thread, the root's configuration and a log; returns its base."""
+    base = Path(manager.paths.sessions_root, OLD)
+    work = base / "work"
+    work.mkdir(parents=True)
+    state_dir = base / unit.CODEX_STATE_DIR
+    day = state_dir / DAY
+    day.mkdir(parents=True)
+    (state_dir / ROLLOUT).write_bytes((conversation(work) if lines is None else lines) + b'{"type":"resp')
+    (day / f"rollout-2026-12-14T09-00-00-{OTHER}.jsonl").write_bytes(line(message("user", "foreign")))
+    (state_dir / unit.CODEX_CONFIG_TARGET).write_text("[root]\n")
+    (state_dir / "log").mkdir()
+    (state_dir / "log" / "codex-tui.log").write_text("log\n")
+    (work / "a.txt").write_text("alpha\n")
+    session = Session(
+        id=OLD,
+        uid=os.getuid(),
+        token_sha256="0" * 64,
+        state=state,
+        workspace=str(work),
+        claude_session_id=thread,
+        created_at="2026-12-14T10:00:00.000Z",
+    )
+    context.state.save_session(session)
+    identity = {"task_id": TASK, "parent_session_id": None, "depth": 0}
+    manager._write_meta(OLD, {"identity": identity, "program": "codex-app-server"})
+    return base
+
+
+# -- the rules of the program's records ---------------------------------------------------------------------------
+
+
+def test_the_records_of_a_turn_of_the_second_program() -> None:
+    assert contexts.codex_facts(line(message("user", "x"))) == ("user", False)
+    assert contexts.codex_facts(line(message("assistant", "x"))) == ("assistant", True)
+    assert contexts.codex_facts(line(call())) == (None, False)
+    for name in sorted(contexts.CODEX_CALLS):
+        assert contexts.codex_facts(line({"type": "response_item", "payload": {"type": name}})) == (None, False)
+    for other in (
+        message("developer", "x"),
+        {"type": "response_item", "payload": {"type": "message", "role": 3}},
+        {"type": "response_item", "payload": {"type": "reasoning"}},
+        {"type": "response_item", "payload": "x"},
+        {"type": "event_msg", "payload": {"type": "message", "role": "user"}},
+        meta("/w"),
+    ):
+        assert contexts.codex_facts(line(other)) == (None, None)
+    assert contexts.codex_facts(b"not json") == (None, None)
+    assert contexts.codex_facts(b"[1]") == (None, None)
+    ended = [line(message("user", "x")), line(message("assistant", "y"))]
+    assert contexts.codex_has_turn(ended)
+    assert not contexts.codex_has_turn([line(message("user", "x")), line(call())])
+    assert contexts.codex_turn_ended(reversed(ended))
+    assert not contexts.codex_turn_ended(reversed([*ended, line(call())]))
+    assert contexts.codex_turn_ended(reversed([*ended, line(meta("/w"))]))  # no message after it: still ended
+    assert not contexts.codex_turn_ended([])
+
+
+def test_the_rollout_of_a_thread_is_found_in_its_dated_place_only(tmp_path: Path) -> None:
+    base = tmp_path / "base"
+    state_dir = base / unit.CODEX_STATE_DIR
+    base.mkdir()
+    fd = os.open(base, os.O_RDONLY)
+    try:
+        assert contexts.rollout(fd, CID, os.getuid()) is None  # no state directory
+        (state_dir / DAY).mkdir(parents=True)
+        assert contexts.rollout(fd, CID, os.getuid()) is None  # no rollout
+        (state_dir / ROLLOUT).write_text("{}\n")
+        newer = f"sessions/2026/12/15/rollout-2026-12-15T08-00-00-{CID}.jsonl"
+        (state_dir / "sessions/2026/12/15").mkdir()
+        (state_dir / newer).write_text("{}\n")
+        # what is never a rollout of the thread: another thread, a wrong name, a wrong place, a link, a directory
+        (state_dir / f"{DAY}/rollout-2026-12-14T10-00-00-{OTHER}.jsonl").write_text("{}\n")
+        (state_dir / f"{DAY}/rollout-{CID}.jsonl").write_text("{}\n")
+        (state_dir / "sessions/2026/12/16").mkdir()
+        os.symlink(state_dir / ROLLOUT, state_dir / f"sessions/2026/12/16/rollout-2026-12-16T00-00-00-{CID}.jsonl")
+        (state_dir / f"sessions/2026/12/17/rollout-2026-12-17T00-00-00-{CID}.jsonl").mkdir(parents=True)
+        (state_dir / f"sessions/x/12/14/rollout-2026-12-14T10-00-00-{CID}.jsonl").parent.mkdir(parents=True)
+        (state_dir / f"sessions/x/12/14/rollout-2026-12-14T10-00-00-{CID}.jsonl").write_text("{}\n")
+        (state_dir / "sessions/2027").write_text("a file where a year belongs\n")
+        os.symlink(state_dir / "sessions/2026", state_dir / "sessions/2028")  # a link where a year belongs
+        assert contexts.rollout(fd, CID, os.getuid()) == newer  # the newest of the thread
+        assert contexts.rollout(fd, CID, os.getuid() + 1) is None  # another user's files are never the conversation
+        assert contexts.rollout(fd, OTHER, os.getuid()) == f"{DAY}/rollout-2026-12-14T10-00-00-{OTHER}.jsonl"
+        assert contexts._open_rollout(fd, None, os.getuid()) is None
+        assert contexts._open_rollout(fd, "sessions/missing/x.jsonl", os.getuid()) is None
+        assert contexts._open_rollout(fd, f"{DAY}/missing.jsonl", os.getuid()) is None
+        assert contexts._open_rollout(fd, ROLLOUT, os.getuid() + 1) is None
+        opened = contexts._open_rollout(fd, ROLLOUT, os.getuid())
+        assert opened is not None
+        os.close(opened)
+    finally:
+        os.close(fd)
+
+
+# -- export -------------------------------------------------------------------------------------------------------
+
+
+def test_the_export_holds_only_the_threads_rollout_and_the_workspace(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, schemas: SchemaSet
+) -> None:
+    base = build_codex_session(manager, context)
+    reply = export(control_client)
+    assert reply.status == 200, reply.body
+    found = members(reply.body)
+    # never the root's configuration, the log, another thread's rollout or anything else of the state directory
+    assert list(found) == ["context.json", f"transcript/{ROLLOUT}", "work/a.txt"]
+    described = json.loads(found["context.json"])
+    assert schemas.errors("guest/session-context-export.response.json", described) == []
+    assert {key: described[key] for key in ("agent_kind", "agent_version", "claude_session_id")} == {
+        **CODEX,
+        "claude_session_id": CID,
+    }
+    assert described["transcript_files"] == [ROLLOUT]
+    assert described["cwd"] == str(base / "work")
+    rollout = found[f"transcript/{ROLLOUT}"]
+    assert rollout == conversation(base / "work")  # the incomplete last line is cut, nothing else changes
+    # the runner's inspection of the same archive: the conversation is the rollout, and it waits for input
+    inspected = archive.inspect(io.BytesIO(reply.body), archive.limits_for(1 << 30, 1 << 30))
+    assert (inspected.agent_kind, inspected.claude_session_id) == ("codex-app-server", CID)
+    assert inspected.turn_ended is True
+    assert inspected.conversation_sha256 == hashlib.sha256(rollout).hexdigest()
+    assert inspected.max_version is None
+    assert compatible(inspected, None, "codex-app-server")
+    assert compatible(inspected, "0.0.1", "codex-app-server")  # no version rule of the transcript
+    assert not compatible(inspected, None)  # never into a session of the first program
+    assert not compatible(inspected, None, "antigravity-cli")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [line(message("user", "hello")), line(message("user", "hello")) + line(call()), b""],
+    ids=["no-answer", "a-call-only", "empty"],
+)
+def test_a_rollout_without_a_complete_turn_is_a_state_conflict(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient, lines: bytes
+) -> None:
+    build_codex_session(manager, context, lines=lines, state="working")  # exported at once, no wait for an answer
+    reply = export(control_client)
+    assert (reply.status, reply.json()["error"]) == (409, "state_conflict")
+
+
+def test_a_session_without_its_rollout_or_thread_is_a_state_conflict(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    base = build_codex_session(manager, context)
+    (base / unit.CODEX_STATE_DIR / ROLLOUT).unlink()
+    assert export(control_client).json()["error"] == "state_conflict"
+    context.state.save_session(
+        Session(OLD, os.getuid(), "0" * 64, "idle", str(base / "work"), None, "2026-12-14T10:00:00.000Z")
+    )
+    assert export(control_client).json()["error"] == "state_conflict"
+
+
+def test_a_working_session_is_exported_at_once_and_an_idle_one_waits_for_the_answer(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    base = build_codex_session(manager, context, lines=line(message("user", "hi")) + line(message("assistant", "a")))
+    session = context.state.session(OLD)
+    assert session is not None
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    fd = os.open(base, os.O_RDONLY)
+    try:
+        found = contexts.codex_conversation(contexts.rollout(fd, CID, os.getuid()), os.getuid())
+        clock = contexts.Settle(state=lambda: "idle", monotonic=lambda: now[0], sleep=sleep)
+        contexts.settle(fd, session, "", clock, found)  # the last record is an answer: at once
+        assert now[0] == 0.0
+        with (base / unit.CODEX_STATE_DIR / ROLLOUT).open("ab") as rollout:
+            rollout.write(line(call()))
+        contexts.settle(fd, session, "", clock, found)  # a call after it: waits until the bound
+        assert now[0] >= contexts.SETTLE_MAX_SECONDS
+    finally:
+        os.close(fd)
+
+
+def test_the_export_route_names_the_first_program_for_its_sessions(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """A session without a recorded program is the first program's: its export is the Claude transcript (none
+    here)."""
+    build_codex_session(manager, context)
+    manager._write_meta(OLD, {"identity": {"task_id": TASK, "parent_session_id": None, "depth": 0}})
+    assert export(control_client).json()["error"] == "state_conflict"
+
+
+# -- stage and restore ----------------------------------------------------------------------------------------------
+
+
+def sandbox_of(manager: sessions.SessionManager) -> Path:
+    """The new session's sandbox: its directories and the root's configuration placeholder in its state directory."""
+    base = Path(manager.paths.sessions_root, SESSION)
+    for sub in ("work", "home", unit.CODEX_STATE_DIR):
+        (base / sub).mkdir(parents=True)
+    (base / unit.CODEX_STATE_DIR / unit.CODEX_CONFIG_TARGET).write_text("")
+    return base
+
+
+def test_stage_and_restore_put_the_rollout_back_and_hand_over_only_its_directory(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    old = build_codex_session(manager, context)
+    raw = export(control_client).body
+    assert stage_raw(control_client, raw).status == 200
+    staged = contexts.staged(manager.paths.sessions_root, SESSION)
+    assert staged is not None
+    assert staged.context["agent_kind"] == "codex-app-server"
+    base = sandbox_of(manager)
+    state_dir = base / unit.CODEX_STATE_DIR
+    (state_dir / DAY).mkdir(parents=True)
+    (state_dir / ROLLOUT).write_text("stale\n")  # a rollout of the same name is replaced
+    seen: list[Entry] = []
+    contexts.restore(staged, str(base), recorder(seen))
+    restored = (state_dir / ROLLOUT).read_bytes()
+    # the stage rewrote the old session directory to the new one
+    assert restored == conversation(base / "work")
+    assert str(old) not in restored.decode()
+    assert (base / "work" / "a.txt").read_text() == "alpha\n"
+    assert (base / transcript.BASELINE_FILE).exists()
+    assert (state_dir / unit.CODEX_CONFIG_TARGET).read_text() == ""  # the root's placeholder stays as it was
+    assert entry(state_dir / "sessions") in seen
+    assert entry(state_dir / ROLLOUT) in seen
+    assert entry(state_dir / unit.CODEX_CONFIG_TARGET) not in seen  # never handed to the session user
+    assert entry(base / "home" / ".claude") not in seen
+
+
+def test_a_restore_without_a_rollout_hands_over_no_state_directory(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "work").mkdir(parents=True)
+    (staging / transcript.BASELINE_FILE).write_text("{}")
+    base = tmp_path / "srv" / SESSION
+    for sub in ("work", "home", unit.CODEX_STATE_DIR):
+        (base / sub).mkdir(parents=True)
+    seen: list[Entry] = []
+    found = contexts.Staged(str(staging), {"agent_kind": "codex-app-server", "cwd": str(base / "work")})
+    contexts.restore(found, str(base), recorder(seen))
+    assert not (base / unit.CODEX_STATE_DIR / "sessions").exists()
+    assert [name for _, name in seen] == ["work"]
+
+
+def test_a_restore_refuses_a_link_where_it_needs_a_dated_directory(tmp_path: Path) -> None:
+    staging = tmp_path / "staging"
+    (staging / "transcript" / DAY).mkdir(parents=True)
+    (staging / "transcript" / ROLLOUT).write_text("{}\n")
+    base = tmp_path / "srv" / SESSION
+    for sub in ("work", "home", unit.CODEX_STATE_DIR):
+        (base / sub).mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    os.symlink(outside, base / unit.CODEX_STATE_DIR / "sessions")
+    found = contexts.Staged(str(staging), {"agent_kind": "codex-app-server", "cwd": str(base / "work")})
+    with pytest.raises(OSError):
+        contexts.restore(found, str(base), recorder([]))
+    assert list(outside.iterdir()) == []  # nothing was moved through the link
+
+
+@pytest.mark.parametrize(
+    "items",
+    [
+        ((f"transcript/{DAY}/rollout-2026-12-14T10-00-00-{OTHER}.jsonl", b"{}\n"),),  # another thread
+        ((f"transcript/{DAY}/rollout-{CID}.jsonl", b"{}\n"),),  # not the program's name
+        ((f"transcript/sessions/x/12/14/rollout-2026-12-14T10-00-00-{CID}.jsonl", b"{}\n"),),  # no date
+        ((f"transcript/{ROLLOUT}", None),),  # a directory with the rollout's name
+        (("transcript/sessions/2026", b"x"),),  # a file where a year belongs
+        (("transcript/sessions", b"x"),),
+        ((f"transcript/projects/-k/{CID}.jsonl", b"{}\n"),),  # the first program's layout
+        (("transcript/config.toml", b"x"),),  # never the configuration
+    ],
+)
+def test_stage_refuses_anything_but_the_threads_rollout(
+    manager: sessions.SessionManager, control_client: ControlClient, items: tuple[tuple[str, bytes | None], ...]
+) -> None:
+    raw = tar_of(("context.json", context_json(**CODEX, transcript_files=[ROLLOUT])), *items)
+    reply = stage_raw(control_client, raw)
+    assert reply.json()["error"] == "request_invalid", reply.body
+    assert contexts.staged(manager.paths.sessions_root, SESSION) is None
+
+
+def test_stage_accepts_the_threads_rollout_and_refuses_an_unknown_agent_kind(
+    manager: sessions.SessionManager, control_client: ControlClient
+) -> None:
+    rollout = (f"transcript/{ROLLOUT}", line(message("user", "x")))
+    accepted = stage_raw(control_client, tar_of(("context.json", context_json(**CODEX)), rollout))
+    assert accepted.status == 200, accepted.body
+    unknown = tar_of(("context.json", context_json(agent_kind="other-program")), rollout)
+    assert stage_raw(control_client, unknown).json()["error"] == "request_invalid"
+    with pytest.raises(FilesError):
+        contexts.check_context(context_json(agent_kind="other-program"))
+    assert contexts.check_context(context_json())["agent_kind"] == "claude-code"
+    without = json.loads(context_json())
+    del without["agent_kind"]
+    assert "agent_kind" not in contexts.check_context(json.dumps(without).encode())  # an older archive
