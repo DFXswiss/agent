@@ -1244,7 +1244,9 @@ The instruction is version 2 (`instruction_version: 2`): the session finishes th
 **Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.
 When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
 The responsible task is the task with the role `created` if it is open, else the task that pushed last (`pushed`, `rebased` or `resolved_conflicts`) if it is open, else no task.
-With no task, the report goes to the pull request's owner: the assignee, else the owner, of the task of the `created` link.
+With no task, the report goes to the assignee, else the owner, of the task of the newest `created` link, also when that task is closed.
+Without a `created` link it goes to the assignee, else the owner, of the task of the newest `pushed`, `rebased` or `resolved_conflicts` link.
+With neither link nobody is notified, and the platform audits that once per pull request and head.
 The instruction then comes ahead of every waiting prompt, after the step the session is in, and a task without a running session is started for it.
 `pr show` and `pr list` ask the platform for the auto-fix of the linked pull requests by repository and number, and carry on each link its pull request's `auto_fix` as the hub decided it (null for a pull request the platform keeps no state of).
 `pr show` carries the same fields for the pull request itself.
