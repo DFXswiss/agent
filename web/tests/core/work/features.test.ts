@@ -9,6 +9,10 @@ import {
   directMessagesOn,
   featureCheck,
   featureOn,
+  MILESTONE_ROUTE,
+  MILESTONES,
+  milestonesOff,
+  milestonesOn,
   routeFeature,
   WORK_MANAGEMENT,
   WORK_ROUTE,
@@ -72,6 +76,18 @@ describe('the feature switches of the hub (ADR-906 section 11)', () => {
     expect(state()).toEqual([false, true]);
     expect(DIRECT_ROUTE).toEqual({ feature: DIRECT_MESSAGES });
     expect(routeFeature(DIRECT_ROUTE)).toBe('direct_messages');
+  });
+
+  it('reads milestones from the configuration in the store, a switch of their own (ADR-1049 section 10)', () => {
+    const store = createStore();
+    expect([milestonesOn(store.getState()), milestonesOff(store.getState())]).toEqual([false, true]);
+    setConfig(store, withFeatures({ milestones: true }));
+    expect([milestonesOn(store.getState()), milestonesOff(store.getState())]).toEqual([true, false]);
+    // work management on says nothing about milestones
+    setConfig(store, withFeatures({ work_management: true, milestones: false }));
+    expect([milestonesOn(store.getState()), milestonesOff(store.getState())]).toEqual([false, true]);
+    expect(MILESTONE_ROUTE).toEqual({ feature: MILESTONES });
+    expect(routeFeature(MILESTONE_ROUTE)).toBe('milestones');
   });
 
   it('reads the feature of a route from its handle', () => {
