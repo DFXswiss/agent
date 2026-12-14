@@ -561,3 +561,11 @@ The `operation.result` event of
 `github.get_pull_request` with `brief: false` keeps every changed file's path, status, additions and deletions, never
 its `patch`: the session gets the patches with its answer, and git holds the code - `github.checkout` or
 `github.bundle` of the head show it again at any time.
+
+## Addendum 2026-12-14: the hub reads the deliveries of the core repositories itself
+
+The owner's decision of 2026-12-14 (rule [E-83](../KONZEPT.md#e-83), [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the hub keeps the current state of every pull request of the core repositories of `docs/a38.md` itself.
+For a delivery of such a repository, `POST /v1/github/webhooks` hands its routed fields in memory to the hub's own reader after the checks of A1.1, besides storing it sealed and hinting the platform devices as before.
+The reader writes what it then reads at GitHub in the clear into the tables of ADR-1137 section 4; the stored delivery stays sealed (A1.3a), and option A of 2026-12-09 stays for every other repository.
+The event `pull_request_review_comment` is added to the subscribed events (A1.7).
+The webhook of the hub's read-only GitHub App uses the same endpoint; its secret is a hook of the owner `dfxswiss` (A1.2), so the organization's own hook gets the same new secret within the day of rotation or is removed.

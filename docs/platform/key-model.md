@@ -1324,6 +1324,11 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-83](KONZEPT.md#e-83)
+  - Bearing on the key model: The hub reads the pull requests of the core repositories itself ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the private key of a read-only GitHub App lies in the hub's service environment, its installation tokens in the hub's memory only, never in the database, the repository or a device.
+    The hub is a new holder of a GitHub credential, read-only and for the installed repositories only; no workgroup key, no person's key and no platform key is involved, and the state of those pull requests is stored in the clear.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

@@ -2,7 +2,7 @@
 
 Status: Proposed (2026-12-14)
 
-- [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
+- [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: yes, stated in "Rules this decision changes"
 - Summary: The hub reads the pull requests of every core repository of `docs/a38.md` itself, with a read-only GitHub App of its own, on GitHub's webhook deliveries and in a reconciliation every 60 seconds.
   It keeps the current state of every pull request in the clear in its own tables, with every change append-only, and answers counts, conflicts, the ready ones and the full list in one indexed query (p95 below 100 ms at the hub).
@@ -76,9 +76,11 @@ The design also needed the workgroup keys on that device to seal names, titles a
 The App's webhook goes to `https://<hub>/v1/github/webhooks` (content type JSON) with the secret of a hook the platform operator creates for the owner `dfxswiss` (`POST /v1/platform/github-hooks`).
 It delivers for the installed repositories the events `pull_request` (every action), `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `check_run`, `check_suite`, `status`, `push` and `issues`.
 `pull_request_review_comment` is added to `deliveries.EVENTS`.
-The organization's own hook of ADR-798 may stay; a delivery of either is used, and two deliveries of one change cost one read (coalescing below).
+A second hook of the same owner is a rotation (ADR-798 A1.2): the older secret stays valid for one more day, then ends.
+So the organization's own hook of ADR-798 gets the same new secret in GitHub's form within that day, or is removed there; a delivery of either is used, and two deliveries of one change cost one read (coalescing below).
 
-After it stored a delivery, `post_delivery` hands the routed fields of a delivery of a listed repository to the hub's pull reader (in process, no device):
+After it verified a delivery, `post_delivery` hands the routed fields of a delivery of a listed repository to the hub's pull reader in memory (in process, no device); the stored delivery stays sealed for the platform key as ADR-798 A1.3a says.
+What the reader writes in the clear lies only in the tables of section 4.
 
 - `pull_request`: the payload's own fields (number, title, author, draft, state, base, head branch and SHA, merged, merged by, times) are written at once when the payload's `updated_at` is not older than the stored one.
   Then the pull request is read (below) for the fields the payload lacks.
@@ -176,13 +178,23 @@ Everything else stays as 04-crypto.md section 7 says, also every repository that
 - **[E-62](../KONZEPT.md#e-62)** ("Die Hub-Anwendung bleibt blind"): the hub holds one more read credential of its own, the private key of the read-only GitHub App, beside the login at the log store (ADR-775), and sees the pull requests of the core repositories in the clear.
   The rule's core stays: no runner device reads GitHub for this, and no credential reaches a runner.
 - **[E-67](../KONZEPT.md#e-67)** ("Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein"): for the core repositories the hub keeps the current state of every pull request, because the owner requires it within 100 ms; the texts stay at GitHub only.
-- **04-crypto.md section 7**: a new row "Pull requests of the core repositories (ADR-1137)" with the fields of section 8; the row of ADR-1035 gets "retired, no longer written"; the row of ADR-798 addendum 1 gets "the hub reads the deliveries of the core repositories itself"; the not-visible list names the App's key and its tokens.
+- **04-crypto.md section 7**: a new row "Pull requests of the core repositories (ADR-1137)" with the fields of section 8 and the App's key in the hub's environment; the row of ADR-1035 is retired (no longer written); the row of ADR-798 addendum 1 names the hand-off in memory to the hub's reader.
 - **[ADR-538](538-a-runner-is-only-hardware.md)**: the read of the core repositories' pull requests is no function of the central executor; it runs in the hub.
-- **ADR-798 addendum 1**: the event `pull_request_review_comment` is added, and the hub routes the deliveries of core repositories to its own reader besides the feed.
+- **[ADR-798](798-github-limit-never-holds-up-work.md) addendum 1**: the event `pull_request_review_comment` is added, and the hub hands the routed fields of a core repository's delivery to its own reader besides the feed.
+  The owner's option A of 2026-12-09 ("the hub stores no repository, SHA, number or state in plaintext", A1.3a) stays for the stored deliveries and for every other repository; for the core repositories the decision of 2026-12-14 is the younger one ([E-01](../KONZEPT.md#e-01)).
 - **[ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)** and [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md): a device's involvement row of a core repository carries the repository and number in the clear.
 - **DESIGN.md** (the hub holds no credential and no repository in the clear): deviation stated here, for the core repositories only.
 
-The documents of these rules are changed in the first implementation pull request (`KONZEPT.md` a new E-entry with the decision's text, `04-crypto.md` section 7, ADR-538's amendment line, the runbook `hub-operation.md` section 1).
+The documents of these rules are changed with this ADR (pull request #1137): `KONZEPT.md` rule [E-83](../KONZEPT.md#e-83) with the decision's text and notes under E-62 and E-67, `04-crypto.md` section 7, the amendment lines of ADR-538 and ADR-798, the runbook `hub-operation.md` section 2.1, `spec/01-requirements.md` and `key-model.md`.
+
+## Coordination with open pull requests
+
+- **#1088** (automatic resolution of merge conflicts, task 01a27394): it uses this central state and reads nothing of its own at GitHub for it.
+  It is triggered by a row of `hub.core_pull_change` of kind `mergeable` whose new value is `conflict`, and it finds the open conflicts with the hub's read `mergeable=conflict` (section 7).
+  It waits for the reader and the read routes.
+- **#1117** (a personal list of ignored pull requests): it is re-keyed from the tags the client computed and sealed onto `hub.core_pull` (its ID, or repository and number), and the hub filters the ignored ones out of the reader's answer (`ignored=0`, the default for the page).
+  It waits for the read routes.
+- **#1107**, **#1116**, **#1123** (device reader errors, the task over sealed link tags, the executor's retry of an unknown merge state) are superseded by this ADR's reader, task join and merge-state rule.
 
 ## Rejected alternatives
 

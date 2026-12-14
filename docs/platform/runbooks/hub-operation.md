@@ -21,6 +21,7 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
   and, when production logs are set up, the read login at the log store (`AGENT_HUB_LOKI_PASSWORD`, with
   `AGENT_HUB_LOKI_URL` and `AGENT_HUB_LOKI_USER`) and, when the log store sits behind Cloudflare Access, its service
   token (`AGENT_HUB_LOKI_ACCESS_CLIENT_ID` and `AGENT_HUB_LOKI_ACCESS_CLIENT_SECRET`, both or neither, ADR-775 §2);
+  and, when the reader of the core repositories is set up, the private key of its read-only GitHub App (`AGENT_HUB_GITHUB_APP_KEY`, §2.1, ADR-1137);
   keep them in the service's environment, never in files of the repository.
   The Loki password and the service token
   have no vault copy: the password is generated on the hub's host, and Cloudflare shows the token's secret only when
@@ -82,6 +83,33 @@ An operator registers for a new environment:
 
 Nothing is registered for push (the hub creates its VAPID key in its own database) or for passkeys (bound to the
 host of `PUBLIC_URL`).
+
+### 2.1 The reader of the core repositories' pull requests (ADR-1137, rule E-83)
+
+The hub reads the pull requests of the core repositories of `docs/a38.md` itself with a read-only GitHub App of its own.
+Only production runs the reader: one App installation is one rate limit bucket.
+STG and DEV leave the variables unset, or get an App of their own.
+The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
+Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
+
+1. **The webhook secret** (platform operator): `agent-platform github webhook create --owner DFXswiss` (or `POST /v1/platform/github-hooks {"owner":"DFXswiss"}`) answers the secret once; keep it only for the next step.
+   A second hook of the same owner is a rotation (ADR-798 A1.2): the older secret ends after one day, so enter the new secret in the organization's own webhook as well within that day, or remove that webhook at GitHub.
+2. **The App** (an owner of the GitHub organization DFXswiss): Settings → Developer settings → GitHub Apps → New GitHub App.
+   - Name: one that says it reads for the hub; homepage: the hub's origin; installable only on this account.
+   - Webhook: active, URL `https://agent.dfx.swiss/v1/github/webhooks`, content type JSON, the secret of step 1.
+   - Repository permissions, each "Read-only": Metadata, Pull requests, Contents, Checks, Commit statuses, Issues, Actions; no organization or account permission and no write permission.
+   - Events: Pull request, Pull request review, Pull request review comment, Issue comment, Check run, Check suite, Status, Push, Issues.
+3. **Key and installation**: generate a private key (a `.pem` file) on the App's page, install the App on DFXswiss for all repositories (or at least every core repository, the private ones included), and note the App ID and the installation ID (the number in the installation's settings URL).
+4. **The hub's service environment** (the same place as the other secrets of section 1, never a file of the repository):
+   - `AGENT_HUB_GITHUB_APP_ID`: the App ID.
+   - `AGENT_HUB_GITHUB_APP_INSTALLATION_ID`: the installation ID.
+   - `AGENT_HUB_GITHUB_APP_KEY`: the private key, the whole `.pem` file in base64 on one line (`base64 -w0 key.pem`); delete the downloaded file afterwards.
+   - `AGENT_HUB_CORE_REPOS_ORG`: the ID of the DFX organization in this environment.
+   - `AGENT_HUB_CORE_REPO_ALIASES`: the names of the core repositories `docs/a38.md` does not name, as `api=DFXswiss/<name>,internal=DFXswiss/<name>`.
+5. Restart the hub; the summary route `GET /v1/orgs/{org}/pulls/summary` names every core repository with its `read_at`, and an error per repository (`not_installed`, `forbidden`, `alias_unmapped`) says what is missing.
+
+Rotating the key: generate a new private key on the App's page, replace `AGENT_HUB_GITHUB_APP_KEY`, restart, then delete the old key at GitHub.
+A lost key is revoked by deleting it on the App's page; the App can only read, never write.
 
 ## 3. Database and start
 

@@ -28,6 +28,8 @@ gateway's provisioning, the relay's checks and reports - and the interface of pr
 which ADR-1027 adds further families without changing the relay.
 Amended 2026-12-14 (owner decision 14.12.2026, pull request #1069, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section "Amendment (2026-12-14, pull request #1069)"): §3 - the credentials of the family `openai` are owner records under `CK` like the first program's and take its dual path (the relay while one is online, §3a; the direct provisioning otherwise);
 the family `google` stays relay only.
+Amended 2026-12-14 (owner decision 14.12.2026, rule E-83, pull request #1137, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the read of the pull requests of the core repositories is no function of the central executor; the hub runs it itself with a read-only GitHub App whose key lies in the hub's service environment;
+no runner device holds or reads anything for it.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
