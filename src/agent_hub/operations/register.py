@@ -49,6 +49,11 @@ registration runs in one transaction:
      code an older runner reads), and with `label_forbidden` when its facts say the labels would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
+   - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
+     review comment (`github.comment`, `web.request`) is `rejected` with `params_invalid` when its registration names no
+     `review_once` (fail closed, a code an older runner reads), and with `review_duplicate` when its facts say it is a
+     review whose kind, head, result or the pull request's reviews are not known, or that repeats a review of the same
+     kind and head with the same number of defects - before anything is forwarded to a device;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -142,7 +147,7 @@ from agent_hub.handover import runs
 from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
-from agent_hub.operations import children, dedupe, labels, limits, remote
+from agent_hub.operations import children, dedupe, labels, limits, remote, reviews
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
 from agent_hub.operations.types import (
@@ -225,15 +230,20 @@ class RegistrationRequest(Strict):
     workspace_copy: WorkspaceCopy | None = None
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
+    review_once: reviews.ReviewFacts | None = None
+    """For a type that can write a review comment and passed the local checks: the facts of the review comments of
+    the pull request's head (ADR-1145, H3b)."""
 
     def check_form(self) -> None:
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); a workspace copy
-        only with a `test.run` that passed (`agent_hub.handover.runs`); `label_ci` only with `local_check: "passed"`
-        (the contract's `oneOf`)."""
+        only with a `test.run` that passed (`agent_hub.handover.runs`); `label_ci` and `review_once` only with
+        `local_check: "passed"` (the contract's `oneOf`)."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
+        if self.review_once is not None and self.local_check != "passed":
+            raise HubError("request_invalid", detail={"pointers": ["/review_once"]})
         runs.check_form(self.type, self.local_check, self.workspace_copy is not None)
 
 
@@ -539,13 +549,14 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
 
 
 def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
-    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden` or
-    `params_invalid` (`labels.refusal`), None when both pass."""
+    """H3, H3a and H3b (module docstring): `unknown_type` (also a type of a feature that is off here),
+    `label_forbidden` or `params_invalid` (`labels.refusal`), `review_duplicate` or `params_invalid`
+    (`reviews.refusal`), None when all pass."""
     if request.type not in OPERATION_TYPES:
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    return labels.refusal(request.type, request.label_ci)
+    return labels.refusal(request.type, request.label_ci) or reviews.refusal(request.type, request.review_once)
 
 
 def _refusal(

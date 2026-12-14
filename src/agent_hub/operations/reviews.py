@@ -1,0 +1,92 @@
+"""One review comment of a kind per head: the hub's refusal (ADR-1145, the owner's finding on DFXswiss/agent#1105;
+check H3b of `agent_hub.operations.register`).
+
+On DFXswiss/agent#1105 the same Review 1 of the same head was posted twice, 30 seconds apart, because the documented
+workaround for the label `ci` set after the comment was to post the comment again. The platform posts a review comment
+of a kind - Review 1 (the first review run) or Review 2 (the second) - once per head of a pull request: a further one
+of the same kind for the same head is refused unless its result differs. "Its result" is the integer `defects` of the
+review's machine block (the A38 guard's `a38-review/v1` block): a new review of the same kind and head passes only
+when every review of that kind the pull request already holds for that head names another number of defects.
+
+The hub never sees the parameters of an operation (they travel in the encrypted `operation.params` event) and does not
+read GitHub, so it decides on the facts the registering device read at GitHub and names in plaintext (`review_once` of
+the registration, `contracts/api/device-operations.request.json`):
+
+- `review`: the comment carries the A38 review marker, or was asked for with `a38_review: true` (for a `web.request`:
+  the request's body carries the marker - a request through a vault item may write a comment on GitHub);
+- `run`: `first` or `second`, the kind of the new review; `head`: the pull request's current head; `defects`: the
+  new review's number of defects;
+- `posted`: the review comments of the same kind the pull request already holds for that head - the comments of the
+  pull request's author (the only ones the guard counts) whose machine block names the head -, each with its comment ID
+  and its `defects` (null when its block names none); null when the comments did not read.
+
+It refuses before anything is forwarded to a device - `rejected`, recorded in the task's operations and in the audit
+row `operation.rejected` like every refusal (`refusal`):
+
+- a type of `REVIEW_TYPES` registered without `review_once` (an older runner, or one that left the facts out): the hub
+  cannot tell whether the comment is a review, so it refuses (fail closed) with `OUTDATED_CODE`, a code every runner
+  knows (the lesson of the incident of 2026-12-14, `agent_hub.operations.labels`);
+- `review_once` of a review whose kind, head, defects or posted reviews are not known (null): `review_duplicate`
+  (`CODE`, fail closed: the hub cannot tell that it is no repetition);
+- a posted review of the same kind and head whose `defects` equal the new one's, or are not known: `review_duplicate`.
+
+Facts are what a device reports (`agent_runner.github.review_once`, which reads them and refuses nothing itself, KONZEPT
+E-76 and E-78); the runner names the existing comment in the message of the refusal (`review_once.message`).
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints
+
+from agent_hub.auth.fields import Strict
+
+CODE = "review_duplicate"
+OUTDATED_CODE = "params_invalid"
+"""The refusal of a registration without `review_once` (module docstring): the code a guest without ADR-1145 gets for
+`review_duplicate` as well (`agent_runner.subagents.guest_features.REVIEW_CODES`)."""
+REVIEW_TYPES = frozenset({"github.comment", "web.request"})
+"""Every operation type that can write a review comment on GitHub: `github.comment`, and `web.request`, whose request
+with a vault item may reach the GitHub API."""
+POSTED_MAX = 1000
+"""At most the comments the runner reads of a pull request (`agent_runner.github.review_once.COMMENT_PAGES`)."""
+Sha = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
+Count = Annotated[int, Field(ge=0, le=2**31 - 1)]
+
+
+class PostedReview(Strict):
+    """A review comment of the same kind and head the pull request already holds."""
+
+    comment_id: Annotated[int, Field(ge=1, le=2**53 - 1)]
+    defects: Count | None
+
+
+class ReviewFacts(Strict):
+    """`review_once` of a registration (module docstring)."""
+
+    review: bool
+    run: Literal["first", "second"] | None
+    head: Sha | None
+    defects: Count | None
+    posted: Annotated[list[PostedReview], Field(max_length=POSTED_MAX)] | None
+
+
+def repeated(facts: ReviewFacts) -> bool:
+    """A review whose repetition cannot be ruled out: a fact that was not read, or a posted review of the same kind and
+    head with the same (or an unknown) number of defects."""
+    if facts.run is None or facts.head is None or facts.defects is None or facts.posted is None:
+        return True
+    return any(posted.defects is None or posted.defects == facts.defects for posted in facts.posted)
+
+
+def refusal(operation_type: str, facts: ReviewFacts | None) -> str | None:
+    """The error code of the hub's refusal for a repeated review comment, None when it does not refuse (module
+    docstring): `OUTDATED_CODE` without facts, `CODE` for a review that repeats one of the same kind and head."""
+    if operation_type not in REVIEW_TYPES:
+        return None
+    if facts is None:
+        return OUTDATED_CODE
+    if not facts.review:
+        return None
+    return CODE if repeated(facts) else None

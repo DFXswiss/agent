@@ -372,8 +372,12 @@ MANDATORY = [
     "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform"
     " refuses every operation of an agent, task, subagent or bot that would add `ci`",
     "So an agent sets `ci` on a draft only after that comment",
-    "a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment"
-    " again.",
+    # ADR-1145: the platform dispatches the gate when it adds ci, and a second Review 1 of the same head is refused
+    "the platform dispatches the gate when it adds `ci` (ADR-1145), and after a person set `ci` by hand a person starts"
+    " the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).",
+    "The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same"
+    " kind for the same head with the same result (`review_duplicate`, ADR-1145).",
+    "it sets `ci` right before the comment, so the gate finds the label (ADR-1145).",
     "The CI controller polls, so for the checks of `.agent/ci.json` either order works.",
     "Heavy suites never start automatically",
     "the platform command `/agent-ci run <head sha> [<check> ...]`",

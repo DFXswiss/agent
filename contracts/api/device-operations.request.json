@@ -157,6 +157,97 @@
           ],
           "additionalProperties": false
         },
+        "review_once": {
+          "type": "object",
+          "description": "for the types that can write a review comment (github.comment, web.request), only to a hub with limits.api >= 3 (ADR-1145): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - review: the comment carries the A38 review marker or asks for a38_review (for web.request: the request's body carries the marker; the other facts then stay null); run: first or second, the kind of the new review; head: the pull request's current head; defects: the new review's number of defects; posted: the review comments of the same kind the pull request's author already posted for that head, each with its comment ID and its defects (null: its block names none); null where a fact was not read. The hub refuses a review with review_duplicate when run, head, defects or posted is null, or a posted review has the same or an unknown number of defects, and refuses such a type without review_once with params_invalid (fail closed, with a code every runner knows)",
+          "properties": {
+            "review": {
+              "type": "boolean"
+            },
+            "run": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "first",
+                    "second"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "head": {
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/sha"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "defects": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "posted": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "maxItems": 1000,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "comment_id": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "defects": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 2147483647
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "comment_id",
+                      "defects"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "review",
+            "run",
+            "head",
+            "defects",
+            "posted"
+          ],
+          "additionalProperties": false
+        },
         "milestone_query": {
           "type": "object",
           "description": "for milestone.list and milestone.show (ADR-1049 section 8), exactly then: the clear fields the hub answers from (the parameters stay sealed): the state of the list, or the milestone to show",

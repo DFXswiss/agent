@@ -11,7 +11,8 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   requests (``GET …/pulls`` filters by ``state``, ``head``, ``base`` and sorts by ``sort``/``direction``;
   ``PATCH …/pulls/{number}`` changes ``title``, ``body`` and ``state``, HOT-30), issues
   (``GET …/issues``: issues and pull requests in issue form, filtered by ``state`` and ``labels``, sorted by
-  ``sort``/``direction``; ``GET``/``PATCH …/issues/{number}``, ``POST …/issues``) and issue comments. A repository
+  ``sort``/``direction``; ``GET``/``PATCH …/issues/{number}``, ``POST …/issues``, ``POST …/issues/{number}/labels``
+  adds labels, ADR-1145) and issue comments. A repository
   with ``has_issues: false`` answers the issue routes ``410 Issues are disabled for this repo`` (comments too, unless
   the number is a pull request).
 - Forks (HOT-33): ``GET``/``POST …/forks`` and ``POST …/merge-upstream`` as `agent_doubles.github.repos` describes
@@ -344,6 +345,7 @@ ROUTES = (
     Route("POST", "/repos/{owner}/{repo}/issues", "api", "create_issue"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}", "api", "get_issue"),
     Route("PATCH", "/repos/{owner}/{repo}/issues/{number}", "api", "update_issue"),
+    Route("POST", "/repos/{owner}/{repo}/issues/{number}/labels", "api", "add_labels"),
     Route("GET", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "list_comments"),
     Route("POST", "/repos/{owner}/{repo}/issues/{number}/comments", "api", "create_comment"),
     Route("POST", "/credentials/revoke", "revoke", "revoke_credentials"),
@@ -2519,6 +2521,17 @@ class _Handler(DoubleHandler):
         if labels is not None:
             item.labels = labels
         return 200, render.issue(self.double.urls, world, call.the_repo, item), []
+
+    def _r_add_labels(self, call: Call) -> Result:
+        """`POST …/issues/{n}/labels {labels}`: the labels are added to those of the issue or pull request (ADR-1145:
+        the label `ci` before the platform's Review 1); the answer is every label it carries then."""
+        item = self._issue(call)
+        labels = self._label_names(call, call.json_body())
+        if labels is None:
+            raise not_a("labels", None, "an array of strings")
+        item.labels = [*item.labels, *(name for name in labels if name not in item.labels)]
+        item.updated = self.double.world.stamp()
+        return 200, [{"name": name} for name in item.labels], []
 
     def _r_list_comments(self, call: Call) -> Result:
         repo = call.the_repo

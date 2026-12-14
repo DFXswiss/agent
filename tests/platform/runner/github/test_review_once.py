@@ -1,0 +1,565 @@
+"""U-RUN-github (ADR-1145): one review comment of a kind per head, and the label `ci` without a second comment.
+
+The owner's finding on DFXswiss/agent#1105: the same Review 1 of head 8379f042 was posted twice, 30 seconds apart,
+because the label `ci` came after the comment and the documents named a second comment as the way out. Here: the facts
+of the review comments the runner reads for the hub, which decides (the runner refuses nothing itself); the facts in
+the registration (only towards a hub that takes them) and of `web.request`; the message of the hub's refusal, which
+names the existing comment, through the pipeline; the answer for an older guest; the label `ci` the executor of
+`github.comment` sets before the platform's defect-free Review 1 on a draft; and the gate `github.update_pull_request`
+dispatches when it adds `ci`."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+from agent_cli.a38_review import CommentCheck
+from agent_runner.github import a38, app, comments, pull_update, review_once, text_gate
+from agent_runner.github.client import GitHubClient, GitHubError, RateGate
+from agent_runner.github.op_prechecks import PRECHECKS
+from agent_runner.operations import register
+from agent_runner.subagents import guest_features
+
+from ..operations.kit import OKit
+from .conftest import REPO
+from .conftest import GitHub as Double
+from .test_executors import precheck_request
+from .test_issues import mocked_env
+from .test_pipeline import pipeline_run
+
+ROOT = Path(__file__).resolve().parents[4]
+HEAD = "8379f042" + "0" * 32
+OLDER = "b" * 40
+AUTHOR = 101
+"""The pull request's author: the only poster whose review comments the guard counts."""
+FIRST = 7697300374
+SECOND_LANES = [{"id": "conformity-b"}, {"id": "logic-b"}]
+
+
+def review_body(head: str = HEAD, defects: object = 0, *, second: bool = False, extra: str = "") -> str:
+    """A review comment as the platform posts it (its kind from its lanes, `defects` and `head` in its block)."""
+    lanes = SECOND_LANES if second else [{"id": "conformity-a"}, {"id": "logic-a"}]
+    data = {"schema": "a38-review/v1", "head": head, "passes": 2, "defects": defects, "lanes": lanes}
+    title = "Second review with Review session x" if second else "First review with Review session x"
+    block = json.dumps(data, separators=(",", ":"))
+    return f"EN:\n{title}\nReady.{extra}\n\n<!-- A38-REVIEW:v1 -->\n```json\n{block}\n```\n<!-- /A38-REVIEW:v1 -->"
+
+
+def comment(body: str, comment_id: int = FIRST, user: int = AUTHOR) -> dict[str, Any]:
+    return {"id": comment_id, "body": body, "user": {"id": user, "login": "octo-user", "type": "User"}}
+
+
+class Client:
+    """The two reads of `read_facts`: the pull request and its comments (None: the read fails)."""
+
+    def __init__(self, pull: object = None, comments: list[Any] | None = None, *, pull_fails: bool = False) -> None:
+        self.pull = {"head": {"sha": HEAD}, "user": {"id": AUTHOR}} if pull is None else pull
+        self.comments = comments
+        self.pull_fails = pull_fails
+        self.seen: list[str] = []
+
+    async def request(self, method: str, path: str, **_kw: Any) -> Any:
+        self.seen.append(f"{method} {path}")
+        if self.pull_fails:
+            raise GitHubError("server_error", status=502)
+        return SimpleNamespace(data=self.pull)
+
+    async def items(self, path: str, max_pages: int) -> list[Any]:
+        self.seen.append(f"GET {path} pages={max_pages}")
+        if self.comments is None:
+            raise GitHubError("server_error", status=502)
+        return self.comments
+
+
+def read(client: Client, body: str, *, a38_review: bool = True) -> dict[str, Any]:
+    found = asyncio.run(review_once.read_facts(client, REPO, 1105, body, a38_review=a38_review))  # type: ignore[arg-type]
+    return found.registration()
+
+
+def facts(**changes: Any) -> dict[str, Any]:
+    return {"review": True, "run": "first", "head": HEAD, "defects": 0, "posted": [], **changes}
+
+
+# --- the facts ------------------------------------------------------------------------------------------------------
+
+
+def test_the_incident_of_1105_is_named_for_the_hub() -> None:
+    """The first Review 1 of 8379f042 is on the pull request; the second one, with the extra line, names it - and the
+    hub refuses on it (`hub/operations/test_reviews.py`)."""
+    again = review_body(extra="\nPosted again after the label `ci` was set, so the gate starts the light checks.")
+    client = Client(comments=[comment(review_body())])
+    assert read(client, again) == facts(posted=[{"comment_id": FIRST, "defects": 0}])
+    assert client.seen == [f"GET /repos/{REPO}/pulls/1105", f"GET /repos/{REPO}/issues/1105/comments pages=10"]
+
+
+def test_only_reviews_of_the_same_kind_head_and_author_are_named() -> None:
+    held = [
+        comment(review_body(OLDER), 1),  # a former head
+        comment(review_body(second=True), 2),  # another kind
+        comment(review_body(), 3, user=7),  # not the pull request's author: the guard does not count it
+        comment("Looks good.", 4),  # no review
+        comment(review_body(defects=2), 5),  # the same kind and head with another result
+        comment(review_body(defects="x"), 6),  # the same kind and head, result unknown
+        {"id": 8, "body": review_body(), "user": None},  # no poster
+        comment(review_body(), 0),  # no comment ID
+        "not a comment",
+    ]
+    found = read(Client(comments=held), review_body())
+    assert found == facts(posted=[{"comment_id": 5, "defects": 2}, {"comment_id": 6, "defects": None}])
+    second = read(Client(comments=held), review_body(defects=1, second=True))
+    assert second == facts(run="second", defects=1, posted=[{"comment_id": 2, "defects": 0}])
+
+
+def test_a_comment_that_is_no_review_reads_nothing() -> None:
+    client = Client(comments=[])
+    assert read(client, "Thanks, merged.", a38_review=False) == review_once.NOT_A_REVIEW.registration()
+    assert client.seen == []
+    assert review_once.NOT_A_REVIEW.registration() == {
+        "review": False,
+        "run": None,
+        "head": None,
+        "defects": None,
+        "posted": None,
+    }
+
+
+def test_a_fact_that_cannot_be_read_stays_unknown() -> None:
+    """The runner refuses nothing (KONZEPT E-76): what does not read is `None`, and the hub refuses on it."""
+    body = review_body()
+    assert read(Client(pull_fails=True), body) == facts(head=None, posted=None)
+    assert read(Client(comments=None), body) == facts(posted=None)
+    assert read(Client(pull={"head": {"sha": "8379f042"}, "user": {"id": AUTHOR}}), body) == facts(
+        head=None, posted=None
+    )
+    assert read(Client(pull={"head": {"sha": HEAD}}), body) == facts(head=None, posted=None)
+    assert read(Client(pull=["not", "an", "object"]), body) == facts(head=None, posted=None)
+    unreadable = body.replace('"defects":0', '"defects":0,"defects":1')  # a duplicate key: the guard reads no block
+    assert read(Client(comments=[]), unreadable) == facts(run=None, defects=None, posted=None)
+    assert read(Client(comments=[]), review_body(defects=-1)) == facts(defects=None)
+
+
+def test_the_kind_and_the_count_of_a_block() -> None:
+    assert review_once.run_of({"lanes": SECOND_LANES}) == "second"
+    assert review_once.run_of({"lanes": [*SECOND_LANES, {"id": "x"}]}) == "first"
+    assert review_once.run_of({"lanes": "none"}) == "first"
+    assert [review_once.count(value) for value in (0, 3, -1, True, "0", None)] == [0, 3, None, None, None, None]
+    assert review_once.block(None) is None
+    assert review_once.block("[" * 20_000) is None
+
+
+def with_double(dsn: str, handle: Any, body: Any) -> None:
+    async def main() -> None:
+        async with mocked_env(dsn, handle) as env:
+            await body(env)
+
+    asyncio.run(main())
+
+
+def test_the_pre_check_names_the_facts_and_refuses_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`github.comment`: the comment gate, then the facts into the pre-check data with the resolved identity."""
+    seen: list[str] = []
+    answers: dict[str, Any] = {
+        "/user": {"id": AUTHOR, "login": "octo-user"},
+        f"/repos/{REPO}": {"full_name": REPO, "permissions": {"push": True}},
+        f"/repos/{REPO}/pulls/1105": {"head": {"sha": HEAD}, "user": {"id": AUTHOR}},
+        f"/repos/{REPO}/issues/1105/comments": [comment(review_body())],
+    }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        found = answers.get(request.url.path)
+        return httpx.Response(200, json=found) if found is not None else httpx.Response(404, json={})
+
+    async def gate(_request: Any) -> Any:  # the comment gate and its model check have suites of their own
+        return SimpleNamespace(dedupe={}, data={"kept": True})
+
+    monkeypatch.setattr(text_gate, "checked", gate)
+
+    async def body(env: Any) -> None:
+        params = {"repo": REPO, "number": 1105, "body": review_body(), "a38_review": True}
+        found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
+        assert found.data["kept"] is True
+        assert found.data[review_once.DATA] == facts(posted=[{"comment_id": FIRST, "defects": 0}])
+        assert not any(line.startswith("POST") for line in seen)
+        answers.pop(f"/repos/{REPO}/pulls/1105")  # the pull request does not read: unknown, never a refusal
+        found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
+        assert found.data[review_once.DATA] == facts(head=None, posted=None)
+
+    with_double(store_dsn, handle, body)
+
+
+def test_an_identity_that_cannot_open_leaves_the_facts_unknown(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def gate(_request: Any) -> Any:
+        return SimpleNamespace(dedupe={}, data={})
+
+    async def closed(*_args: Any, **_kw: Any) -> Any:
+        raise GitHubError("server_error", status=502)
+
+    monkeypatch.setattr(text_gate, "checked", gate)
+    monkeypatch.setattr(review_once, "read_facts", closed)
+
+    async def body(env: Any) -> None:
+        params = {"repo": REPO, "number": 1105, "body": review_body()}
+        found = await PRECHECKS["github.comment"](precheck_request(env, "github.comment", params))
+        assert found.data[review_once.DATA] == {
+            "review": True,
+            "run": None,
+            "head": None,
+            "defects": None,
+            "posted": None,
+        }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        answers = {"/user": {"id": AUTHOR, "login": "octo-user"}, f"/repos/{REPO}": {"full_name": REPO}}
+        found = answers.get(request.url.path)
+        return httpx.Response(200, json=found) if found is not None else httpx.Response(404, json={})
+
+    with_double(store_dsn, handle, body)
+
+
+# --- the registration -------------------------------------------------------------------------------------------------
+
+
+def test_the_facts_of_a_web_request() -> None:
+    marked = {"url": "https://api.github.com/repos/o/r/issues/1/comments", "body": review_body()}
+    escaped = {"body": json.dumps({"body": review_body()}).replace("<", "\\u003c")}
+    assert review_once.web_facts(marked) == review_once.Facts(review=True)
+    assert review_once.web_facts(escaped) == review_once.Facts(review=True)
+    assert review_once.web_facts({"body": "hello"}) == review_once.NOT_A_REVIEW
+    assert review_once.web_facts({}) == review_once.NOT_A_REVIEW
+
+
+def test_the_registration_field() -> None:
+    noted = {review_once.DATA: {**facts(), "extra": 1}}
+    assert register.review_field("github.comment", {}, noted) == {review_once.DATA: facts()}
+    assert register.review_field("github.comment", {}, {}) == {}
+    assert register.review_field("github.get_issue", {}, noted) == {}
+    web = register.review_field("web.request", {"body": review_body()}, {})
+    assert web == {review_once.DATA: {"review": True, "run": None, "head": None, "defects": None, "posted": None}}
+
+
+def test_the_hub_takes_the_facts_only_from_limits_api_3() -> None:
+    assert review_once.hub_takes_facts({"limits": {"api": 3}})
+    for desired in (None, {}, {"limits": {"api": 2}}, {"limits": {"api": True}}, {"limits": 3}):
+        assert not review_once.hub_takes_facts(desired)
+
+
+@pytest.mark.parametrize(("api", "sent"), [(3, True), (2, False)])
+def test_the_registration_names_the_facts_to_a_hub_that_takes_them(
+    store_dsn: str, github: Double, api: int, sent: bool
+) -> None:
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": api}}
+        sid = await kit.session()
+        op = await kit.run(sid, "github.comment", {"repo": REPO, "number": 1, "body": "One sentence."})
+        assert op.state == "succeeded", op.answer
+        (registration,) = kit.hub.requests
+        if sent:
+            assert registration[review_once.DATA] == review_once.NOT_A_REVIEW.registration()
+        else:
+            assert review_once.DATA not in registration
+
+    pipeline_run(store_dsn, github, body)
+
+
+def test_through_the_pipeline_the_refusal_names_the_existing_comment(
+    store_dsn: str, github: Double, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub answers `review_duplicate` only; the runner's answer to the session names the existing comment, and
+    nothing is posted."""
+    monkeypatch.setattr(text_gate, "review_models", lambda _request: _none())
+    monkeypatch.setattr(text_gate, "judge", lambda _request: _none())
+
+    async def body(kit: OKit) -> None:
+        kit.pipeline.env.desired = {"limits": {"api": 3}}
+        world = github.double.world
+        with world.lock:
+            repo = world.repo("octo-org", "hello")
+            assert repo is not None
+            pull = repo.pulls[1]
+            head = repo.head_of(pull)
+            assert head is not None
+            held = world.add_comment(repo, 1, review_body(head), pull.user)
+        sid = await kit.session()
+        kit.hub.decisions.append({"state": "rejected", "error_code": "review_duplicate"})
+        params = {"repo": REPO, "number": 1, "body": review_body(head), "a38_review": True}
+        op = await kit.run(sid, "github.comment", params)
+        assert (op.state, op.error_code) == ("rejected", "review_duplicate")
+        (registration,) = kit.hub.requests
+        assert registration["local_check"] == "passed"  # the runner refuses nothing itself
+        assert registration[review_once.DATA]["posted"] == [{"comment_id": held.id, "defects": 0}]
+        assert op.answer is not None
+        message = op.answer["error"]["message"]
+        assert f"https://github.com/{REPO}/pull/1#issuecomment-{held.id}" in message
+        assert message.startswith("Not posted: pull request octo-org/hello#1 already holds a Review 1 comment")
+        assert not any(line.startswith("POST") and "comments" in line for line in github.paths())
+
+    pipeline_run(store_dsn, github, body)
+
+
+async def _none() -> Any:
+    return frozenset()
+
+
+def test_the_message_names_the_comment_or_says_what_could_not_be_read() -> None:
+    named = review_once.message(facts(posted=[{"comment_id": FIRST, "defects": 0}]), REPO, 1105)
+    assert named == (
+        f"Not posted: pull request {REPO}#1105 already holds a Review 1 comment for head 8379f0420000 with the same"
+        f" result (0 defects): https://github.com/{REPO}/pull/1105#issuecomment-{FIRST}. A review comment of a kind is"
+        " posted once per head of a pull request; a new one only for a new head or with another number of defects"
+        " (ADR-1145)."
+    )
+    second = review_once.message(facts(run="second", defects=2, posted=[{"comment_id": 9, "defects": None}]), REPO, 1)
+    assert "a Review 2 comment" in second
+    assert "#issuecomment-9" in second
+    for unknown in (facts(posted=None), facts(head=None), facts(defects=None), facts(posted=[]), None):
+        text = review_once.message(unknown, REPO, 1105)
+        assert text.startswith(f"Not posted: whether pull request {REPO}#1105 already holds this")
+        assert len(text) <= 1024
+        assert text.isascii()
+        assert text.isprintable()
+
+
+def test_an_older_guest_reads_review_duplicate_as_params_invalid() -> None:
+    answer = {"operation_id": "o", "status": "rejected", "error": {"code": "review_duplicate", "message": "m"}}
+    assert guest_features.without_review_codes(answer)["error"] == {"code": "params_invalid", "message": "m"}
+    assert guest_features.without_review_codes({"status": "ok"}) == {"status": "ok"}
+    assert guest_features.code_for("review_duplicate", forks=True, moves=True, reviews=False) == "params_invalid"
+    assert guest_features.code_for("review_duplicate", forks=True, moves=True) == "review_duplicate"
+    assert guest_features.review_code(None) is None
+    assert guest_features.REVIEWS.name == "ADR-1145"
+
+
+def test_the_operation_answer_of_an_older_guest_names_params_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
+    everything = [path.stem for path in (ROOT / "src/agent_guest/contract_changes").glob("*.json")]
+    changes = {"vm-old": [name for name in everything if name != "ADR-1145"], "vm-new": everything}
+
+    async def current_guest(_db: Any, vm_id: str | None, version: Any = guest_features.CURRENT) -> bool:
+        return vm_id is None or guest_features.supports(("0.32.0", changes[vm_id]), version)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    refused = {"operation_id": "o", "status": "rejected", "error": {"code": "review_duplicate", "message": "m"}}
+    nothing: Any = None
+    old = asyncio.run(guest_features.answer_for(nothing, "vm-old", refused))
+    assert old["error"] == {"code": "params_invalid", "message": "m"}
+    assert asyncio.run(guest_features.answer_for(nothing, "vm-new", refused)) == refused
+
+
+# --- the label `ci` before the platform's Review 1, and the gate when `ci` comes later --------------------------------
+
+
+class Hub:
+    """A mocked GitHub for the executors: one pull request, its labels and the writes."""
+
+    def __init__(self, *, draft: bool = True, labels: tuple[str, ...] = (), state: str = "open") -> None:
+        self.draft, self.labels, self.state = draft, list(labels), state
+        self.writes: list[tuple[str, str, Any]] = []
+        self.refuse: dict[str, int] = {}
+
+    def pull(self) -> dict[str, Any]:
+        return {
+            "number": 1105,
+            "state": self.state,
+            "draft": self.draft,
+            "title": "T",
+            "html_url": f"https://github.com/{REPO}/pull/1105",
+            "node_id": "PR_1",
+            "labels": [{"name": name} for name in self.labels],
+            "head": {"sha": HEAD},
+            "base": {"ref": "develop", "repo": {"default_branch": "develop"}},
+        }
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path, method = request.url.path, request.method
+        if path in self.refuse:
+            return httpx.Response(self.refuse[path], json={"message": "refused"})
+        if method == "GET" and path == f"/repos/{REPO}/pulls/1105":
+            return httpx.Response(200, json=self.pull())
+        body = json.loads(request.content) if request.content else None
+        self.writes.append((method, path, body))
+        return self.write(path, body)
+
+    def write(self, path: str, body: Any) -> httpx.Response:
+        if path == f"/repos/{REPO}/issues/1105/labels":
+            self.labels += [name for name in body["labels"] if name not in self.labels]
+            return httpx.Response(200, json=[{"name": name} for name in self.labels])
+        if path == f"/repos/{REPO}/issues/1105":
+            self.labels = list(body.get("labels", self.labels))
+            return httpx.Response(200, json={})
+        if path.endswith("/dispatches"):
+            return httpx.Response(204)
+        url = f"https://github.com/{REPO}/pull/1105#issuecomment-1"
+        return httpx.Response(201, json={"id": 1, "html_url": url})
+
+
+def client_of(handle: Hub) -> GitHubClient:
+    async def sleep(_seconds: float) -> None:
+        return None
+
+    return GitHubClient(
+        api_url="https://api.mock",
+        web_url="https://web.mock",
+        token="t",
+        wall=lambda: 0.0,
+        sleep=sleep,
+        gate=RateGate(),
+        transport=httpx.MockTransport(handle),
+    )
+
+
+def checked(run: str = "first") -> a38.Checked:
+    return a38.Checked(CommentCheck([], run, HEAD))
+
+
+def label_first(hub: Hub, body: str, run: str = "first") -> bool:
+    async def main() -> bool:
+        async with client_of(hub) as client:
+            return await comments.label_first(client, REPO, 1105, checked(run), body)
+
+    return asyncio.run(main())
+
+
+LABEL = ("POST", f"/repos/{REPO}/issues/1105/labels", {"labels": ["ci"]})
+
+
+def test_the_platform_s_clean_review_1_on_a_draft_gets_ci_first() -> None:
+    hub = Hub()
+    assert label_first(hub, review_body()) is True
+    assert hub.writes == [LABEL]
+    assert hub.labels == ["ci"]
+
+
+@pytest.mark.parametrize(
+    ("hub", "body", "run"),
+    [
+        (Hub(labels=(" CI ",)), review_body(), "first"),  # the draft carries ci already
+        (Hub(draft=False), review_body(), "first"),  # no draft: the gate needs no label
+        (Hub(state="closed"), review_body(), "first"),
+        (Hub(), review_body(defects=2), "first"),  # a Review 1 with defects starts nothing (ADR-983)
+        (Hub(), review_body(second=True), "second"),  # Review 2
+        (Hub(), "no block", "first"),
+    ],
+)
+def test_no_label_where_the_gate_would_not_start_or_ci_is_there(hub: Hub, body: str, run: str) -> None:
+    assert label_first(hub, body, run) is False
+    assert hub.writes == []
+
+
+def test_a_refused_label_posts_nothing() -> None:
+    """The order would be wrong again: the operation fails and the comment is not posted."""
+    hub = Hub()
+    hub.refuse[f"/repos/{REPO}/issues/1105/labels"] = 403
+    with pytest.raises(GitHubError):
+        label_first(hub, review_body())
+    assert hub.writes == []
+
+
+def test_the_executor_sets_the_label_before_it_posts(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub()
+
+    async def check(*_args: Any) -> a38.Checked:
+        return checked()
+
+    monkeypatch.setattr(a38, "check", check)
+    monkeypatch.setattr(a38, "finish", lambda *_args: {"run": "first"})
+    log: list[str] = []
+    ctx = SimpleNamespace(
+        params={"repo": REPO, "number": 1105, "body": review_body(), "a38_review": True},
+        data={},
+        operation=SimpleNamespace(id="op"),
+        context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
+    )
+
+    async def main() -> dict[str, Any]:
+        async with client_of(hub) as client:
+            return await comments.comment(ctx, client)  # type: ignore[arg-type]
+
+    result = asyncio.run(main())
+    assert result["comment_id"] == 1
+    assert [write[:2] for write in hub.writes] == [LABEL[:2], ("POST", f"/repos/{REPO}/issues/1105/comments")]
+    assert log == ["runner.github a38_review operation_id=op label=ci\n"]
+
+
+def update(hub: Hub, params: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    log: list[str] = []
+    ctx = SimpleNamespace(
+        params={"repo": REPO, "number": 1105, **params},
+        operation=SimpleNamespace(id="op"),
+        context=SimpleNamespace(log=SimpleNamespace(write=log.append)),
+    )
+
+    async def main() -> dict[str, Any]:
+        async with client_of(hub) as client:
+            return await pull_update.update_pull_request(ctx, client)  # type: ignore[arg-type]
+
+    return asyncio.run(main()), log
+
+
+DISPATCH = (
+    "POST",
+    f"/repos/{REPO}/actions/workflows/ci-after-review-1.yml/dispatches",
+    {"ref": "develop", "inputs": {"pr": "1105"}},
+)
+
+
+def test_ci_added_after_the_review_1_comment_starts_the_gate() -> None:
+    """The cause of #1105: the label after the comment started nothing; now the update dispatches the gate, which
+    reads the Review 1 comment of the head itself - no second comment."""
+    hub = Hub()
+    result, log = update(hub, {"labels": ["bug", " CI "]})
+    assert result["labels"] == ["bug", " CI "]
+    assert hub.writes == [("PATCH", f"/repos/{REPO}/issues/1105", {"labels": ["bug", " CI "]}), DISPATCH]
+    assert log == ["runner.github gate operation_id=op pr=1105 gate=dispatched\n"]
+
+
+@pytest.mark.parametrize(
+    ("hub", "labels"),
+    [
+        (Hub(labels=("ci",)), ["ci", "bug"]),  # ci kept: the gate ran when it came
+        (Hub(), ["bug"]),  # no ci
+        (Hub(draft=False), ["ci"]),  # no draft: the Review 1 comment started the gate without the label
+        (Hub(state="closed"), ["ci"]),
+    ],
+)
+def test_no_gate_without_a_new_ci_on_an_open_draft(hub: Hub, labels: list[str]) -> None:
+    _result, log = update(hub, {"labels": labels})
+    assert not any(write[1].endswith("/dispatches") for write in hub.writes)
+    assert log == []
+
+
+def test_a_title_change_dispatches_nothing() -> None:
+    hub = Hub()
+    _result, log = update(hub, {"title": "New"})
+    assert not any(write[1].endswith("/dispatches") for write in hub.writes)
+    assert log == []
+
+
+@pytest.mark.parametrize(("status", "outcome"), [(404, "absent"), (403, "refused:forbidden")])
+def test_a_repository_without_the_gate_or_a_refused_dispatch_keeps_the_labels(status: int, outcome: str) -> None:
+    hub = Hub()
+    hub.refuse[DISPATCH[1]] = status
+    result, log = update(hub, {"labels": ["ci"]})
+    assert result["labels"] == ["ci"]
+    assert log == [f"runner.github gate operation_id=op pr=1105 gate={outcome}\n"]
+
+
+def test_a_pull_request_without_its_default_branch_dispatches_nothing() -> None:
+    hub = Hub()
+    original = hub.pull
+    hub.pull = lambda: {**original(), "base": {"ref": "develop"}}  # type: ignore[method-assign]
+    _result, log = update(hub, {"labels": ["ci"]})
+    assert log == []
+
+
+def test_labels_with_ci_ask_the_app_for_actions_write() -> None:
+    assert app.writes_of("github.update_pull_request", {"labels": ["CI"]}) == app.GATE
+    assert app.writes_of("github.update_pull_request", {"labels": ["ci"], "draft": True}) == app.GATE | app.DRAFT
+    assert app.writes_of("github.update_pull_request", {"labels": ["bug"]}) == frozenset()
+    assert app.writes_of("github.update_pull_request", {"draft": False}) == app.DRAFT
+    assert app.writes_of("github.comment", {"labels": ["ci"]}) == frozenset()

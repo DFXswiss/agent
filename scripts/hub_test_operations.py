@@ -40,6 +40,10 @@ from agent_hub.crypto.wrap import unwrap_key
 from agent_hub.wraps.rules import wraps_for
 
 Json = dict[str, Any]
+REVIEW_TYPES = frozenset({"github.comment", "web.request"})
+"""The types whose registration names the facts of the review comments (ADR-1145, `agent_hub.operations.reviews`)."""
+NO_REVIEW = {"review": False, "run": None, "head": None, "defects": None, "posted": None}
+"""The facts of a comment that is no review record."""
 Pool = ConnectionPool[psycopg.Connection[Any]]
 Signed = Callable[[str, str, str, Json | None], httpx.Response]
 
@@ -147,6 +151,9 @@ def operation(pool: Pool, signed: Signed, identity_of: Callable[[str], Identity]
         "dedupe": dedupe,
         "params_event": params_event,
     }
+    if op_type in REVIEW_TYPES:
+        # a current runner names the facts of the review comments (ADR-1145); a spec may name its own
+        registration["review_once"] = dict(spec.get("review_once", NO_REVIEW))
     answer = signed(sealer.device, "POST", "/v1/device/operations", registration)
     if answer.status_code != 200:
         raise RuntimeError(f"registration refused: {answer.text}")

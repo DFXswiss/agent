@@ -1,0 +1,201 @@
+"""U-HUB-operations (ADR-1145): check H3b of `POST /v1/device/operations` - the hub refuses a review comment that
+repeats a review of the same kind for the same head with the same number of defects, or whose repetition it cannot
+rule out, before anything is forwarded to a device, on the facts the device names in plaintext (`review_once`), and
+every type that can write a review comment without them (fail closed); the refusal is recorded in the operation rows
+and the audit. The incident of DFXswiss/agent#1105 (the same Review 1 of head 8379f042 posted twice, 30 seconds
+apart) is refused."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from agent_hub.operations import reviews
+from agent_hub.operations.device_state import API
+from agent_runner.subagents.guest_features import REVIEW_CODES
+from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.operations.support import NO_IDENTITY, NO_REVIEW, NOT_CONTRACT, Ops
+
+HEAD = "8379f042" + "0" * 32
+"""The head of the incident (its first eight digits; the rest stands for the full SHA)."""
+NEWER = "c" * 40
+FIRST = 7697300374
+"""The first of the two comments of the incident (`#issuecomment-7697300374`)."""
+REVIEW_TYPES = ("github.comment", "web.request")
+
+
+def facts(
+    run: str | None = "first",
+    head: str | None = HEAD,
+    defects: int | None = 0,
+    posted: list[dict[str, Any]] | None = None,
+    *,
+    review: bool = True,
+) -> dict[str, Any]:
+    return {"review": review, "run": run, "head": head, "defects": defects, "posted": posted}
+
+
+def held(defects: int | None = 0, comment_id: int = FIRST) -> dict[str, Any]:
+    return {"comment_id": comment_id, "defects": defects}
+
+
+def decide(ops: Ops, session: str, op_type: str, review_once: object) -> tuple[str, dict[str, Any]]:
+    body = ops.request(session, op_type, review_once=review_once)
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    return str(body["operation_id"]), dict(response.json())
+
+
+REFUSED = {"state": "rejected", "error_code": "review_duplicate"}
+
+
+def test_the_incident_of_1105_is_rejected_and_audited(ops: Ops) -> None:
+    """DFXswiss/agent#1105: the second Review 1 of head 8379f042 with `defects` 0 next to the first one."""
+    _task, session = ops.session()
+    operation, answer = decide(ops, session, "github.comment", facts(posted=[held()]))
+    assert answer == REFUSED
+    assert ops.operation(operation)[:2] == ("rejected", "review_duplicate")
+    assert ops.transitions(operation) == [
+        (1, "received", None, ops.device.id),
+        (2, "rejected", "review_duplicate", None),
+    ]
+    (audit,) = ops.audit(operation)
+    assert audit[:2] == ("operation.rejected", "rejected")
+    assert audit[4] == {
+        "type": "github.comment",
+        "error_code": "review_duplicate",
+        "duplicate_of": None,
+        "local_check": "passed",
+        **NO_IDENTITY,
+    }
+    contracts_registry().validate("audit/operation.rejected.json", audit[4])
+
+
+@pytest.mark.parametrize(
+    "review_once",
+    [
+        facts(posted=[]),  # the first review of the head
+        facts(posted=[held(2)]),  # a review of the head with another result (the defects were fixed in the review)
+        facts(defects=3, posted=[held(0), held(2, 2)]),  # every held review names another number of defects
+        facts(run="second", posted=[]),  # Review 2 after Review 1: another kind (Review 1 is not in `posted`)
+        facts(review=False, run=None, head=None, defects=None),  # no review record at all
+    ],
+)
+def test_a_first_review_another_result_another_kind_and_other_comments_are_accepted(
+    ops: Ops, review_once: dict[str, Any]
+) -> None:
+    _task, session = ops.session()
+    assert decide(ops, session, "github.comment", review_once)[1] == {"state": "accepted"}
+
+
+def test_a_new_head_gets_its_own_review(ops: Ops) -> None:
+    """A review comment of a former head is not in `posted` (the runner reads only those naming the current head)."""
+    _task, session = ops.session()
+    assert decide(ops, session, "github.comment", facts(head=NEWER, posted=[]))[1] == {"state": "accepted"}
+
+
+@pytest.mark.parametrize(
+    "review_once",
+    [
+        facts(run="second", defects=1, posted=[held(1)]),  # a second Review 2 with the same result
+        facts(defects=2, posted=[held(0), held(2, 2)]),  # one held review has the same result
+        facts(posted=[held(None)]),  # a held review of the head whose result is unknown
+        facts(posted=None),  # the comments did not read
+        facts(head=None, posted=None),  # the pull request did not read
+        facts(run=None, defects=None, posted=None),  # the comment's block did not read
+        facts(defects=None, posted=[]),  # the comment names no number of defects
+        facts(review=True, run=None, head=None, defects=None, posted=None),  # a web request with the marker
+    ],
+)
+def test_a_repetition_or_a_fact_that_was_not_read_is_rejected(ops: Ops, review_once: dict[str, Any]) -> None:
+    _task, session = ops.session()
+    for op_type in REVIEW_TYPES:
+        assert decide(ops, session, op_type, review_once)[1] == REFUSED, op_type
+
+
+@pytest.mark.parametrize("op_type", REVIEW_TYPES)
+def test_a_type_that_can_write_a_review_without_the_facts_is_rejected(ops: Ops, op_type: str) -> None:
+    """An older runner, or one that leaves the facts out: the hub cannot tell whether the comment is a review, so it
+    refuses - with a code every runner reads (`reviews.OUTDATED_CODE`)."""
+    _task, session = ops.session()
+    operation, answer = decide(ops, session, op_type, None)
+    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    assert ops.operation(operation)[:2] == ("rejected", "params_invalid")
+    assert set(answer) <= {"state", "replayed", "error_code"}
+
+
+def test_other_types_ignore_the_facts_and_need_none(ops: Ops) -> None:
+    _task, session = ops.session()
+    assert decide(ops, session, "github.get_issue", None)[1] == {"state": "accepted"}
+    assert decide(ops, session, "github.get_issue", facts(posted=[held()]))[1] == {"state": "accepted"}
+
+
+def test_the_facts_come_only_with_a_registration_that_passed_the_local_checks(ops: Ops) -> None:
+    _task, session = ops.session()
+    body = ops.request(session, "github.comment", local_check="rejected", error_code="params_invalid")
+    assert "review_once" not in body
+    assert ops.register(body).json() == {"state": "rejected", "error_code": "params_invalid"}
+    body = ops.request(
+        session, "github.comment", local_check="rejected", error_code="review_duplicate", review_once=NO_REVIEW
+    )
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/review_once"]}},
+    )
+
+
+@pytest.mark.parametrize(
+    "review_once",
+    [
+        {k: v for k, v in facts(posted=[]).items() if k != "posted"},
+        {**facts(posted=[]), "url": "https://example.com"},
+        facts(run="third", posted=[]),
+        facts(defects=-1, posted=[]),
+        facts(head="8379f042", posted=[]),
+        facts(posted=[{"comment_id": 0, "defects": 0}]),
+        facts(posted=[{"comment_id": 1}]),
+        {**facts(posted=[]), "review": "yes"},
+    ],
+)
+def test_facts_outside_the_contract_are_refused(ops: Ops, review_once: dict[str, Any]) -> None:
+    _task, session = ops.session()
+    body = ops.request(session, "github.comment", review_once=review_once)
+    response = ops.register(body, extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation") == [(0,)]
+
+
+def test_the_refusal_comes_after_the_rights_and_before_the_limits_and_the_slot(ops: Ops) -> None:
+    _task, session = ops.session()
+    holder, _answer = ops.decide(session, dedupe="same")
+    body = ops.request(session, "github.comment", dedupe="same", review_once=facts(posted=[held()]))
+    assert ops.register(body).json() == REFUSED
+    assert ops.slot_holder("same") == holder
+
+
+def test_the_codes_and_the_interface_version() -> None:
+    assert API == 3  # the runner sends `review_once` only to a hub with `limits.api` 3 or more
+    assert frozenset(REVIEW_TYPES) == reviews.REVIEW_TYPES
+    assert reviews.CODE == "review_duplicate"
+    assert reviews.OUTDATED_CODE == "params_invalid"
+    assert REVIEW_CODES[reviews.CODE] == reviews.OUTDATED_CODE  # what a guest without ADR-1145 gets as well
+
+
+@pytest.mark.parametrize(
+    ("op_type", "review_once", "code"),
+    [
+        ("github.comment", None, "params_invalid"),
+        ("web.request", None, "params_invalid"),
+        ("github.update_pull_request", None, None),
+        ("github.comment", reviews.ReviewFacts(**facts(posted=[held()])), "review_duplicate"),
+        ("github.comment", reviews.ReviewFacts(**facts(posted=[held(1)])), None),
+        ("github.comment", reviews.ReviewFacts(**facts(posted=[held(None)])), "review_duplicate"),
+        ("github.comment", reviews.ReviewFacts(**facts(defects=None, posted=[])), "review_duplicate"),
+        ("github.comment", reviews.ReviewFacts(**facts(posted=None)), "review_duplicate"),
+        ("github.comment", reviews.ReviewFacts.model_validate(NO_REVIEW), None),
+    ],
+)
+def test_the_rule(op_type: str, review_once: reviews.ReviewFacts | None, code: str | None) -> None:
+    assert reviews.refusal(op_type, review_once) == code

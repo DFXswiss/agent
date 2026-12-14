@@ -36,7 +36,13 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   whether a defect-free Review 1 names the pull request's current head -, and for a `web.request` whether it would put
   `ci` on an issue or pull request (`label_ci.web_facts`), in plaintext, only towards a hub with
   `limits.api` 2 or more (`label_facts`, `label_ci.hub_takes_facts`): the hub never sees the parameters and refuses on
-  these facts (`label_forbidden`), and it refuses such a type without them.
+  these facts (`label_forbidden`), and it refuses such a type without them;
+- `review_once` (ADR-1145): for a type that can write a review comment (`github.review_once.HUB_TYPES`) that passed
+  the local checks, the facts its pre-check read - whether the comment is a review, its kind, the pull request's head,
+  its number of defects and the reviews of the same kind the pull request's author already posted for that head -,
+  and for a `web.request` whether its body carries the review marker (`review_once.web_facts`), in plaintext, only
+  towards a hub with `limits.api` 3 or more (`review_facts`, `review_once.hub_takes_facts`): the hub refuses on these
+  facts (`review_duplicate`), and it refuses such a type without them.
 
 `attribution(context, session, operation, params)` runs after the pre-checks of every operation: for
 `subagent.request` with `github_identity`, the check that the task (its owner, ADR-636) may use that identity
@@ -66,7 +72,7 @@ from agent_runner.credentials.cache import RecordRefused
 from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, label_ci
+from agent_runner.github import identity, label_ci, review_once
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
@@ -209,9 +215,11 @@ async def build(
     extra: Mapping[str, object],
     attribution: Mapping[str, Any] | None = None,
     label_facts: bool = False,
+    review_facts: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
-    `label_ci` (`github.label_ci.hub_takes_facts`)."""
+    `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
+    (`github.review_once.hub_takes_facts`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
     # file contents (`contentfree.params`, owner decision of 2026-12-12)
@@ -278,11 +286,21 @@ async def build(
         facts = label_ci.web_facts(params).registration() if op.type == label_ci.WEB else noted.get(label_ci.DATA)
         if label_facts and isinstance(facts, Mapping) and op.type in label_ci.HUB_TYPES:
             body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
+        body.update(review_field(op.type, params, noted) if review_facts else {})
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
         body.update(milestone_fields(op.type, params, workgroup_key=key, epoch=epoch))
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
+
+
+def review_field(op_type: str, params: Mapping[str, Any], noted: Mapping[str, Any]) -> dict[str, Any]:
+    """`review_once` of a type that can write a review comment (module docstring): the facts of the pre-check data, for
+    a `web.request` those of its parameters (`review_once.web_facts`); empty for every other type."""
+    found = review_once.web_facts(params).registration() if op_type == review_once.WEB else noted.get(review_once.DATA)
+    if op_type not in review_once.HUB_TYPES or not isinstance(found, Mapping):
+        return {}
+    return {review_once.DATA: review_once.registration(found)}
 
 
 async def person_request(

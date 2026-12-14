@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.github import identity, text_gate
+from agent_runner.github import identity, review_once, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
@@ -126,7 +126,9 @@ def test_every_type_that_writes_a_comment_or_a_pull_request_text_is_gated() -> N
     }
     assert written == set(text_gate.GATED)
     for op_type in text_gate.GATED:
-        assert PRECHECKS[op_type].__wrapped__ is text_gate.checked  # type: ignore[attr-defined]
+        # a comment passes the gate first, then names the facts of the review comments (ADR-1145)
+        wanted = review_once.checked if op_type == text_gate.COMMENT else text_gate.checked
+        assert PRECHECKS[op_type].__wrapped__ is wanted  # type: ignore[attr-defined]
     for op_type in ("github.create_issue", "github.update_issue"):
         # an issue text follows no summary rule, but it names no vendor or model of AI (ADR-657)
         assert PRECHECKS[op_type].__wrapped__ is text_gate.issue_checked  # type: ignore[attr-defined]
@@ -217,7 +219,9 @@ def test_texts_that_keep_the_rules_pass(store_dsn: str, monkeypatch: pytest.Monk
         for title in (FIRST_RUN, SECOND_RUN):
             await passes(env, "github.comment", comment(example(title), a38_review=True))
             await passes(env, "github.comment", comment(example(title)))
-        assert github.seen == []  # the guard judges an A38 review comment when it is posted
+        # the guard judges an A38 review comment when it is posted; the pre-check only reads the pull request and its
+        # comments for the facts of the hub (ADR-1145)
+        assert set(github.seen) <= {PULL, f"{PULL.replace('/pulls/', '/issues/')}/comments"}
 
     with_github(store_dsn, github, body)
 

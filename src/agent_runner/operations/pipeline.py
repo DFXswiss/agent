@@ -140,7 +140,7 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import identity, label_ci, ops, quota, reach
+from agent_runner.github import identity, label_ci, ops, quota, reach, review_once
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.handover import runs as handed_runs
@@ -949,6 +949,7 @@ class Pipeline:
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
                         label_facts=label_ci.hub_takes_facts(self.env.desired),
+                        review_facts=review_once.hub_takes_facts(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}
@@ -1132,6 +1133,10 @@ class Pipeline:
             error = clean_error(local)
         elif decision.error_code == "limit_exceeded" and op.type == subagent_store.OP_TYPE:
             error["message"] = subagent_limits.denied_message(subagent_limits.of(self.env.desired))
+        elif decision.error_code == review_once.CODE:
+            # ADR-1145: the hub answers only the code; the facts of the pre-check name the existing comment
+            facts = ((op.checked or {}).get("data") or {}).get(review_once.DATA)
+            error["message"] = review_once.message(facts, op.params.get("repo"), op.params.get("number"))
         answer = {"operation_id": op.id, "status": decision.state, "error": error}
         return await self._final(op, decision.state, answer, error_code=decision.error_code, retryable=None)
 

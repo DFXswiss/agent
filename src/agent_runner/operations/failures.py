@@ -51,6 +51,7 @@ OPERATION_ERROR_CODES = frozenset(
         "device_short",
         "host_offline",
         "label_forbidden",
+        "review_duplicate",
     }
 )
 """`contracts/enums/operation-error-codes.json` (a test compares them)."""

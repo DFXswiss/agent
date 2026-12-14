@@ -5,16 +5,38 @@ as the guard reads it (`text_rules.kind`, ADR-382, KONZEPT E-80), the comment is
 count it
 (`a38.check`); the result then carries `a38 {run, head, signal?, timings_ms}`. A body that carries the local CI report
 marker is posted only when the guard's report gate would accept it (`a38_report.check`). Both hold in every
-repository, whether or not it adopted A38. The comment gate (`text_gate`) judged the text before."""
+repository, whether or not it adopted A38. The comment gate (`text_gate`) judged the text before.
+
+A defect-free Review 1 comment the guard would count on a draft pull request that does not carry the label `ci` gets
+the label first (`label_first`, ADR-1145): `POST /repos/{r}/issues/{n}/labels {labels: ["ci"]}`, then the comment. So
+the gate of the light checks (`.github/workflows/ci-after-review-1.yml`, ADR-902), which starts them for a draft only
+when it carries `ci` at the time of the comment, finds the label, and no second comment is ever needed. A refusal of
+the label fails the operation and posts nothing (the order would be wrong again)."""
 
 from __future__ import annotations
 
 import time
 from typing import Any
 
-from agent_runner.github import a38, a38_models, a38_report, ops, text_rules, vendor_names
+from agent_runner.github import a38, a38_models, a38_report, ops, review_once, text_rules, vendor_names
 from agent_runner.github.client import GitHubClient
+from agent_runner.github.label_names import has_ci
 from agent_runner.operations.extensions import OperationContext
+
+CI = "ci"
+
+
+async def label_first(client: GitHubClient, repo: str, number: int, checked: a38.Checked, body: str) -> bool:
+    """The label `ci` on a draft pull request without it, before its defect-free Review 1 comment (module docstring);
+    True when it was added. A refusal of GitHub is raised (`ops.executor` maps it), so nothing is posted."""
+    data = review_once.block(body)
+    if checked.check.run != "first" or data is None or review_once.count(data.get("defects")) != 0:
+        return False
+    pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
+    if pull.get("draft") is not True or pull.get("state") != "open" or has_ci(pull.get("labels")):
+        return False
+    await client.request("POST", f"/repos/{repo}/issues/{number}/labels", body={"labels": [CI]})
+    return True
 
 
 async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
@@ -23,6 +45,8 @@ async def comment(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]
     checked = await a38.check(ctx, client, repo, number, body) if found == text_rules.REVIEW else None
     if found == text_rules.REPORT:
         await a38_report.check(ctx, client, repo, number, body)
+    if checked is not None and await label_first(client, repo, number, checked, body):
+        ctx.context.log.write(f"runner.github a38_review operation_id={ctx.operation.id} label=ci\n")
     post_began = time.monotonic()
     # the verified model texts of an A38 review record pass the client's name rule for this one request (KONZEPT E-80)
     permitted = frozenset(a38_models.permitted_of(ctx.data)) if found == text_rules.REVIEW else frozenset()

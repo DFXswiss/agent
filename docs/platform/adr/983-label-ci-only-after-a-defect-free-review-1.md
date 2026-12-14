@@ -1,7 +1,9 @@
 # ADR-983: The label `ci` only after a defect-free Review 1 of the current head
 
 Status: Accepted (2026-12-11), the owner's decision; amends [ADR-902](902-no-ci-before-review-1.md) (who sets the label
-`ci` on a draft, and when) and [ADR-889](889-one-ci-start-rule.md) where they let an agent set the label before Review 1
+`ci` on a draft, and when) and [ADR-889](889-one-ci-start-rule.md) where they let an agent set the label before Review 1;
+amended by [ADR-1145](1145-one-review-comment-per-head.md) (the platform's own Review 1 sets `ci` right before it, and
+the platform dispatches the gate when it adds `ci` after the comment)
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -138,9 +140,11 @@ a vault item of a work VM, no GitHub sign-in in the platform browser); this ADR 
 (`images/harness/RULES.md`), ADR-902 and [KONZEPT E-59](../KONZEPT.md#e-59) state the rule: only a person sets `ci`
 before a defect-free Review 1 of the current head; the platform refuses it from every agent, task, subagent and bot
 until then.
-On a draft an agent therefore sets `ci` only after that comment, and then the gate of GitHub Actions is
-started by a person by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or the Review 1 comment is posted
-again; the CI controller polls and needs neither.
+On a draft an agent therefore sets `ci` only after that comment, and then the platform dispatches the gate of GitHub
+Actions for the head ([ADR-1145](1145-one-review-comment-per-head.md)); after a person set `ci` by hand a person starts
+it by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`); the CI controller polls and needs neither.
+The platform's own defect-free Review 1 comment on a draft without `ci` gets the label right before the comment
+(ADR-1145).
 
 ## Consequences
 

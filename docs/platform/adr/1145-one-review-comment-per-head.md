@@ -1,0 +1,60 @@
+# ADR-1145: One review comment of a kind per head, and the label `ci` without a second comment
+
+Status: Accepted (2026-12-14), the owner's finding on DFXswiss/agent#1105; amends [ADR-902](902-no-ci-before-review-1.md) (what happens when the label `ci` comes after the Review 1 comment) and [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md) (the platform's own Review 1 sets `ci` right before it)
+
+- [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
+- Deviates from DESIGN.md: no
+- Summary: The platform posts a review comment of a kind (Review 1 or Review 2) once per head of a pull request; a further one of the same kind for the same head passes only with another number of defects.
+  The hub refuses a repetition (`review_duplicate`) on the facts the runner reads at GitHub, and refuses when a fact is unknown or a registration names none (fail closed).
+  The platform sets the label `ci` on a draft right before it posts a defect-free Review 1 comment there, and dispatches the gate of the light checks when it adds `ci` after the comment, so the comment is never repeated to start the light checks.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+On DFXswiss/agent#1105 the same Review 1 of the same head (`8379f042`) was posted twice, 30 seconds apart.
+The two comments differed in one line only, which said that the comment was posted a second time after the label `ci` was set, so that the gate starts the light checks of the draft.
+The cause was the CI start rule of ADR-902: the gate `.github/workflows/ci-after-review-1.yml` starts the light checks of a draft only when it carries `ci` at the time of the Review 1 comment, nothing starts on GitHub when the label comes later, and the documents named a second Review 1 comment as one way out.
+The owner: the hub must prevent this.
+
+## Decision
+
+### 1. The label `ci` after the comment starts the light checks without a second comment
+
+The gate keeps its triggers: a `labeled` trigger would take a runner for every label set before Review 1, which ADR-902 (decision D1) rules out.
+Instead the platform starts the gate itself:
+
+- `github.update_pull_request` whose labels add `ci` to an open draft dispatches the gate (`POST /repos/{r}/actions/workflows/ci-after-review-1.yml/dispatches` with the pull request's number, on the default branch).
+  The hub lets `ci` through only once a defect-free Review 1 comment names the head (ADR-983), and a dispatched gate looks for that comment among every comment of the pull request with the same parser as on a comment event.
+  A repository without the gate answers `404` and gets nothing; a refused dispatch is logged and leaves the labels as they are.
+  The App asks for `actions: write` for such an update.
+- After a person set `ci` by hand on GitHub, a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
+
+### 2. The platform's own Review 1 comes after the label
+
+`github.comment` with a defect-free first-run review the A38 guard counts, on an open draft without `ci`, adds `ci` (`POST /repos/{r}/issues/{n}/labels`) right before it posts the comment.
+A refusal of the label fails the operation and posts nothing, since the order would be wrong again.
+This is the one exception to ADR-983's rule that only a person sets `ci` before the comment exists: the comment the guard counts is posted in the same operation.
+
+### 3. One review comment of a kind per head
+
+A review comment is an A38 review record: the guard's marker anywhere in the text, or `a38_review: true`.
+Its kind is `first` or `second`: the lanes of the second review run make a second run, as the guard's `check_comment` reads them.
+Its result is the integer `defects` of its machine block.
+The hub refuses a review comment (check H3b of the registration, `agent_hub.operations.reviews`) with `review_duplicate` when the pull request already holds a review comment of the same kind for its current head whose `defects` are the same or unknown.
+A new review of the same kind passes only for a new head, or when every review of that kind for the head names another number of defects.
+Only the comments of the pull request's author count as held reviews, because only they count for the guard.
+
+The hub never sees the parameters and does not read GitHub, so the runner's pre-check reads the facts and names them in plaintext in the registration (`review_once`: `review`, `run`, `head`, `defects`, `posted`), as ADR-983 does for the label.
+A fact the runner cannot read stays `null`, and the hub refuses (fail closed).
+A `github.comment` or `web.request` registered without `review_once` is refused with `params_invalid`, a code every runner knows.
+A `web.request` whose body carries the review marker is a review whose other facts are unknown, so it is refused.
+The platform has no operation that edits a comment.
+The runner names the existing comment in the message of the refusal; a guest without this change gets `params_invalid` with the same message.
+
+## Consequences
+
+- The incident of #1105 is refused: the second Review 1 of `8379f042` with `defects` 0 next to the first one.
+- A runner older than this change, registering at a hub with this change, has every `github.comment` and `web.request` refused (`params_invalid`) until it is updated: fail closed.
+- The pre-check of a review comment reads the pull request and up to ten pages of its comments.
+- A review comment whose machine block names no number of defects is refused as well; the guard would not count it either.
