@@ -1252,7 +1252,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the next step a person may take on the record (ADR-076 section 8, agent_hub.attention.derive.next_action); urgency: raise the task's urgency, which lifts a hold of blocked/urgency_hold (ADR-1148 section 7, contracts/changes/URGENCY-HOLD.md); null: none but opening the task"
+          "description": "contracts/changes/ATTENTION-STATE.md: the next step a person may take on the record (ADR-076 section 8, agent_hub.attention.derive.next_action); urgency: raise the task's urgency, which lifts a hold of blocked/urgency_hold at once when the organization's figure is at or above the new urgency's threshold, and always with urgent (ADR-1148 section 7, contracts/changes/URGENCY-HOLD.md); null: none but opening the task"
         },
         "waits_for": {
           "anyOf": [
