@@ -1,0 +1,348 @@
+"""U-RUN-model: the direct path of the second agent program (owner decision of 2026-12-14, ADR-1027 and ADR-538 as
+amended): the family `openai` is provisioned like the first program's own records (`model.provision`,
+`model.access.own_body`, `model.ordered._program_own`). Every body is validated against
+`contracts/guest/session-credential.request.json`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_guest.schema import SchemaSet
+from agent_runner.config import DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM, DEFAULT_OPENAI_UPSTREAM
+from agent_runner.model import access, ordered, orders, provision
+from agent_runner.model.selection import load_catalog
+from agent_runner.sessions.desired import Desired, Program
+
+REPO = Path(__file__).resolve().parents[4]
+SCHEMA = "guest/session-credential.request.json"
+KEY = "test-not-a-real-program-key"
+TOKEN = "test-not-a-real-access-token"
+ACCOUNT = "test-account-1"
+OWNER = "01930001-0000-7000-8000-0000000000aa"
+MODELS = (("gpt-5.2-codex", 400_000),)
+
+
+def schemas() -> SchemaSet:
+    return SchemaSet(REPO / "contracts")
+
+
+def program() -> Program:
+    return Program(model_id="gpt-5.2-codex", models_allowed=MODELS, permitted_kinds=(), disabled_tools=())
+
+
+def desired(agent_program: str | None = "codex-app-server", with_program: bool = True) -> Desired:
+    return Desired(
+        session_id="01930001-0000-7000-8000-0000000000s1",
+        task_id="01930001-0000-7000-8000-0000000000t1",
+        org_id="01930001-0000-7000-8000-0000000000o1",
+        wg_id="01930001-0000-7000-8000-0000000000w1",
+        state="requested",
+        parent_session_id=None,
+        depth=0,
+        owner_id=OWNER,
+        model_access_pref="auto",
+        model_id_pref=None,
+        agent_program=agent_program,
+        program=program() if with_program else None,
+    )
+
+
+def test_the_families_of_the_programs() -> None:
+    assert provision.family_of(None) == provision.CLAUDE
+    assert provision.family_of("claude-code") == provision.CLAUDE
+    assert provision.family_of("codex-app-server") == provision.OPENAI
+    assert provision.family_of("antigravity-cli") is None  # relay-only: no direct path
+    assert provision.credential_kind(provision.OPENAI, "api_key") == "openai_api_key"
+    assert provision.credential_kind(provision.OPENAI, "subscription") == "openai_subscription"
+    assert provision.credential_kind(provision.CLAUDE, "subscription") == "claude_subscription"
+    assert provision.family_of_kind("openai_subscription") == (provision.OPENAI, "subscription")
+    assert provision.family_of_kind("anthropic_api_key") == (provision.CLAUDE, "api_key")
+    assert provision.family_of_kind("github") is None
+    assert provision.ACCESS_KINDS == frozenset({"api_key", "subscription"})
+
+
+def test_the_api_key_body_of_the_family_matches_the_contract() -> None:
+    body = provision.owner_credential(
+        kind="api_key",
+        secret=KEY,
+        upstream=DEFAULT_OPENAI_UPSTREAM + "/",
+        catalog=load_catalog(None),
+        family=provision.OPENAI,
+        models=program().models(),
+    )
+    assert schemas().errors(SCHEMA, body) == []
+    assert body["upstream_base_url"] == "https://api.openai.com"
+    # the family's key is a Bearer token, never `x-api-key` (the first program's header)
+    assert (body["auth_header"], body["auth_value"]) == ("authorization", "Bearer " + KEY)
+    assert body["wire"] == "openai-responses"
+    assert body["extra_headers"] == []
+    assert body["models_allowed"] == [{"model_id": "gpt-5.2-codex", "context_window": 400_000}]
+
+
+def test_the_subscription_body_of_the_family_carries_the_account() -> None:
+    body = provision.owner_credential(
+        kind="subscription",
+        secret=TOKEN,
+        upstream=DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM,
+        catalog=load_catalog(None),
+        family=provision.OPENAI,
+        models=program().models(),
+        account=ACCOUNT,
+    )
+    assert schemas().errors(SCHEMA, body) == []
+    assert body["upstream_base_url"] == "https://chatgpt.com/backend-api/codex"
+    assert (body["auth_header"], body["auth_value"]) == ("authorization", "Bearer " + TOKEN)
+    assert body["extra_headers"] == [{"name": "chatgpt-account-id", "value": ACCOUNT}]
+    assert body["wire"] == "openai-responses"
+
+
+def test_the_first_programs_bodies_name_no_wire() -> None:
+    catalog = load_catalog(None)
+    for kind in ("api_key", "subscription"):
+        body = provision.owner_credential(kind=kind, secret=KEY, upstream="https://x.example", catalog=catalog)
+        assert "wire" not in body
+    first = provision.owner_credential(kind="api_key", secret=KEY, upstream="https://x.example", catalog=catalog)
+    assert first["auth_header"] == "x-api-key"
+    with pytest.raises(ValueError, match="google"):
+        provision.owner_credential(kind="api_key", secret=KEY, upstream="https://x", catalog=catalog, family="google")
+
+
+@pytest.mark.parametrize("kind", ["api_key", "subscription"])
+def test_a_withdrawn_body_of_the_family_names_its_wire_and_no_secret(kind: str) -> None:
+    body = provision.withdrawn_credential(kind=kind, upstream="http://127.0.0.1:9/", family=provision.OPENAI)
+    assert schemas().errors(SCHEMA, body) == []
+    assert body["wire"] == "openai-responses"  # the guest takes it: the key leaves the gateway at once
+    assert body["models_allowed"] == []
+    assert KEY not in str(body) and TOKEN not in str(body)
+    assert "withdrawn" in body["auth_value"]
+
+
+def test_the_secret_and_account_of_the_family_records() -> None:
+    login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
+    assert provision.owner_secret("openai_subscription", login) == TOKEN
+    assert provision.owner_account("openai_subscription", login) == ACCOUNT
+    # a login without its account cannot be sent: no secret, the record counts as unusable
+    assert provision.owner_secret("openai_subscription", {"token": TOKEN}) is None
+    assert provision.owner_account("openai_subscription", {"account_id": "bad account"}) is None
+    assert provision.owner_account("claude_subscription", login) is None
+    assert provision.owner_secret("openai_api_key", {"key": KEY}) == KEY
+    assert provision.owner_secret("openai_api_key", {"key": "two words"}) is None
+    # a further subscription's fields concern the first program only
+    assert provision.owner_secret("openai_subscription", {**login, "name": "x"}) == TOKEN
+
+
+def test_the_upstreams_of_the_family_are_settings() -> None:
+    bare = SimpleNamespace(config=None)
+    assert access.upstream_of(bare, provision.OPENAI, "api_key") == DEFAULT_OPENAI_UPSTREAM
+    assert access.upstream_of(bare, provision.OPENAI, "subscription") == DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM
+    configured = SimpleNamespace(
+        config=SimpleNamespace(
+            model_upstream_openai="http://127.0.0.1:7/k",
+            model_upstream_openai_subscription="http://127.0.0.1:7/s",
+            model_upstream_anthropic="http://127.0.0.1:7/a",
+        )
+    )
+    assert access.upstream_of(configured, provision.OPENAI, "api_key") == "http://127.0.0.1:7/k"
+    assert access.upstream_of(configured, provision.OPENAI, "subscription") == "http://127.0.0.1:7/s"
+    assert access.upstream_of(configured, provision.CLAUDE, "api_key") == "http://127.0.0.1:7/a"
+
+
+def test_the_settings_of_the_direct_path(tmp_path: Path) -> None:
+    from agent_runner import config  # noqa: PLC0415
+
+    base = {"AGENT_RUNNER_HOME": str(tmp_path)}
+    found = config.load_config(base, platform="darwin", require=frozenset())
+    assert found.model_upstream_openai == "https://api.openai.com"
+    assert found.model_upstream_openai_subscription == "https://chatgpt.com/backend-api/codex"
+    assert found.openai_token_url == "https://auth.openai.com/oauth/token"
+    assert found.openai_login_argv == ("codex", "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+    assert not any("OPENAI" in name for name in config.environment(found))  # defaults are not written
+    changed = config.load_config(
+        {
+            **base,
+            "AGENT_RUNNER_MODEL_UPSTREAM_OPENAI": "https://keys.example",
+            "AGENT_RUNNER_MODEL_UPSTREAM_OPENAI_SUBSCRIPTION": "https://logins.example/codex",
+            "AGENT_RUNNER_OPENAI_LOGIN_ARGV": '["/opt/x/codex", "login", "--device-auth"]',
+            "AGENT_RUNNER_OPENAI_TOKEN_URL": "https://tokens.example/oauth/token",
+        },
+        platform="darwin",
+        require=frozenset(),
+    )
+    assert changed.model_upstream_openai == "https://keys.example"
+    assert changed.openai_login_argv == ("/opt/x/codex", "login", "--device-auth")
+    written = config.environment(changed)
+    assert written["AGENT_RUNNER_MODEL_UPSTREAM_OPENAI_SUBSCRIPTION"] == "https://logins.example/codex"
+    assert written["AGENT_RUNNER_OPENAI_LOGIN_ARGV"] == '["/opt/x/codex", "login", "--device-auth"]'
+    from agent_runner.errors import RunnerError  # noqa: PLC0415
+
+    for name, value in (("MODEL_UPSTREAM_OPENAI", "http://keys.example"), ("OPENAI_LOGIN_ARGV", "[]")):
+        with pytest.raises(RunnerError):
+            config.load_config({**base, f"AGENT_RUNNER_{name}": value}, platform="darwin", require=frozenset())
+
+
+def test_the_anthropic_access_kinds_stay_the_first_programs() -> None:
+    assert access.anthropic("api_key") and access.anthropic("subscription") and access.anthropic("operator")
+    assert not access.anthropic("platform")
+
+
+# --- `model.ordered`: the direct path of the second program -----------------------------------------------------
+
+
+class Env:
+    """The parts of the session environment `ordered.provide` reads on the direct path."""
+
+    def __init__(self, opened: access.Opened | str) -> None:
+        self.context = SimpleNamespace(config=None)
+        self.catalog = load_catalog(None)
+        self.device_kind = "org"
+        self.desired = None
+        self.opened = opened
+        self.asked: list[str] = []
+        self.outside: list[str] = []
+
+
+def order(kind: str | None = "api_key", source: str = orders.OWN) -> orders.Order:
+    return orders.Order(seq=1, kind=kind, source=source, subscription_id="s", file="f")
+
+
+@pytest.fixture
+def provide(monkeypatch: pytest.MonkeyPatch) -> Any:
+    def run(env: Env, wanted: Desired, given: orders.Order, *, start: bool = True) -> access.Resolved:
+        async def opened(_env: Any, owner: str, kind: str) -> access.Opened | str:
+            assert owner == OWNER
+            env.asked.append(kind)
+            return env.opened
+
+        async def outside(_env: Any, found: Desired) -> None:
+            env.outside.append(found.session_id)
+
+        async def relayed(_env: Any, _desired: Any) -> bool:
+            return False
+
+        monkeypatch.setattr(access, "owner_opened", opened)
+        monkeypatch.setattr(ordered, "outside", outside)
+        monkeypatch.setattr(ordered, "_relayed", relayed)
+        return asyncio.run(ordered.provide(env, wanted, given, start=start))
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("kind", "credential"), [("api_key", "openai_api_key"), ("subscription", "openai_subscription")]
+)
+def test_the_program_runs_on_the_owners_record_of_its_family(provide: Any, kind: str, credential: str) -> None:
+    env = Env(access.Opened(TOKEN, 7, ACCOUNT))
+    found = provide(env, desired(), order(kind))
+    assert env.asked == [credential]  # the record of the program's family, never the first program's
+    assert env.outside == [desired().session_id]  # not Anthropic's models: the check of production logs runs
+    assert found.stamp == access.Stamp(access=kind, owner_id=OWNER, version=7)
+    assert found.label == kind and found.key is None
+    assert found.credential["wire"] == "openai-responses"
+    assert found.credential["auth_value"] == "Bearer " + TOKEN
+    assert found.credential["models_allowed"] == program().models()
+    assert schemas().errors(SCHEMA, found.credential) == []
+
+
+def test_a_renewal_makes_no_check_of_production_logs(provide: Any) -> None:
+    env = Env(access.Opened(KEY, 3))
+    provide(env, desired(), order("api_key"), start=False)
+    assert env.outside == []
+
+
+@pytest.mark.parametrize(
+    ("opened", "reason"), [(access.MISSING, orders.ABSENT), (access.UNUSABLE, orders.UNREADABLE)]
+)
+def test_a_record_that_does_not_open_refuses_the_order(provide: Any, opened: str, reason: str) -> None:
+    with pytest.raises(ordered.Refused) as refused:
+        provide(Env(opened), desired(), order("subscription"))
+    assert refused.value.reason == reason
+
+
+@pytest.mark.parametrize(
+    "given",
+    [order("platform"), order("subscription", source=orders.SHARED), order("subscription", source=orders.FILE)],
+)
+def test_only_an_own_record_exists_for_the_family(provide: Any, given: orders.Order) -> None:
+    env = Env(access.Opened(KEY, 1))
+    with pytest.raises(ordered.Refused) as refused:
+        provide(env, desired(), given)
+    assert refused.value.reason == orders.ORDER_INVALID
+    assert env.asked == []
+
+
+def test_a_relay_only_program_has_no_direct_path(provide: Any) -> None:
+    env = Env(access.Opened(KEY, 1))
+    with pytest.raises(ordered.Refused) as refused:
+        provide(env, desired("antigravity-cli"), order("api_key"))
+    assert refused.value.reason == orders.ORDER_INVALID
+    assert env.asked == []
+
+
+def test_a_further_programs_decision_for_the_first_program_is_refused(provide: Any) -> None:
+    env = Env(access.Opened(KEY, 1))
+    with pytest.raises(ordered.Refused) as refused:
+        provide(env, desired(None, with_program=True), order("api_key"))
+    assert refused.value.reason == orders.ORDER_INVALID
+
+
+# --- `model.gateways`: renewal and withdrawal of a running session of the program ----------------------------------
+
+
+@pytest.fixture
+def cached(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """The cache rows `owner_target` reads (`credentials.cache.cached`) and what it opens."""
+    from contextlib import asynccontextmanager  # noqa: PLC0415
+
+    from agent_runner.credentials import cache  # noqa: PLC0415
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    state: dict[str, Any] = {"rows": {}, "asked": []}
+
+    @asynccontextmanager
+    async def session(_db: Any) -> Any:
+        yield None
+
+    async def row(_conn: Any, owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
+        state["asked"].append(kind)
+        return state["rows"].get(kind)
+
+    async def opened(_env: Any, owner: str, kind: str) -> access.Opened | str:
+        return access.Opened(TOKEN, state["rows"][kind][0], ACCOUNT)
+
+    monkeypatch.setattr(gateways, "store_session", session)
+    monkeypatch.setattr(cache, "cached", row)
+    monkeypatch.setattr(access, "owner_opened", opened)
+    return state
+
+
+def test_a_running_session_of_the_program_is_renewed_from_its_familys_record(cached: dict[str, Any]) -> None:
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER)
+    cached["rows"]["openai_subscription"] = (4, {})
+    found = asyncio.run(gateways.owner_target(env, session, desired()))  # type: ignore[arg-type]
+    assert cached["asked"] == ["openai_subscription"]
+    assert not isinstance(found, str) and found is not None
+    stamp, body = found
+    assert stamp == access.Stamp(access="subscription", owner_id=OWNER, version=4)
+    assert body is not None and body["wire"] == "openai-responses"
+    assert body["extra_headers"] == [{"name": "chatgpt-account-id", "value": ACCOUNT}]
+    assert body["upstream_base_url"] == DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM
+    # a deleted record of the family takes the access away (None: withdrawn), the first program's record is not read
+    cached["rows"].clear()
+    cached["asked"].clear()
+    assert asyncio.run(gateways.owner_target(env, session, desired())) is None  # type: ignore[arg-type]
+    assert cached["asked"] == ["openai_subscription"]
+
+
+def test_the_programs_own_access_has_no_access_key() -> None:
+    env = SimpleNamespace(device_kind="org", device_id="d")
+    assert ordered.key_of(env, desired(), order("subscription")) is None
+    assert ordered.key_of(env, desired(None, with_program=False), order("subscription")) is not None

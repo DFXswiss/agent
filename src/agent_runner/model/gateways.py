@@ -136,17 +136,22 @@ ORDERED = "order_withdrawn"
 """`target` of a session whose access order names no access (ADR-818 section 6); also the cause of its withdrawal."""
 REFUSED = "order_refused"
 """`target` of a session whose ordered access the runner's own check refused; also the cause of its withdrawal."""
-IN_PLACE = frozenset(provision.CREDENTIAL_KINDS)
-"""The access kinds one gateway upstream serves (`subscription`: the owner's own or one of the organization, and
-`api_key`; `access.upstream_anthropic`): an order from one to the other is provisioned into a running gateway in
-place. DFX access goes through another upstream, with other model names: a session reaches it only by a resume."""
+IN_PLACE = provision.ACCESS_KINDS
+"""The access kinds one gateway route serves (`subscription`: the owner's own or one of the organization, and
+`api_key`; `access.upstream_of`, for the second program its family's): an order from one to the other is provisioned
+into a running gateway in place. DFX access goes through another upstream, with other model names: a session reaches
+it only by a resume."""
 MOVED = "order_other_kind"
 """`target` of a subagent whose access order names a kind its gateway cannot take in place (`IN_PLACE`): nothing
 suspends and resumes a subagent, so its gateway would keep the former token; also the cause of its withdrawal. The
 hub does not order this for a running subagent (ADR-818 section 6: it orders a wait instead)."""
 WITHDRAWALS = frozenset({ENDED, ORDERED, REFUSED, MOVED})
 """The targets that take the access away at once without a deleted record."""
-ACCESS_OF = {credential: kind for kind, credential in provision.CREDENTIAL_KINDS.items()}
+def family_of_session(env: SessionEnv, session: LocalSession) -> str:
+    """The provider family of the session's own records: its program's (`provision.family_of`; the hub's entry names
+    it, `desired_of`), `claude` for the first program and for a session the hub does not list (a body of the wrong
+    family is refused by the guest: it fails closed)."""
+    return provision.family_of(desired_of(env, session).agent_program) or provision.CLAUDE
 
 
 def _line(env: SessionEnv, text: str) -> None:
@@ -196,7 +201,7 @@ async def target(
     name = await operator.bound(env.context, session.id) if kind == "subscription" else None
     if name is not None:
         return await bound_target(env, session, name)
-    return await owner_target(env, session)
+    return await owner_target(env, session, wanted)
 
 
 Target = tuple[Stamp, dict[str, Any] | None] | str
@@ -416,10 +421,16 @@ def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp, read: Read)
         orders.memory(env.context).held[session.id] = order.seq
 
 
-async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, dict[str, Any] | None] | str | None:
-    """`target` of a session on the owner's own `subscription` or `api_key` credential."""
+async def owner_target(
+    env: SessionEnv, session: LocalSession, wanted: Any = None
+) -> tuple[Stamp, dict[str, Any] | None] | str | None:
+    """`target` of a session on the owner's own `subscription` or `api_key` credential - of the second program's
+    family for a session of that program (`wanted`: its entry, `read_order`), renewed by the same rule: a new record
+    version is opened and provisioned (for a subscription login the version the one renewing device wrote,
+    `quota.program_renewal`)."""
     kind, owner = session.model_access, session.owner_id or ""
-    credential_kind = provision.CREDENTIAL_KINDS[str(kind)]
+    family = provision.CLAUDE if wanted is None else provision.family_of(wanted.agent_program) or provision.CLAUDE
+    credential_kind = provision.credential_kind(family, str(kind))
     async with store_session(env.db) as conn:
         found = await cache.cached(conn, owner, credential_kind)
     if found is None:
@@ -427,10 +438,16 @@ async def owner_target(env: SessionEnv, session: LocalSession) -> tuple[Stamp, d
     known = provisions(env.context).stamps.get(session.id)
     if known is not None and known.version == found[0]:
         return known, None
-    opened = await access.owner_secret(env, owner, credential_kind)
-    if opened is None:
+    if family != provision.CLAUDE:
+        opened = await access.owner_opened(env, owner, credential_kind)
+        if isinstance(opened, str):
+            return KEEP
+        body = access.own_body(env, wanted, str(kind), opened)
+        return Stamp(access=str(kind), owner_id=owner, version=opened.version), body
+    secret_version = await access.owner_secret(env, owner, credential_kind)
+    if secret_version is None:
         return KEEP
-    secret, version = opened
+    secret, version = secret_version
     upstream = access.upstream_anthropic(env.context)
     body = provision.owner_credential(kind=str(kind), secret=secret, upstream=upstream, catalog=env.catalog)
     return Stamp(access=str(kind), owner_id=owner, version=version), body
@@ -534,8 +551,12 @@ async def withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
 
 async def _withdraw(env: SessionEnv, session: LocalSession, cause: str) -> None:
     kind = str(session.model_access)
-    upstream = env.upstream_openrouter if kind == "platform" else access.upstream_anthropic(env.context)
-    await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream))
+    family = provision.CLAUDE if kind == "platform" else family_of_session(env, session)
+    if kind == "platform":
+        upstream = env.upstream_openrouter
+    else:
+        upstream = access.upstream_of(env.context, family, kind)
+    await put(env, session, provision.withdrawn_credential(kind=kind, upstream=upstream, family=family))
     provisions(env.context).stamps.pop(session.id, None)
     if await _paused(env, session):
         _line(env, f"access_withdrawn session_id={session.id} access={kind} cause={cause} paused=true")
@@ -685,13 +706,18 @@ async def refresh_all(env: SessionEnv, busy: set[str]) -> None:
 
 
 async def on_purge(context: Any, owner: str, credential_kind: str) -> None:
-    """Listener of the credential cache: a deleted owner credential is withdrawn from that owner's sessions."""
-    kind = ACCESS_OF.get(credential_kind)
+    """Listener of the credential cache: a deleted owner credential is withdrawn from that owner's sessions of its
+    family (a deleted `openai_subscription` from the second program's sessions on `subscription`, never from the first
+    program's)."""
+    found = provision.family_of_kind(credential_kind)
     service = running_service(context)
-    if kind is None or service is None:
+    if found is None or service is None:
         return
+    family, kind = found
     for session in await live_sessions(service.env, set(service.tasks)):
         if session.owner_id != owner or session.model_access != kind:
+            continue
+        if family_of_session(service.env, session) != family:
             continue
         if await operator.bound(context, session.id) is None:
             await withdraw(service.env, session, "credential_deleted")

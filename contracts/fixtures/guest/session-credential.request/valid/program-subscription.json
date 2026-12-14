@@ -1,0 +1,19 @@
+{
+  "upstream_base_url": "https://backend.example/codex",
+  "auth_header": "authorization",
+  "auth_value": "Bearer test-not-a-real-token",
+  "extra_headers": [
+    {
+      "name": "chatgpt-account-id",
+      "value": "test-account"
+    }
+  ],
+  "wire": "openai-responses",
+  "access": "subscription",
+  "models_allowed": [
+    {
+      "model_id": "gpt-5.2-codex",
+      "context_window": 400000
+    }
+  ]
+}

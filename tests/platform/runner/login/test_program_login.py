@@ -1,0 +1,218 @@
+"""U-RUN-login: the subscription login of the second agent program (`model.login {kind: "openai_subscription"}`,
+`login.program_login`; owner decision of 2026-12-14: like `claude.login`).
+
+A double of the program's device-code login (a script in a real PTY) prints the prompt of the pinned version and
+stores its tokens in `$CODEX_HOME/auth.json`, as `codex login --device-auth` does (openai/codex tag `rust-v0.166.0`,
+`codex-rs/login/src/device_code_auth.rs`, `codex-rs/login/src/server.rs`). The flow is a fake of the request service;
+the write of the owner's record (`credentials.cache.put`) is recorded.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.login import program_login
+from agent_runner.login.relay import LoginOptions
+from agent_runner.sync.http import HubRefusal, HubTransportError
+
+URL = "https://auth.provider.example/codex/device"
+CODE = "ABCD-EFGHJ"
+ACCESS = "test-not-a-real-access"
+REFRESH = "test-not-a-real-refresh"
+ACCOUNT = "acct-1"
+EXP = 4_102_444_800  # 2100-01-01
+
+
+def jwt(payload: dict[str, Any]) -> str:
+    def part(value: dict[str, Any]) -> str:
+        return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
+
+    return f"{part({'alg': 'none'})}.{part(payload)}.sig"
+
+
+TOKEN = jwt({"exp": EXP, "sub": ACCESS})
+PROMPT = (
+    "\nWelcome to Codex [v0.166.0]\nOpenAI's command-line coding agent\n\n"
+    "Follow these steps to sign in with ChatGPT using device code authorization:\n\n"
+    f"1. Open this link in your browser and sign in to your account\n   {URL}\n\n"
+    f"2. Enter this one-time code (expires in 15 minutes)\n   {CODE}\n\n"
+)
+
+
+def program(tmp_path: Path, *, status: int = 0, tokens: dict[str, Any] | None = None, prompt: bool = True) -> Path:
+    """A double of the program's device-code login: prints the prompt, waits briefly (the person confirms), stores
+    the tokens in `$CODEX_HOME/auth.json` and ends with `status`."""
+    stored = {"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": tokens, "last_refresh": "2026-12-14T00:00:00Z"}
+    script = tmp_path / "codex"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys, time\n"
+        f"if {prompt!r}:\n"
+        f"    sys.stdout.write({PROMPT!r}); sys.stdout.flush()\n"
+        "time.sleep(0.3)\n"
+        "with open(os.path.join(os.environ['CODEX_HOME'], 'auth.json'), 'w') as f:\n"
+        f"    json.dump({stored!r}, f)\n"
+        f"sys.exit({status})\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+    return script
+
+
+def tokens(**changes: Any) -> dict[str, Any]:
+    return {"id_token": "x.y.z", "access_token": TOKEN, "refresh_token": REFRESH, "account_id": ACCOUNT, **changes}
+
+
+class Log:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.lines.append(text)
+
+    def flush(self) -> None:
+        return None
+
+
+class Flow:
+    """The parts of a request flow `program_login` uses."""
+
+    def __init__(self, tmp_path: Path, script: Path, body: dict[str, Any] | None = None) -> None:
+        self.id = "request-1"
+        self.user = "user-1"
+        self.body = body if body is not None else {"kind": "openai_subscription"}
+        config = SimpleNamespace(tmp_dir=tmp_path / "tmp", openai_login_argv=(str(script), "login", "--device-auth"))
+        self.context = SimpleNamespace(
+            config=config,
+            log=Log(),
+            host=SimpleNamespace(env={"PATH": ""}),
+            login_options=LoginOptions(url_wait=10.0, code_margin=0.0),
+        )
+        self.answers: list[tuple[dict[str, Any], bool]] = []
+
+    def remaining(self) -> float:
+        return 10.0
+
+    async def sleep(self, seconds: float) -> None:
+        del seconds
+
+    async def respond(self, body: dict[str, Any], *, final: bool = False, to: Any = None) -> None:
+        self.answers.append((dict(body), final))
+
+
+@pytest.fixture
+def stored(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, dict[str, Any], str]]:
+    found: list[tuple[str, str, dict[str, Any], str]] = []
+
+    async def put(_context: Any, owner: str, kind: str, body: dict[str, Any], request_id: str, **_: Any) -> int:
+        found.append((owner, kind, dict(body), request_id))
+        return 1
+
+    monkeypatch.setattr(program_login, "put", put)
+    return found
+
+
+def run(flow: Flow) -> None:
+    asyncio.run(program_login.model_login(flow))  # type: ignore[arg-type]
+
+
+def test_the_login_answers_the_address_and_code_and_stores_the_owners_record(
+    tmp_path: Path, stored: list[tuple[str, str, dict[str, Any], str]]
+) -> None:
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()))
+    run(flow)
+    assert flow.answers == [
+        ({"step": "authorize", "url": URL, "user_code": CODE}, False),
+        ({"step": "done"}, True),
+    ]
+    [(owner, kind, body, request_id)] = stored
+    assert (owner, kind, request_id) == ("user-1", "openai_subscription", "request-1")
+    assert body == {
+        "token": TOKEN,
+        "refresh_token": REFRESH,
+        "account_id": ACCOUNT,
+        "expires_at": "2100-01-01T00:00:00.000Z",
+        "kind": "oauth_login",
+    }
+    assert not (tmp_path / "tmp" / "login-request-1").exists()  # the program's stored login is gone with it
+    text = "".join(flow.context.log.lines)
+    for secret in (TOKEN, REFRESH, CODE, URL):
+        assert secret not in text
+
+
+@pytest.mark.parametrize(
+    ("options", "code"),
+    [
+        ({"status": 1, "tokens": tokens()}, "login_cli_failed"),
+        ({"tokens": tokens(account_id=None)}, "token_invalid"),
+        ({"tokens": tokens(refresh_token="two words")}, "token_invalid"),
+        ({"tokens": None}, "token_invalid"),
+        ({"prompt": False, "tokens": tokens()}, "login_cli_failed"),
+    ],
+)
+def test_a_failed_login_stores_nothing(
+    tmp_path: Path, stored: list[Any], options: dict[str, Any], code: str
+) -> None:
+    flow = Flow(tmp_path, program(tmp_path, **options))
+    run(flow)
+    assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
+    assert stored == []
+    assert not (tmp_path / "tmp" / "login-request-1").exists()
+
+
+def test_a_missing_program_fails_at_once(tmp_path: Path, stored: list[Any]) -> None:
+    flow = Flow(tmp_path, tmp_path / "missing")
+    run(flow)
+    assert flow.answers == [({"step": "failed", "code": "login_cli_failed"}, True)]
+    assert stored == []
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (CredentialUnavailable("key_missing"), "credential_missing"),
+        (CredentialUnavailable("refused", "forbidden"), "upstream_error"),
+        (HubRefusal(403, "forbidden"), "upstream_error"),
+        (HubTransportError("hub_unreachable"), "upstream_unreachable"),
+    ],
+)
+def test_a_failed_write_is_answered_with_its_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, code: str
+) -> None:
+    async def put(*_args: Any, **_kwargs: Any) -> int:
+        raise error
+
+    monkeypatch.setattr(program_login, "put", put)
+    flow = Flow(tmp_path, program(tmp_path, tokens=tokens()))
+    run(flow)
+    assert flow.answers[-1] == ({"step": "failed", "code": code}, True)
+
+
+def test_the_prompt_is_read_below_its_labels() -> None:
+    lines = PROMPT.splitlines()
+    assert program_login.prompt(lines) == (URL, CODE)
+    assert program_login.prompt(lines[:6]) is None  # no code yet
+    assert program_login.prompt(["https://elsewhere.example", "ABCD-EFGH"]) is None  # no labels: nothing is guessed
+
+
+def test_the_record_body_of_a_stored_login() -> None:
+    now = 1_000.0
+    assert program_login.login_body({"tokens": tokens()}, now)["expires_at"] == "2100-01-01T00:00:00.000Z"
+    plain = program_login.login_body({"tokens": tokens(access_token="opaque-token")}, now)
+    assert plain is not None
+    assert plain["expires_at"] == program_login.time_text(now + program_login.PROGRAM_REFRESH_AGE)
+    expired = program_login.login_body({"tokens": tokens(access_token=jwt({"exp": 10}))}, now)
+    assert expired is not None and expired["expires_at"] == plain["expires_at"]
+    assert program_login.login_body([], now) is None
+    assert program_login.login_body({"tokens": tokens(account_id="bad account")}, now) is None
+    assert program_login.claims("a.!!!.c") == {}
+    assert program_login.claims("only-one-part") == {}

@@ -784,12 +784,15 @@ def handlers_for(context: Any) -> dict[str, Any]:
     """The discovered handlers (`<area>/requests.py:HANDLERS`) and, on an installation with the relay's settings
     (`agent_runner.relay.tasks.configured`, the only kind that can become a central executor), the central handlers
     of ADR-1027 (`agent_runner.central_models.handlers.HANDLERS`), which no area discovers: each refuses with
-    `forbidden` while no central certificate names this device (`central_models.records.central`)."""
+    `forbidden` while no central certificate names this device (`central_models.records.central`). A kind an area
+    handles itself keeps its area's handler: `model.login` of the login area (`login.program_login`) runs the second
+    program's subscription login like `claude.login` and hands every other kind to the central handler."""
     from agent_runner.relay import tasks  # noqa: PLC0415 - the relay's task imports the model area
 
     found = dict(registry.request_handlers(context.host.package))
     if tasks.configured(context):
         from agent_runner.central_models import handlers  # noqa: PLC0415 - only on such an installation
 
-        found.update(handlers.HANDLERS)
+        for kind, handler in handlers.HANDLERS.items():
+            found.setdefault(kind, handler)
     return found

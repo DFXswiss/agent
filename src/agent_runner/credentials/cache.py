@@ -465,7 +465,7 @@ async def put(
     owner: str,
     kind: str,
     body: Mapping[str, object],
-    request_id: str,
+    request_id: str | None,
     *,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
@@ -473,7 +473,8 @@ async def put(
 ) -> int:
     """Write the owner's credential as this device (answering request `request_id`); the stored version. `delays` and
     `sleep` repeat a read or write lost in transport; `slot` reads the current record and builds the body on every
-    attempt instead of `body` (module docstring)."""
+    attempt instead of `body` (module docstring). `request_id` None: the renewal of a subscription login by the one
+    renewing device (`quota.program_renewal`), written with `renewal: true` instead of a request."""
     sync, identity = _sync(context), context.identity
     epoch = await newest_epoch(context, owner)
     if epoch is None:
@@ -499,7 +500,11 @@ async def put(
             ts=time_text(sync.wall()),
         )
         record = credential_format.seal_credential(key, header, plaintext, identity.keys.signing_key())
-        body_out = {"record": record, "expected_version": version, "request_id": request_id}
+        body_out: dict[str, object] = {"record": record, "expected_version": version}
+        if request_id is None:
+            body_out["renewal"] = True
+        else:
+            body_out["request_id"] = request_id
         try:
             answer = await _transient(
                 context, functools.partial(sync.client.request, "PUT", target, body_out), delays, sleep, "write"

@@ -1,5 +1,6 @@
 """Device-request handlers of the login area (`<area>/requests.py:HANDLERS`, ADR-027 section 4): `claude.login`,
-`credential.check`, `mailbox.check` (05-runner.md section 11, ADR-011, `contracts/requests/`).
+`credential.check`, `mailbox.check` (05-runner.md section 11, ADR-011, `contracts/requests/`), and `model.login` of
+the second agent program's subscription (`program_login`, owner decision of 2026-12-14).
 
 The request service (RUN-09) verifies, decrypts and routes the requests, keeps at most one flow per user and kind
 (a newer request replaces the running one, which is cancelled), ends a flow after the request's 15 minutes and seals
@@ -67,7 +68,7 @@ from agent_cli.account_login import Mailbox
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
 from agent_runner.errors import RunnerError
-from agent_runner.login import automation
+from agent_runner.login import automation, program_login
 from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import Page
@@ -630,4 +631,6 @@ HANDLERS: Mapping[str, Callable[..., Any]] = {
     "claude.login": claude_login,
     "credential.check": credential_check,
     "mailbox.check": mailbox_check,
+    # the second program's subscription login, like `claude.login` (owner decision of 2026-12-14, `program_login`)
+    "model.login": program_login.model_login,
 }

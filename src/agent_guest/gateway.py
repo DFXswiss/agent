@@ -769,7 +769,8 @@ class Gateway:
     def _admit(self, call: _Call, found: tuple[Credential, float] | None) -> Credential:
         """The session's credential if there is one, the model is allowed and the budget not used up; else
         ``_Refusal``."""
-        if found is None:
+        if found is None or found[0].wire is not None:
+            # none, or the direct provisioning of another program's wire (`relay_gateway`): never sent to this upstream
             self._refuse(call, 503, "api_error", "Model access is not available for this session right now.")
         credential, observed = found
         window = credential.policy.context_window(call.model)

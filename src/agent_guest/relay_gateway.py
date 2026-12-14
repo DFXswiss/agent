@@ -9,16 +9,24 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    (``x-goog-api-key``), exactly one distinct value, resolved by the control process for the connecting UID: else
    ``401 unauthorized`` (``429 rate_limited`` while the UID's failure limit holds).
 2. **Wire** - the request must fit the family's wire (``wires.py``): else its status and code.
-3. **Relay** - the request is handed to ``FORWARD``, the gateway's relay upstream (``through_relay``): the session's
-   provisioning from the runner (the hand-off and store of ``gateway.Gateway``, ``provisioned``) must be the relay
-   form (``relay_grant``: upstream ``<relay>/<wire>``, ``Authorization: Bearer <grant token>``) - anything else, or
-   none, is ``503 combination_unavailable`` detail ``relay``: there is no other upstream, no provider address and no
-   provider key on this path. The model must be one of the provisioning's (``400 model_not_allowed``). The body goes
-   unchanged to ``<relay>/<wire><path>`` with only the wire's forwarded query keys (``alt`` of the Gemini wire), the
-   grant as the one credential header, ``Content-Type`` and ``Accept-Encoding: identity``; the session token never
-   leaves the VM. The relay's answer is streamed back unchanged (status, end-to-end headers, body); the relay checks
-   the grant and the order, injects the provider's key and reports usage and refusals itself (ADR-538 section 3a).
-   An unreachable relay is ``502 unavailable``.
+3. **Relay** - the request is handed to ``FORWARD``, the gateway's upstream (``through_relay``): the session's
+   provisioning from the runner (the hand-off and store of ``gateway.Gateway``, ``provisioned``) is
+   - the relay form (``relay_grant``: upstream ``<relay>/<wire>``, ``Authorization: Bearer <grant token>``): the body
+     goes unchanged to ``<relay>/<wire><path>`` with only the wire's forwarded query keys (``alt`` of the Gemini wire),
+     the grant as the one credential header, ``Content-Type`` and ``Accept-Encoding: identity``; the relay checks the
+     grant and the order, injects the provider's key and reports usage and refusals itself (ADR-538 section 3a);
+   - or, for a family with a direct form (the second program; owner decision of 2026-12-14), the direct form of
+     exactly this wire (``Credential.wire``, ``gateway_credentials``): the body goes unchanged to the provider's
+     ``<upstream><path>`` - for the subscription login ``<upstream>/responses``, the path of the backend the pinned
+     program uses for such a login (``UPSTREAM_PATHS``; openai/codex tag ``rust-v0.166.0``,
+     ``codex-rs/codex-api/src/endpoint/responses.rs`` line 67) - with the session's end-to-end headers, from which
+     its own credential headers, hop-by-hop headers and the names of the provisioning's extra headers are removed,
+     and the injection of the provisioning (``Credential.upstream_headers``: ``Authorization: Bearer <key or access
+     token>``, for the subscription ``chatgpt-account-id``). Exactly as for the first program, the key or token lives
+     only in the memory of the gateway's API process: the program's process holds only its session token.
+   Anything else, or none, is ``503 combination_unavailable`` detail ``relay``. The model must be one of the
+   provisioning's (``400 model_not_allowed``). The session token never leaves the VM. The answer is streamed back
+   unchanged (status, end-to-end headers, body). An unreachable relay or provider is ``502 unavailable``.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
 """
@@ -130,22 +138,43 @@ def _connect(credential: Credential) -> http.client.HTTPConnection:
     return connection
 
 
+UPSTREAM_PATHS = {("openai-responses", "subscription", "/v1/responses"): "/responses"}
+"""``(wire, access, the program's path) -> the upstream path`` of a direct provisioning where it differs from the
+program's path (module docstring, step 3)."""
+
+
+def _direct(credential: Credential, call: RelayCall) -> bool:
+    """The provisioning is the direct form of exactly the call's wire (module docstring, step 3)."""
+    return not credential.relay and credential.wire is not None and credential.wire == call.wire.name
+
+
+def _headers(credential: Credential, call: RelayCall) -> list[tuple[str, str]]:
+    """The upstream headers of the call: the relay form's grant alone, or the direct form's injection with the
+    session's end-to-end headers (module docstring, step 3)."""
+    if credential.relay:
+        content_type = call.request.headers.get("Content-Type") or "application/json"
+        return [("Content-Type", content_type), (credential.auth_header, credential.auth_value)]
+    return credential.upstream_headers(call.request.headers.items())
+
+
 def through_relay(call: RelayCall) -> Response:
-    """``FORWARD``: the request to the central model relay (module docstring, step 3)."""
+    """``FORWARD``: the request to the central model relay or, in the direct form, to the provider (module
+    docstring, step 3)."""
     found = gateway_for(call.control, call.peer_table).provisioned(call.session_id)
-    if found is None or not found[0].relay:
+    if found is None or not (found[0].relay or _direct(found[0], call)):
         return not_connected(call)
     credential = found[0]
     if credential.policy.context_window(call.checked.model) is None:
         return relay_error(400, "model_not_allowed", "The model is not allowed for this session.")
     query = {name: value for name, value in call.request.query.items() if name in call.checked.forwarded_query}
-    target = credential.base_path + call.path + (f"?{urlencode(query)}" if query else "")
+    path = UPSTREAM_PATHS.get((str(credential.wire), credential.policy.access, call.path), call.path)
+    target = credential.base_path + path + (f"?{urlencode(query)}" if query else "")
     connection: http.client.HTTPConnection | None = None
     try:
         connection = _connect(credential)
         connection.putrequest("POST", target, skip_accept_encoding=True)
-        connection.putheader("Content-Type", call.request.headers.get("Content-Type") or "application/json")
-        connection.putheader(credential.auth_header, credential.auth_value)
+        for name, value in _headers(credential, call):
+            connection.putheader(name, value)
         connection.putheader("Accept-Encoding", "identity")
         connection.putheader("Content-Length", str(len(call.raw)))
         connection.endheaders(call.raw)
@@ -153,7 +182,8 @@ def through_relay(call: RelayCall) -> Response:
     except (OSError, http.client.HTTPException, ValueError):
         if connection is not None:
             connection.close()
-        return relay_error(502, "unavailable", "The central model relay could not be reached.")
+        where = "central model relay" if credential.relay else "model provider"
+        return relay_error(502, "unavailable", f"The {where} could not be reached.")
     headers: dict[str, str] = {}
     for name, value in upstream.getheaders():
         if name.lower() not in RESPONSE_DROPPED:

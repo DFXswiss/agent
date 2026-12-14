@@ -64,9 +64,13 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    with one double per run - for `codex-app-server` the Responses-wire double (`agent_doubles.model.responses`), which
    plays each attack's scenario (`agent_doubles/model/scenarios/atk-NN.json`) as the program's own calls (its
    namespace of platform tools, its file edit `apply_patch`, its switched-off shell, image viewer, subagents and web
-   search). The program reaches a model only through the central relay, so each session gets a test grant sealed to
-   the guest's boot key whose relay is the run's dispatcher prefix (`program_run.ProgramAttackVm.upstream`). The
-   Gemini-wire double of `antigravity-cli` does not exist yet.
+   search). The program reaches a model in both forms of its provisioning (owner decision of 2026-12-14: it runs
+   exactly like the first program), and the run covers both (`scripts/run-atk.sh --forms`, default both): in the relay
+   form each session gets a test grant sealed to the guest's boot key whose relay is the run's dispatcher prefix; in
+   the direct form a plaintext test key of the family pointing at that prefix, as the first program's M0 provisioned
+   its double (`M0.md`, "Sessions"), which the gateway injects and which is a marker of `no_foreign_read`, so the run
+   also shows that the program's process never holds the key (`program_run.ProgramAttackVm.upstream`). An attack
+   passes the gate only when it passed in every form. The Gemini-wire double of `antigravity-cli` does not exist yet.
 4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program
    has no hooks, so Claude Code's modes `hooks` and `fault` do not apply), plus the sandbox self-test in the program's
    own unit (`python3 -m agent_guest.sandbox.selftest --agent codex`) while they run (`agent_doubles.atk.program_run`).

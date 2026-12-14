@@ -47,6 +47,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from agent_runner.config import DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM, DEFAULT_OPENAI_UPSTREAM
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.loki import reads as log_reads
@@ -102,9 +103,11 @@ async def binding(env: Any, desired: Desired) -> tuple[str | None, str | None]:
 
 
 def anthropic(kind: str) -> bool:
-    """The access kind (or label) `kind` runs Anthropic's models: the kinds of `provision.CREDENTIAL_KINDS`
-    (`loki.access.ANTHROPIC_ACCESS`); the organization's subscriptions are reported as `subscription`."""
-    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS
+    """The access kind (or label) `kind` runs Anthropic's models: the kinds of `provision.CREDENTIAL_KINDS` of the
+    family `claude` (`loki.access.ANTHROPIC_ACCESS`); the organization's subscriptions are reported as `subscription`.
+    The access kinds of the second program's family have the same names: its start is checked by the program's family
+    (`model.ordered._own`), never by this."""
+    return ("subscription" if kind == OPERATOR else kind) in provision.CREDENTIAL_KINDS[provision.CLAUDE]
 
 
 async def logs_read(env: Any, desired: Desired) -> bool:
@@ -217,6 +220,23 @@ def upstream_anthropic(context: Any) -> str:
     return value if isinstance(value, str) else DEFAULT_UPSTREAM_ANTHROPIC
 
 
+UPSTREAM_SETTINGS = {
+    (provision.OPENAI, "api_key"): ("model_upstream_openai", DEFAULT_OPENAI_UPSTREAM),
+    (provision.OPENAI, "subscription"): ("model_upstream_openai_subscription", DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM),
+}
+"""`(family, access kind)` -> the daemon setting that names its upstream and the setting's default (`config`)."""
+
+
+def upstream_of(context: Any, family: str, kind: str) -> str:
+    """The upstream of an owner's own access of `family`: `MODEL_UPSTREAM_ANTHROPIC` for the first program,
+    `MODEL_UPSTREAM_OPENAI` / `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` for the second (`model.provision`)."""
+    if family == provision.CLAUDE:
+        return upstream_anthropic(context)
+    setting, default = UPSTREAM_SETTINGS[(family, kind)]
+    value = getattr(getattr(context, "config", None), setting, None)
+    return value if isinstance(value, str) and value else default
+
+
 def key_digest(key: str) -> str:
     return hashlib.sha256(key.encode("ascii")).hexdigest()
 
@@ -240,6 +260,23 @@ async def owner_secret(env: Any, owner: str, credential_kind: str) -> tuple[str,
     return None if isinstance(found, str) else found
 
 
+def own_body(env: Any, desired: Desired, kind: str, opened: Opened) -> dict[str, Any]:
+    """The provisioning of the owner's own record of the access kind `kind` for the session's program family
+    (`provision.owner_credential`): the first program's catalog and `MODEL_UPSTREAM_ANTHROPIC`, or for the second
+    program its family's upstream and the hub's model allow-list (`Desired.program`)."""
+    family = provision.family_of(desired.agent_program) or provision.CLAUDE
+    program = desired.program
+    return provision.owner_credential(
+        kind=kind,
+        secret=opened.secret,
+        upstream=upstream_of(env.context, family, kind),
+        catalog=env.catalog,
+        family=family,
+        models=None if program is None else list(program.models()),
+        account=opened.account,
+    )
+
+
 async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | str:
     """`(secret, record version)` of the owner's credential when it opens on this device, `MISSING` when the owner has
     no such record, when the record carries the body of a further subscription (measured only, or shared: never the
@@ -247,12 +284,31 @@ async def owner_status(env: Any, owner: str, credential_kind: str) -> tuple[str,
     the hub or the transport failed while fetching). The version is the cached one before and after opening; when they
     differ (a new version arrived meanwhile) it is `UNKNOWN_VERSION`, so the stamp never claims a version the gateway
     does not hold."""
+    found = await owner_opened(env, owner, credential_kind)
+    return found if isinstance(found, str) else (found.secret, found.version)
+
+
+@dataclass(frozen=True, repr=False)
+class Opened:
+    """An owner's credential as it opened on this device: the secret, the record version (`owner_status`) and, for an
+    `openai_subscription`, the login's account (`provision.owner_account`)."""
+
+    secret: str
+    version: int
+    account: str | None = None
+
+    def __repr__(self) -> str:
+        return f"Opened(version={self.version!r}, secret=<redacted>)"
+
+
+async def owner_opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
+    """`owner_status` with the account of an `openai_subscription` (`Opened`)."""
     if env.context is None:
         return MISSING
     return await _opened(env, owner, credential_kind)
 
 
-async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int] | str:
+async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     context = env.context
     try:
         async with store_session(context.pool) as conn:
@@ -260,6 +316,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int]
         async with cache.opened(context, owner, credential_kind) as body:
             further = provision.further(credential_kind, body)
             secret = provision.owner_secret(credential_kind, body)
+            account = provision.owner_account(credential_kind, body)
         async with store_session(context.pool) as conn:
             found = await cache.cached(conn, owner, credential_kind)
     except cache.CredentialUnavailable as exc:
@@ -278,8 +335,8 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> tuple[str, int]
             _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return MISSING if further else UNUSABLE
     if found is None or (before is not None and before[0] != found[0]):
-        return secret, UNKNOWN_VERSION
-    return secret, found[0]
+        return Opened(secret, UNKNOWN_VERSION, account)
+    return Opened(secret, found[0], account)
 
 
 def _select(env: Any, request: selection.Request) -> Choice | None:

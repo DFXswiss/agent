@@ -33,6 +33,23 @@ LOGIN_SANDBOXES = ("vm", "process")
 DEFAULT_CLAUDE_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 DEFAULT_CLAUDE_OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 """Token endpoint and client ID the pinned Claude Code renews its login with (ADR-092 section 2)."""
+DEFAULT_OPENAI_UPSTREAM = "https://api.openai.com"
+"""The base of the provider family `openai` for an API key: the relay's default (`relay.program_families.UPSTREAMS`,
+`central_models.checks.PROVIDERS`); the program's Responses wire is `<base>/v1/responses`."""
+DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM = "https://chatgpt.com/backend-api/codex"
+"""The base of the family `openai` for a subscription login: the pinned second program's `CHATGPT_CODEX_BASE_URL`
+(openai/codex tag `rust-v0.166.0`, `codex-rs/model-provider-info/src/lib.rs` line 85, chosen for a ChatGPT login in
+`to_api_provider`, lines 468-482); its Responses wire is `<base>/responses` (`codex-rs/codex-api/src/endpoint/
+responses.rs` line 67)."""
+DEFAULT_OPENAI_LOGIN_ARGV = ("codex", "-c", 'cli_auth_credentials_store="file"', "login", "--device-auth")
+"""The device-code login of the second program (tag `rust-v0.166.0`: `codex-rs/cli/src/main.rs` line 544, flow
+`codex-rs/login/src/device_code_auth.rs` lines 150-212): it prints the verification address and a one-time code and
+stores its tokens in `$CODEX_HOME/auth.json` (forced to the file store, `codex-rs/config/src/types.rs` line 138)."""
+DEFAULT_OPENAI_TOKEN_URL = "https://auth.openai.com/oauth/token"
+DEFAULT_OPENAI_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+"""Token endpoint and client ID the pinned second program renews its login with (tag `rust-v0.166.0`:
+`codex-rs/login/src/auth/manager.rs` lines 230 and 1794; the JSON grant of `codex-rs/login/src/oauth/client.rs` lines
+97-112)."""
 OPERATOR_GITHUB_ONE_USER = "OPERATOR_GITHUB_USERS:one_user_only"
 """The error name of an `OPERATOR_GITHUB_USERS` with more than one user (`doctor` and the daemon refuse it)."""
 DeviceKind = Literal["org", "platform"]
@@ -67,6 +84,11 @@ NAMES = (
     "GITHUB_WEB_URL",
     "MODEL_UPSTREAM_ANTHROPIC",
     "MODEL_UPSTREAM_OPENROUTER",
+    # The direct path of the second agent program (owner decision of 2026-12-14, ADR-1027)
+    "MODEL_UPSTREAM_OPENAI",
+    "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION",
+    "OPENAI_LOGIN_ARGV",
+    "OPENAI_TOKEN_URL",
     "ANTHROPIC_USAGE_URL",
     "LOGIN_ARGV",
     "SUBSCRIPTION_LOGIN_ARGV",
@@ -200,8 +222,11 @@ _URL_DEFAULTS = {
     "GITHUB_WEB_URL": "https://github.com",
     "MODEL_UPSTREAM_ANTHROPIC": "https://api.anthropic.com",
     "MODEL_UPSTREAM_OPENROUTER": "https://openrouter.ai/api",
+    "MODEL_UPSTREAM_OPENAI": DEFAULT_OPENAI_UPSTREAM,
+    "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION": DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM,
     "ANTHROPIC_USAGE_URL": "https://api.anthropic.com/api/oauth/usage",
     "CLAUDE_TOKEN_URL": DEFAULT_CLAUDE_TOKEN_URL,
+    "OPENAI_TOKEN_URL": DEFAULT_OPENAI_TOKEN_URL,
 }
 _DIGITS_RE = re.compile(r"^[0-9]{1,9}$")
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -347,6 +372,17 @@ class Config:
     """The token endpoint the measuring device renews further subscriptions at (ADR-092 section 2)."""
     claude_oauth_client_id: str = DEFAULT_CLAUDE_OAUTH_CLIENT_ID
     """The client ID of that renewal (the pinned Claude Code's)."""
+    model_upstream_openai: str = DEFAULT_OPENAI_UPSTREAM
+    """`MODEL_UPSTREAM_OPENAI`: the provider base of the family `openai` for the owner's API key on the direct path
+    (`model.provision`, owner decision of 2026-12-14); the central executor's key check reads it as well
+    (`central_models.checks.PROVIDERS`)."""
+    model_upstream_openai_subscription: str = DEFAULT_OPENAI_SUBSCRIPTION_UPSTREAM
+    """`MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`: the base of the family `openai` for the owner's subscription login on the
+    direct path (the backend the pinned second program uses for such a login)."""
+    openai_login_argv: tuple[str, ...] = DEFAULT_OPENAI_LOGIN_ARGV
+    """`OPENAI_LOGIN_ARGV`: the device-code login of the second program (`login.program_login`)."""
+    openai_token_url: str = DEFAULT_OPENAI_TOKEN_URL
+    """`OPENAI_TOKEN_URL`: the token endpoint the one renewing device renews that login at (`quota.program_renewal`)."""
     mac_idle_seconds: int = 3600
     """A dedicated Mac without a call and without a running job this long is released (ADR-325 section 5)."""
     mac_queue_seconds: int = 3600
@@ -483,6 +519,10 @@ def load_config(
         github_web_url=urls["GITHUB_WEB_URL"],
         model_upstream_anthropic=urls["MODEL_UPSTREAM_ANTHROPIC"],
         model_upstream_openrouter=urls["MODEL_UPSTREAM_OPENROUTER"],
+        model_upstream_openai=urls["MODEL_UPSTREAM_OPENAI"],
+        model_upstream_openai_subscription=urls["MODEL_UPSTREAM_OPENAI_SUBSCRIPTION"],
+        openai_login_argv=_login_argv(raw("OPENAI_LOGIN_ARGV"), "OPENAI_LOGIN_ARGV", DEFAULT_OPENAI_LOGIN_ARGV),
+        openai_token_url=urls["OPENAI_TOKEN_URL"],
         anthropic_usage_url=urls["ANTHROPIC_USAGE_URL"],
         login_argv=_login_argv(raw("LOGIN_ARGV")),
         subscription_login_argv=_login_argv(
@@ -648,6 +688,8 @@ def environment(config: Config) -> dict[str, str]:
         out[PREFIX + "LOGIN_ARGV"] = json.dumps(list(config.login_argv))
     if config.subscription_login_argv != DEFAULT_SUBSCRIPTION_LOGIN_ARGV:
         out[PREFIX + "SUBSCRIPTION_LOGIN_ARGV"] = json.dumps(list(config.subscription_login_argv))
+    if config.openai_login_argv != DEFAULT_OPENAI_LOGIN_ARGV:
+        out[PREFIX + "OPENAI_LOGIN_ARGV"] = json.dumps(list(config.openai_login_argv))
     if config.claude_oauth_client_id != DEFAULT_CLAUDE_OAUTH_CLIENT_ID:
         out[PREFIX + "CLAUDE_OAUTH_CLIENT_ID"] = config.claude_oauth_client_id
     if config.login_automation_set:

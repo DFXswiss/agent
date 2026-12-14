@@ -20,11 +20,11 @@ from __future__ import annotations
 from typing import Any
 
 from agent_runner.loki import reads
-from agent_runner.model.provision import CREDENTIAL_KINDS
+from agent_runner.model.provision import CLAUDE, CREDENTIAL_KINDS
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.db import session as store_session
 
-ANTHROPIC_ACCESS = frozenset(CREDENTIAL_KINDS)
+ANTHROPIC_ACCESS = frozenset(CREDENTIAL_KINDS[CLAUDE])
 """The model accesses that run on Anthropic's models (the owner's `anthropic_api_key` and `claude_subscription`)."""
 NOT_ANTHROPIC = (
     "Production logs may only be read by sessions that run on an Anthropic model (personal-data exception of the log"

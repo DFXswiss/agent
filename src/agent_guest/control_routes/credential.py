@@ -9,7 +9,9 @@ provisioning replaces an older one) until the API process takes it on the sessio
   inactive session ``404 not_found``; rules the schema cannot state (reserved or repeated extra header names,
   user information, query or fragment in the upstream URL) ``400 request_invalid`` with the pointer; a plaintext
   provider credential for a session of a relay-only program (``relay.refuse_plaintext``, ADR-1027) ``400
-  request_invalid`` with ``/auth_value``, never stored. After the
+  request_invalid`` with ``/auth_value``, and a plaintext credential whose ``wire`` is not the one of the session's
+  program (the direct form of the second program names ``openai-responses``, the first program's names none) with
+  ``/wire``, never stored. After the
   hand-off slot is filled, ``sessions.credential_provisioned`` starts the agent of a session that waits in
   ``sandbox_ready`` (05 section 6.1 step 5, GST-05); for a running session it does nothing (refresh).
 * op ``credential.take {session_id} -> {credential: body | null, active: [session IDs]}`` - removes and returns the
@@ -101,9 +103,11 @@ def provision(context: ControlContext, request: Request) -> Response:
     try:
         family = sessions.session_program(context, session_id).family
         relay.refuse_plaintext(family, request.data)
-    except relay.RelayError:
-        # ADR-1027, E-62: a provider key of a relay-only family never enters the VM, not even as a refused body kept
-        raise HttpError("request_invalid", detail=["/auth_value"]) from None
+    except relay.RelayError as error:
+        # ADR-1027: a provider key of a relay-only family never enters the VM, not even as a refused body kept; a
+        # credential of another family than the session's program never reaches that program's route
+        pointer = "/wire" if error.code == "wire_mismatch" else "/auth_value"
+        raise HttpError("request_invalid", detail=[pointer]) from None
     try:
         parse_credential(body)
     except CredentialInvalid as error:

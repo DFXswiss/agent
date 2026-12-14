@@ -1,9 +1,11 @@
 """The gateway routes of the further programs' families (``agent_guest.relay_gateway``, ADR-1027 sections 7 and 9).
 
-A checked request goes only to the central model relay (``through_relay``, the relay form of ADR-538 section 3a):
-with the session grant as its one credential header, the body unchanged, the answer streamed back. Without a relay
-provisioning - none, or a plaintext one - it ends ``503 combination_unavailable`` detail ``relay`` and nothing leaves
-the VM. A recording ``FORWARD`` shows what the relay upstream gets; a local relay double what goes over the wire.
+A checked request goes to the central model relay (``through_relay``, the relay form of ADR-538 section 3a): with the
+session grant as its one credential header, the body unchanged, the answer streamed back. For the second program's
+family it goes in the direct form to the provider with the injected key or login token (owner decision of
+2026-12-14). Without such a provisioning - none, a plaintext one of another form or another wire - it ends ``503
+combination_unavailable`` detail ``relay`` and nothing leaves the VM. A recording ``FORWARD`` shows what the upstream
+gets; a local double what goes over the wire.
 """
 
 from __future__ import annotations
@@ -308,6 +310,154 @@ def test_a_rate_limited_uid_is_refused() -> None:
     message["Authorization"] = "Bearer x"
     answer = relay_gateway.forward(Control(), "", Request("POST", OPENAI, {}, message), "openai", "/v1/responses")  # type: ignore[arg-type]
     assert (answer.status, json.loads(answer.body)["error"]["code"]) == (429, "rate_limited")  # type: ignore[arg-type]
+
+
+# --- the direct form of the second program (owner decision of 2026-12-14) ----------------------------------------
+
+PROGRAM_KEY = "sk-test-not-a-real-program-key"
+ACCESS_TOKEN = "test-not-a-real-access-token"
+ACCOUNT = "test-account-1"
+
+
+def direct(port: int, access: str) -> Credential:
+    """The direct form the runner provisions for the family (``agent_runner.model.provision.owner_credential``)."""
+    secret = PROGRAM_KEY if access == "api_key" else ACCESS_TOKEN
+    extra = [] if access == "api_key" else [{"name": "chatgpt-account-id", "value": ACCOUNT}]
+    return parse_credential(
+        {
+            "upstream_base_url": f"http://127.0.0.1:{port}/provider",
+            "auth_header": "authorization",
+            "auth_value": f"Bearer {secret}",
+            "extra_headers": extra,
+            "wire": "openai-responses",
+            "access": access,
+            "models_allowed": [{"model_id": "gpt-6-codex", "context_window": 400000}],
+        }
+    )
+
+
+SENT = {
+    "Authorization": f"Bearer {SESSION_TOKEN}",
+    "x-api-key": SESSION_TOKEN,
+    "chatgpt-account-id": "forged-by-the-program",
+    "anthropic-beta": "oauth-2025-04-20",
+    "originator": "codex_cli_rs",
+}
+"""What the program may send: its session token twice, a forged account, a beta of the other family, its own header."""
+
+
+@pytest.mark.parametrize(
+    ("access", "path", "secret"),
+    [("api_key", "/provider/v1/responses", PROGRAM_KEY), ("subscription", "/provider/responses", ACCESS_TOKEN)],
+)
+def test_the_direct_form_injects_the_owners_secret_on_the_programs_route(
+    *,
+    api_port: int,
+    session: Session,
+    relayed: Relayed,
+    monkeypatch: pytest.MonkeyPatch,
+    access: str,
+    path: str,
+    secret: str,
+) -> None:
+    """The gateway injects the key or the login's token (and the login's account) and drops the session token: the
+    program's process sends only its session token, the secret exists only in the gateway (module docstring of
+    ``relay_gateway``, step 3). The subscription goes to the backend's ``/responses`` (pinned program, tag
+    ``rust-v0.166.0``, ``codex-rs/codex-api/src/endpoint/responses.rs`` line 67)."""
+    gateway(monkeypatch, direct(relayed.port, access))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, raw) == (200, b'data: {"type":"response.completed"}\n\n')
+    [(seen_path, headers, body)] = relayed.seen
+    assert seen_path == path
+    assert headers["authorization"] == f"Bearer {secret}"
+    assert "x-api-key" not in headers
+    assert all(SESSION_TOKEN not in value for value in headers.values())
+    assert "anthropic-beta" not in headers  # the first program's beta never goes to this family
+    assert headers["originator"] == "codex_cli_rs"  # the program's own end-to-end headers pass
+    assert headers["accept-encoding"] == "identity"
+    assert body == json.dumps(RESPONSES).encode()
+    if access == "subscription":
+        assert headers["chatgpt-account-id"] == ACCOUNT  # the login's account, never the program's
+
+
+def test_the_secret_never_reaches_the_program(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer the program reads carries neither the key nor the token: the gateway streams the provider's body and
+    end-to-end headers only, and its own error answers name no credential."""
+    for access, secret in (("api_key", PROGRAM_KEY), ("subscription", ACCESS_TOKEN)):
+        gateway(monkeypatch, direct(relayed.port, access))
+        for body in (RESPONSES, {**RESPONSES, "model": "gpt-other"}):
+            status, raw = post(api_port, OPENAI, body, SENT)
+            assert status in (200, 400)
+            assert secret.encode() not in raw and ACCOUNT.encode() not in raw
+    gone = Relayed()
+    port = gone.port
+    gone.close()
+    gateway(monkeypatch, direct(port, "subscription"))
+    status, raw = post(api_port, OPENAI, RESPONSES, SENT)
+    assert (status, error(raw)["code"]) == (502, "unavailable")
+    assert ACCESS_TOKEN.encode() not in raw
+
+
+def test_a_direct_form_of_the_family_is_never_forwarded_on_another_wire(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway(monkeypatch, direct(relayed.port, "api_key"))
+    status, raw = post(api_port, GOOGLE, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})
+    assert (status, error(raw)["code"], error(raw)["detail"]) == (503, "combination_unavailable", "relay")
+    assert relayed.seen == []
+
+
+def test_a_model_outside_the_direct_provisioning_never_reaches_the_provider(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gateway(monkeypatch, direct(relayed.port, "subscription"))
+    status, raw = post(api_port, OPENAI, {**RESPONSES, "model": "gpt-other"})
+    assert (status, error(raw)["code"]) == (400, "model_not_allowed")
+    assert relayed.seen == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "pointer"),
+    [
+        ({"wire": "gemini"}, "/wire"),
+        ({"relay": True}, "/wire"),
+        ({"auth_header": "x-api-key", "auth_value": PROGRAM_KEY}, "/auth_header"),
+        ({"auth_value": PROGRAM_KEY}, "/auth_header"),
+    ],
+)
+def test_a_direct_form_out_of_shape_is_refused(changes: dict[str, Any], pointer: str) -> None:
+    from agent_guest.gateway_credentials import CredentialInvalid  # noqa: PLC0415
+
+    body = {
+        "upstream_base_url": "https://api.provider.example",
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {PROGRAM_KEY}",
+        "extra_headers": [],
+        "wire": "openai-responses",
+        "access": "api_key",
+        "models_allowed": [],
+        **changes,
+    }
+    with pytest.raises(CredentialInvalid) as invalid:
+        parse_credential(body)
+    assert invalid.value.pointer == pointer
+
+
+def test_the_first_programs_route_never_sends_a_direct_form_of_another_wire() -> None:
+    """Defence in depth behind the credential route's ``/wire`` check: the Messages route refuses such a credential
+    (``503``) before it would connect anywhere."""
+    from agent_guest.gateway import Gateway, _Call, _Refusal  # noqa: PLC0415
+
+    found = Gateway.__new__(Gateway)
+    call = _Call(SESSION_ID, "gpt-6-codex", b"{}", record_usage=False)
+    with pytest.raises(_Refusal) as refused:
+        found._admit(call, (direct(9, "api_key"), 0.0))
+    answer = refused.value.response
+    assert answer.status == 503
+    assert isinstance(answer.body, bytes)
+    assert PROGRAM_KEY.encode() not in answer.body
 
 
 def test_the_routes_answer_unavailable_when_the_control_process_is_gone() -> None:

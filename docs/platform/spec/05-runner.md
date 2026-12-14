@@ -188,6 +188,9 @@ CPU and disk.
 | `GITHUB_APP_SLUG` | empty | URL name of the GitHub App (`https://github.com/apps/<slug>`), for the install link of a held operation's next step (KOR-65) |
 | `GITHUB_API_URL` / `GITHUB_WEB_URL` | `https://api.github.com` / `https://github.com` | doubles in tests |
 | `MODEL_UPSTREAM_ANTHROPIC` / `MODEL_UPSTREAM_OPENROUTER` | `https://api.anthropic.com` / `https://openrouter.ai/api` | doubles in tests |
+| `MODEL_UPSTREAM_OPENAI` / `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` | `https://api.openai.com` / `https://chatgpt.com/backend-api/codex` | the direct path of the second agent program's API key and subscription login (§10.2b); doubles in tests |
+| `OPENAI_LOGIN_ARGV` | `["codex","-c","cli_auth_credentials_store=\"file\"","login","--device-auth"]` (JSON array) | the second program's device-code login (`model.login`, §10.2b) |
+| `OPENAI_TOKEN_URL` | `https://auth.openai.com/oauth/token` | the renewal of that login by the one renewing device (§10.2b) |
 | `ANTHROPIC_USAGE_URL` | `https://api.anthropic.com/api/oauth/usage` | quota polling |
 | `LOGIN_ARGV` | `["claude","setup-token"]` (JSON array) | login-CLI double in tests; the default needs Claude Code on the host at the golden's pin (doctor `login_cli`); moves to the central executor (ADR-538), doctor `hardware_only` names it while set |
 | `SUBSCRIPTION_LOGIN_ARGV` | `["claude","auth","login","--claudeai"]` (JSON array) | the full login of a further subscription (§11.6, ADR-092); `--email <address>` is appended when known |
@@ -2509,6 +2512,38 @@ What stays on the runner is execution, its own check, measurement and reporting:
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
 - Egress only from the `platform` UID (nftables §4.3).
+
+### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)
+
+The second agent program (`codex-app-server`, family `openai`) runs exactly like the first, and its credentials are
+handled exactly like the first program's (ADR-1027 and ADR-538 as amended by PR-0). Where the session's VM takes the
+relay form (§10.2a) nothing changes; otherwise the runner provisions the direct form:
+
+- **Records.** The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
+  expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
+  `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`). Only an own
+  record exists for the family: an order of `platform`, of a shared subscription or of a token file is
+  `order_invalid`. A start makes the check of production logs (`outside`, ADR-775 §3): the models are not Anthropic's.
+- **Body.** `upstream_base_url` `MODEL_UPSTREAM_OPENAI` (API key) or `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` (login),
+  `Authorization: Bearer <key or access token>`, for the login `extra_headers` `chatgpt-account-id: <account>`,
+  `wire: "openai-responses"`, `models_allowed` the hub's list of the family (`Desired.program`). The header and the
+  backend are those the pinned program uses for such a login (openai/codex tag `rust-v0.166.0`:
+  `codex-rs/model-provider/src/bearer_auth_provider.rs` lines 34-50, `codex-rs/model-provider-info/src/lib.rs` lines 85
+  and 468-482, `codex-rs/codex-api/src/endpoint/responses.rs` line 67).
+- **Gateway.** The guest takes a plaintext body of the family only with that `wire` (`agent_guest.relay`), keeps it in
+  the API process's memory like the first program's credential and injects it only on the program's route
+  `/model/openai/v1/responses` (`agent_guest.relay_gateway`): the program's `/v1/responses` goes to
+  `<upstream>/v1/responses` (API key) or `<upstream>/responses` (login). The program authenticates with its session
+  token alone (`codex_runtime.config_text`): the key and the login's token never enter its sandbox (the security
+  exception of the first program's OAuth token, kept).
+- **Renewal and withdrawal.** As for the first program (§2.6): a new record version is provisioned, a deleted record is
+  withdrawn (the withdrawn body names the family's wire).
+- **Login.** `model.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
+  (`login.program_login`): the program's device-code login (`OPENAI_LOGIN_ARGV`) answers `authorize {url,
+  user_code}`, the result is stored as the owner's record under `CK`; any other kind stays the central executor's.
+- **Renewal of the login.** One renewing party: the device the hub names in `quota_poll_owners` renews the login
+  `renewal.RENEW_BEFORE_S` before it expires at `OPENAI_TOKEN_URL` with the program's grant; the provider rotates the
+  refresh token, and the next record version is written with `renewal: true` (`quota.program_renewal`).
 
 ### 10.2a The central model relay (ADR-538 §3 and §3a, step P3 part 2)
 
