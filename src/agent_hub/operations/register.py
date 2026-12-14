@@ -668,8 +668,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
-        # ADR-1027 section 13 (detail `subagents`): a further program runs no subagent yet - refused before any device
-        # is asked, never a child that would fail at its guest
+        # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
+        # is asked, never a child that would fail at its guest; the first and the second program run them (the
+        # owner's decision of 2026-12-14, `combinations.FULL_PROGRAMS`): the child is a new session of the task's
+        # program at depth + 1
         return "rejected", combinations.UNAVAILABLE
     if held is None or request.child_model is None:
         return None

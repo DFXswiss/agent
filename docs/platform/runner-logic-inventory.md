@@ -1615,8 +1615,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/contexts/restore.py` `compatible` (484), `Restorer.restore` (821-883)
-  - Decides: that a checkpoint is refused (`version_incompatible`, fresh start) when the VM's agent is older than the highest version written in the transcript.
+  - Where: `src/agent_runner/contexts/restore.py` `compatible` (491), `_program` (485), `Restorer.restore` (836-898)
+  - Decides: that a checkpoint is refused (`version_incompatible`, fresh start) when its `agent_kind` differs from the restoring session's program (the request's `agent_program`, absent: `claude-code`), and, for the first program only, when the VM's agent is older than the highest version written in the transcript;
+    a checkpoint of the second program (`codex-app-server`, ADR-1027 amended 2026-12-14, pull request #1072) has no version rule.
   - Package: WP-11
 - ID: CT-18
   - Risk: medium

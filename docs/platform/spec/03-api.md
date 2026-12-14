@@ -1808,7 +1808,8 @@ combination_unavailable` with `detail.reason` `feature_off`, one that names anot
 request_invalid` at it; a task answer carries `combination` only for a task pinned while the switch was on, and
 `GET /v1/workgroups/{wg}` carries neither `agent_default` nor `agent_combinations`.
 The detail of `409
-combination_unavailable` of every route has the one key `reason` (`feature_off`, `owner_decision_open`); a session
+combination_unavailable` of every route has the one key `reason` (`feature_off`, `owner_decision_open`,
+`terminal_window`); a session
 names its own in `combination_detail` (below).
 
 - **Values.**
@@ -1832,9 +1833,12 @@ names its own in `combination_detail` (below).
   A combination whose use waits for the owner (`subscription` of
   `openai` or `google`, ADR-1027 §12 b and c): `409 combination_unavailable` with `detail.reason`
   `owner_decision_open`.
-  A captured task, an analysis and a window (`start`, E-56) run only `claude-code` for now
-  (ADR-1027 §13): another program is `400 request_invalid` at `/agent_program`, a default of another program does not
-  apply to them.
+  A captured task and an analysis run `claude-code` and `codex-app-server` (the owner's
+  decision of 2026-12-14, ADR-1027): `antigravity-cli` is `400 request_invalid` at `/agent_program`, and its default
+  does not apply to them.
+  A window (`start`, E-56) runs only `claude-code`, the one program with a terminal: another
+  known program is `409 combination_unavailable` with `detail.reason` `terminal_window`, and a default of another
+  program does not apply to it.
 - **Task answers** (`POST /v1/tasks`, `GET /v1/tasks/{task}`, the task rows of the lists and frames) carry
   `combination {agent_program, provider_family, access_kind, model_id}`.
 - **Fixed.**
