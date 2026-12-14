@@ -163,11 +163,6 @@ _in_flight: set[concurrent.futures.Future[Any]] = set()
 """The calls `blocking` submitted that have not ended, also those whose caller was cancelled (`drain`)."""
 
 
-DRAIN_SETTLE_S = 0.05
-"""How long `drain` lets the loop run once no call is in flight before it believes it: a task woken by the last call may
-submit its next one after a few steps."""
-
-
 async def drain() -> None:
     """Wait until every call `blocking` submitted has ended - also one whose caller was cancelled, such as the deletion
     behind a start the daemon's stop abandoned (KOR-03 item 2). The event loop's default pool gave this for free: the
@@ -176,8 +171,10 @@ async def drain() -> None:
     while True:
         pending = [future for future in list(_in_flight) if not future.done()]
         if not pending:
-            # a task the last call woke may submit its next call a few loop steps later (Review 2 of #1203)
-            await asyncio.sleep(DRAIN_SETTLE_S)
+            # a task the last call woke may submit its next call a few loop steps later (Review 2 of #1203): the loop
+            # runs some steps before an empty set is believed
+            for _step in range(16):
+                await asyncio.sleep(0)
             pending = [future for future in list(_in_flight) if not future.done()]
             if not pending:
                 return
