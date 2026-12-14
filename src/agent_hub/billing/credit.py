@@ -16,8 +16,9 @@ transaction. A hand-set value is therefore never lost, never doubled and always 
 - Every history entry keeps its CHF equivalent at the rate of its day (`agent_hub.billing.fx`).
 - **Origin and referral** (rule E-84, ADR-1104): the settle also keeps the org's purchased and other credit and the
   split of every charge it took, and records what they earn for its referrer (`agent_hub.billing.referral.settled`);
-  it never touches another org's account. While billing is active it books the org's own earnings not yet booked as
-  one credit entry of kind `referral` (`agent_hub.billing.referral.pending`). Credit the organization bought is
+  it never touches another org's account. While billing is active, at most once per UTC day, it books the org's own
+  earnings not yet booked from before that day as one credit entry of kind `referral`
+  (`agent_hub.billing.referral.pending`). Credit the organization bought is
   recorded by the operator as kind `purchase` (`purchase`).
 """
 
@@ -194,7 +195,7 @@ def settle(connection: Connection, org_id: UUID | str, now: datetime) -> Account
     billing_active = active(connection, now)
     earning = binding.referral_on() and billing_active
     referral.settled(connection, org_id, [charge for charge, _amount in taken], now, earning=earning)
-    found = referral.pending(connection, org_id) if billing_active else None
+    found = referral.pending(connection, org_id, now) if billing_active else None
     after = settled if found is None else settled + found.amount
     connection.execute(
         "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s"
@@ -281,7 +282,7 @@ def set_balance(connection: Connection, org_id: UUID | str, usd: Decimal, reason
 
 def due(connection: Connection, now: datetime) -> list[str]:
     """The orgs the settle job must visit: hand-set balances always; while billing is active also pending charges,
-    orgs without an account and referrers with earnings not yet booked (charges are only booked while it is active,
+    orgs without an account and referrers due for their daily booking (charges are only booked while it is active,
     so pending rows outside it are only those of a restored copy, which a restored hub must not change)."""
     found = {
         str(org)
@@ -297,5 +298,5 @@ def due(connection: Connection, now: datetime) -> list[str]:
                 " WHERE NOT EXISTS (SELECT 1 FROM hub.credit_account a WHERE a.org_id = o.id)"
             ).fetchall()
         )
-        found.update(referral.due(connection))
+        found.update(referral.due(connection, now))
     return sorted(found)

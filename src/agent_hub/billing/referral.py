@@ -25,18 +25,19 @@ purchased credit paid, as platform credit (rule E-14), without a time limit; nev
   source (the charge, or the referred organization's purchase entry), not yet booked. Token charges and token deficit
   earn nothing: tokens are passed on without margin (ADR-1104 section 1). Referral credit is never purchased credit,
   so it earns nothing again, and neither does credit of the operator.
-- **Booking** (`pending`, `booked`): the referrer's own settle books all of its earnings not yet booked as one credit
-  entry of kind `referral`: `share(all its earnings) - all its referral credit booked before`, so the rounding is that
-  of the sum, never of a single charge. While that rounds to nothing more, the earnings stay pending. Each booked
-  earning gets one row of `hub.referral_booking` naming the entry. The settle of a referred organization never touches
-  the referrer's account.
+- **Booking** (`pending`, `booked`): at most once per UTC day, the first settle of the referrer after 00:00 UTC books
+  all of its earnings not yet booked from before that day as one credit entry of kind `referral`: `share(all its
+  earnings booked so far and now) - all its referral credit booked before`, so the rounding is that of the running
+  sum, never of a single charge. Earnings of the current day, and earnings whose sum adds nothing yet, stay pending.
+  Each booked earning gets one row of `hub.referral_booking` naming the entry. The settle of a referred organization
+  never touches the referrer's account.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any, cast
 from uuid import UUID
@@ -57,9 +58,15 @@ _EARN = (
     " earning_micro_usd, rate_percent, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING"
 )
 _PENDING = (
-    "FROM hub.referral_credit c WHERE c.org_id = %s"
+    "FROM hub.referral_credit c WHERE c.org_id = %s AND c.at < %s"
     " AND NOT EXISTS (SELECT 1 FROM hub.referral_booking b WHERE b.credit_id = c.id)"
 )
+
+
+def day_start(now: datetime) -> datetime:
+    """00:00 UTC of the day of `now`: earnings from before it are booked by the referrer's first settle after it."""
+    moment = now.astimezone(UTC)
+    return datetime(moment.year, moment.month, moment.day, tzinfo=UTC)
 
 
 @dataclass
@@ -230,10 +237,17 @@ class Pending:
     amount: int
 
 
-def pending(connection: Connection, org_id: UUID | str) -> Pending | None:
-    """The referrer's earnings not yet booked and the credit they add: `share` of all its earnings minus all its
-    referral credit booked before (module docstring); None when there is none or it adds nothing yet."""
-    rows = connection.execute(f"SELECT c.id, c.earning_micro_usd {_PENDING} ORDER BY c.id", (org_id,)).fetchall()
+def pending(connection: Connection, org_id: UUID | str, now: datetime) -> Pending | None:
+    """The referrer's earnings not yet booked from before the UTC day of `now` and the credit they add: `share` of
+    its earnings booked so far and these minus all its referral credit booked before (module docstring); None when the
+    referrer has a referral entry of this day already, when there is none or when it adds nothing yet."""
+    start = day_start(now)
+    today = connection.execute(
+        "SELECT 1 FROM hub.credit_entry WHERE org_id = %s AND kind = 'referral' AND at >= %s LIMIT 1", (org_id, start)
+    ).fetchone()
+    if today is not None:
+        return None
+    rows = connection.execute(f"SELECT c.id, c.earning_micro_usd {_PENDING} ORDER BY c.id", (org_id, start)).fetchall()
     if not rows:
         return None
     before = cast(
@@ -261,12 +275,17 @@ def booked(connection: Connection, org_id: UUID | str, found: Pending, entry_n: 
     )
 
 
-def due(connection: Connection) -> set[str]:
-    """The referrers with earnings not yet booked (the settle job visits them)."""
+def due(connection: Connection, now: datetime) -> set[str]:
+    """The referrers with earnings not yet booked from before the UTC day of `now` and no referral entry of this day
+    (the settle job visits them)."""
+    start = day_start(now)
     return {
         str(row[0])
         for row in connection.execute(
-            "SELECT DISTINCT c.org_id FROM hub.referral_credit c"
-            " WHERE NOT EXISTS (SELECT 1 FROM hub.referral_booking b WHERE b.credit_id = c.id)"
+            "SELECT DISTINCT c.org_id FROM hub.referral_credit c WHERE c.at < %s"
+            " AND NOT EXISTS (SELECT 1 FROM hub.referral_booking b WHERE b.credit_id = c.id)"
+            " AND NOT EXISTS (SELECT 1 FROM hub.credit_entry e WHERE e.org_id = c.org_id AND e.kind = 'referral'"
+            " AND e.at >= %s)",
+            (start, start),
         ).fetchall()
     }

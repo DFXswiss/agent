@@ -86,6 +86,11 @@ def _settle(bill: Bill, *orgs: str, on: bool = True) -> None:
             credit.settle(connection, org, bill.hub.clock())
 
 
+def _next_day(bill: Bill) -> None:
+    """The next UTC day: the referrer's next settle books what it earned before (ADR-1104 section 5)."""
+    bill.hub.clock.advance(24 * 3600)
+
+
 def _purchase(bill: Bill, org: str, usd: str) -> None:
     with bill.hub.pool.connection() as connection, connection.transaction():
         credit.purchase(connection, org, Decimal(usd), "bank transfer", bill.hub.clock())
@@ -212,6 +217,9 @@ def test_a_vm_charge_paid_by_purchased_credit_credits_the_referrer_once(bill: Bi
     bill.settle()  # the referred organization records the earning, never the referrer's account
     assert bill.account(referrer) is None
     assert _earnings(bill, referrer) == [(charge, None, INVITE, 3000, 10, None)]
+    bill.settle()  # the same day: the referrer is not due yet
+    assert bill.account(referrer) is None
+    _next_day(bill)
     bill.settle()  # the referrer is due and books it
     bill.settle()
     assert _cover(bill, charge) == (3000, 0, 0)
@@ -243,13 +251,15 @@ def test_a_vm_charge_paid_by_purchased_credit_credits_the_referrer_once(bill: Bi
 
 def test_a_thousand_small_charges_are_one_entry_rounded_once(bill: Bill) -> None:
     """1000 charges of 15 micro-USD: 1000 earnings, one credit entry of share(15 000) = 1500 (rounding each charge
-    would book 2000); the history grows by one entry per pass of the referrer, not per charge."""
+    would book 2000); the history grows by one entry per day of the referrer, not per charge."""
     referrer = new_id()
     bill.add_prices()
     _relate(bill, bill.org, referrer)
     _purchase(bill, bill.org, "1")
     _charges(bill, bill.org, [15] * 1000)
-    _settle(bill, bill.org, referrer)
+    _settle(bill, bill.org)
+    _next_day(bill)
+    _settle(bill, referrer)
     assert len(_earnings(bill, referrer)) == 1000
     assert {row[5] for row in _earnings(bill, referrer)} == {2}
     assert bill.entries(referrer) == [
@@ -258,10 +268,39 @@ def test_a_thousand_small_charges_are_one_entry_rounded_once(bill: Bill) -> None
     ]
     details = [row[3] for row in audit_rows(bill.meter.desk, "credit.changed") if row[2] == referrer]
     assert details[-1]["sources"] == 1000
-    # the next pass rounds the cumulative sum: 3 more charges of 15 add share(15 045) - 1500 = 4 (not 3 x 2)
+    # the next day rounds the running sum: 3 more charges of 15 add share(15 045) - 1500 = 4 (not 3 x 2)
     _charges(bill, bill.org, [15] * 3)
-    _settle(bill, bill.org, referrer)
+    _settle(bill, bill.org)
+    _next_day(bill)
+    _settle(bill, referrer)
     assert [entry[1] for entry in _referrals(bill, referrer)] == [1500, 4]
+
+
+def test_many_passes_of_one_day_book_one_entry_and_the_next_day_one_more(bill: Bill) -> None:
+    """At most one `referral` entry per referrer and UTC day: the first settle after 00:00 UTC books what was earned
+    before; settles every few seconds the same day book nothing, and what they earn waits for the next day."""
+    referrer = new_id()
+    bill.add_prices()
+    _relate(bill, bill.org, referrer)
+    _purchase(bill, bill.org, "1")
+    _charge(bill, bill.org, 10_000)
+    _settle(bill, bill.org)
+    _next_day(bill)
+    for _pass in range(12):
+        _charge(bill, bill.org, 1005)
+        _settle(bill, bill.org, referrer)
+        bill.hub.clock.advance(5)
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [1000]
+    with bill.hub.pool.connection() as connection:
+        assert referrer not in credit.due(connection, bill.hub.clock())
+    _next_day(bill)
+    with bill.hub.pool.connection() as connection:
+        assert referrer in credit.due(connection, bill.hub.clock())
+    _settle(bill, referrer)
+    _settle(bill, referrer)
+    # the running sum: share(10 000 + 12 x 1005) - 1000 = share(22 060) - 1000 = 1206
+    assert [entry[1] for entry in _referrals(bill, referrer)] == [1000, 1206]
+    assert {row[5] for row in _earnings(bill, referrer)} == {2, 3}
 
 
 def test_earnings_that_round_to_nothing_more_stay_pending(bill: Bill) -> None:
@@ -270,13 +309,17 @@ def test_earnings_that_round_to_nothing_more_stay_pending(bill: Bill) -> None:
     _relate(bill, bill.org, referrer)
     _purchase(bill, bill.org, "1")
     _charge(bill, bill.org, 4)  # 0.4 micro-USD
-    _settle(bill, bill.org, referrer)
+    _settle(bill, bill.org)
+    _next_day(bill)
+    _settle(bill, referrer)
     assert _referrals(bill, referrer) == []
     assert [row[5] for row in _earnings(bill, referrer)] == [None]
     with bill.hub.pool.connection() as connection:
         assert referrer in credit.due(connection, bill.hub.clock())
     _charge(bill, bill.org, 2)  # 0.6 micro-USD together: 1
-    _settle(bill, bill.org, referrer)
+    _settle(bill, bill.org)
+    _next_day(bill)
+    _settle(bill, referrer)
     assert [entry[1] for entry in _referrals(bill, referrer)] == [1]
     assert [row[5] for row in _earnings(bill, referrer)] == [2, 2]
 
@@ -296,6 +339,7 @@ def test_the_settle_of_a_referred_organization_never_waits_for_the_referrer(bill
             connection.execute("SET LOCAL lock_timeout = '2s'")
             credit.settle(connection, bill.org, bill.hub.clock())
     assert _referrals(bill, referrer) == []
+    _next_day(bill)
     _settle(bill, referrer)
     assert [entry[1] for entry in _referrals(bill, referrer)] == [1000]
 
@@ -314,6 +358,7 @@ def test_the_all_orgs_command_books_through_the_referrers_own_settle(bill: Bill)
     for _run in range(2):
         with bill.hub.pool.connection() as connection, connection.transaction():
             cli.credit_change(connection, args, bill.hub.clock())
+        _next_day(bill)
     assert [entry[1] for entry in _referrals(bill, referrer)] == [2000]
     assert len(_earnings(bill, referrer)) == 1
 
@@ -357,7 +402,9 @@ def test_a_purchase_that_pays_runtime_deficit_earns_on_that_part(bill: Bill) -> 
     assert _origin(bill, bill.org)[:4] == (0, 0, 2500, 2000)
     _grant(bill, bill.org, "0.0001")  # 100 of the runtime deficit, no earning
     _purchase(bill, bill.org, "0.003")  # pays 2400 of deficit: 1900 runtime earns, 500 tokens does not
-    _settle(bill, bill.org, referrer)
+    _settle(bill, bill.org)
+    _next_day(bill)
+    _settle(bill, referrer)
     [purchase_n] = [n for (n,) in bill.rows("SELECT max(n) FROM hub.credit_entry WHERE org_id = %s", bill.org)]
     assert _earnings(bill, referrer) == [(runtime, None, INVITE, 1000, 10, 2), (None, purchase_n, INVITE, 1900, 10, 2)]
     assert [entry[1] for entry in _referrals(bill, referrer)] == [290]
@@ -385,7 +432,9 @@ def test_operator_and_referral_credit_earn_nothing_along_a_chain(bill: Bill) -> 
     _relate(bill, c, b, invite=OTHER_INVITE)
     _purchase(bill, c, "1")
     from_c = _charge(bill, c, 50_000)
-    _settle(bill, c, b)
+    _settle(bill, c)
+    _next_day(bill)
+    _settle(bill, b)
     assert _earnings(bill, b) == [(from_c, None, OTHER_INVITE, 50_000, 10, 2)]
     assert [entry[1] for entry in _referrals(bill, b)] == [5000]
     # B spends exactly its referral credit, then operator credit
@@ -458,14 +507,19 @@ def test_the_referrer_sees_the_invitations_and_nothing_of_the_referred_organizat
     """Visibility (ADR-1104 section 5): the receiving organization's credit history names the invitations its user
     created, sorted and once each, never the referred organizations; the answer keeps its contract."""
     first, second = new_id(), new_id()
-    bill.add_prices()
+    bill.add_prices(valid_from=bill.hub.clock() - timedelta(days=2))  # billing was active yesterday as well
     _relate(bill, first, bill.org, invite=OTHER_INVITE)
     _relate(bill, second, bill.org, invite=INVITE)
     charges = []
     for referred in (first, second):
         _purchase(bill, referred, "1")
         charges += [_charge(bill, referred, 10_000), _charge(bill, referred, 10_000)]
-    _settle(bill, first, second, bill.org)
+    # earned yesterday (a settle at that time), booked by the referrer today; the reader's session stays valid
+    _bind(bill, True)
+    for referred in (first, second):
+        with bill.hub.pool.connection() as connection, connection.transaction():
+            credit.settle(connection, referred, bill.hub.clock() - timedelta(days=1))
+    _settle(bill, bill.org)
     body = bill.scene.reader.browser.get(f"/v1/orgs/{bill.org}/billing").json()
     contracts_registry().validate("api/org-billing.response.json", body)
     assert body["credits"][0] == {

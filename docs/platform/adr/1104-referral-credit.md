@@ -8,7 +8,7 @@ Supersedes nothing; builds on ADR-062 (prepaid credit and usage billing), ADR-02
 - Deviates from DESIGN.md: no
 - Summary: Whoever brought a customer to the platform receives 10 % of the part of every VM charge of that customer that purchased money paid, as platform credit, without a time limit.
   The hub keeps per organization the purchased and the other credit in a fixed order and records the split of every settled charge once.
-  The settle of the referred organization records each earning once per source; the referrer's own settle books all its earnings as one credit entry, rounding their sum.
+  The settle of the referred organization records each earning once per source; the referrer's own settle books its earnings at most once per UTC day as one credit entry, rounding their running sum.
   Token charges, operator credit and referral credit earn nothing; nothing is earned while the switch is off, while billing is inactive or for charges before the relation.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -91,11 +91,15 @@ While the switch is on and billing is active (a price list is in force), the set
 Each earning is one row of `hub.referral_credit`, unique per source (the charge, or the referred organization's purchase entry), with the invitation and the rate; it is not booked yet.
 The settle of the referred organization touches no account but its own.
 
-The referrer's own settle - the settle job visits every referrer with earnings not yet booked - books them all as one credit entry of kind `referral`: `round_half_even(all its earnings × 10 / 100)` minus all its referral credit booked before, so the rounding is that of the sum and never of a single charge, and the history grows by one entry per settle of the referrer, not per charge.
-While that adds nothing yet, the earnings stay pending.
+The referrer's earnings are booked at most once per UTC day: the first settle of the referrer after 00:00 UTC - the settle job visits every referrer with earnings not yet booked from before that day and no referral entry of that day - books all of them as one credit entry of kind `referral`.
+Its amount is `round_half_even(all its earnings booked so far and now × 10 / 100)` minus all its referral credit booked before, so the rounding is that of the running sum and never of a single charge.
+Earnings of the current day stay pending until the next day, and so do earnings while their sum adds nothing yet.
+Reason: the settle runs every few seconds; one entry per day keeps the credit history readable (one line per day instead of one per pass) and the credit arrives within a day.
 The entry is USD with its CHF equivalent at the rate of its day (actor `hub`), with one audit row `credit.changed` that counts its sources (`sources`); each booked earning gets one row of `hub.referral_booking` naming the entry.
 The account of the referrer moves by the same amount in both columns, like every booking of the platform.
-The referrer sees the entry in the credit history of the page "Credit and usage" and of `agent-platform billing --org` with the invitations its user created (`referral.invite_ids`, the ones the user sees in the own list of platform invitations), never the referred organizations, their members or their consumption (the hub answers it, rule E-58).
+The referrer sees the entry in the credit history of the page "Credit and usage" with its kind only ("Referral credit for customers you invited").
+`agent-platform billing --org` also shows the invitations its user created (`referral_invite_ids` from the hub's `referral.invite_ids`, the ones the user sees in the own list of platform invitations).
+Neither shows the referred organizations, their members or their consumption (the hub answers it, rule E-58).
 No settle locks a second account, so two settles never wait for each other in a circle.
 
 ### 6. The rate

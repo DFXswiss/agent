@@ -163,7 +163,7 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
 ## 6. Hub API
 - `GET /v1/orgs/{org}/billing` (browser, `org:member`; read log `read.org.billing`):
   `{currency, balance_micro_usd, exhausted, billing_active, price_list: {version, valid_from, body, customer} | null,
-  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor, referral?: {invite_id}}] (newest 100; `referral` only on an entry of kind `referral`, section 11), days: [{day,
+  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor, referral?: {invite_ids}}] (newest 100; `referral` only on an entry of kind `referral`, section 11), days: [{day,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 UTC days), workgroups: [{wg_id,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 days), credits_truncated?:
   true}` (`credits_truncated` when older credit entries exist, ADR-086 section 2).
@@ -274,9 +274,11 @@ Behind the feature switch `referral` (`src/agent_hub/features.json`).
 - **Earning:** while the switch is on and billing is active, the settle of a referred organization records for its referrer the purchased part of each `runtime` charge at or after `since`, and the earning runtime deficit a purchase pays; one row of `hub.referral_credit` per source, not yet booked.
   It touches no other account.
   Token charges and token deficit, operator credit and referral credit earn nothing.
-- **Booking:** the referrer's own settle (the job visits referrers with earnings not yet booked) books them as one credit entry of kind `referral`: `round_half_even(all earnings × RATE_PERCENT / 100)` minus all referral credit booked before; while that adds nothing they stay pending.
+- **Booking:** at most once per UTC day: the referrer's first settle after 00:00 UTC (the job visits referrers with earnings not yet booked from before that day and no referral entry of that day) books all of them as one credit entry of kind `referral`.
+  Its amount is `round_half_even(all earnings booked so far and now × RATE_PERCENT / 100)` minus all referral credit booked before; earnings of the current day, and earnings while that adds nothing, stay pending.
   The entry has actor `hub`, its CHF equivalent as section 10 and the audit row `credit.changed` with `sources`; each booked earning gets a row of `hub.referral_booking`.
-- **Shown:** the credit history of `GET /v1/orgs/{org}/billing` names the invitations of a referral entry as `referral.invite_ids`; the web page "Credit and usage" shows the kind, `agent-platform billing --org` also `referral_invite_ids`.
+- **Shown:** the credit history of `GET /v1/orgs/{org}/billing` names the invitations of a referral entry as `referral.invite_ids`; `agent-platform billing --org` shows them as `referral_invite_ids`.
+  The web page "Credit and usage" shows only the kind ("Referral credit for customers you invited"), no invitation.
   Nothing of the referred organizations is shown.
 
 - Table: `hub.referral` [AO]
