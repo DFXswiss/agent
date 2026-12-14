@@ -146,7 +146,7 @@ def outside_transaction(migration: Migration) -> bool:
 def statements(migration: Migration) -> list[Migration]:
     """The statements of a migration that runs outside a transaction, each as a migration of its own text
     (`agent_hub.db.migration_files.split_statements`; several statements sent at once would form one implicit
-    transaction). `load` refused a file whose statements cannot be split (rule `outside`)."""
+    transaction). `load` refused a file outside the allow-list of such files (rule `outside`)."""
     return [replace(migration, text=text) for text in migration_files.split_statements(migration.text)]
 
 

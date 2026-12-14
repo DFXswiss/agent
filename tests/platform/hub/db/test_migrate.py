@@ -328,31 +328,50 @@ def _outside(text: str) -> Migration:
     return Migration(ID, "outside", text, "a" * 64)
 
 
-def test_only_a_header_line_marks_a_migration_outside_a_transaction() -> None:
+def test_only_the_header_line_marks_a_migration_outside_a_transaction() -> None:
     assert migrate.outside_transaction(
-        _outside("-- x: y\n--  transaction:  none \nCREATE INDEX CONCURRENTLY a ON b;\n")
+        _outside("-- x: y\n-- transaction: none\nCREATE INDEX CONCURRENTLY a ON b (c);\n")
     )
     assert not migrate.outside_transaction(_outside("-- x: y\n\nSELECT 1;\n-- transaction: none\n"))
-    assert not migrate.outside_transaction(_outside("-- x: y\n-- transaction: none please\n"))
     assert not migrate.outside_transaction(_outside(""))
 
 
 def test_the_statements_of_a_migration_outside_a_transaction() -> None:
     text = (
-        "-- head;\n-- transaction: none\n\nDROP INDEX CONCURRENTLY IF EXISTS hub.x;\n"
-        "CREATE INDEX CONCURRENTLY x\n  ON hub.audit (at) WHERE action = 'a;b';\n-- tail;\n"
+        "-- head\n-- transaction: none\n\nDROP INDEX CONCURRENTLY IF EXISTS hub.x;\n"
+        "CREATE INDEX CONCURRENTLY x\n  ON hub.audit (at) WHERE action = 'a.b';\n-- tail\n"
     )
     parts = migrate.statements(_outside(text))
     assert [part.text for part in parts] == [
-        "-- head;\n-- transaction: none\n\nDROP INDEX CONCURRENTLY IF EXISTS hub.x;",
-        "CREATE INDEX CONCURRENTLY x\n  ON hub.audit (at) WHERE action = 'a;b';",
+        "DROP INDEX CONCURRENTLY IF EXISTS hub.x;",
+        "CREATE INDEX CONCURRENTLY x\n  ON hub.audit (at) WHERE action = 'a.b';",
     ]
     assert {(part.version, part.name, part.checksum) for part in parts} == {(ID, "outside", "a" * 64)}
-    # a last statement without its semicolon is a statement as well
-    assert [part.text for part in migrate.statements(_outside("SELECT 1;\nSELECT 2\n-- end\n"))] == [
-        "SELECT 1;",
-        "SELECT 2\n-- end",
-    ]
+
+
+ACCEPTED = (
+    "-- transaction: none\n"
+    "DROP INDEX CONCURRENTLY IF EXISTS hub.principal_kind_split;\n"
+    "-- a comment between statements\n\n"
+    "create unique index\n  concurrently if not exists principal_kind_split ON hub.principal (id, lower(kind))\n"
+    "  INCLUDE (created_at) WHERE kind IN ('user', 'agent') AND (length(kind) + 1) * 2 / 2 >= 1\n"
+    "  AND kind::text != 'x' AND kind <> 'y-z_w v';\n"
+    "DROP INDEX CONCURRENTLY hub.principal_kind_split;\n"
+)
+
+
+def test_every_piece_of_an_accepted_file_is_a_complete_statement(migrated_db: HubDatabase) -> None:
+    """The property of the allow-list (`agent_hub.db.migration_files`): each piece `statements` cuts from an accepted
+    file runs on PostgreSQL on its own, one at a time on an autocommit connection as `agent-hub migrate` sends them -
+    a piece that was not a complete statement, or that held two, would fail (`CREATE INDEX CONCURRENTLY` cannot run in
+    a statement of several). Files: this pull request's migration and one with the other accepted forms."""
+    files = [next(item for item in PACKAGE if item.name == "routing_indexes"), _outside(ACCEPTED)]
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        for migration in files:
+            for part in migrate.statements(migration):
+                owner.execute(migrate.compose(part, migrated_db.name, migrated_db.writer_role))
+    assert _index(migrated_db, "audit_session_action") is not None
+    assert _index(migrated_db, "principal_kind_split") is None  # created, then dropped by the last piece
 
 
 def test_a_file_outside_a_transaction_that_cannot_be_split_fails_step_files(
@@ -369,6 +388,8 @@ OUTSIDE_FILE = (
     "DROP INDEX CONCURRENTLY IF EXISTS hub.principal_created_outside;\n"
     "CREATE INDEX CONCURRENTLY principal_created_outside ON hub.principal (created_at);\n"
 )
+BROKEN = "CREATE INDEX CONCURRENTLY broken_outside ON hub.no_such_table (x);\n"
+"""A statement of the allow-list that fails when it runs."""
 
 
 def _index(db: HubDatabase, name: str) -> tuple[Any, ...] | None:
@@ -403,7 +424,7 @@ def test_a_failed_statement_outside_a_transaction_leaves_its_migration_pending(
     migrated_db: HubDatabase, tmp_path: Path
 ) -> None:
     directory = _copy_migrations(tmp_path / "m")
-    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + "SELECT 1 / 0;\n")
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + BROKEN)
     (directory / f"{ID + 1}_inside.sql").write_text("SELECT 1;\n")
     assert run_migrate(migrated_db.migrate_env(), directory=directory) == ("failed migrate", 1)
     # the transaction of the others committed; the file outside it stays pending, its index as far as it got
@@ -445,7 +466,7 @@ def test_a_file_outside_a_transaction_another_run_applied_meanwhile_is_not_run_a
     """The run reads the pending files again once it holds OUTSIDE_LOCK: another run that held it applied them, so
     this run changes nothing (`unchanged`)."""
     directory = _copy_migrations(tmp_path / "m")
-    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + "SELECT 1 / 0;\n")
+    (directory / f"{ID}_outside.sql").write_text(OUTSIDE_FILE + BROKEN)
     outside = next(item for item in load_migrations(directory) if item.version == ID)
     results: list[tuple[str, int]] = []
     with psycopg.connect(**{**migrated_db.admin_params, "dbname": migrated_db.name}, autocommit=True) as holder:

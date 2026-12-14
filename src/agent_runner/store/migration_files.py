@@ -16,21 +16,24 @@ The header of a file - its leading lines that are comments or empty - may name m
 `-- requires: <version>_<name>`. A required migration must be in the same series and have a smaller version; a header
 line that starts like a requirement but is not exactly one stem is refused.
 
-A header line `-- transaction: none` marks a migration that runs outside a transaction block, one statement at a time
-(`outside_transaction`, `split_statements`), after the transaction of every other pending file of the run; only the
-hub's migration run applies such files (`agent_hub.db.migrate`, `load(..., outside=True)`). Its statements end at a
-`;` outside quotes and comments. `split_statements` implements only a part of PostgreSQL's lexical structure (chapter
-"Lexical Structure" of its documentation) and refuses every other form, so a file it cannot split for sure fails here
-and not at a release:
+The header line `-- transaction: none` (exactly so) marks a migration that runs outside a transaction block, one
+statement at a time (`outside_transaction`, `split_statements`), after the transaction of every other pending file of
+the run; only the hub's migration run applies such files (`agent_hub.db.migrate`, `load(..., outside=True)`). A line
+that starts like that header (`-- transaction:` in any case and spacing) but is not exactly it, or is not in the
+header block, is refused (rule `transaction_header`), so no file meant to run outside a transaction runs inside one.
 
-- supported: key words and plain identifiers, quoted identifiers `"..."` with `""`, string constants `'...'` with
-  `''` (also two of them continued across a line break), numeric constants, operators, special characters other
-  than `$`, comments `-- ...` (also after the `;` of a statement) and block comments `/* ... */`;
-- refused: a `$` anywhere outside quotes and comments (dollar quotes such as `DO $$ ... $$`, positional parameters,
-  identifiers with `$`), a nested block comment, a quote right after a letter, digit, `_`, `$` or `&` (escape
-  strings `E'...'`, Unicode escapes `U&'...'` and `U&"..."`, bit strings `B'...'` and `X'...'`, `N'...'`, a typed
-  constant without a space such as `date'...'`), a backslash in a string constant (what it means depends on
-  `standard_conforming_strings`), and an unterminated quote or block comment.
+Such a file exists only to build or drop indexes concurrently, so `split_statements` takes an allow-list and refuses
+everything else (rule `outside`): blank lines and whole-line comments (a line whose first non-blank characters are
+`--`) between statements, and statements that begin with `CREATE INDEX CONCURRENTLY`, `CREATE UNIQUE INDEX
+CONCURRENTLY` or `DROP INDEX CONCURRENTLY` (any case and spacing), hold only letters and digits of ASCII, `_`,
+whitespace, `. , ( ) = < > ! + - * / : [ ]` and simple strings, never `--` or `/*`, have balanced parentheses and end
+with a `;` as the last non-blank character of a line. A simple string is `'...'` of letters and digits of ASCII, `_`,
+`.`, `-` and spaces (no quote inside, so no doubled quote), and its opening quote follows no letter, digit or `_`
+(so no `E'...'` or other prefixed form). A file that passes is split exactly as PostgreSQL splits it: it holds no
+comment that could hide a `;` or start inside a statement (every `--` begins a whole line between statements, no
+`/*` exists), no quoted form other than the simple string (no `"`, `$`, backslash or prefix can open another), and a
+simple string holds no `;` and no quote; so every `;` is a token of its own outside any string, and the only one of a
+statement is its last character, at parenthesis depth 0, where PostgreSQL ends the statement too.
 
 A migration inside a transaction must not require one outside a transaction (`-- requires:`): the hub applies the
 latter after the transaction of the former, whatever their versions.
@@ -38,10 +41,10 @@ latter after the transaction of the former, whatever their versions.
 `load` refuses a file that breaks one of these rules with `MigrationFileError`, whose `rule` and `name` name the rule
 and the file (never its content): `name` (not `<version>_<name>.sql`), `encoding` (not UTF-8), `duplicate` (a version
 twice), `gap` (the numbers are not 1, 2, ... without a gap), `requires` (a malformed requirement line, or a required
-migration that is missing, in another series or not older), `outside` (a migration outside a transaction whose
-statements cannot be split), `transaction` (a migration outside a transaction in a series whose run does not apply
-such files) or `requires_outside` (a migration inside a transaction that requires one outside a transaction). `names`
-holds every file that breaks the rule - for
+migration that is missing, in another series or not older), `transaction_header` (a near-miss of the header),
+`outside` (a migration outside a transaction outside the allow-list), `transaction` (a migration outside a
+transaction in a series whose run does not apply such files) or `requires_outside` (a migration inside a transaction
+that requires one outside a transaction). `names` holds every file that breaks the rule - for
 `duplicate` each file with that version, in name order - and `files` the same as file names, so a refusal names all of
 them (the hub release of 2026-12-10 stopped with only `failed files` for two hub migrations numbered 0106).
 """
@@ -63,7 +66,17 @@ FILE_RE = re.compile(r"(?P<version>[0-9]{4}|[1-9][0-9]{13})_(?P<name>[a-z0-9_]{1
 STEM_RE = re.compile(r"(?:[0-9]{4}|[1-9][0-9]{13})_[a-z0-9_]{1,64}")
 REQUIRES_RE = re.compile(r"--[ \t]*requires:[ \t]*(?P<stem>\S+)[ \t]*")
 REQUIRES_START_RE = re.compile(r"--[ \t]*requires[ \t]*:", re.IGNORECASE)
-OUTSIDE_RE = re.compile(r"--[ \t]*transaction:[ \t]*none[ \t]*")
+OUTSIDE_HEADER = "-- transaction: none"
+"""The header line of a migration outside a transaction, exactly (after stripping the line)."""
+OUTSIDE_START_RE = re.compile(r"--\s*transaction\s*:", re.IGNORECASE)
+"""A line that starts like that header: it must be exactly the header, in the header block."""
+OUTSIDE_FORM_RE = re.compile(r"(CREATE\s+(UNIQUE\s+)?INDEX|DROP\s+INDEX)\s+CONCURRENTLY\s", re.IGNORECASE)
+"""The forms a statement outside a transaction may begin with."""
+_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
+STATEMENT_CHARS = frozenset(_LETTERS + " \t\r\n.,()=<>!+-*/:[]'")
+"""The characters of a statement outside a transaction (the quote opens a simple string)."""
+STRING_CHARS = frozenset(_LETTERS + ".- ")
+"""The characters inside a simple string."""
 
 RULE_NAME = "name"
 RULE_ENCODING = "encoding"
@@ -73,6 +86,7 @@ RULE_REQUIRES = "requires"
 RULE_OUTSIDE = "outside"
 RULE_TRANSACTION = "transaction"
 RULE_REQUIRES_OUTSIDE = "requires_outside"
+RULE_TRANSACTION_HEADER = "transaction_header"
 
 
 class MigrationFileError(Exception):
@@ -166,74 +180,77 @@ def outside_transaction(text: str) -> bool:
         line = raw.strip()
         if line and not line.startswith("--"):
             return False
-        if OUTSIDE_RE.fullmatch(line) is not None:
+        if line == OUTSIDE_HEADER:
             return True
     return False
 
 
-def _skip(text: str, at: int) -> int:
-    """The position after the comment or quoted text that starts at `at`, `at` itself when none starts there;
-    ValueError for one without its end and for every form `split_statements` does not implement."""
-    if text.startswith("--", at):
-        end = text.find("\n", at)
-        return len(text) if end < 0 else end
-    if text.startswith("/*", at):
-        end = text.find("*/", at + 2)
-        if end < 0:
-            raise ValueError("unterminated comment")
-        if "/*" in text[at + 2 : end]:
-            raise ValueError("nested comment")
-        return end + 2
-    quote = text[at]
-    if quote not in "'\"":
-        return at
-    if at > 0 and (text[at - 1].isalnum() or text[at - 1] in "_$&"):
-        raise ValueError("prefixed quote")
-    end = at + 1
-    while True:
-        found = text.find(quote, end)
-        if found < 0:
-            raise ValueError("unterminated quote")
-        if quote == "'" and "\\" in text[end:found]:
-            raise ValueError("backslash in a string")
-        if not text.startswith(quote, found + 1):
-            return found + 1
-        end = found + 2  # a doubled quote stands for itself
+def check_outside_header(text: str) -> None:
+    """ValueError for a line that starts like the header `-- transaction: none` (`OUTSIDE_START_RE`) but is not
+    exactly it, or not in the header block (module docstring)."""
+    header = True
+    for raw in text.splitlines():
+        line = raw.strip()
+        header = header and (not line or line.startswith("--"))
+        if OUTSIDE_START_RE.match(line) is not None and not (header and line == OUTSIDE_HEADER):
+            raise ValueError("near-miss header")
+
+
+def check_statement(statement: str) -> None:
+    """ValueError unless the statement is in the allow-list of a migration outside a transaction (module docstring):
+    one of the fixed forms, only the allowed characters, simple strings, no `--` or `/*`, balanced parentheses, and its
+    only `;` as its last character."""
+    if not statement.endswith(";") or OUTSIDE_FORM_RE.match(statement) is None:
+        raise ValueError("not an index statement")
+    depth, string = 0, False
+    for at, char in enumerate(statement[:-1]):
+        after = statement[at + 1]
+        if string:
+            if char == "'":
+                if after == "'":
+                    raise ValueError("doubled quote")
+                string = False
+            elif char not in STRING_CHARS:
+                raise ValueError("character in a string")
+            continue
+        if char not in STATEMENT_CHARS or (char, after) in (("-", "-"), ("/", "*")):
+            raise ValueError("character")
+        string = char == "'"
+        if string and at > 0 and statement[at - 1] in _LETTERS:
+            raise ValueError("prefixed quote")  # `E'...'`, `B'...'`, `X'...'`, `N'...'`, `date'...'`
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if depth < 0:
+            raise ValueError("parentheses")
+    if string or depth != 0:
+        raise ValueError("unterminated string or parentheses")
 
 
 def split_statements(text: str) -> list[str]:
-    """The statements of a migration outside a transaction, each with the comments before it, without the text
-    around it: a statement ends at a `;` outside quotes and comments, and text without a statement (comments only) is
-    none. ValueError for every lexical form it does not implement (module docstring): a `$` (dollar quotes such as
-    `DO $$ ... $$`, positional parameters), a nested block comment, a quote right after a letter, digit, `_`, `$` or
-    `&` (`E'...'`, `U&'...'`, `U&"..."`, `B'...'`, `X'...'`, `N'...'`, `date'...'`), a backslash in a string (its
-    meaning depends on `standard_conforming_strings`), and an unterminated quote or block comment."""
+    """The statements of a migration outside a transaction, without the comments and blank lines between them: a
+    statement ends with the line whose last non-blank character is `;`. ValueError for every text outside the
+    allow-list (module docstring, `check_statement`): a comment or blank line is taken only between statements, and
+    a statement without its `;` at the end of the text is refused."""
     found: list[str] = []
-    start, at, code = 0, 0, False
-    while at < len(text):
-        after = _skip(text, at)
-        if after != at:
-            code = code or text[at] in "'\""
-            at = after
+    lines: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not lines and (not line or line.startswith("--")):
             continue
-        char = text[at]
-        if char == "$":
-            raise ValueError("dollar")
-        if char == ";":
-            if code:
-                found.append(text[start : at + 1].strip())
-            start, code = at + 1, False
-        elif not char.isspace():
-            code = True
-        at += 1
-    if code:
-        found.append(text[start:].strip())
+        lines.append(raw)
+        if line.endswith(";"):
+            statement = "\n".join(lines).strip()
+            check_statement(statement)
+            found.append(statement)
+            lines = []
+    if lines:
+        raise ValueError("statement without its semicolon")
     return found
 
 
 def read_file(file_name: str, raw: bytes) -> MigrationFile:
     """One file from its name and bytes; MigrationFileError for a bad name, text that is not UTF-8, a malformed
-    requirement line or a migration outside a transaction whose statements cannot be split."""
+    requirement line, a near-miss of the header `-- transaction: none` or a migration outside a transaction outside
+    the allow-list."""
     match = FILE_RE.fullmatch(file_name)
     if match is None or int(match["version"]) == 0:
         raise MigrationFileError(RULE_NAME, file_name)
@@ -245,6 +262,10 @@ def read_file(file_name: str, raw: bytes) -> MigrationFile:
         required = requirements(text)
     except ValueError:
         raise MigrationFileError(RULE_REQUIRES, file_name) from None
+    try:
+        check_outside_header(text)
+    except ValueError:
+        raise MigrationFileError(RULE_TRANSACTION_HEADER, file_name) from None
     if outside_transaction(text):
         try:
             split_statements(text)

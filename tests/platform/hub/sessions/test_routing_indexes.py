@@ -14,6 +14,7 @@ builds the indexes concurrently, valid, harmless to run again and rebuilt after 
 
 from __future__ import annotations
 
+import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -22,6 +23,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.capacity import marks
 from agent_hub.db import migrate
@@ -207,9 +209,23 @@ def volume(migrated_db: HubDatabase) -> HubDatabase:
     return migrated_db
 
 
-def _plan(connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...]) -> dict[str, Any]:
-    """The executed plan of a statement with its buffers."""
-    row = connection.execute("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + statement, params).fetchone()
+MODES = ["force_custom_plan", "force_generic_plan"]
+"""How the database plans a prepared statement: for its values (custom), or once for every value (generic) - which a
+prepared statement may get, so a partial index chosen only for a known value would not hold."""
+
+
+def _plan(
+    connection: psycopg.Connection[Any], statement: str, params: tuple[Any, ...], mode: str = MODES[0]
+) -> dict[str, Any]:
+    """The executed plan of a statement with its buffers, prepared with `$n` parameters and run in the plan mode."""
+    numbered = iter(range(1, len(params) + 1))
+    prepared = re.sub("%s", lambda _match: f"${next(numbered)}", statement)
+    connection.execute(sql.SQL("SET plan_cache_mode = {}").format(sql.Identifier(mode)))
+    connection.execute(sql.SQL("PREPARE probe AS ") + sql.SQL(prepared))
+    values = sql.SQL(", ").join(sql.Literal(value) for value in params)
+    query = sql.SQL("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE probe ({})").format(values)
+    row = connection.execute(query).fetchone()
+    connection.execute("DEALLOCATE probe")
     assert row is not None
     return dict(row[0][0]["Plan"])
 
@@ -270,14 +286,15 @@ def _checks() -> dict[str, tuple[str, tuple[Any, ...], bool]]:
     }
 
 
-def test_the_routing_reads_through_its_indexes_for_one_task_and_a_batch(volume: HubDatabase) -> None:
+@pytest.mark.parametrize("mode", MODES)
+def test_the_routing_reads_through_its_indexes_for_one_task_and_a_batch(volume: HubDatabase, mode: str) -> None:
     tasks = [task_id(index) for index in range(1, TASKS + 1)]
     with volume.connect(volume.writer_role) as writer:
         refusals = _refusals(writer)
         assert sum(refusals.values()) >= ROWS // REFUSAL_EVERY // 2
         routing = (list(prompts.UNCOUNTED_TURNS), list(prompts.RETRY_REASONS))
         for asked in ([tasks[0]], tasks):
-            plan = _plan(writer, prompts.MAIN_SESSIONS_SQL, (*routing, [UUID(task) for task in asked]))
+            plan = _plan(writer, prompts.MAIN_SESSIONS_SQL, (*routing, [UUID(task) for task in asked]), mode)
             sessions = MAINS * len(asked)
             audit, removed, buffers = _reads(plan, "audit")
             assert audit == {("Index Only Scan", "audit_session_action")}, plan
@@ -294,11 +311,12 @@ def test_the_routing_reads_through_its_indexes_for_one_task_and_a_batch(volume: 
             assert steps == {session: TURNS + refusals.get(session, 0) for session in steps}
 
 
+@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("name", list(_checks()))
-def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabase, name: str) -> None:
+def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabase, name: str, mode: str) -> None:
     statement, params, transitions = _checks()[name]
     with volume.connect(volume.writer_role) as writer:
-        plan = _plan(writer, statement, params)
+        plan = _plan(writer, statement, params, mode)
         audit, removed, buffers = _reads(plan, "audit")
         assert {index for _kind, index in audit} == {"audit_session_action"}, plan
         assert removed <= 2, plan

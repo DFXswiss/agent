@@ -2,14 +2,16 @@
 
 Every series that `.agent/migrations.json` declares must load after the rules of `agent_runner.store.migration_files`
 (the module the hub and the runner load their series with): names, encoding, no version twice, gapless numbers,
-valid requirements, and the rules of a migration outside a transaction (`-- transaction: none`): statements the
-loader can split for sure (rule `outside`, every lexical form it refuses is listed in its docstring), only in a series
-of OUTSIDE_SERIES (rule `transaction`), and no migration inside a transaction that requires one (rule
-`requires_outside`). A series that breaks one makes `agent-hub migrate` and the runner's store refuse to start
-(`failed files`) and every test that migrates a database fail; this check finds it without a database, in the
-cheap static job, also while the platform test workflow does not run. The declaration is read with the parser of the
-status `agent/migrations` (`agent_runner.github.migration_numbers.parse_series`), so both accept the same
-declarations. Each declared directory must exist, be readable and hold at least one migration.
+valid requirements, and the rules of a migration outside a transaction (`-- transaction: none`): the header exactly
+(rule `transaction_header`), only statements of the loader's allow-list (rule `outside`: indexes built or dropped
+concurrently, the characters and simple strings its docstring names), only in a series of OUTSIDE_SERIES (rule
+`transaction`), and no migration inside a transaction that requires one (rule `requires_outside`).
+
+A series that breaks one makes `agent-hub migrate` and the runner's store refuse to start (`failed files`) and every
+test that migrates a database fail; this check finds it without a database, in the cheap static job, also while the
+platform test workflow does not run. The declaration is read with the parser of the status `agent/migrations`
+(`agent_runner.github.migration_numbers.parse_series`), so both accept the same declarations. Each declared
+directory must exist, be readable and hold at least one migration.
 
     python scripts/check_migrations.py [--root <repository>]
 
