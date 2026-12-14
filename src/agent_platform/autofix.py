@@ -1,17 +1,19 @@
 """The auto-fix of merge conflicts in the agent tool (ADR-1088 sections 1, 7, 8 and 10): the hub orders the platform
-instruction "fix merge conflicts" for a linked pull request that turned conflicting, and the tool shows what the hub
-decided - it decides nothing of it (KONZEPT E-58).
+instruction "fix merge conflicts" for a linked pull request of its central pull request state that turned conflicting,
+and the tool shows what the hub decided - it decides nothing of it (KONZEPT E-58).
 
 - The feature is the hub's switch `auto_fix_conflicts` (ADR-906 section 11): `features.auto_fix_conflicts` of the
   signed `GET /v1/config` is read (`enabled`), and the tool holds no switch of its own. While it is off `pr auto-fix`
-  ends as `hub_refused` with `reason` `auto_fix_conflicts_off` before anything else is asked, no recheck is sent, and
-  a link carries no `auto_fix` (the hub sends none).
-- `valid_auto_fix` checks a link's `auto_fix` as the hub serves it (`pr_link_auto_fix` of contracts/api/objects.json,
-  contracts/changes/PR-AUTO-FIX.md: `setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`),
-  `auto_fix_line` prints it in one line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`) and `step_of` names the step
-  that unblocks a blocked state: the fixed text of its reason (`STEPS`) and, where the hub keeps the device's sealed
-  step (`step {task_id, sealed}`, 04-crypto.md section 4.11b), its link and owner opened with the workgroup key of the
-  link's epoch (`prnotice.open_step`; `opened` false while the key is not held or the step does not open).
+  ends as `hub_refused` with `reason` `auto_fix_conflicts_off` before anything else is asked, and a link carries no
+  `auto_fix` (the hub sends none).
+- A link row names the pull request of the hub's central state it maps to (`pull_id`, ADR-1088 I-3; null for a link
+  the hub keeps no pull request for), and the setting is one per pull request (`PUT /v1/orgs/{org}/pulls/{pull_id}/
+  auto-fix`, `pulls.pr_auto_fix`).
+- `valid_auto_fix` checks the `auto_fix` of a link or of the setting's answer as the hub serves it (ADR-1088 section
+  13: `setting`, `effective`, `state`, `reason`, `last_ordered_at`, `order`, `step`), `auto_fix_line` prints it in one
+  line (`Auto-fix: on - last sent 2026-12-14 10:02 UTC`) and `step_of` names the step that unblocks a blocked state:
+  the fixed text of its reason (`STEPS`) and the hub's link in the clear (`step {reason, url}`, for a fork the GitHub
+  App's install link), shown as it is.
 - `chat_line` renders the sealed chat event `pr.fix_instruction` of `task follow` in one line, as the web's chat does.
 """
 
@@ -22,18 +24,18 @@ from typing import Any, cast
 
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
-from agent_runner.crypto import prnotice
-from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 
 FEATURE = "auto_fix_conflicts"
 CONFIG = "/v1/config"
 SWITCHED_OFF = "auto_fix_conflicts_off"
+NOT_KEPT = "auto_fix_not_kept"
+"""`pr auto-fix` for a pull request no link of which names a pull request of the hub's central state."""
 CHAT_KIND = "pr.fix_instruction"
 """The sealed task event the device writes with the hand-over (ADR-1088 section 10)."""
 SETTINGS = ("on", "off")
 STATES = ("idle", "ordered", "handed", "taken", "blocked")
-"""`enums/auto-fix-states.json`: what the hub says the link's auto-fix is doing."""
+"""`link_states` of `enums/auto-fix-states.json`: what the hub says the pull request's auto-fix is doing."""
 ORDER_STATES = ("ordered", "handed", "taken", "outdated", "superseded", "lost", "blocked")
 """`states` of `enums/auto-fix-states.json`: the states of an order (ADR-1088 sections 4 to 8)."""
 REASONS = (
@@ -42,23 +44,28 @@ REASONS = (
     "repo_not_allowed",
     "identity",
     "not_connected",
+    "merge_unsupported",
     "no_task",
     "wake_failed",
+    "undelivered",
 )
 """`enums/auto-fix-reasons.json`: why a conflict cannot be fixed by the platform (ADR-1088 section 8)."""
 KEYS = frozenset({"setting", "effective", "state", "reason", "last_ordered_at", "order", "step"})
 ORDER_KEYS = frozenset({"id", "state", "at"})
-STEP_KEYS = frozenset({"task_id", "sealed"})
-SEALED = re.compile(r"[A-Za-z0-9_-]{1,4000}")
+STEP_KEYS = frozenset({"reason", "url"})
+URL_MAX = 2048
 STEPS = {
-    "fork_unwritable": "install the platform's GitHub App on the owner of the fork, or fix the conflict by hand",
+    "fork_unwritable": "install the platform's GitHub App on the owner of the fork (url), or fix the conflict by hand",
     "branch_protected": "let the task's GitHub account push to the head branch, or fix the conflict by hand",
     "repo_not_allowed": "release the repository to the task's GitHub connection, or fix the conflict by hand",
     "identity": "give the task a GitHub account that may write the repository: agent-platform github accounts",
     "not_connected": "connect GitHub for the task's owner: agent-platform github connect",
+    "merge_unsupported": "the branch takes no merge commit of the platform: fix the conflict by hand",
     "no_task": "link the pull request to an open task: agent-platform pr link <pull> --task <task_id>",
     "wake_failed": "look at the task's session (agent-platform task show --task <task_id>), then send the fix by hand:"
     " agent-platform pr fix-conflicts <pull>",
+    "undelivered": "the session's device refused the instruction: send the fix by hand with agent-platform pr"
+    " fix-conflicts <pull>",
 }
 """The step that unblocks each reason, shown to the person (ADR-1088 section 8)."""
 SHA = re.compile(r"[0-9a-f]{7,64}")
@@ -79,7 +86,7 @@ CHAT_KEYS = frozenset(
     }
 )
 SHORT = 12
-"""The characters of a commit the chat line and the instruction's reason line show."""
+"""The characters of a commit the chat line shows."""
 
 
 def enabled(account: Account) -> bool:
@@ -94,6 +101,11 @@ def require_on(account: Account) -> None:
     """`hub_refused` with `reason` `auto_fix_conflicts_off` while the hub has the feature off."""
     if not enabled(account):
         raise PlatformError("hub_refused", reason=SWITCHED_OFF)
+
+
+def valid_pull_id(value: object) -> bool:
+    """A link's `pull_id`: null, or the UUIDv7 of a pull request of the hub's central state (ADR-1088 I-1, I-3)."""
+    return value is None or (isinstance(value, str) and is_uuid7(value))
 
 
 def _time(value: object) -> bool:
@@ -111,20 +123,25 @@ def _order(value: object) -> bool:
     )
 
 
+def _url(value: object) -> bool:
+    return value is None or (
+        isinstance(value, str)
+        and value.startswith("https://")
+        and len(value) <= URL_MAX
+        and value.isprintable()
+        and " " not in value
+    )
+
+
 def _step(value: object) -> bool:
     return value is None or (
-        isinstance(value, dict)
-        and set(value) == STEP_KEYS
-        and isinstance(value["task_id"], str)
-        and is_uuid7(value["task_id"])
-        and isinstance(value["sealed"], str)
-        and SEALED.fullmatch(value["sealed"]) is not None
+        isinstance(value, dict) and set(value) == STEP_KEYS and value["reason"] in REASONS and _url(value["url"])
     )
 
 
 def valid_auto_fix(value: object) -> bool:
-    """The link's `auto_fix` as the hub serves it (module docstring): the setting, whether it is in effect, the state
-    with the reason of a blocked one, when it last fired, the newest order and the sealed step."""
+    """The `auto_fix` as the hub serves it (module docstring): the setting, whether it is in effect, the state with the
+    reason of a blocked one, when it last fired, the newest order and the hub's step."""
     return (
         isinstance(value, dict)
         and set(value) == KEYS
@@ -144,47 +161,23 @@ def shown_time(value: str) -> str:
     return value if found is None else f"{found.group(1)} {found.group(2)} UTC"
 
 
-Place = tuple[str, int, str, bytes | None]
-"""`(wg, epoch, tag, the workgroup key of that epoch or None)` of a link: what opens its sealed step."""
-
-
-def open_sealed(place: Place | None, step: dict[str, Any]) -> dict[str, str] | None:
-    """`{owner, reason, url}` of the sealed step (`prnotice.open_step`, bound to workgroup, epoch, tag and task), None
-    without the key or when it does not open."""
-    if place is None:
+def step_of(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The step that unblocks a blocked auto-fix, None without a reason and without a step: `{reason, text, url}` -
+    the reason of the hub's step (else of the state), the fixed text of that reason (`STEPS`) and the hub's link as it
+    is (null without one)."""
+    if value is None:
         return None
-    wg, epoch, tag, key = place
-    if key is None:
-        return None
-    try:
-        return prnotice.open_step(
-            prnotice.fix_step_key(key), wg_id=wg, epoch=epoch, tag=tag, task_id=step["task_id"], sealed=step["sealed"]
-        )
-    except CryptoError:
-        return None
-
-
-def step_of(value: dict[str, Any] | None, place: Place | None = None) -> dict[str, Any] | None:
-    """The step that unblocks a blocked auto-fix, None without a reason: `{reason, text, url, owner, opened}` - the
-    fixed text of the reason (`STEPS`) and, for a sealed step the hub keeps, its link and owner (`opened` true; the
-    fixed text alone while it is not held or does not open)."""
-    if value is None or value["reason"] is None:
-        return None
-    reason = value["reason"]
-    found: dict[str, Any] = {"reason": reason, "text": STEPS[reason], "url": None, "owner": None, "opened": False}
-    sealed = value["step"]
-    if sealed is None:
-        return found
-    opened = open_sealed(place, sealed)
-    if opened is not None:
-        found.update(url=opened["url"], owner=opened["owner"], opened=True)
-    return found
+    step = value["step"]
+    if step is None:
+        reason = value["reason"]
+        return None if reason is None else {"reason": reason, "text": STEPS[reason], "url": None}
+    return {"reason": step["reason"], "text": STEPS[step["reason"]], "url": step["url"]}
 
 
 def auto_fix_line(value: dict[str, Any] | None) -> str | None:
     """`Auto-fix: <setting>` with what the hub decided (module docstring): `not in effect`, the state of an open order,
-    `blocked: <reason>` and when it last sent the instruction; null without an `auto_fix` (an older hub, or the feature
-    off)."""
+    `blocked: <reason>` and when it last sent the instruction; null without an `auto_fix` (an older hub, the feature
+    off, or a pull request the hub keeps no state of)."""
     if value is None:
         return None
     text = f"Auto-fix: {value['setting']}"
@@ -199,16 +192,15 @@ def auto_fix_line(value: dict[str, Any] | None) -> str | None:
     return text
 
 
-def fields(value: object, place: Place | None = None) -> dict[str, Any] | None:
-    """`auto_fix`, `auto_fix_line` and `auto_fix_step` of a link row's `auto_fix` (absent: all null; `place` opens the
-    sealed step), None when it has not the contract's shape (the row is then left out and counted, as for
-    `auto_merge`)."""
+def fields(value: object) -> dict[str, Any] | None:
+    """`auto_fix`, `auto_fix_line` and `auto_fix_step` of an `auto_fix` (absent: all null), None when it has not the
+    contract's shape (a link row is then left out and counted, as for `auto_merge`)."""
     if value is None:
         return {"auto_fix": None, "auto_fix_line": None, "auto_fix_step": None}
     if not valid_auto_fix(value):
         return None
     shaped = dict(cast(dict[str, Any], value))
-    return {"auto_fix": shaped, "auto_fix_line": auto_fix_line(shaped), "auto_fix_step": step_of(shaped, place)}
+    return {"auto_fix": shaped, "auto_fix_line": auto_fix_line(shaped), "auto_fix_step": step_of(shaped)}
 
 
 def _count(value: object, low: int) -> bool:

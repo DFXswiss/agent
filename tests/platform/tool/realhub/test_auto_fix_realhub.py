@@ -1,7 +1,8 @@
-"""`pr auto-fix` and the link's `auto_fix` against the real hub (ADR-1088 sections 1, 7 and 10,
-contracts/changes/PR-AUTO-FIX.md): with the feature on, a person switches the auto-fix of a linked pull request off and
-on through `agent_hub`'s own route and the link reads carry the hub's answer; with every feature off, the
-command ends with the sentence before any request to the route and a link carries no `auto_fix`."""
+"""`pr auto-fix` and the link's `pull_id` and `auto_fix` against the real hub (ADR-1088 sections 1, 7, 10 and 13): the
+setting is one per pull request of the hub's central state, which this pull request does not wire yet (ADR-1088 "How
+it lands"), so a linked pull request carries no `pull_id` and `pr auto-fix` ends as `auto_fix_not_kept` with the
+feature on; with every feature off the command ends with the sentence before any other request and a link carries
+neither field."""
 
 from __future__ import annotations
 
@@ -39,33 +40,16 @@ def linked(real: RealHub) -> tuple[Person, str, str]:
     return ada, wg, task
 
 
-def test_a_person_switches_the_auto_fix_of_a_pull_request(real: RealHub) -> None:
-    ada, wg, task = linked(real)
+def test_a_pull_request_the_hub_keeps_no_state_of_has_no_setting(real: RealHub) -> None:
+    ada, wg, _task = linked(real)
     tool = ada.tool
     shown = run_ok(tool, "pr", "list", "--wg", wg, "--no-status")["links"][0]
-    assert autofix.valid_auto_fix(shown["auto_fix"])
-    assert (shown["auto_fix"]["setting"], shown["auto_fix"]["state"], shown["auto_fix_step"]) == ("on", "idle", None)
-    assert shown["auto_fix_line"].startswith("Auto-fix: on")
-    current = run_ok(tool, "pr", "auto-fix", ADDRESS)
-    assert (current["set"], current["links"][0]["task_id"], current["links"][0]["auto_fix"]) == (
-        False,
-        task,
-        shown["auto_fix"],
-    )
-    off = run_ok(tool, "pr", "auto-fix", ADDRESS, "off")["links"][0]
-    assert (off["auto_fix"]["setting"], off["auto_fix"]["effective"], off["auto_fix_line"]) == (
-        "off",
-        False,
-        "Auto-fix: off",
-    )
-    with real.harness.pool.connection() as connection:
-        stored = connection.execute("SELECT setting FROM hub.pr_link_auto_fix WHERE wg_id = %s", (wg,)).fetchall()
-    assert [row[0] for row in stored] == ["off"]
-    listed = run_ok(tool, "pr", "list", "--wg", wg, "--no-status")["links"]
-    assert [item["auto_fix"]["setting"] for item in listed] == ["off"]
-    on = run_ok(tool, "pr", "auto-fix", "octo-org/login.service#42", "on")["links"][0]
-    assert on["auto_fix"]["setting"] == "on"
-    assert run_ok(tool, "pr", "auto-fix", ADDRESS)["links"][0]["auto_fix"]["setting"] == "on"
+    assert shown["pull_id"] is None
+    if shown["auto_fix"] is not None:
+        assert autofix.valid_auto_fix(shown["auto_fix"])
+    for args in ((), ("off",)):
+        code, refused = tool.run("pr", "auto-fix", ADDRESS, *args)
+        assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", autofix.NOT_KEPT)
 
 
 def test_with_the_feature_off_nothing_of_it_exists(real_off: RealHub) -> None:
@@ -75,9 +59,11 @@ def test_with_the_feature_off_nothing_of_it_exists(real_off: RealHub) -> None:
         run_ok(tool, "pr", "show", ADDRESS, "--no-status")["links"][0],
         run_ok(tool, "pr", "list", "--wg", wg, "--no-status")["links"][0],
     ):
-        assert (shown["auto_fix"], shown["auto_fix_line"], shown["auto_fix_step"]) == (None, None, None)
+        assert (shown["pull_id"], shown["auto_fix"], shown["auto_fix_line"], shown["auto_fix_step"]) == (
+            None,
+            None,
+            None,
+            None,
+        )
     code, refused = tool.run("pr", "auto-fix", ADDRESS, "off")
     assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", autofix.SWITCHED_OFF)
-    with real_off.harness.pool.connection() as connection:
-        stored = connection.execute("SELECT count(*) FROM hub.pr_link_auto_fix WHERE wg_id = %s", (wg,)).fetchone()
-    assert stored == (0,)

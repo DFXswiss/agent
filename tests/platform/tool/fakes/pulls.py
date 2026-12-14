@@ -26,8 +26,9 @@
   the caller reads, each named task with its number, state, owner, person (`Index.agent_owners` makes an owner an
   agent of a person) and its newest stored `task.meta` event, and the named workgroups the caller does not read.
 
-The auto-fix routes of ADR-1088 (`install_auto_fix`) exist only while the fake's `features` name
-`auto_fix_conflicts` on; a row carries `auto_fix` once a test or the route set one.
+The auto-fix route of ADR-1088 (`install_auto_fix`) exists only while the fake's `features` name
+`auto_fix_conflicts` on; a row carries `pull_id` and its pull request's `auto_fix` once `keep_pull` mapped it to a pull
+request of the hub's central state, or `auto_fix` once a test set one on the row itself.
 
 With `Index.older` all three involvement routes answer `404` like a hub before ADR-650, with `Index.older_who` only the
 last one (a hub before ADR-930).
@@ -83,8 +84,9 @@ class Index:
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
     list_queries: list[Json] = field(default_factory=list)
     """The query of every answered list read, in order."""
-    rechecks: list[tuple[str, int, str]] = field(default_factory=list)
-    """`(wg, epoch, tag)` of every answered recheck (ADR-1088 section 2 point 4), in order."""
+    pulls: dict[str, Json] = field(default_factory=dict)
+    """The pull requests of the hub's central state (ADR-1088 I-1) by ID: `{id, org, wg, auto_fix}`; a mapped row
+    (`keep_pull`) holds the same object under `pull`."""
 
 
 def index(hub: HubFake) -> Index:
@@ -188,10 +190,13 @@ def listed(row: Json) -> Json:
     """A row of the list and of the single read: with `watch`, the merge state the platform keeps (ADR-608; null
     before a device reported one), `untold` once a test set it (ADR-608 amendment of 2026-12-12: past the bound, with
     the hub's reason; absent like from a hub before it), and `auto_merge` once a test or the route below set one
-    (ADR-695; absent like from a hub before it)."""
+    (ADR-695; absent like from a hub before it); a row mapped to a pull request (`keep_pull`) with its `pull_id` and
+    that pull request's `auto_fix` (ADR-1088 I-3, section 10), else `auto_fix` once a test set one on the row."""
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
     untold = {"untold": row["untold"]} if "untold" in row else {}
     fix = {"auto_fix": row["auto_fix"]} if "auto_fix" in row else {}
+    if "pull" in row:
+        fix = {"pull_id": row["pull"]["id"], "auto_fix": row["pull"]["auto_fix"], **fix}
     return {**public(row), "watch": row.get("watch"), **untold, **merge, **fix}
 
 
@@ -309,30 +314,27 @@ def install(hub: HubFake) -> None:
 def install_auto_fix(
     hub: HubFake,
     place: Callable[[Request, str, bool], tuple[int, Json] | None],
-    find: Callable[[str, str, str], Json | None],
+    _find: Callable[[str, str, str], Json | None],
 ) -> None:
-    """The routes of ADR-1088 sections 2 and 7, served only while `features.auto_fix_conflicts` of `GET /v1/config` is
-    on (else `404 not_found`, as a hub without the routes): `PUT .../pr-links/{epoch}/{tag}/auto-fix {setting}`
-    (`wg:write`; the answer is the link's `auto_fix`: in effect for `on`, an open order of an `off` link outdated) and
-    `POST .../pr-links/{epoch}/{tag}/recheck` (`wg:write`; `{recheck_at}`, counted in `Index.rechecks`)."""
+    """The route of ADR-1088 section 7, served only while `features.auto_fix_conflicts` of `GET /v1/config` is on
+    (else `404 not_found`, as a hub without the route): `PUT /v1/orgs/{org}/pulls/{pull_id}/auto-fix {setting}`
+    (`wg:write` on the pull request's workgroup, `404` for a pull request of `Index.pulls` it does not know in that
+    org; the answer is the pull request's `auto_fix`: in effect for `on`, an `off` one's order not handed yet
+    outdated, and every mapped row carries it from then on)."""
     found = index(hub)
 
-    def served(request: Request, wg: str, epoch: str, tag: str) -> tuple[int, Json] | Json:
+    def setting(request: Request, body: Json, org: str, pull_id: str) -> tuple[int, Any]:
         if (hub.features or {}).get("auto_fix_conflicts") is not True:
             return 404, {"error": "not_found"}
-        refused = place(request, wg, True)
+        known = found.pulls.get(pull_id)
+        if known is None or known["org"] != org:
+            return 404, {"error": "not_found"}
+        refused = place(request, known["wg"], True)
         if refused is not None:
             return refused
-        known = find(wg, epoch, tag)
-        return (404, {"error": "not_found"}) if known is None else known
-
-    def setting(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
-        known = served(request, wg, epoch, tag)
-        if isinstance(known, tuple):
-            return known
         if set(body) != {"setting"} or body["setting"] not in ("on", "off"):
             return 400, {"error": "request_invalid"}
-        before = known.get("auto_fix") or NO_FIX
+        before = known["auto_fix"] or NO_FIX
         order = before["order"]
         if body["setting"] == "off" and order is not None and order["state"] == "ordered":
             order = {**order, "state": "outdated"}
@@ -343,20 +345,28 @@ def install_auto_fix(
             "effective": on,
             "state": before["state"] if on else "idle",
             "reason": before["reason"] if on else None,
+            "step": before["step"] if on else None,
             "order": order,
         }
         return 200, known["auto_fix"]
 
-    def recheck(request: Request, body: Json, wg: str, epoch: str, tag: str) -> tuple[int, Any]:
-        known = served(request, wg, epoch, tag)
-        if isinstance(known, tuple):
-            return known
-        found.rechecks.append((wg, int(epoch), tag))
-        return 200, {"recheck_at": now_ms_text()}
+    hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/(?P<pull_id>[0-9a-f-]+)/auto-fix", setting)
 
-    link = r"/v1/workgroups/(?P<wg>[0-9a-f-]+)/pr-links/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)"
-    hub.add_route("PUT", link + "/auto-fix", setting)
-    hub.add_route("POST", link + "/recheck", recheck)
+
+def keep_pull(hub: HubFake, links: list[Json], auto_fix: Json | None = None) -> Json:
+    """A pull request of the hub's central state (ADR-1088 I-1) in the org and workgroup of the first of `links`, each
+    of which is mapped to it (I-3): their rows carry its `pull_id` and `auto_fix` (`NO_FIX` by default)."""
+    wg = links[0]["wg"]
+    pull = {
+        "id": uuid7(),
+        "org": hub.org_of_wg(wg),
+        "wg": wg,
+        "auto_fix": dict(NO_FIX if auto_fix is None else auto_fix),
+    }
+    index(hub).pulls[pull["id"]] = pull
+    for link in links:
+        link["pull"] = pull
+    return pull
 
 
 NO_FIX: Json = {
