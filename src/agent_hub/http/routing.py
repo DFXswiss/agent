@@ -91,6 +91,11 @@ class RouteSpec:
     """The feature of `agent_hub.features.FEATURES` the route belongs to (ADR-906 section 11); None: always there.
     While the feature is off in the hub's environment the app is built without the route (`served_routes`), so its
     path is answered like any unknown one (`404 not_found`)."""
+    read_cursor: tuple[str, ...] = ()
+    """The query parameters of a feed read that name the reader's position in the feed (`after`, `before`, `cursor`):
+    the read log leaves them out of the read key (`agent_hub.http.readlog.query_key`, ADR-063 section 3, addendum of
+    2026-12-14), so the polls of one feed by one reader are one row and a count per window, not a row per position.
+    Every other parameter (a filter, a page size) stays part of the key."""
     query_features: Mapping[str, str] = MappingProxyType({})
     """Query parameters of the route that belong to a feature: parameter name -> feature. While the feature is off
     in the hub's environment the parameter is none of the route (`off_parameters`): the pipeline refuses it before the
@@ -114,10 +119,18 @@ def make_spec(
     anon_limit: str = "anonymous",
     feature: str | None = None,
     query_features: Mapping[str, str] | None = None,
+    read_cursor: Sequence[str] = (),
 ) -> RouteSpec:
     """Check a declaration; a broken one stops the import of the area (fail closed)."""
     rights = (right,) if isinstance(right, str) else tuple(right)
     gated = dict(query_features or {})
+    positions = (read_cursor,) if isinstance(read_cursor, str) else tuple(read_cursor)
+    if positions and (
+        read_resource is None
+        or not all(isinstance(name, str) and name for name in positions)
+        or len(set(positions)) != len(positions)
+    ):
+        raise ValueError(f"{method} {path}: read_cursor must name distinct query parameters of a read_resource route")
     if auth not in AUTH_CLASSES:
         raise ValueError(f"{method} {path}: unknown auth class")
     if feature is not None and feature not in FEATURES:
@@ -146,6 +159,7 @@ def make_spec(
         streaming=streaming,
         anon_limit=anon_limit,
         feature=feature,
+        read_cursor=positions,
         query_features=MappingProxyType(gated),
     )
 
@@ -174,6 +188,7 @@ class HubRouter(APIRouter):
         anon_limit: str = "anonymous",
         feature: str | None = None,
         query_features: Mapping[str, str] | None = None,
+        read_cursor: Sequence[str] = (),
         **kwargs: Any,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         spec = make_spec(
@@ -187,6 +202,7 @@ class HubRouter(APIRouter):
             anon_limit=anon_limit,
             feature=feature,
             query_features=query_features,
+            read_cursor=read_cursor,
         )
         decorator = self.api_route(path, methods=[method, "HEAD"] if method == "GET" else [method], **kwargs)
 
@@ -197,6 +213,9 @@ class HubRouter(APIRouter):
             if not set(spec.query_features) <= declared:
                 # a name that is no parameter of the route would gate nothing: the declaration is wrong
                 raise ValueError(f"{method} {path}: query_features names a parameter the route does not have")
+            if not set(spec.read_cursor) <= declared:
+                # a position that is no parameter of the route would strip nothing: the declaration is wrong
+                raise ValueError(f"{method} {path}: read_cursor names a parameter the route does not have")
             setattr(route, SPEC_ATTRIBUTE, spec)
             return result
 

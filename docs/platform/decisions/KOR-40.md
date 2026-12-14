@@ -116,6 +116,8 @@ Concept references:
    holds them for the operator.
 8. **The read key includes a query fingerprint** (review finding H4): paging through a list is many rows, not one
    row with a count.
+   Update (ADR-063 §3 addendum, 2026-12-14): the position parameters of a polled feed (`read_cursor` of the route)
+   are left out of the fingerprint, so polling one feed is one row and a count per window.
 9. **A read that cannot be recorded is answered `503`** – no data leaves the hub without its row.
    A refusal whose
    row cannot be written is still answered as a refusal (nothing left the hub), the failure is logged.

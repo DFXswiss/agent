@@ -14,6 +14,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.events.test_page_bytes import sized
+from tests.platform.hub.feed_reads import feed_reads
 from tests.platform.hub.orgs.support import World, new_id
 
 NOT_CONTRACT = {"contract": False}
@@ -143,6 +144,23 @@ def test_cursors_kinds_and_pages(world: World, fleet: Fleet) -> None:
     one = client.get("/v1/device/pull", params={"cursor": [f"{scene.org}:2", f"{scene.wg}:4"], "limit": "1"})
     assert kinds(one.json()) == [(scene.org, 3, "member.profile")]
     assert one.json()["more"] is False
+
+
+def test_pulls_with_moving_cursors_are_one_read(world: World, fleet: Fleet) -> None:
+    """ADR-063 section 3, addendum of 2026-12-14: the cursors are the device's position in its feed, not a new read -
+    two pulls are one row and a counted repeat; another `kinds` filter stays another read."""
+    scene = org_device_scene(world)
+    fill(scene)
+    client = fleet.client(scene.device)
+    first = client.get("/v1/device/pull", params={"cursor": [f"{scene.wg}:0", f"{scene.org}:0"]})
+    later = client.get("/v1/device/pull", params={"cursor": [f"{scene.wg}:4", f"{scene.org}:3"]})
+    assert (first.status_code, later.json()) == (200, {"events": [], "more": False})
+    assert feed_reads(world.hub, scene.device.id, "read.device.pull") == (1, [1])
+    prompts = client.get("/v1/device/pull", params={"cursor": f"{scene.wg}:0", "kinds": "prompt"})
+    profiles = client.get("/v1/device/pull", params={"cursor": f"{scene.org}:0", "kinds": "org.profile"})
+    assert kinds(prompts.json()) == [(scene.wg, 1, "prompt")]
+    assert kinds(profiles.json()) == [(scene.org, 1, "org.profile")]
+    assert feed_reads(world.hub, scene.device.id, "read.device.pull") == (3, [1])
 
 
 def test_a_pull_is_bounded_in_bytes_over_its_scopes(

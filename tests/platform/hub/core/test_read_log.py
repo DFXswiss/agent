@@ -313,6 +313,61 @@ def test_query_key() -> None:
     assert len(query_key(b"limit=10")) == 32
 
 
+def test_query_key_leaves_out_the_position() -> None:
+    """ADR-063 section 3, addendum of 2026-12-14: a feed's position parameters are no part of the key, every other
+    parameter is."""
+    after = ("after", "before")
+    assert query_key(b"after=1&kinds=a", after) == query_key(b"kinds=a&after=9", after) == query_key(b"kinds=a", after)
+    assert query_key(b"before=3&kinds=a", after) == query_key(b"kinds=a", after)
+    assert query_key(b"after=1&kinds=a", after) != query_key(b"after=1&kinds=b", after)
+    assert query_key(b"after=1&limit=2", after) != query_key(b"after=1&limit=3", after)
+    # a query of positions alone is the key of no query
+    assert query_key(b"after=1", after) == query_key(b"after=2&before=3", after) == query_key(b"", after) == ""
+    cursor = ("cursor",)
+    assert query_key(b"cursor=a:1&cursor=b:2", cursor) == query_key(b"cursor=a:5", cursor) == ""
+    assert query_key(b"cursor=a:1&kinds=prompt", cursor) != query_key(b"cursor=a:1", cursor)
+    # without a declaration the position is part of the key, as before
+    assert query_key(b"after=1") != query_key(b"after=2")
+
+
+def test_read_cursor_is_declared_with_the_route() -> None:
+    probe = HubRouter()
+
+    @probe.get("/v1/test/feed", auth="device", right="device", read_resource="device.pull", read_cursor=("after",))
+    async def feed(after: str | None = None, kinds: str | None = None) -> dict[str, Any]:
+        return {}
+
+    spec = route_spec(probe.routes[-1])
+    assert spec is not None
+    assert spec.read_cursor == ("after",)
+    with pytest.raises(ValueError, match="does not have"):
+
+        @probe.get("/v1/test/nofeed", auth="device", right="device", read_resource="device.pull", read_cursor="after")
+        async def nofeed(kinds: str | None = None) -> dict[str, Any]:
+            return {}
+
+    for bad in (("after", "after"), ("",)):
+        with pytest.raises(ValueError, match="read_cursor"):
+            probe.get("/v1/test/bad", auth="device", right="device", read_resource="device.pull", read_cursor=bad)
+    with pytest.raises(ValueError, match="read_cursor"):
+        probe.post("/v1/test/write", auth="device", right="device", read_cursor=("after",))
+
+
+def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
+    """The polled feeds of ADR-063 section 3 (addendum of 2026-12-14) and nothing else name a position."""
+    app = create_app(hub_config, run_jobs=False)
+    declared = {
+        str(getattr(route, "path", "")): spec.read_cursor
+        for route in app.router.routes
+        if (spec := route_spec(route)) is not None and spec.read_cursor
+    }
+    assert declared == {
+        "/v1/device/pull": ("cursor",),
+        "/v1/device/github-events": ("after",),
+        "/v1/scopes/{scope_id}/events": ("after", "before"),
+    }
+
+
 def test_first_row_repeats_and_windows(hub_pool: ConnectionPool[psycopg.Connection[Any]]) -> None:
     now = [0.0]
     log = ReadLog(hub_pool, window=10.0, monotonic=lambda: now[0], clock=lambda: FIXED_NOW)
