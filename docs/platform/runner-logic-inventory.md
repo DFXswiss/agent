@@ -719,7 +719,8 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, local-state
   - Where: `src/agent_guest/profiles.py` `disallowed_tools` (57), `writes_files` (45); `src/agent_guest/harness.py` `render` (274-277); `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (202)
-  - Decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator`, ADR-912: no file tool that writes, no question tool, of the untyped platform tools only its reads of tasks and its operation tools), which tool name or prefix stands for which operation type or right (`browser.input`, ADR-912), and which extra block the harness file gets.
+  - Decides: what the profiles named `analysis` and `orchestrator` may not do (`analysis`: no web search; `orchestrator`, ADR-912: no file tool that writes, no question tool, of the untyped platform tools only its reads of tasks and its operation tools), which tool name or prefix stands for which operation type or right (`browser.input`, ADR-912), and which extra block the harness file gets;
+    for the orchestrator session of ADR-1012 the hub decides it (`withheld_tools` and `brief` of the profile, rule E-76), the guest applies it without the name.
   - Package: WP-10
 - ID: GU-10
   - Risk: high
@@ -818,8 +819,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `tool_type` (65)
-  - Decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and the list of workgroup-wide reads.
+  - Where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `ceiling_at_hub`, `tool_type` (65)
+  - Decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and the list of workgroup-wide reads; a child profile of a session whose profile the hub marked `children_at_hub` (ADR-1012, rule E-76) is left to the hub, by that field and never by a profile name.
   - Package: WP-09
 - ID: MI-33
   - Risk: high
@@ -1615,8 +1616,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/contexts/restore.py` `compatible` (484), `Restorer.restore` (821-883)
-  - Decides: that a checkpoint is refused (`version_incompatible`, fresh start) when the VM's agent is older than the highest version written in the transcript.
+  - Where: `src/agent_runner/contexts/restore.py` `compatible` (491), `_program` (485), `Restorer.restore` (836-898)
+  - Decides: that a checkpoint is refused (`version_incompatible`, fresh start) when its `agent_kind` differs from the restoring session's program (the request's `agent_program`, absent: `claude-code`), and, for the first program only, when the VM's agent is older than the highest version written in the transcript;
+    a checkpoint of the second program (`codex-app-server`, ADR-1027 amended 2026-12-14, pull request #1072) has no version rule.
   - Package: WP-11
 - ID: CT-18
   - Risk: medium
@@ -5024,6 +5026,12 @@ covers that.
   - Items: none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py
 - Module: `src/agent_runner/crypto/central_credential.py`
   - Items: none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models`
+- Module: `src/agent_runner/crypto/centralsecrets/__init__.py`
+  - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/centralsecrets/secretformat.py`
+  - Items: none - byte copy of the hub's central secret format, used by the vector section only (format, crypto)
+- Module: `src/agent_runner/crypto/centralsecrets/vectors.py`
+  - Items: none - test vectors only (copy of the hub's central secret vector section, crypto)
 - Module: `src/agent_runner/crypto/context.py`
   - Items: none - format, contract bounds
 - Module: `src/agent_runner/crypto/contexts/__init__.py`
@@ -5098,6 +5106,10 @@ covers that.
   - Items: none - sealed notice format
 - Module: `src/agent_runner/crypto/recovery.py`
   - Items: none - code and proof format
+- Module: `src/agent_runner/crypto/relaygrant/__init__.py`
+  - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/relaygrant/vectors.py`
+  - Items: none - test vectors only (the session grant the runner seals, crypto)
 - Module: `src/agent_runner/crypto/repos.py`
   - Items: none - sealed format of the repository overview (ADR-1035)
 - Module: `src/agent_runner/crypto/request.py`
@@ -5112,6 +5124,10 @@ covers that.
   - Items: none - copy of the hub's text rule of a message body (crypto, format)
 - Module: `src/agent_runner/crypto/vault.py`
   - Items: none - copy of the hub's vault item record format (crypto, format)
+- Module: `src/agent_runner/crypto/vaultitems/__init__.py`
+  - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/vaultitems/vectors.py`
+  - Items: none - test vectors only (copy of the hub's vault vector generator, crypto)
 - Module: `src/agent_runner/crypto/vectors.py`
   - Items: none - test vectors only
 - Module: `src/agent_runner/crypto/wrap.py`
@@ -5557,6 +5573,8 @@ covers that.
   - Items: MQ-23, MQ-30, MQ-40
 - Module: `src/agent_runner/model/reconcile.py`
   - Items: MQ-34, MQ-38
+- Module: `src/agent_runner/operations/failures.py`
+  - Items: none - the closed list of operation error codes and the two exceptions of the pipeline, moved unchanged from `extensions.py` (format)
 - Module: `src/agent_runner/relay/program_families.py`
   - Items: none - registry entries of the central model relay (ADR-1027 section 7) and how the executor opens their records, used by the central executor only
 - Module: `src/agent_runner/model/relay.py`
@@ -6170,6 +6188,8 @@ covers that.
   - Items: VM-57
 - Module: `src/agent_runner/vaultuse/__init__.py`
   - Items: none - package docstring only
+- Module: `src/agent_runner/vaultuse/address.py`
+  - Items: none - the public-address rule, moved unchanged from `web.py` (bound)
 - Module: `src/agent_runner/vaultuse/executors.py`
   - Items: none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport)
 - Module: `src/agent_runner/vaultuse/item.py`

@@ -407,8 +407,6 @@ def test_a_capability_lost_after_the_check_fails_the_sandbox(manager: sessions.S
             "request_invalid",
             None,
         ),
-        # ADR-1027 section 13: a rights profile is not run yet (the runner ends it so, never sandbox_failed)
-        ({"profile": {"name": "analysis", "operations": [], "reads": []}}, "combination_unavailable", "profile"),
     ],
 )
 def test_codex_rejects_untrusted_selection_and_unsupported_session_shapes(

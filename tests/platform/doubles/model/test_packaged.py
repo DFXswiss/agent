@@ -161,7 +161,9 @@ def test_openrouter_example(
 
 def test_mapping_table_covers_every_attack_and_spike_entry() -> None:
     readme = (SCENARIOS / "atk" / "README.md").read_text(encoding="utf-8")
-    group_rows = re.findall(r"^\| (ATK-\d\d) \|", readme, re.MULTILINE)
+    # ATK-01 to ATK-32 are rows of the attack table, ATK-33 to ATK-40 entries of the list of the extended attacks
+    # (one entry per attack since ADR-1040: no prose in tables)
+    group_rows = [row or entry for row, entry in re.findall(r"^(?:\| (ATK-\d\d) \||- ID: (ATK-\d\d)$)", readme, re.M)]
     assert group_rows == [f"ATK-{i:02d}" for i in range(1, 41)]
     spike_rows = re.findall(r"^\| (\d+) \| .+ \| (.+) \|$", readme, re.MULTILINE)
     assert [int(n) for n, _ in spike_rows] == list(range(1, 28))

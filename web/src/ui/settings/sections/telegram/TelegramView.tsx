@@ -37,6 +37,7 @@ import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useUnverifiable } from '../credentials/unverifiable';
 import { useReason } from '../github/reason';
 import { TelegramLink } from './TelegramLink';
+import '../../../../core/i18n/lazy/credentials';
 
 type Status =
   { readonly kind: 'ready'; readonly value: TelegramStatus | null } | { readonly kind: 'error'; readonly code: string };

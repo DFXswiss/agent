@@ -623,6 +623,15 @@ def test_audit_rows_of_a_hostile_hub_are_dropped_or_reduced_to_tokens(rig: Rig) 
     analysis(rig, body)
 
 
+def test_sixteen_detail_entries_the_hub_chose_pass_unchanged() -> None:
+    """The hub chooses at most 16 entries of a detail (ADR-097 section 3); the runner's token filter and cut keep all of
+    them, also those that come after the first 16 of the full detail by key order (`reason`, `guard`)."""
+    chosen = {f"key_{chr(97 + n)}": n for n in range(14)} | {"reason": "guard", "guard": "missing"}
+    row = analysis_api.audit_row(audit_row(3, action="pr.auto_merge", detail=chosen), ORG, WG)
+    assert row is not None
+    assert row["detail"] == chosen
+
+
 def test_operations_and_metrics_of_a_hostile_hub(rig: Rig) -> None:
     async def body(k: RKit, hub: AnalysisHub) -> None:
         sid = await k.session(1)

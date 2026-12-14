@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from typing import Any
 
 import httpx
@@ -31,6 +32,25 @@ def free_port(offset: int) -> int:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
+
+
+@pytest.fixture(autouse=True)
+def kept_loggers() -> Iterator[None]:
+    """A hub started in this process applies its log configuration (`cli.log_config`) to the loggers it names - the
+    placement logger at INFO with a handler of its own among them. Each test leaves them as it found them, so a later
+    test in the same process captures only what it asks for."""
+    names = sorted(cli.log_config()["loggers"])
+    kept: dict[str, tuple[int, list[logging.Handler], bool, bool]] = {}
+    for name in names:
+        logger = logging.getLogger(name)
+        kept[name] = (logger.level, list(logger.handlers), logger.propagate, logger.disabled)
+    yield
+    for name, (level, handlers, propagate, disabled) in kept.items():
+        logger = logging.getLogger(name)
+        logger.setLevel(level)
+        logger.handlers[:] = handlers
+        logger.propagate = propagate
+        logger.disabled = disabled
 
 
 @pytest.fixture

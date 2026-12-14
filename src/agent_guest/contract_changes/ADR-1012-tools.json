@@ -1,0 +1,8 @@
+{
+  "summary": "The guest applies withheld_tools and brief of the session's profile as the hub decided them (rule E-76) instead of recognising the profile task_orchestrator by its name (ADR-1012 section 2).",
+  "parts": [
+    "contracts/common.json#/$defs/agent_profile",
+    "contracts/common.json#/$defs/device_agent_profile",
+    "contracts/guest/sessions-create.request.json"
+  ]
+}

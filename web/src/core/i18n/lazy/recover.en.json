@@ -1,6 +1,5 @@
 {
   "title": "Recover your account",
-  "login-link": "Lost your passkeys? Recover your account",
   "explain": "Enter your recovery code. You then create a new passkey and receive a new recovery code that replaces the old one.",
   "code.label": "Recovery code",
   "code.submit": "Continue",

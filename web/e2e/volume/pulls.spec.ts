@@ -1,11 +1,14 @@
 // Volume gate (ADR-086 §4): the pull requests of the volume workgroup (1 000 links over the hub's cursor pages) – the
-// default workgroup's view, the same view by its workgroup, and the "Pull requests" tab of the big task (750 links).
+// default workgroup's landing page, the same page by its workgroup, the full list of each (calm pages WP-6, ADR-796),
+// and the "Pull requests" tab of the big task (750 links).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
 export const COVERS = [
   'route:/o/:org/pulls',
   'route:/o/:org/w/:wg/pulls',
+  'route:/o/:org/pulls/all',
+  'route:/o/:org/w/:wg/pulls/all',
   'list:pulls',
   'tab:pulls',
   'list:task.pulls',
@@ -16,8 +19,8 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
     id: 'route:/o/:org/pulls',
     path: orgPath(volume.data, '/pulls'),
     ready: (page) => page.getByTestId('pulls.item').first(),
-    primary: (page) => page.getByTestId('pulls.link.input'),
-    also: ['list:pulls'],
+    // "Link a pull request": the one control that opens the form
+    primary: (page) => page.getByTestId('pulls.link.open'),
   });
 });
 
@@ -26,7 +29,27 @@ test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/pulls',
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls`),
     ready: (page) => page.getByTestId('pulls.item').first(),
-    primary: (page) => page.getByTestId('pulls.link.input'),
+    primary: (page) => page.getByTestId('pulls.link.open'),
+  });
+});
+
+test('route:/o/:org/pulls/all', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/pulls/all',
+    path: orgPath(volume.data, '/pulls/all'),
+    ready: (page) => page.getByTestId('pulls.item').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
+    // every loaded pull request is a row of the shared windowed list
+    also: ['list:pulls'],
+  });
+});
+
+test('route:/o/:org/w/:wg/pulls/all', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/w/:wg/pulls/all',
+    path: orgPath(volume.data, `/w/${volume.data.wg}/pulls/all`),
+    ready: (page) => page.getByTestId('pulls.item').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
   });
 });
 

@@ -1622,7 +1622,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-65
   - Ref: [E-65](../KONZEPT.md#e-65)
   - Rule (short): Whoever starts an agent (a task in the web form, `task create` or `task start` of the agent tool, `window new`) chooses its cloud model freely from every model the platform can run on the person's accesses, older ones included;
-    the choice holds per task for its main session and every subagent that names no model of its own, is visible at the task and the session and changeable for the task's next session (change of 2026-12-08: every session keeps one model and provider family for its lifetime); without a choice the person's default applies.
+    the choice holds per task for its main session and every subagent that names no model of its own
+    (change of 2026-12-11: unless the task's owner set a model for their subagents, `settings.subagent_model_id`, by default empty = like the main agent - such a subagent then runs that model, before the task's, as a required model that is never replaced),
+    is visible at the task and the session and changeable for the task's next session (change of 2026-12-08: every session keeps one model and provider family for its lifetime); without a choice the person's default applies.
     The list of models comes from the platform, one source for web and tool, with the access that offers each and the reason one does not; a model the provider does not offer is listed with its reason and never replaced by another.
     Quota and billing follow the chosen model; the desktop program asks nothing (E-56).
   - Status: gebaut
@@ -1751,7 +1753,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Whoever creates a task chooses how it is handled: to-do only (nothing starts), one session, or an orchestrator session that writes no code itself - it coordinates, starts executing subagents, accepts their results, runs the reviews and merges - and the platform, not only the prompt, refuses it every operation and tool that writes or runs code.
     The models of the three roles (orchestrator, executor, single session) are a setting of each organization; a new organization starts with DFX's setting.
   - Status: teilweise
-  - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling`, on in dev;
+  - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 
 ## R-P Assignment guardrails (`PROJECT.md`)

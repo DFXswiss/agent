@@ -187,13 +187,25 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e); the repository
     # overview (ADR-1035): its landing page, every repository, the watched list and one repository; the four sub-pages
     # of the task pages (calm pages WP-1, ADR-796); the four pages of direct messages (ADR-1050): the conversations,
-    # their full list, one conversation and its full list; and the eight pages of milestones (ADR-1049 section 9: the
-    # overview, the full list, new, one milestone, its edit and its three full lists)
-    assert len(SPA_ROUTES) == 70
+    # their full list, one conversation and its full list; the eight pages of milestones (ADR-1049 section 9: the
+    # overview, the full list, new, one milestone, its edit and its three full lists); cost monitoring (ADR-1010,
+    # 06-web.md section 9.3): its six routes; and the organization's task handling (ADR-1012, 06-web.md section 8.6)
+    assert len(SPA_ROUTES) == 77
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
+    assert "/o/{org}/settings/task-handling" in SPA_ROUTES
+    assert {
+        "/o/{org}/costs",
+        "/o/{org}/costs/people",
+        "/o/{org}/costs/people/{user}",
+        "/o/{org}/costs/people/{user}/models",
+        "/o/{org}/costs/tasks",
+        "/o/{org}/costs/models",
+    } <= set(SPA_ROUTES)
     # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
     # start page by person, every task of every readable workgroup and of one workgroup
     assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
+    # the full lists of the pull requests of a workgroup (calm pages WP-6)
+    assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/messages/{member}/all" in SPA_ROUTES
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES
