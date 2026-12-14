@@ -31,10 +31,10 @@ Reason: ADR-086 section 2 (no `GET` route answers without a bound); the booking 
   directions during a rollout: after the merge into `develop` the published agent tool is the older one against the
   hubs that already carry this change, and once the change is on `main` the published agent tool is the newer one
   against the hubs that do not carry it yet.
-  An agent tool installed before the change reached `main` stays the older one until it is installed again
+  An agent tool installed before the change reached `main` stays the older one until it is installed again from `main`
   (`src/agent_platform/guide.md`, section `0. Install the tool`: to update, run its third line, `uv pip install`,
   again).
-  Until the agent tool in use and the hub it talks to both carry this change, a `--book` or `--end` of
+  While only one of the agent tool in use and the hub it talks to carries this change, a `--book` or `--end` of
   `wg mac-booking` that the hub carries out takes effect there and still reports `response_invalid`, a refused one
   reports the hub's refusal as before, and `--assign` stops at its read.
   The read of an answer without a live booking works throughout.
