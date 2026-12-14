@@ -18,9 +18,9 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
   (`agent_hub.agents.programs.session_model`), else the program's own.
 - `UNAVAILABLE` with the details of `DETAILS`: the failure of a session whose combination cannot run - no device with
   the program's runtime, no credential of the combination, no relay, the feature switched off, or a session the
-  further programs cannot run yet (a subagent, a rights profile, a re-placement that would restore a checkpoint,
-  ADR-1027 section 13). Nothing falls back to another combination (the owner's decision 6 of 2026-12-12): the session
-  fails visibly.
+  third program cannot run yet (a subagent, a rights profile, a re-placement that would restore a checkpoint,
+  ADR-1027 section 13; the first and the second program run them all, `FULL_PROGRAMS`). Nothing falls back to
+  another combination (the owner's decision 6 of 2026-12-12): the session fails visibly.
 - `OPEN`: the subscription combinations of the relayed families, refused until the owner decides (`refuse_open`,
   `409 combination_unavailable` with the reason `owner_decision_open`, ADR-1027 section 12).
 """
@@ -53,20 +53,25 @@ SUBAGENTS, PROFILE, RESTORE = "subagents", "profile", "restore"
 DETAILS = (DEVICE_RUNTIME, CREDENTIAL, RELAY, FEATURE_OFF, SUBAGENTS, PROFILE, RESTORE)
 """Why a combination cannot run: no device announces the program's runtime (`device_runtime`), the owner has no
 record of the access kind (`credential`), no relay is configured for a relayed family (`relay`), the feature
-`multi_agent` is off while the task's program is not the first one (`feature_off`), or the session is one the further
-programs do not run yet (ADR-1027 section 13): a subagent (`subagents`), a session with a rights profile (`profile`),
+`multi_agent` is off while the task's program is not the first one (`feature_off`), or the session is one the third
+program does not run yet (ADR-1027 section 13): a subagent (`subagents`), a session with a rights profile (`profile`),
 a re-placement that continues another session from its checkpoint (`restore`)."""
 LIMITED = (SUBAGENTS, PROFILE, RESTORE)
-"""The details of a session a further program cannot run yet (`limit`)."""
+"""The details of a session the third program cannot run yet (`limit`)."""
+FULL_PROGRAMS = frozenset({CLAUDE_CODE, CODEX})
+"""The programs that run every session kind - subagents, rights profiles, analyses, captured tasks, checkpoint restore
+and the failover successor, the hosted and the main orchestrator: the first one, and the second one by the owner's
+decision of 2026-12-14 (ADR-1027, "the second agent program runs exactly like the first"). A subagent of a task pinned
+to the second program is a new session of that program at depth + 1 (the task keeps its combination)."""
 
 
 def limit(program: str, *, depth: int, profile: bool, continues: bool) -> str | None:
-    """The detail of a session of `program` that the further programs cannot run yet (ADR-1027 section 13), None for
-    the first program and every other session: a subagent first, then a rights profile, then a re-placement that
+    """The detail of a session of `program` that the third program cannot run yet (ADR-1027 section 13), None for
+    `FULL_PROGRAMS` and every other session: a subagent first, then a rights profile, then a re-placement that
     continues another session (a successor after a device failure or a move, which restores that session's
     checkpoint). The hub refuses such a session before any device is asked (`agent_hub.models.access._fixed`,
     `agent_hub.operations.register`)."""
-    if program == CLAUDE_CODE:
+    if program in FULL_PROGRAMS:
         return None
     if depth > 0:
         return SUBAGENTS

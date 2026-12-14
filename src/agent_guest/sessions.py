@@ -32,7 +32,16 @@ typed or pasted like every prompt (``delivery.py``).
 An explicit Codex selection is accepted only when the root-owned build manifest attests the pinned capability. It
 uses the same transient systemd/Landlock unit in pipe mode, a fixed root-owned provider configuration and only the
 peer-bound session token. Its worker serializes registered prompts into one app-server thread and journals protocol
-records directly; it does not use tmux delivery, Claude hooks/transcripts, resume state or provider credentials.
+records directly; it does not use tmux delivery, Claude hooks/transcripts or provider credentials. The second program
+runs every session kind of the first one (the owner's decision of 2026-12-14, ADR-1027): a subagent, a session with a
+rights profile (its platform tools narrowed like the first program's ``--disallowedTools``,
+``codex_runtime.enabled_tools``), the claimed main orchestrator (the second MCP server in its configuration, rewritten
+before every launch, ``_write_codex_config``; ``reload`` runs it again on its thread) and a resume or restore: the
+thread ID the program answered is the session's ``claude_session_id`` (``_codex_thread``), its rollout is the
+conversation of a checkpoint (``contexts``), and a start with ``resume`` continues that thread (``thread/resume``) and
+hands the pending session notice to the model with the first prompt (``_codex_turn``). Its own subagents, command
+execution and sandbox stay off (``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does
+not run yet (``further_limit``).
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
 tools_unavailable`` and the start fails ``agent_start_failed``). The third program's permission requests and the
@@ -499,6 +508,8 @@ class _CodexRunning:
     unit_process: codex_runtime.RunningProcess | None = None
     protocol: PipedSession | None = None
     thread: threading.Thread | None = None
+    noticed: bool = False
+    """The session notice of a continued thread was handed to the program (``_codex_turn``)."""
 
 
 @dataclass
@@ -645,6 +656,7 @@ class SessionManager:
             runtime_max_sec=limits["runtime_max_sec"],
             restarted=restarted,
             profile_name=None if profile is None else profile.get("name"),
+            brief=None if profile is None else profile.get("brief"),
         )
 
     def _fact_lines(self, data: Mapping[str, Any]) -> list[str]:
@@ -773,7 +785,7 @@ class SessionManager:
         for sub in ("work", "home", *runtime):
             os.mkdir(f"{base}/{sub}", 0o700)
         owned = [f"{base}/work", f"{base}/home"]
-        self._seed_runtime(base, start.agent, owned, start.model_id)
+        self._seed_runtime(base, start.agent, owned, start.model_id, start.profile)
         for path in owned:
             self.system.chown(path, uid)
         if staged is not None:
@@ -783,7 +795,13 @@ class SessionManager:
             skills.install(base, data["harness"].get("skills"), lambda path: self.system.chown(path, uid))
 
     @staticmethod
-    def _seed_runtime(base: str, agent: AgentRuntime, owned: list[str], model_id: str | None = None) -> None:
+    def _seed_runtime(
+        base: str,
+        agent: AgentRuntime,
+        owned: list[str],
+        model_id: str | None = None,
+        profile: Mapping[str, Any] | None = None,
+    ) -> None:
         if agent == "claude":
             seeded = f"{base}/home/.claude/.claude.json"
             Path(seeded).write_text(claude_json(f"{base}/work"), encoding="utf-8")
@@ -811,7 +829,7 @@ class SessionManager:
         # targets. The catalog names the hub's model (`codex_runtime.catalog_text`); a start without one gets an
         # empty catalog the configuration does not name (the program then offers no file edit).
         catalog = None if model_id is None else catalog_target
-        Path(source).write_text(codex_runtime.config_text(catalog, model_id), encoding="utf-8")
+        Path(source).write_text(codex_runtime.config_text(catalog, model_id, profile=profile), encoding="utf-8")
         listed = '{"models": []}\n' if model_id is None else codex_runtime.catalog_text(model_id)
         Path(catalog_source).write_text(listed, encoding="utf-8")
         for placeholder in (target, catalog_target):
@@ -1034,14 +1052,45 @@ class SessionManager:
                     running.begin.set()
         return True
 
-    def _launch_codex(self, session: Session, start: _Start) -> bool:
-        """Start a pipe-mode unit; the worker owns initialization and every turn."""
+    def _write_codex_config(self, session_id: str, start: _Start) -> None:
+        """The second program's configuration and model catalog of this launch (``codex_runtime.config_text``): the
+        start's rights profile and model and, while the session is the claimed main orchestrator of this VM (or the
+        start names further MCP configurations, ``reload``), the second MCP server - the same decision as the first
+        program's ``mcp_configs`` (``_command``). The root-owned sources are replaced; the unit binds them read-only at
+        its start (``unit._read_only_binds``), so the running program never sees a half-written file. Nothing for the
+        other programs."""
+        if start.agent != "codex":
+            return
+        base = self.paths.session_dir(session_id)
+        catalog = None if start.model_id is None else f"{base}/{unit.CODEX_STATE_DIR}/{unit.CODEX_CATALOG_TARGET}"
+        second = bool(start.mcp_configs or orchestrator.launch_configs(self.context, session_id))
+        config = codex_runtime.config_text(catalog, start.model_id, profile=start.profile, orchestrator=second)
+        texts = (
+            (unit.CODEX_CONFIG_SOURCE, config),
+            (
+                unit.CODEX_CATALOG_SOURCE,
+                '{"models": []}\n' if start.model_id is None else codex_runtime.catalog_text(start.model_id),
+            ),
+        )
+        for name, text in texts:
+            source = f"{base}/{name}"
+            temporary = f"{source}.new"
+            Path(temporary).write_text(text, encoding="utf-8")
+            os.chmod(temporary, 0o444)
+            os.replace(temporary, source)
+
+    def _launch_codex(self, session: Session, start: _Start, *, first: bool = True) -> bool:
+        """Start a pipe-mode unit; the worker owns initialization and every turn. The second program's configuration
+        is written for this launch first (``_write_codex_config``). The first launch of a start journals
+        ``agent_starting``; a reload (``first`` false) keeps the session's state."""
         try:
+            self._write_codex_config(session.id, start)
             command, env = self._command(session.id, start)
         except (unit.UnitError, OSError, ValueError):
             self._fail(session, "sandbox_failed")
             return False
-        self._starting(session, start)
+        if first:
+            self._starting(session, start)
         running = _CodexRunning(replace(start, token=""), command, env)
         if start.prompt is not None:
             running.queued.add(start.prompt[0])
@@ -1097,15 +1146,25 @@ class SessionManager:
             # default: then the program's own), and every file change decided by the session's policy, as the third
             # program's permission requests (ADR-1027 amendment of 2026-12-13)
             rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
+            resume = running.start.resume
             protocol = CodexStdioSession(
                 process.transport,
-                ThreadConfig(model_id, session.workspace, instructions),
+                ThreadConfig(
+                    model_id,
+                    session.workspace,
+                    instructions,
+                    resume_thread_id=resume,
+                    resume_path=None if resume is None else self._rollout_path(session_id, session.uid, resume),
+                ),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
                 paths=antigravity_runtime.path_check(rules),
             )
         running.protocol = protocol
-        if protocol.start().failure is not None:
+        opened = protocol.start()
+        if opened.failure is not None:
             return True
+        if running.start.agent == "codex":
+            self._codex_thread(session_id, opened.thread_id)
         if not self._piped_tools(session_id, running):
             return not running.stop.is_set()
         initial = self.deferred_prompt(session_id)
@@ -1132,7 +1191,7 @@ class SessionManager:
             if prompt is None or running.stop.is_set():
                 return False
             try:
-                self._codex_turn(session_id, protocol, prompt)
+                self._codex_turn(session_id, protocol, prompt, running)
             finally:
                 with self._lock:
                     running.queued.discard(prompt[0])
@@ -1157,7 +1216,9 @@ class SessionManager:
             if failed and not stopped and session is not None and session.state not in ENDED_STATES:
                 reason = "agent_start_failed" if session.state == "agent_starting" else "agent_exited"
                 self._fail(session, reason)
-        if failed:
+        if failed and not running.stop.is_set():
+            # a worker that was told to stop (a stop, or a reload whose next unit has the same name) leaves the unit
+            # to the one that stopped it
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
         if ended:
             self._emit("agent_ended", session_id)
@@ -1177,14 +1238,62 @@ class SessionManager:
                 return False
         return True
 
+    def _rollout_path(self, session_id: str, uid: int, thread_id: str) -> str | None:
+        """The absolute rollout file of the second program's thread ``thread_id`` in the session's state directory
+        (``contexts.rollout``: put back there by a restore, or kept by this sandbox), None when there is none - the
+        program then looks for the thread itself."""
+        base = self.paths.session_dir(session_id)
+        try:
+            fd = os.open(base, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            return None
+        try:
+            found = contexts.rollout(fd, thread_id, uid)
+        finally:
+            os.close(fd)
+        return None if found is None else f"{base}/{unit.CODEX_STATE_DIR}/{found}"
+
+    def _codex_thread(self, session_id: str, thread_id: str | None) -> None:
+        """Record the thread the second program answered as the session's conversation (``claude_session_id``): the
+        checkpoint exports its rollout (``contexts``), a resume continues it, and the next ``session.state`` names it
+        (``_codex_ready``, ``_codex_idle``) as the first program's states name its conversation. A thread ID that is
+        no UUID - the form every conversation ID of the platform has (``guest/objects.json``) - is not recorded: such a
+        session runs, but has nothing a checkpoint could save."""
+        if thread_id is None or not contexts.CONVERSATION_ID_RE.fullmatch(thread_id):
+            return
+        with self._lock, self.context.journal.transaction() as db:
+            session = self.context.state.session(session_id)
+            if session is not None and session.claude_session_id != thread_id:
+                self.context.state.save_session(replace(session, claude_session_id=thread_id), db)
+
+    def _codex_state_body(self, session: Session, state: str) -> dict[str, Any]:
+        """The ``session.state`` body of a transition of a piped program: the thread the second program runs on."""
+        body: dict[str, Any] = {"state": state, "at": self._at()}
+        if session.claude_session_id is not None:
+            body["claude_session_id"] = session.claude_session_id
+        return body
+
     def _codex_ready(self, session_id: str) -> None:
         """Initialization without an initial prompt leaves the app-server idle."""
         with self._lock:
             session = self.context.state.session(session_id)
             if session is not None and session.state == "agent_starting":
-                self._transition(session, "idle")
+                body = self._codex_state_body(session, "idle")
+                with self.context.journal.transaction() as db:
+                    self.context.state.save_session(_with_state(session, "idle"), db)
+                    self.context.journal.insert(db, "session.state", body, session_id)
 
-    def _codex_turn(self, session_id: str, protocol: PipedSession, prompt: tuple[str, str]) -> None:
+    def _codex_turn(
+        self,
+        session_id: str,
+        protocol: PipedSession,
+        prompt: tuple[str, str],
+        running: _CodexRunning | None = None,
+    ) -> None:
+        """One registered prompt as a turn. The first accepted prompt of a run that continues a thread (``resume``:
+        a resume or a restore) carries the pending session notice first (``take_notice``: the runner's restore note
+        and the current facts) - the piped program has no hook that would hand it over, as the first program's
+        ``notice`` hook does."""
         prompt_id, text = prompt
         try:
             accepted, speaker = PromptRegistry(self.context.journal, self.context.state).decide(session_id, text)
@@ -1195,6 +1304,11 @@ class SessionManager:
         submitted = normalise(text)
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
+        if running is not None and running.start.resume is not None and not running.noticed:
+            running.noticed = True
+            notice = self.take_notice(session_id)
+            if notice:
+                submitted = f"{notice}\n\n{submitted}"
         result = protocol.turn(prompt_id, submitted)
         if result.record is not None:
             self.context.journal.append(result.record.kind, result.record.body, session_id)
@@ -1206,13 +1320,12 @@ class SessionManager:
         self._codex_idle(session_id)
 
     def _codex_idle(self, session_id: str) -> None:
-        at = self._at()
         with self.context.journal.transaction() as db:
             session = self.context.state.session(session_id)
             if session is None or session.state != "working":
                 return
             self.context.state.save_session(_with_state(session, "idle"), db)
-            self.context.journal.insert(db, "session.state", {"state": "idle", "at": at}, session_id)
+            self.context.journal.insert(db, "session.state", self._codex_state_body(session, "idle"), session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
         """Queue one already-registered prompt for the selected Codex session."""
@@ -1281,7 +1394,60 @@ class SessionManager:
         def change(start: _Start, session: Session) -> _Start:
             return replace(start, resume=session.claude_session_id, mcp_configs=mcp_configs)
 
+        if self.agent_kind(session_id) == "codex":
+            return self._reload_codex(session_id, mcp_configs, sentence)
         return self._rerun(session_id, "idle", change, sentence=sentence)
+
+    def _reload_codex(self, session_id: str, mcp_configs: tuple[str, ...], sentence: str) -> bool:
+        """``reload`` of the second program: its worker and unit end, and a new unit runs on the same thread
+        (``thread/resume``) with the configuration of this launch (``_write_codex_config``: the orchestrator's second
+        server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
+        state stays ``idle`` (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when
+        the session is not idle, has no thread yet, is being stopped or its worker is unknown."""
+        with self._lock:
+            session = self.context.state.session(session_id)
+            running = self._codex.get(session_id)
+            if (
+                session is None
+                or session.state != "idle"
+                or session_id in self._stopping
+                or running is None
+                or session.claude_session_id is None
+            ):
+                return False
+            # its worker's end is no exit of the agent and emits nothing: it is no longer the session's worker
+            del self._codex[session_id]
+            running.stop.set()
+            running.begin.set()
+            running.prompts.put(None)
+            protocol = running.protocol
+            start = replace(
+                running.start,
+                token=new_token(),
+                resume=session.claude_session_id,
+                mcp_configs=mcp_configs,
+                prompt=None,
+            )
+        if protocol is not None:
+            protocol.teardown()
+        self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+        self._emit("agent_ended", session_id)
+        with self._lock:
+            session = self.context.state.session(session_id)
+            if session is None or session.state != "idle" or session_id in self._stopping:
+                return False
+            self._add_notice(session_id, sentence)
+            renewed = replace(session, token_sha256=_token_sha256(start.token))
+            with self.context.journal.transaction() as db:
+                self.context.state.save_session(renewed, db)
+            if not self._launch_codex(renewed, start, first=False):
+                return False
+        self._emit("agent_starting", session_id)
+        with self._lock:
+            current = self._codex.get(session_id)
+            if current is not None:
+                current.begin.set()
+        return True
 
     def _rerun(
         self,
@@ -2056,10 +2222,17 @@ def program_check(data: Mapping[str, Any]) -> relay.Program:
     return program
 
 
+FULL_PROGRAMS = frozenset({relay.CLAUDE_CODE, relay.CODEX_APP_SERVER})
+"""The programs that run every session kind (the owner's decision of 2026-12-14, ADR-1027; the hub's
+``combinations.FULL_PROGRAMS``): the first and the second."""
+
+
 def further_limit(data: Mapping[str, Any]) -> str | None:
-    """The ``combination_unavailable`` cause of a start a further program does not run yet (ADR-1027 section 13; the
+    """The ``combination_unavailable`` cause of a start the third program does not run yet (ADR-1027 section 13; the
     hub's ``combinations.limit``): a subagent (``subagents``), a session with a rights profile (``profile``), a resume
-    or restore of a conversation (``restore``); None for every other start."""
+    or restore of a conversation (``restore``); None for every other start and every start of ``FULL_PROGRAMS``."""
+    if relay.program_of(data.get("agent_program")).name in FULL_PROGRAMS:
+        return None
     if data["depth"] != 0:
         return relay.DETAIL_SUBAGENTS
     if data.get("profile") is not None:

@@ -26,7 +26,7 @@ NOW = "2026-12-12T12:00:00.000Z"
 
 @pytest.fixture(autouse=True)
 def switched_on(hub: HubFake) -> None:
-    """The hub of `dev` and `local`: the overview is on (a test that needs it off sets its own `features`)."""
+    """A hub with the overview on, set by the test (a test that needs it off sets its own `features`)."""
     hub.features = {"work_management": True, "repo_overview": True}
 
 

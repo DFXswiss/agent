@@ -45,29 +45,47 @@ def test_a_start_without_the_hubs_tool_lists_is_decision_missing(
     assert context.state.session(SESSION) is None
 
 
-@pytest.mark.parametrize("program", PROGRAMS)
-@pytest.mark.parametrize(
-    ("change", "cause"),
-    [
-        ({"depth": 1, "parent_session_id": PARENT}, "subagents"),
-        ({"profile": {"name": "review"}}, "profile"),
-        ({"resume_claude_session_id": "c1"}, "restore"),
-    ],
-)
-def test_what_a_further_program_does_not_run_yet_is_combination_unavailable(
+LIMITS = [
+    ({"depth": 1, "parent_session_id": PARENT}, "subagents"),
+    ({"profile": {"name": "review"}}, "profile"),
+    ({"resume_claude_session_id": "c1"}, "restore"),
+    ({"restore": {"claude_session_id": "c1", "object_id": "o1"}}, "restore"),
+]
+
+
+@pytest.mark.parametrize(("change", "cause"), LIMITS)
+def test_what_the_third_program_does_not_run_yet_is_combination_unavailable(
     manager: sessions.SessionManager,
     context: ControlContext,
-    program: str,
     change: dict[str, Any],
     cause: str,
 ) -> None:
     """ADR-1027 section 13: a subagent, a profile and a resume or restore are refused with the hub's cause - never
     `request_invalid`, so the runner ends such a session `combination_unavailable`, not `sandbox_failed`."""
+    program = "antigravity-cli"
     assert sessions.further_limit({**started(program), **change}) == cause
     with pytest.raises(sessions.SessionError) as refused:
         manager._check({**started(program), **change})
     assert (refused.value.code, refused.value.cause) == ("combination_unavailable", cause)
     assert sessions.further_limit(started(program)) is None
+
+
+@pytest.mark.parametrize("program", ["claude-code", "codex-app-server"])
+@pytest.mark.parametrize(("change", "cause"), LIMITS)
+def test_the_first_and_the_second_program_run_every_session_kind(
+    manager: sessions.SessionManager, program: str, change: dict[str, Any], cause: str
+) -> None:
+    """The owner's decision of 2026-12-14 (ADR-1027): a subagent, a rights profile, a resume and a restore of the
+    second program pass the guest's start check like the first program's (the next check of the second program is the
+    golden's attestation of its runtime, `device_runtime`)."""
+    assert cause in {"subagents", "profile", "restore"}
+    body = {**request(), "agent_program": program} if program == "claude-code" else started(program)
+    assert sessions.further_limit({**body, **change}) is None
+    assert {"claude-code", "codex-app-server"} == sessions.FULL_PROGRAMS
+    if program == "codex-app-server":
+        with pytest.raises(sessions.SessionError) as refused:
+            manager._further_check({**started(program), **change}, "codex")
+        assert (refused.value.code, refused.value.cause) == ("combination_unavailable", "device_runtime")
 
 
 @pytest.mark.parametrize("program", PROGRAMS)

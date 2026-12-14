@@ -322,6 +322,76 @@ def test_whether_the_conversation_waits_for_input() -> None:
     assert not check(make_archive(transcript=TURN + call, extra=[other])).turn_ended
 
 
+ROLLOUT = f"transcript/sessions/2026/12/14/rollout-2026-12-14T10-00-00-{CLAUDE_ID}.jsonl"
+"""The conversation of the second agent program: the rollout of its thread (`archive.CODEX_KIND`)."""
+
+
+def codex_line(role: str | None = None, kind: str = "message") -> bytes:
+    payload: dict[str, Any] = {"type": kind} if role is None else {"type": kind, "role": role, "content": []}
+    return json.dumps({"type": "response_item", "payload": payload}).encode() + b"\n"
+
+
+CODEX_TURN = codex_line("user") + codex_line("assistant")
+
+
+def codex_archive(rollout: bytes, path: str = ROLLOUT, *extra: tuple[str, bytes | None]) -> bytes:
+    described = context_json(
+        agent_kind="codex-app-server", agent_version="codex-app-server-0.166.0", transcript_files=[path[11:]]
+    )
+    members: list[tuple[str, bytes | None]] = [
+        ("context.json", json.dumps(described).encode()),
+        ("transcript", None),
+        (path, rollout),
+        ("work", None),
+        ("work/notes.txt", b"hello"),
+    ]
+    return tar_bytes(members + list(extra))
+
+
+def test_the_second_programs_conversation_is_the_rollout_of_its_thread() -> None:
+    """ADR-1027, the owner's decision of 2026-12-14: an archive of the second program passes with its rollout as the
+    conversation - a `user` and an `assistant` message make the turn, and an assistant message with no tool call after
+    it is a final answer; the first program's records and its version rule do not apply."""
+    found = check(codex_archive(CODEX_TURN))
+    assert (found.agent_kind, found.claude_session_id, found.max_version) == ("codex-app-server", CLAUDE_ID, None)
+    assert found.turn_ended
+    assert not check(codex_archive(CODEX_TURN + codex_line(kind="function_call"))).turn_ended
+    after_output = CODEX_TURN + codex_line(kind="function_call") + codex_line(kind="function_call_output")
+    assert not check(codex_archive(after_output)).turn_ended
+    assert check(codex_archive(after_output + codex_line("assistant") + b"not json\n[1]\n")).turn_ended
+    for incomplete in (codex_line("user"), codex_line("assistant"), TURN, codex_line("developer") * 2):
+        with pytest.raises(ArchiveInvalid, match="context_incomplete"):
+            check(codex_archive(incomplete))
+    # another thread's rollout, or one outside its dated place, is no conversation of the archive
+    other = ROLLOUT.replace(CLAUDE_ID, "0b7e2c1d-4a5f-4e3b-8c9d-1e2f3a4b5c6d")
+    with pytest.raises(ArchiveInvalid, match="context_incomplete"):
+        check(codex_archive(codex_line("user"), ROLLOUT, (other, CODEX_TURN)))
+    undated = f"transcript/sessions/x/rollout-2026-12-14T10-00-00-{CLAUDE_ID}.jsonl"
+    with pytest.raises(ArchiveInvalid, match="context_incomplete"):
+        check(codex_archive(CODEX_TURN, undated))
+    # the first program's layout in an archive of the second program is no conversation either
+    with pytest.raises(ArchiveInvalid, match="context_incomplete"):
+        check(codex_archive(TURN, CONVERSATION))
+
+
+def test_the_line_rules_of_the_second_program() -> None:
+    assert archive.codex_line_facts(codex_line("user")) == (None, "user", False)
+    assert archive.codex_line_facts(codex_line("assistant")) == (None, "assistant", True)
+    for name in sorted(archive.CODEX_CALLS):
+        assert archive.codex_line_facts(codex_line(kind=name)) == (None, None, False)
+    for other in (codex_line("developer"), codex_line(kind="reasoning"), b'{"type":"response_item","payload":1}\n'):
+        assert archive.codex_line_facts(other) == (None, None, None)
+    assert archive.codex_line_facts(b"not json") == (None, None, None)
+    assert archive.codex_line_facts(b'{"type":"event_msg","payload":{"type":"message","role":"user"}}') == (
+        None,
+        None,
+        None,
+    )
+    first = check(make_archive())
+    assert archive.conversation_of(first, CONVERSATION)
+    assert not archive.conversation_of(first, ROLLOUT)
+
+
 def test_only_the_conversation_file_itself_counts_for_the_turn() -> None:
     """A turn in a subagent file or in another conversation's file does not make the archive complete."""
     sub = (f"transcript/projects/{SLUG}/{CLAUDE_ID}/subagents/agent-1.jsonl", TURN)

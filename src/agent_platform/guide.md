@@ -452,7 +452,21 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
-The main session and every subagent that names no model of its own run on the task's model.
+The main session and every subagent that names no model of its own run on the task's model - unless the task's owner
+set a model for their subagents (ADR-1032):
+
+```sh
+agent-platform settings set --subagent-model <model_id>   # your subagents run it when the main agent names no model
+agent-platform settings set --subagent-model default      # like the main agent again (the default)
+agent-platform status                                     # settings.subagent_model_id, next to settings.model_id
+```
+
+A subagent then runs that model before the task's model and your default; a `model_id` the main agent names in its
+`subagent.request` still comes first.
+On a task handled by an orchestrator session the setting is not used: its subagents keep the organization's
+`executor_model` and the rules below (ADR-1012).
+It is never replaced by another model: when no access of yours serves it, the subagent fails at its start and the
+request says that the model came from this setting.
 Every session is bound to
 its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
 a running one (`session show` names the binding).
@@ -1325,6 +1339,8 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
+agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
 agent-platform profile set --wg <wg_id> --name triage --operation github.get_issue --reads task
 agent-platform profile delete --wg <wg_id> --name triage         # --org <org_id> for an organization's profile
@@ -1365,6 +1381,10 @@ printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host ima
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
+agent-platform credentials provider list                            # OpenAI and Gemini access: version, usable (ADR-1027)
+printf '%s' "$KEY" | agent-platform credentials provider set --kind openai_api_key  # sealed to the central executors only
+agent-platform credentials provider check --kind openai_api_key     # the central executor tests it; --request <id>
+agent-platform credentials provider remove --kind openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync

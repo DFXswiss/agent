@@ -326,6 +326,13 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    owner sees it on the task.
    Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
    counted in `agent_auto_merge_total{result}`.
+   So is every new head or new first missing condition of a waiting
+   candidate, and a candidate whose facts could not be read once it starts to wait `unread` (event `waiting`, the
+   condition or `unread` as `reason`, attempt null): the task records why its candidate waits, and its sessions read it
+   from the task's audit (#1028 waited an hour on `guard` `missing`, while no approval gate judged its repository,
+   without such a record).
+   A link the workgroup holds (`workgroup_off`, `no_merge_account`) is no candidate: its
+   reason is only shown (§7), not recorded on the task.
 7. **Shown.**
    `GET /v1/workgroups/{wg}/pr-links`, the single link and `pr show` carry `auto_merge` (setting,
    whether it is in effect, state, reason, refusals, time); the web shows "Auto-merge: waiting - <reason>" on the

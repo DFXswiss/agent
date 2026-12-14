@@ -3,6 +3,7 @@
 // writer any more the error catalog's text, which names the repair (ADR-082 §9.14) - deleting or replacing it would
 // lose what `credentials rotate --force` re-signs -, for every other code the caller's `fallback`.
 import { useI18n } from '../../../i18n';
+import '../../../../core/i18n/lazy/credentials';
 
 export function useUnverifiable(): (code: string, fallback: string) => string {
   const { t, error } = useI18n();
