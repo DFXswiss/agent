@@ -7,9 +7,9 @@
 - `PUT /v1/tasks/{task}/model {model_id}` in the order of `agent_hub.models.choice.set_task_model`: an unknown task
   `404 not_found`; the task's owner only (`403 forbidden` for everyone else, also every other writer of its
   workgroup: the task runs on its owner's accesses); a model of the catalog (`hubfake.CATALOG_MODELS`) or null, else
-  `400 params_invalid` at `/model_id`; a chosen model (not null) behind the feature gate `task.model`
-  (`409 peer_outdated` with `detail.devices` while `HubFake.model_outdated` names devices, `HubFake.model_refused`);
-  then sets the row's `model_id`, records `(task, model_id)` in `ModelAccess.task_models` and answers `{}`;
+  `400 params_invalid` at `/model_id` (`HubFake.model_refused`; a device without the feature `task.model` refuses
+  nothing, ADR-641 section 2 as amended 2026-12-12); then sets the row's `model_id`, records `(task, model_id)` in
+  `ModelAccess.task_models` and answers `{}`;
 - `GET /v1/orgs/{org}/models` (`org:member`, else `404 not_found`): the answer stored for the org in
   `ModelAccess.models`, by default the caller's default and two empty lists.
 """

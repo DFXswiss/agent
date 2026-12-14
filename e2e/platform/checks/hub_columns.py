@@ -72,6 +72,9 @@ CATEGORIES: dict[str, str] = {
     "modes": "Working modes (ADR-098): the names and catalogue versions of the modes of a task, on or off, who chose "
     "them, how (web, tool, sentence, inherited), the operation and the originating task, who changed them when and "
     "why; the driver state (step name, counters, times); the settings only sealed",
+    "watchers": "Watchers and mentions of a task (ADR-906 section 9): who watches which task since when and why "
+    "(by choice, as creator, assignee or mentioned person), who ended a watch when; who was named as mentioned in "
+    "which event of which task by whom and when; a person's notification preferences per kind (switches)",
 }
 
 # Content type → SQL types it may have.
@@ -111,6 +114,9 @@ audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
   created_at:time expires_at:time ended_at:time pairing_id:uuid@agents
 central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
+renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
+  owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
+  confirmed_by:uuid outcome:code
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes
   created_at:time expires_at:time used_at:time pairing_id:uuid@agents
 community_epoch: community | epoch:number key_check:bytes created_by:uuid created_at:time
@@ -132,6 +138,8 @@ context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uu
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
 credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_at:time
+central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
+  ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time
 dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid expires_at:time
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
@@ -217,7 +225,7 @@ support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
   sealed:code@ciphertext linked_by:uuid@ids outcome:code outcome_at:time outcome_seen_at:time
 pr_link_watch: contexts | wg_id:uuid@ids epoch:number tag:code state:code conflict_key:code checked_at:time
-  polled_at:time conflict_since:time told_key:code told_at:time told_session_id:uuid@ids
+  polled_at:time conflict_since:time told_key:code told_at:time told_session_id:uuid@ids conflict_at:time reason:code
 pr_link_notice: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids conflict_key:code
   sealed:code@ciphertext created_at:time
 pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids
@@ -285,6 +293,9 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   completed_by:code moved_at:time move_after_turn:time
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
+task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time
+  ended_by:uuid
+task_mention: watchers | id:uuid org_id:uuid task_id:uuid event_id:uuid user_id:uuid by_id:uuid at:time
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
@@ -292,6 +303,8 @@ task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid ca
   wait_until:time
 task_counter: mainagents | org_id:uuid last:number
 task_transition: tasks | task_id:uuid seq:number state:code reason:code at:time by_id:uuid
+token_usage: metrics | slot:time session_id:uuid org_id:uuid user_id:uuid access:code model_id:code requests:number
+  input_tokens:number output_tokens:number cache_read_tokens:number cache_write_tokens:number cost_micro_usd:number
 usage_counter: metrics | session_id:uuid requests:number input_tokens:number output_tokens:number
   cache_read_tokens:number cache_write_tokens:number thinking_tokens:number cost_micro_usd:number cost_basis:code
   context_used_tokens:number context_window_tokens:number last_provider:code updated_at:time
@@ -323,7 +336,7 @@ charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time
   id_sig:bytes@logs id_invite_seq:number@logs
 user_settings: settings | user_id:uuid model_access:code model_id:code locale:code updated_at:time
-  fallback_own_to_dfx:flag fallback_operator_to_platform:flag theme:code
+  fallback_own_to_dfx:flag fallback_operator_to_platform:flag theme:code work_notifications:json@watchers
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid

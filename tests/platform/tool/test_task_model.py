@@ -202,33 +202,6 @@ def test_task_model_by_the_owner_only(tool: Tool, hub: HubFake, account: User, t
     assert model_access(hub).task_models == [(own, SONNET)]
 
 
-def test_choosing_a_model_waits_for_outdated_devices(tool: Tool, hub: HubFake, account: User) -> None:
-    """The feature gate `task.model` (ADR-641, `agent_hub.models.allowed.require_feature`): while a device of the org
-    has not announced it, choosing a model is `409 peer_outdated` naming the devices, as everywhere in the tool; a task
-    without a model and clearing a model pass (`window new --model`: `test_window.py`)."""
-    wg = default_wg(hub, account)
-    device = uuid7()
-    hub.model_outdated.append(device)
-    created = tool.run("task", "create", "--wg", wg, "--text", "Fix it", "--model", OPUS)[1]
-    assert (created["error"], created["hub_error"], created["devices"]) == ("hub_refused", "peer_outdated", [device])
-    assert "hub_error" in created["next"]
-    task = new_task(tool, wg)
-    assert hub.tasks[task]["task"]["model_id"] is None
-    changed = tool.run("task", "model", "--task", task, "--model", OPUS)[1]
-    assert (changed["hub_error"], changed["devices"]) == ("peer_outdated", [device])
-    assert tool.run("task", "model", "--task", task, "--model", "default")[1]["model_id"] is None
-    # task start --model: the model is refused before the start, so the task is not started
-    captured = tool.run("task", "capture", "--wg", wg, "--title", "Look at topic xy")[1]["task_id"]
-    started = tool.run("task", "start", "--task", captured, "--model", OPUS)[1]
-    assert (started["hub_error"], started["devices"]) == ("peer_outdated", [device])
-    assert _order(hub, captured) == ["model"]
-    assert hub.tasks[captured]["task"]["status"] == "todo"
-    # once the device announced it, the same choice goes through
-    hub.model_outdated.clear()
-    assert tool.run("task", "start", "--task", captured, "--model", OPUS)[1]["model_id"] == OPUS
-    assert _order(hub, captured) == ["model", "model", "prompt"]
-
-
 def test_model_refusal_maps_only_the_model_pointer() -> None:
     def refused(code: str, pointers: object) -> PlatformError:
         error = PlatformError("hub_refused", hub_error=code, status=400)
@@ -364,6 +337,72 @@ def test_models_prints_the_hubs_list(tool: Tool, hub: HubFake, account: User, tm
     ambiguous = tool.run("models")[1]
     assert (ambiguous["reason"], set(ambiguous["orgs"])) == ("org_ambiguous", {org, team})
     assert tool.run("models", "--org", team)[1]["org_id"] == team
+
+
+def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1027: a hub with `multi_agent` on names the provider family of every model and lists the relayed families'
+    models (`org-models.response.json`); the tool shows each model's family, null where the hub names none or a
+    malformed one."""
+    org = private_org(hub, account)
+    relayed = {
+        **MODEL,
+        "provider_family": "openai",
+        "model_id": "gpt-5.2-codex",
+        "label": "gpt-5.2-codex",
+        "context_window": 400000,
+        "max_output": None,
+        "price_per_mtok": None,
+        "available": False,
+        "state": "no_access",
+        "selectable": False,
+        "access": [
+            {"kind": kind, "available": False, "reason": reason, "until": None}
+            for kind, reason in (
+                ("subscription", "not_offered"),
+                ("operator", "not_offered"),
+                ("api_key", "no_access"),
+                ("platform", "not_offered"),
+            )
+        ],
+    }
+    model_access(hub).models[org] = {
+        **ANSWER,
+        "models": [
+            {**MODEL, "provider_family": "claude"},
+            relayed,
+            {**MODEL, "model_id": "claude-x-1", "provider_family": "Not a family!"},
+            {**MODEL, "model_id": "claude-x-2"},
+        ],
+    }
+    code, shown = tool.run("models", "--org", org)
+    assert code == 0, shown
+    assert [(row["model_id"], row["provider_family"]) for row in shown["models"]] == [
+        (OPUS, "claude"),
+        ("gpt-5.2-codex", "openai"),
+        ("claude-x-1", None),
+        ("claude-x-2", None),
+    ]
+    codex = shown["models"][1]
+    assert (codex["context_window"], codex["max_output"], codex["price_per_mtok"]) == (400000, None, None)
+    assert (codex["state"], codex["selectable"]) == ("no_access", False)
+    # the own accesses of a relayed family's model are that family's, never the Claude subscription or Anthropic key
+    assert [a["text"] for a in codex["access"]] == [
+        "your own subscription of the family openai: does not offer this model",
+        "the organization's DFX subscriptions: does not offer this model",
+        "your own API key of the family openai: you have no such access for tasks of this organization",
+        "DFX access over OpenRouter: does not offer this model",
+    ]
+    assert not any("Anthropic" in a["text"] or "Claude" in a["text"] for a in codex["access"])
+    # a model of the first program, with its family named or not, keeps the first program's words
+    for row in (shown["models"][0], shown["models"][3]):
+        assert [a["text"].split(":")[0] for a in row["access"]][:4] == [
+            "your own Claude subscription",
+            "the organization's DFX subscriptions",
+            "your own Anthropic API key",
+            "DFX access over OpenRouter",
+        ]
+    assert modelaccess.access_text("api_key", "openrouter") == "your own Anthropic API key"
+    assert modelaccess.access_text("api_key", "google") == "your own API key of the family google"
 
 
 def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, account: User) -> None:

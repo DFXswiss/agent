@@ -36,12 +36,23 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import customfields, labels, querydays, queryplan, sessions, taskquery, tickets, work
+from agent_platform import (
+    customfields,
+    issuetypes,
+    labels,
+    querydays,
+    queryplan,
+    sessions,
+    taskquery,
+    tickets,
+    work,
+    workflows,
+)
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import invalid, new_kind_events, posted
@@ -78,24 +89,66 @@ def parsed(text: str) -> dict[str, Any]:
         raise query_error(error.code, position=error.position) from None
 
 
-def names_of(account: Account, org: str) -> queryplan.Names:
-    """The names of the organization a query is resolved with, from its sealed profiles."""
+class _OnDemand(Mapping[str, Mapping[str, str]]):
+    """Tables of names of which some are read only when a query names a value of them (`later`): the names of the
+    statuses and resolutions of work management (`agent_platform.workflows`) cost a request per live workflow, and a
+    query that names none of them asks nothing of them."""
+
+    def __init__(self, ready: Mapping[str, Mapping[str, str]], later: Mapping[str, Callable[[], Mapping[str, str]]]):
+        self._tables = dict(ready)
+        self._later = later
+
+    def __getitem__(self, key: str) -> Mapping[str, str]:
+        if key not in self._tables:
+            self._tables[key] = self._later[key]()
+        return self._tables[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter({**self._later, **self._tables})
+
+    def __len__(self) -> int:
+        return len({**self._later, **self._tables})
+
+
+def names_of(account: Account, org: str, keys: Sequence[str] = ()) -> queryplan.Names:
+    """The names of the organization a query is resolved with, from its sealed profiles; `keys` are the keys the
+    query writes (`SEC-12`), resolved to their tasks only when a clause asks for them (ADR-906 section 2)."""
     tables = {
         "workgroups": account.names(org).workgroups,
         "topics": tickets.topics(account, org),
         "people": tickets.person_names(account, org),
         "labels": {label: str(found["name"]) for label, found in labels.labels(account, org).items()},
     }
-    return queryplan.Names(tables, customfields.definitions(account, org))
+    later = {
+        "statuses": lambda: workflows.status_names(account, org),
+        "resolutions": lambda: workflows.resolution_names(account, org),
+        "types": lambda: issuetypes.type_names(account, org),
+        "tasks": lambda: issuetypes.task_keys(account, org, keys),
+    }
+    return queryplan.Names(_OnDemand(tables, later), customfields.definitions(account, org))
 
 
 def planned(account: Account, org: str, text: str) -> queryplan.Plan:
     """The split query of a text for the organization (`query_invalid` otherwise)."""
     tree = parsed(text)
     try:
-        return queryplan.split(queryplan.resolve(tree, names_of(account, org)))
+        return queryplan.split(queryplan.resolve(tree, names_of(account, org, written_keys(tree))))
     except queryplan.PlanError as error:
         raise query_error(error.code, field=error.name) from None
+
+
+def written_keys(node: object) -> list[str]:
+    """Every key a parsed tree writes (`{"key": "SEC-12"}`), each once, in their order."""
+    found: list[str] = []
+    if isinstance(node, Mapping):
+        if isinstance(node.get("key"), str) and set(node) == {"key"}:
+            found.append(str(node["key"]))
+        for value in node.values():
+            found += written_keys(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += written_keys(value)
+    return list(dict.fromkeys(found))
 
 
 def tree_text(tree: Mapping[str, Any]) -> str:

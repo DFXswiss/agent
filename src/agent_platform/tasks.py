@@ -45,7 +45,9 @@ continues there or on another device by itself), `continued_from` when the sessi
 device failure (from the last synchronised checkpoint), and `text` saying both. Older hubs send neither field,
 and a malformed value counts as missing. When the row's `cut` is true (ADR-631 section 6 step 4) `continued_from` is a
 session whose turn was cut on a device short of room, and `text` names that move instead of a device failure; the
-web's twin follows with ADR-631's step 6.
+web's twin follows with ADR-631's step 6. When the row's `model_outdated` is true (ADR-641 section 2 as amended)
+`continued_from` is a session the hub ended because it waited to start on a device that does not run the task's chosen
+model, and `text` says the task continues on a device that runs it instead of a device failure.
 
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,
@@ -106,6 +108,7 @@ from agent_platform.modes import view as mode_view
 from agent_platform.orgs import VM_ID, device_assign, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
+from agent_platform.taskkeys import Keys
 from agent_platform.waiting import annotate
 from agent_platform.workvm import latest_runs
 from agent_runner.crypto.attachment import MAX_ATTACHMENTS
@@ -360,13 +363,18 @@ def _main_row(answer: dict[str, Any]) -> dict[str, Any] | None:
 def main_session(answer: dict[str, Any]) -> dict[str, Any] | None:
     """Device, VM, state, the hub's `running`, the model it runs on (`model_id`, ADR-641) and its binding (`binding`,
     `sessions.binding_of`, ADR-791) of the task's main session (`main_session_id` among `sessions`), None without
-    one."""
+    one; `combination_detail` only while the hub names the missing part of the task's combination (ADR-1027)."""
     session = _main_row(answer)
     if session is None:
         return None
     keys = ("session_id", "state", "running", "device_id", "vm_id")
     found = {key: session.get(key) for key in keys}
-    return {**found, "model_id": model_of(session.get("model_id")), "binding": binding_of(session)}
+    shown = {**found, "model_id": model_of(session.get("model_id")), "binding": binding_of(session)}
+    # ADR-1027 section 6: the missing part of the task's combination, as the hub names it (only while it is missing)
+    detail = session.get("combination_detail")
+    if isinstance(detail, str):
+        shown["combination_detail"] = detail
+    return shown
 
 
 def _time(value: object) -> str | None:
@@ -395,6 +403,9 @@ def device_failure(session: dict[str, Any] | None) -> dict[str, Any] | None:
     if origin is not None and session.get("cut") is True:
         # ADR-631 section 6 step 4: a move, not a device failure - the cut turn is repeated on a device with room
         notes.append(f"moved to a device with room; its cut turn continues there (from session {origin})")
+    elif origin is not None and session.get("model_outdated") is True:
+        # ADR-641 section 2 as amended: no device failure - the start waited on a device without the chosen model
+        notes.append(f"continued on a device that runs the task's chosen model (from session {origin})")
     elif origin is not None:
         notes.append(f"continued after a device failure (from session {origin})")
     return {"interrupted_since": since, "continued_from": origin, "text": "; ".join(notes)}
@@ -672,6 +683,13 @@ def _opened(
     return events, len(items) - len(events)
 
 
+def combination_of(row: dict[str, Any]) -> dict[str, Any]:
+    """`combination` of `task show` (ADR-1027): the agent program, provider family, access kind and model the task is
+    pinned to, as the hub answers it - only for a pinned task (the hub names none for another)."""
+    found = row.get("combination")
+    return {"combination": found} if isinstance(found, dict) else {}
+
+
 def task_show(account: Account, task: str, limit: int | None = None, before: int | None = None) -> dict[str, Any]:
     """The task row and its chat - the newest `limit` (default `SHOW_DEFAULT`) chat events below the position
     `before` (default: the newest), opened and verified, with `next_before` for the older ones - and where its main
@@ -705,7 +723,9 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "task": {
             **{key: row.get(key) for key in keys},
             "model_id": model_of(row.get("model_id")),
+            **combination_of(row),
             **agent_fields(agents, row),
+            **Keys(account).of(org, row),
             **ticket,
         },
         "runtime_s": runtime_seconds(row, time.time()),
@@ -813,6 +833,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
         rows, before = _rows(account, wg, {"state": query.state} if query.state else {}, extra)
         truncated = isinstance(before, str)
     topic_names = tickets.topics(account, org) if any(isinstance(r, dict) and r.get("topic_id") for r in rows) else {}
+    keys = Keys(account)
     tasks = [
         {
             "task_id": row.get("task_id"),
@@ -822,6 +843,7 @@ def _listed(account: Account, org: str, wg: str, query: ListQuery) -> tuple[list
             "title": named.titles.get(str(row.get("task_id"))),
             "model_id": model_of(row.get("model_id")),
             **agent_fields(named.agents, row),
+            **keys.of(org, row),
             **tickets.row_fields(row, topic_names),
             "created_at": row.get("created_at"),
             "last_activity_at": row.get("last_activity_at"),

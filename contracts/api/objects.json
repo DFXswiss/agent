@@ -139,6 +139,35 @@
         "theme": {
           "$ref": "#/$defs/theme",
           "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
+        },
+        "work_notifications": {
+          "type": "object",
+          "description": "the person's notification preferences per kind of work management (ADR-906 section 9; contracts/changes/WM-16a.md): one key per preference of the hub's notification kinds, true unless the person switched it off. Answered only while the feature work_management is on; absent from an older hub. Closed: a later package adds the property of its kind's key",
+          "properties": {
+            "assigned": {
+              "type": "boolean",
+              "description": "task.assigned"
+            },
+            "status": {
+              "type": "boolean",
+              "description": "task.status"
+            },
+            "changed": {
+              "type": "boolean",
+              "description": "task.changed"
+            },
+            "mentioned": {
+              "type": "boolean",
+              "description": "task.mentioned"
+            }
+          },
+          "required": [
+            "assigned",
+            "status",
+            "changed",
+            "mentioned"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -448,6 +477,95 @@
           "type": "integer",
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
+        },
+        "combination": {
+          "$ref": "#/$defs/agent_combination",
+          "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
+        },
+        "status_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the own status of the task in the workflow of its topic (ADR-906 section 1), as the row stores it: null is the default status of the category `status` in that workflow, also under the built-in default workflow; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "resolution_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the resolution of a completed task (ADR-906 section 1): null on a completed task is the built-in resolution, on any other task none; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "status_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the time of the task's last status change (ADR-906 section 1); only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "issue_type": {
+          "$ref": "../common.json#/$defs/issue_type",
+          "description": "the type of the task (ADR-906 section 2), task for every task that names none; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "type_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the own type of a task of the type custom, null otherwise; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "parent_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task one level above, of the same workgroup; null: a root; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the colour of an epic's badge, null on every other task; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "epic_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the epic of the task, derived from its parents when the row is read (its parent when that is an epic, for a sub-task its parent's parent); stored nowhere; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/task_key"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the current key of the task, null in a topic without keys; only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [
@@ -468,18 +586,227 @@
       ],
       "additionalProperties": false
     },
+    "agent_program": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex-app-server",
+        "antigravity-cli"
+      ],
+      "description": "ADR-1027: an agent program of the hub's one table"
+    },
+    "provider_family": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "openrouter",
+        "openai",
+        "google"
+      ],
+      "description": "ADR-1027 (ADR-791): a provider family"
+    },
+    "access_kind": {
+      "type": "string",
+      "enum": [
+        "subscription",
+        "api_key",
+        "platform"
+      ],
+      "description": "ADR-1027: an access kind"
+    },
+    "agent_model": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/model_id"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "ADR-1027: the model of a combination, null: the program's default"
+    },
+    "agent_combination": {
+      "type": "object",
+      "description": "ADR-1027: one combination of agent program, provider family and access kind of the hub's one table (agent_combinations of GET /v1/workgroups/{wg}), with the model (null: the program's default)",
+      "properties": {
+        "agent_program": {
+          "$ref": "#/$defs/agent_program"
+        },
+        "provider_family": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "access_kind": {
+          "$ref": "#/$defs/access_kind"
+        },
+        "model_id": {
+          "$ref": "#/$defs/agent_model"
+        }
+      },
+      "required": [
+        "agent_program",
+        "provider_family",
+        "access_kind",
+        "model_id"
+      ],
+      "additionalProperties": false
+    },
+    "agent_default": {
+      "type": "object",
+      "description": "ADR-1027: the default combination of a workgroup that its new tasks take at their creation, with who set it and when. The migrated default (no admin set one, ADR-1027 section 5) is agent_program claude-code with provider_family, access_kind, model_id, set_by and set_at null: the creator's current access, which the hub resolves at each task's creation and stores with the task",
+      "properties": {
+        "agent_program": {
+          "$ref": "#/$defs/agent_program"
+        },
+        "provider_family": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/provider_family"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "access_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/access_kind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model_id": {
+          "$ref": "#/$defs/agent_model"
+        },
+        "set_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent_program",
+        "provider_family",
+        "access_kind",
+        "model_id",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
+    "agent_combination_row": {
+      "type": "object",
+      "description": "ADR-1027: one allowed combination as GET /v1/workgroups/{wg} publishes the table: the device feature a device needs to run the program (null for the first program) and whether its family reaches its model only through the central relay",
+      "properties": {
+        "agent_program": {
+          "$ref": "#/$defs/agent_program"
+        },
+        "provider_family": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "access_kind": {
+          "$ref": "#/$defs/access_kind"
+        },
+        "runtime_feature": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "agent.codex-app-server",
+                "agent.antigravity-cli"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "relayed": {
+          "type": "boolean"
+        },
+        "held": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "owner_decision_open"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of openai and google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open). The client shows it and keeps no list of its own"
+        }
+      },
+      "required": [
+        "agent_program",
+        "provider_family",
+        "access_kind",
+        "runtime_feature",
+        "relayed",
+        "held"
+      ],
+      "additionalProperties": false
+    },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "watching": {
+          "type": "boolean",
+          "description": "whether the caller watches the task (ADR-906 section 9; contracts/changes/WM-16a.md)"
+        },
+        "children": {
+          "$ref": "objects.json#/$defs/task_children",
+          "description": "the progress of the task's children (ADR-906 section 2); every task of an answer has it while the hub serves work management"
         }
       },
       "required": [
         "task_id"
       ],
       "additionalProperties": false
+    },
+    "task_watcher": {
+      "type": "object",
+      "properties": {
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "source": {
+          "$ref": "../common.json#/$defs/watch_source"
+        }
+      },
+      "required": [
+        "user_id",
+        "since",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "one open watch of a task (ADR-906 section 9; contracts/changes/WM-16a.md): the person, since when and why"
     },
     "runtime_ms": {
       "anyOf": [
@@ -1095,6 +1422,10 @@
           "type": "boolean",
           "description": "with failover_of (ADR-631 section 6 step 4): failover_of names a session whose turn was cut on a device short of room; this session repeats that turn after a move, not after a device failure. Absent from older hubs."
         },
+        "model_outdated": {
+          "type": "boolean",
+          "description": "with failover_of (ADR-641 section 2 as amended, contracts/changes/TASK-MODEL-PLACEMENT.md): failover_of names a session the hub ended model_outdated - it waited to start on a device that does not run the task's chosen model when the model was chosen; this session continues it on a device that does, not after a device failure. Absent from older hubs."
+        },
         "recovery_of": {
           "anyOf": [
             {
@@ -1205,6 +1536,19 @@
             }
           ],
           "description": "the rights profile the session works with (ADR-094 section 1): its own, its ancestors' and its task's snapshot intersected, named after the innermost; null without any (every right). Absent from older hubs."
+        },
+        "combination_detail": {
+          "type": "string",
+          "enum": [
+            "device_runtime",
+            "credential",
+            "relay",
+            "feature_off",
+            "subagents",
+            "profile",
+            "restore"
+          ],
+          "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off; subagents, profile or restore for a session the further programs do not run yet, ADR-1027 section 13), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
         }
       },
       "required": [
@@ -2106,7 +2450,12 @@
         "subscription.attention",
         "task.reply",
         "skills.failed",
-        "monitor.alert"
+        "monitor.alert",
+        "host.waiting",
+        "task.assigned",
+        "task.status",
+        "task.changed",
+        "task.mentioned"
       ]
     },
     "notification_ref": {
@@ -2155,6 +2504,12 @@
           "description": "monitor.alert (ADR-940 section 7): the event of the monitor of task_id"
         },
         {
+          "type": "string",
+          "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?:([a-z][a-z0-9_]{0,62}(,[a-z][a-z0-9_]{0,62}){0,31}|[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$",
+          "maxLength": 2100,
+          "description": "the kinds of work management (ADR-906 section 9; contracts/changes/WM-16a.md): <by>:<what>, <by> the person who made the change (empty: no person did - the hub, an agent's session, a rule). task.assigned: <by>: ; task.status and task.changed: <by>:<names of the changed task fields, at most 32, separated by commas>; task.mentioned: <by>:<the event that holds the mention>"
+        },
+        {
           "type": "null"
         }
       ],
@@ -2192,6 +2547,19 @@
           },
           "required": [
             "prompt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "host.waiting (ADR-904 stage S4b): the host operation that waits for the owner's laptop bridge; no command, path or parameter",
+          "properties": {
+            "operation": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "operation"
           ],
           "additionalProperties": false
         },
@@ -2507,6 +2875,80 @@
             "event"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "by"
+          ],
+          "additionalProperties": false,
+          "description": "task.assigned (ADR-906 section 9): the person who assigned the task to the recipient, null when no person did"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "fields": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 32,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              }
+            }
+          },
+          "required": [
+            "by",
+            "fields"
+          ],
+          "additionalProperties": false,
+          "description": "task.status, task.changed (ADR-906 section 9): the person who changed the task (null: no person) and the names of the changed task fields, codes of the hub"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "by": {
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "event": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "by",
+            "event"
+          ],
+          "additionalProperties": false,
+          "description": "task.mentioned (ADR-906 section 9): the person who mentioned the recipient and the event that holds the mention (a prompt or a whiteboard entry of the task)"
         },
         {
           "type": "null"
@@ -4170,6 +4612,9 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "outcome": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -4180,6 +4625,10 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "watching_task_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
             }
           },
           "required": [
@@ -4237,8 +4686,15 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "watching_task_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
             }
           },
           "required": [
@@ -4281,6 +4737,9 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "outcome": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -4291,6 +4750,10 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "watching_task_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
             }
           },
           "required": [
@@ -4919,12 +5382,10 @@
         "via",
         "reading",
         "state",
-        "fable_state",
-        "mine",
-        "tasks"
+        "fable_state"
       ],
       "additionalProperties": false,
-      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use."
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
     },
     "subscription_need": {
       "type": "object",
@@ -5501,6 +5962,64 @@
             "conflict_since",
             "told_at",
             "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pr_untold": {
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "conflict",
+                "read",
+                "linked"
+              ],
+              "description": "what since is: the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it (conflict), the last report that read the link (read), or the link's creation without any report (linked); the hub's decision, which a client only shows (KONZEPT E-58)"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "unsealed",
+                "no_session",
+                "unplaced",
+                "device_away",
+                "session_ended",
+                "unreported",
+                "untold",
+                "unread",
+                "pending",
+                "unopened",
+                "owner_gone",
+                "no_owner",
+                "identity",
+                "not_connected",
+                "repo_not_allowed",
+                "quota",
+                "github",
+                "failed",
+                "handed",
+                "waiting",
+                "in_turn",
+                "keeper"
+              ]
+            }
+          },
+          "required": [
+            "since",
+            "basis",
+            "reason"
           ],
           "additionalProperties": false
         },
@@ -6746,6 +7265,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "outcome": {
                   "type": "null",
                   "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -6805,6 +7327,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 }
@@ -6840,6 +7365,9 @@
                 },
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
                 },
                 "outcome": {
                   "type": "null",
@@ -6896,6 +7424,372 @@
         "truncated",
         "tasks",
         "tasks_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_summary": {
+      "type": "object",
+      "description": "a workflow of an organization without its structure (ADR-906 section 1, hub.workflow): IDs, numbers and times only; its name is the sealed event workflow.profile of the same ref",
+      "properties": {
+        "workflow_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "raised by every change of the workflow; the expected_version of its next PUT"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the workflow is live"
+        },
+        "live_statuses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "the hub's number of the workflow's live statuses"
+        },
+        "live_transitions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "the hub's number of the workflow's live transitions"
+        },
+        "topics": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the hub's number of the topics that use the workflow"
+        }
+      },
+      "required": [
+        "workflow_id",
+        "version",
+        "created_by",
+        "created_at",
+        "archived_at",
+        "live_statuses",
+        "live_transitions",
+        "topics"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_status": {
+      "type": "object",
+      "description": "a status of a workflow (ADR-906 section 1, hub.workflow_status); its place in the list is its position",
+      "properties": {
+        "status_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "category": {
+          "$ref": "../common.json#/$defs/task_status",
+          "description": "the category of the status: one of the three status codes of a task; set once"
+        },
+        "category_default": {
+          "type": "boolean",
+          "description": "true: the default status of its category in this workflow (exactly one per category, set when the workflow is created, never archived); a task whose status_id is null stands in it"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the status is live"
+        }
+      },
+      "required": [
+        "status_id",
+        "category",
+        "category_default",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_transition": {
+      "type": "object",
+      "description": "a transition of a workflow (ADR-906 section 1, hub.workflow_transition); its place in the list is its position",
+      "properties": {
+        "transition_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from_status_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null: from every status"
+        },
+        "to_status_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/workflow_condition"
+          },
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the transition is live"
+        }
+      },
+      "required": [
+        "transition_id",
+        "from_status_id",
+        "to_status_id",
+        "conditions",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "workflow": {
+      "type": "object",
+      "description": "a workflow of an organization with every stored status and transition in their order, archived ones included (ADR-906 section 1)",
+      "properties": {
+        "workflow_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "raised by every change of the workflow; the expected_version of its next PUT"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the workflow is live"
+        },
+        "live_statuses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "the hub's number of the workflow's live statuses"
+        },
+        "live_transitions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "the hub's number of the workflow's live transitions"
+        },
+        "topics": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the hub's number of the topics that use the workflow"
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/workflow_status"
+          },
+          "minItems": 3,
+          "maxItems": 100
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/workflow_transition"
+          },
+          "minItems": 0,
+          "maxItems": 400
+        }
+      },
+      "required": [
+        "workflow_id",
+        "version",
+        "created_by",
+        "created_at",
+        "archived_at",
+        "live_statuses",
+        "live_transitions",
+        "topics",
+        "statuses",
+        "transitions"
+      ],
+      "additionalProperties": false
+    },
+    "resolution": {
+      "type": "object",
+      "description": "a resolution of an organization (ADR-906 section 1, hub.resolution); its name is the sealed event resolution.profile of the same ref",
+      "properties": {
+        "resolution_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the resolution is live"
+        }
+      },
+      "required": [
+        "resolution_id",
+        "position",
+        "created_by",
+        "created_at",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "topic_work": {
+      "type": "object",
+      "description": "what the hub holds about a topic (ADR-906 section 1, hub.topic_workflow). Closed; the packages of the data add its fields.",
+      "properties": {
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "workflow_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the workflow the topic uses; null: the built-in default workflow"
+        },
+        "keys": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/topic_keys"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the start of the topic's keys (ADR-906 section 2), null before; answered by the read of one topic, GET /v1/orgs/{org}/topics/{topic}/work"
+        }
+      },
+      "required": [
+        "topic_id",
+        "workflow_id"
+      ],
+      "additionalProperties": false
+    },
+    "task_move": {
+      "type": "object",
+      "description": "one move a task may take now (ADR-906 section 1): judged by the hub, so no client judges a transition",
+      "properties": {
+        "transition_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the transition the hub would take; null under the built-in default workflow, which has no rows"
+        },
+        "to_status_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the status the move leads to; null under the built-in default workflow: the default status of `category`"
+        },
+        "category": {
+          "$ref": "../common.json#/$defs/task_status"
+        },
+        "blocked_by": {
+          "type": "array",
+          "description": "the conditions of the transition that fail for the task as it is now; empty: the move passes",
+          "items": {
+            "type": "object",
+            "properties": {
+              "condition": {
+                "$ref": "../common.json#/$defs/workflow_condition"
+              },
+              "field": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the field of PUT /v1/tasks/{task}/fields whose value in the same request can satisfy the condition; null: nothing of the request can"
+              }
+            },
+            "required": [
+              "condition",
+              "field"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "transition_id",
+        "to_status_id",
+        "category",
+        "blocked_by"
       ],
       "additionalProperties": false
     },
@@ -7297,6 +8191,229 @@
         "until",
         "allow",
         "decided_at"
+      ],
+      "additionalProperties": false
+    },
+    "issue_type_own": {
+      "type": "object",
+      "description": "an own issue type of an organization (ADR-906 section 2, hub.issue_type); its name is the sealed event type.profile of the same ref",
+      "properties": {
+        "type_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "level": {
+          "$ref": "../common.json#/$defs/issue_level"
+        },
+        "icon": {
+          "$ref": "../common.json#/$defs/issue_icon"
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/label_color"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the colour name of the type, null: none"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the type is live"
+        }
+      },
+      "required": [
+        "type_id",
+        "level",
+        "icon",
+        "color",
+        "created_by",
+        "created_at",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "issue_type_built_in": {
+      "type": "object",
+      "description": "a built-in issue type (ADR-906 section 2): its code, its fixed level and its icon; its name is the client's",
+      "properties": {
+        "issue_type": {
+          "type": "string",
+          "enum": [
+            "epic",
+            "story",
+            "task",
+            "bug",
+            "subtask"
+          ]
+        },
+        "level": {
+          "$ref": "../common.json#/$defs/issue_level"
+        },
+        "icon": {
+          "$ref": "../common.json#/$defs/issue_icon"
+        }
+      },
+      "required": [
+        "issue_type",
+        "level",
+        "icon"
+      ],
+      "additionalProperties": false
+    },
+    "topic_type_entry": {
+      "type": "object",
+      "description": "one entry of the list of the types a topic offers (ADR-906 section 2, hub.topic_type)",
+      "properties": {
+        "issue_type": {
+          "$ref": "../common.json#/$defs/issue_type"
+        },
+        "type_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the own type of an entry custom, null for a built-in type"
+        },
+        "hidden": {
+          "type": "boolean",
+          "description": "true: offered no more; the tasks that hold it keep it"
+        }
+      },
+      "required": [
+        "issue_type",
+        "type_id",
+        "hidden"
+      ],
+      "additionalProperties": false
+    },
+    "topic_types": {
+      "type": "object",
+      "description": "the types a topic offers (ADR-906 section 2), in the order of its list; listed false: the topic has no list and offers the five built-in types",
+      "properties": {
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "listed": {
+          "type": "boolean"
+        },
+        "types": {
+          "type": "array",
+          "maxItems": 105,
+          "items": {
+            "$ref": "objects.json#/$defs/topic_type_entry"
+          }
+        },
+        "offered": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 105,
+          "description": "the hub's number of the types it offers"
+        },
+        "hidden": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 104,
+          "description": "the hub's number of the types it hides"
+        }
+      },
+      "required": [
+        "topic_id",
+        "listed",
+        "types",
+        "offered",
+        "hidden"
+      ],
+      "additionalProperties": false
+    },
+    "topic_keys": {
+      "type": "object",
+      "description": "the start of a topic's keys (ADR-906 section 2, hub.topic_key_counter): who started them, when, and how many tasks the start named with their numbers; it names no last number",
+      "properties": {
+        "started_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "started_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "adopted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2000
+        }
+      },
+      "required": [
+        "started_by",
+        "started_at",
+        "adopted"
+      ],
+      "additionalProperties": false
+    },
+    "task_key": {
+      "type": "object",
+      "description": "the current key of a task (ADR-906 section 2, hub.task_key): its topic and the hub's number; the prefix is the newest topic.key event of the topic, so the client composes <prefix>-<number>",
+      "properties": {
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "$ref": "../common.json#/$defs/task_key_number"
+        }
+      },
+      "required": [
+        "topic_id",
+        "number"
+      ],
+      "additionalProperties": false
+    },
+    "task_children": {
+      "type": "object",
+      "description": "the progress of a task's children (ADR-906 section 2), counted by the hub over the children the caller reads (a tree lives in one workgroup)",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "todo": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "inProgress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "completed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 500
+        }
+      },
+      "required": [
+        "total",
+        "todo",
+        "inProgress",
+        "completed"
       ],
       "additionalProperties": false
     }

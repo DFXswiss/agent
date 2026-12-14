@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-unarchive.response.json",
+  "title": "POST /v1/orgs/{org}/workflows/{workflow}/unarchive response",
+  "description": "The stored workflow after the change.",
+  "type": "object",
+  "properties": {
+    "workflow": {
+      "$ref": "objects.json#/$defs/workflow"
+    }
+  },
+  "required": [
+    "workflow"
+  ],
+  "additionalProperties": false
+}

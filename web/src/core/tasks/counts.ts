@@ -4,8 +4,8 @@
 // `GET /v1/me/tasks/counts` leaving out the organizations not listed (`exclude_org`: not verified or not chosen by a
 // view, `countsScope`); of the workgroups a view chose
 // one workgroup from its organization's route, several from `GET /v1/me/tasks/counts?wg=…` – always counted by the hub
-// (HOME-TOTALS, rule E-58). The hub filters of the list apply (state, person, topic); each group of counters ignores
-// its own filter, so a click on a counter gives that many rows. The sealed filters (title search, "only mine", GitHub
+// (HOME-TOTALS, rule E-58). The hub filters of the list apply (state, person, topic, "My tasks"); each group of counters
+// ignores its own filter, so a click on a counter gives that many rows. The sealed filters (title search, GitHub
 // organisation and repository) narrow only the list, never the counters.
 import { isRecord } from '../registry';
 import { HubError } from '../net/signedFetch';
@@ -112,16 +112,16 @@ export async function loadCounts(
 
 /**
  * A selector of what the counters depend on among the loaded rows of the workgroups in `key` (IDs joined by commas):
- * each row's ID, state, status and urgency. A text, so it changes only when a row appears or one of these changes (a
- * live row frame; the task state moves a task between the overviews), and the counters are loaded again then – not on
- * every page of the list.
+ * each row's ID, state, status, urgency and person. A text, so it changes only when a row appears or one of these
+ * changes (a live row frame; the task state moves a task between the overviews, the person into or out of "My tasks"
+ * and the counters by person), and the counters are loaded again then – not on every page of the list.
  */
 export function selectCountsSignature(key: string): (state: StoreState) => string {
   const wgs = new Set(key === '' ? [] : key.split(','));
   return (state) =>
     Object.values(state.tasks.tasks)
       .filter((row) => wgs.has(row.wg_id))
-      .map((row) => `${row.task_id}:${row.state}:${rowStatus(row)}:${row.urgency ?? 'normal'}`)
+      .map((row) => `${row.task_id}:${row.state}:${rowStatus(row)}:${row.urgency ?? 'normal'}:${row.assignee_id ?? ''}`)
       .sort()
       .join();
 }

@@ -524,6 +524,8 @@ def test_session_allowed_is_unchanged() -> None:
         ("guide",),
         ("search",),
         ("status",),
+        ("org", "list"),
+        ("wg", "list"),
         ("task", "create"),
         ("task", "capture"),
         ("task", "start"),

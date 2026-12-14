@@ -8,7 +8,7 @@ from typing import Any
 from agent_runner.crypto.ids import uuid7
 from agent_runner.sessions import records
 from agent_runner.sessions.desired import Desired
-from agent_runner.subagents.controller import SETTLE_S
+from agent_runner.subagents.controller import FRESH_S, SETTLE_S
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import desired as main_desired
@@ -40,6 +40,36 @@ def test_children_the_hub_stops_or_no_longer_lists_are_stopped(rig: Rig) -> None
         assert (await found.stored(first)).state == "stopped"
         assert (await found.stored(second)).state == "stopped"
         assert sorted(controls(found)) == sorted([(first, "stop"), (second, "stop")])
+
+    run(rig, body)
+
+
+def test_a_child_the_hub_ended_for_the_tasks_model_is_stopped_after_fresh_s_and_read_stopped(rig: Rig) -> None:
+    """ADR-641 section 2 as amended: the hub ended a child that waited to start on this outdated device
+    (`failed`/`model_outdated`, `agent_hub.models.choice.replace_outdated`) and no longer lists it, but this device had
+    already begun it. The reconcile leaves it running until `FRESH_S` after its creation (a stale desired state may
+    predate its start), then stops it; the parent's `get_subagent_result`, answered from this device's store, reads it
+    `stopped` once its end settled (`SETTLE_S`) - the parent sees it ended and may ask again."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child = await working_child(found)
+        created = (await found.stored(child)).created_at.timestamp()
+        found.advance(created + FRESH_S - 1 - found.controller.wall())
+        await found.controller.reconcile(await parents(found, parent), Book())
+        await found.service.idle()
+        assert controls(found) == []
+        assert (await found.read(parent, {"session_id": child}))["result"]["state"] == "working"
+        found.advance(1)  # `FRESH_S` after its creation
+        await found.controller.reconcile(await parents(found, parent), Book())
+        await found.service.idle()
+        assert controls(found) == [(child, "stop")]
+        assert (await found.stored(child)).state == "stopped"
+        # the read answers `stopping` until the end has settled (`SETTLE_S`, its last records), then `stopped`
+        assert (await found.read(parent, {"session_id": child}))["result"]["state"] == "stopping"
+        found.env.clock.now += SETTLE_S  # the controller's own clock
+        await found.controller.tick()
+        assert (await found.read(parent, {"session_id": child}))["result"]["state"] == "stopped"
 
     run(rig, body)
 

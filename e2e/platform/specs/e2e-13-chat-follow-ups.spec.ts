@@ -2,7 +2,8 @@
 // write and read a file in its workspace and answer; the chat shows the prompt, the tool summaries, the file change
 // and the answers in order. With a short idle interval the idle session is suspended (unit stopped, transcript kept);
 // a follow-up from the chat resumes it with `--resume`: the model double sees the earlier turn in the request and the
-// hub the transitions `suspended` → `resuming` → `working`. The hub side holds none of the texts (plaintext scan).
+// hub the transitions `suspended` → `resuming` → `working`. The hub side holds none of the texts (plaintext scan), and
+// the decrypted tool and file events hold no content of the file (owner decision of 2026-12-12).
 // Runs on T1 and T2.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -17,6 +18,7 @@ import {
   sendPrompt,
   taskBodies,
   transitions,
+  uuid,
 } from '../fixtures/platform.ts';
 
 const scenario: unknown = JSON.parse(
@@ -84,6 +86,20 @@ test('@E2E-13 @R-6.3 @R-6.10 @R-P.5 @needs-vm the chat shows prompts, tools, fil
       ['Write', false],
       ['Read', false],
     ]);
+    // The hub stores no copy of the file (owner decision of 2026-12-12): the file change has no patch, the Write and
+    // the Read keep the path and line counts only, and the runner marked both kinds as reduced.
+    for (const file of files) expect(file).not.toHaveProperty('patch');
+    expect(JSON.stringify(tools)).not.toContain('kz13-file-q8v2r6t1');
+    expect(tools.map((tool) => [tool.result_summary, typeof tool.result_lines])).toEqual([
+      ['', 'number'],
+      ['', 'number'],
+    ]);
+    expect(
+      await orchestrator.hubQuery<{ ref: string }>(
+        `SELECT DISTINCT ref FROM hub.event WHERE task_id = '${uuid(task)}'
+           AND kind IN ('session.tool', 'session.file')`,
+      ),
+    ).toEqual([{ ref: 'content-free:1' }]);
 
     // Idle → suspended after the short idle interval (unit stopped, transcript kept).
     const [session] = await mainSessions(orchestrator, task);

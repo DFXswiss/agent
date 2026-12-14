@@ -360,7 +360,7 @@ export function DevicesScreen() {
           {t('devices.empty')}
         </p>
       )}
-      <PagedNotes list={hub} shown={rows.length} note="devices.truncated" rows="devices.list" testId="devices" />
+      <PagedNotes list={hub} note="devices.truncated" testId="devices" />
       <DeviceList
         items={items}
         actions={monitoring.actions}

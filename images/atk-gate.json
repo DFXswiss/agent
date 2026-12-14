@@ -1,0 +1,14 @@
+{
+  "codex_app_server": {
+    "capability": "codex-app-server-0.166.0",
+    "sha256": "94eb707605ec2646b2e05b7edf7c4e7b3ccf02b16237c34ae9beb8cfb7f810a9",
+    "passed": false,
+    "run": null
+  },
+  "antigravity_cli": {
+    "capability": "antigravity-cli-1.5.30",
+    "sha256": "7e03cd5ba796e4ee2c961e3085a1fe6561e7bb554e5f27f4c7535171c33ed192",
+    "passed": false,
+    "run": null
+  }
+}

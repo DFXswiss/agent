@@ -13,7 +13,7 @@ import pytest
 
 from agent_runner.credentials import cache
 from agent_runner.github.device_flow import OAUTH_SCOPES
-from agent_runner.sync.ws import features
+from agent_runner.sync.ws import CENTRAL_FEATURES, features
 
 from ..credentials.kit import ALICE, CLIENT_ID, Env
 from .conftest import GitHub
@@ -45,9 +45,12 @@ ANNOUNCED = (
     "telegram",
     "model.access_order",
     "orchestrator.lookups",
+    "model.relay",
+    "central.repo_overview",
 )
 """What every device announces before its GitHub ways (`github.app`: ADR-681; `terminal`, `terminal.files`: ADR-544;
-`task.model`: ADR-641; `telegram`: ADR-706; `model.access_order`: ADR-818; `orchestrator.lookups`: ADR-912)."""
+`task.model`: ADR-641; `telegram`: ADR-706; `model.access_order`: ADR-818; `orchestrator.lookups`: ADR-912;
+`model.relay`: ADR-538 section 3a; `central.repo_overview`: ADR-1035)."""
 
 
 def authorize(github: GitHub) -> Callable[[int], None]:
@@ -139,4 +142,4 @@ def test_a_body_outside_the_contract_is_upstream_error(store_dsn: str, github: G
 )
 def test_the_live_channel_announces_the_github_ways(config: object, found: tuple[str, ...]) -> None:
     context = SimpleNamespace() if config is None else SimpleNamespace(config=config)
-    assert features(context) == found
+    assert features(context) == (*found, *CENTRAL_FEATURES)  # every runner of ADR-538 step P2 ends with them

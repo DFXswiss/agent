@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ADR-1010 (cost monitoring, 03-api.md section 4.11b): the organization's real and computed costs over a span per type, model, responsible person, bucket and task, and one person's tasks; only while the feature cost_monitoring is on.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.11b"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/costs/people/{user}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.11b"
+    }
+  ]
+}

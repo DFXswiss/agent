@@ -74,11 +74,12 @@ def setup(real: RealHub) -> tuple[Person, str, str, str]:
 def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: RealHub, relayed: Any) -> None:
     ada, org, wg, task = setup(real)
     # the real hub is a local one: work management is on (`features.json`)
-    assert real.harness.config.features == features.Switches("local", frozenset({"work_management"}))
+    assert real.harness.config.features.enabled("work_management")
+    assert real.harness.config.features.enabled("multi_agent")
     account = Account.open(Home.from_env(ada.tool.env))
     try:
         # the agent's signed request reaches the anonymous route, and the signed client verified the answer
-        assert account.call("GET", work.CONFIG)["features"] == {"work_management": True}
+        assert account.call("GET", work.CONFIG)["features"]["work_management"] is True
         assert work.enabled(account)
         work.require(account)
 
@@ -88,10 +89,13 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
                 "readers": found.call("GET", f"/v1/workgroups/{wg}/tasks")["readers"],
             }
 
-        # the two task answers carry the per-reader object of a hub that has the feature on
+        # the two task answers carry the per-reader object of a hub that has the feature on (`watching`: Ada created
+        # the task and watches it from then on, ADR-906 section 9; `children`: the progress of its sub-tasks, none
+        # here, ADR-906 section 2)
+        children = {"total": 0, "todo": 0, "inProgress": 0, "completed": 0}
         assert work.command(read)(account, None, None) == {
-            "reader": {"task_id": task},
-            "readers": [{"task_id": task}],
+            "reader": {"task_id": task, "watching": True, "children": children},
+            "readers": [{"task_id": task, "watching": True, "children": children}],
         }
 
         # on, a `404` is what the hub says - a path no route serves, with and without a query - never the switch
@@ -129,7 +133,7 @@ def test_off_a_command_ends_with_the_sentence_before_its_work(real_off: RealHub,
 
     account = Account.open(Home.from_env(ada.tool.env))
     try:
-        assert account.call("GET", work.CONFIG)["features"] == {"work_management": False}
+        assert account.call("GET", work.CONFIG)["features"]["work_management"] is False
         assert not work.enabled(account)
         with pytest.raises(PlatformError) as error:
             work.command(never)(account, None, None)

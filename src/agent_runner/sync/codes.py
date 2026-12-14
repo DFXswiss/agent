@@ -23,6 +23,8 @@ HUB_ERROR_CODES = frozenset(
         "claim_invalid",
         "client_data_invalid",
         "client_outdated",
+        "combination_fixed",
+        "combination_unavailable",
         "community_epoch_exists",
         "community_muted",
         "community_no_key",
@@ -131,6 +133,8 @@ ITEM_KINDS = (
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
+    "relay_key",
 )
 """Outbox item kinds in the order of `contracts/enums/outbox-item-kinds.json` (= the CHECK of `runner.outbox`)."""
 

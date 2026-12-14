@@ -21,10 +21,25 @@ from agent_runner.sync import ws as ws_module
 from agent_runner.sync.extensions import HeartbeatSection
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
-from agent_runner.sync.ws import EARLY_BEAT_S, HEARTBEAT_S, NAME_HEADER, WsClient, name_headers
+from agent_runner.sync.ws import (
+    CENTRAL_FEATURES,
+    CODEX_APP_SERVER,
+    EARLY_BEAT_S,
+    FEATURES,
+    HEARTBEAT_S,
+    NAME_HEADER,
+    WsClient,
+    connection_features,
+    name_headers,
+)
+from agent_runner.vm import golden, records
 
 from .conftest import Harness, run
 from .test_outbox import fixture_body
+
+ANNOUNCED = (*FEATURES, *CENTRAL_FEATURES)
+"""What every runner of this release announces before its attested runtimes (ADR-538: `CENTRAL_FEATURES` close the
+list of `features`)."""
 
 PROBE_CONNECT = """
 from agent_runner.sync.extensions import ConnectHook
@@ -76,6 +91,7 @@ SECTIONS = [HeartbeatSection("vms", vms), HeartbeatSection("sessions", sessions)
 """
 
 SCOPE = "0190f000-0000-7000-8000-000000000001"
+CODEX_MODEL = "openai/gpt-codex"
 
 
 async def until(condition: Callable[[], bool], seconds: float = 10.0) -> None:
@@ -89,6 +105,57 @@ def probe_package(area_package: Callable[[dict[str, str]], str]) -> str:
     return area_package(
         {"probe/connect.py": PROBE_CONNECT, "probe/hints.py": PROBE_HINTS, "probe/heartbeat.py": PROBE_HEARTBEAT}
     )
+
+
+def configured_catalog(root: Path, *, route: object) -> Path:
+    default_root = golden.default_root()
+    assert default_root is not None
+    source = default_root / "src" / "agent_runner" / "model" / "model-catalog.json"
+    data = json.loads(source.read_text(encoding="utf-8"))
+    data["models"][CODEX_MODEL] = {"context_window": 200_000, "max_output": 100_000}
+    data["access"]["openai_api_key"] = route
+    path = root / "model-catalog.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def configure_codex(env: Any, root: Path, catalog: Path | None) -> None:
+    env.context.config = SimpleNamespace(
+        home=root,
+        model_catalog=catalog,
+        golden_template=None,
+        github_oauth_client_id=None,
+        github_client_id=None,
+        operator_github_token_file=None,
+    )
+
+
+async def add_ready_golden(env: Any, version: str, lima_name: str) -> None:
+    async with env.pool.connection() as conn, conn.transaction():
+        await conn.execute("UPDATE runner.golden SET state = 'retired' WHERE state = 'ready'")
+        await conn.execute(
+            "INSERT INTO runner.golden"
+            " (version, lima_name, claude_version, guest_version, image_digest, built_at, state)"
+            " VALUES (%s, %s, 'test', 'test', 'sha256:test', now(), 'ready')",
+            (version, lima_name),
+        )
+
+
+def write_codex_receipt(root: Path, version: str, lima_name: str, *, attestation: object | None = None) -> Path:
+    source = golden.load_source()
+    capability = attestation
+    if capability is None:
+        capability = {
+            "capability": f"codex-app-server-{source.versions['codex']}",
+            "sha256": source.versions["codex_tarball_sha256"],
+        }
+    records = root / "golden"
+    records.mkdir(parents=True, exist_ok=True)
+    path = records / f"{version}.json"
+    # the build's record that the program's attack-suite gate passed for exactly this attestation (ADR-021)
+    build = {"codex_app_server": capability, golden.ATK_PASSED: {"codex_app_server": capability}}
+    path.write_text(json.dumps({"version": version, "lima_name": lima_name, "build": build}), encoding="utf-8")
+    return path
 
 
 def test_session_order_heartbeat_and_hint_dispatch(
@@ -133,7 +200,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
-                "model.access_order,orchestrator.lookups"
+                "model.access_order,orchestrator.lookups,model.relay,central.repo_overview,central.requests,"
+                "central.measurement"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -184,6 +252,144 @@ def test_a_slow_hint_handler_never_holds_the_reading(
             context.stopping.set()  # the daemon stops: the waiting handler is cancelled
             await asyncio.wait_for(task, 10)
             assert ("slow done", 2) not in context.order
+
+    run(body)
+
+
+def test_codex_feature_tracks_the_attested_current_ready_golden_on_reconnect(harness: Harness, tmp_path: Path) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            catalog = configured_catalog(tmp_path, route={"default": CODEX_MODEL, "allowed": [CODEX_MODEL]})
+            configure_codex(env, tmp_path, catalog)
+            await add_ready_golden(env, "ready-codex", "golden-ready-codex")
+            write_codex_receipt(tmp_path, "ready-codex", "golden-ready-codex")
+
+            task = asyncio.ensure_future(env.sync.ws.run(env.context.stopping))
+            await until(lambda: len(env.hub.ws_features) == 1)
+            first_features = env.hub.ws_features[0]
+            assert first_features is not None
+            assert first_features.split(",") == [*ANNOUNCED, CODEX_APP_SERVER]
+
+            await add_ready_golden(env, "ready-older", "golden-ready-older")
+            write_codex_receipt(tmp_path, "ready-older", "golden-ready-older", attestation={"capability": "old"})
+            env.hub.to_send.put_nowait(None)
+            await until(lambda: len(env.hub.ws_features) == 2)
+            second_features = env.hub.ws_features[1]
+            assert second_features is not None
+            assert second_features.split(",") == list(ANNOUNCED)
+            env.context.stopping.set()
+            await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing",
+        "malformed",
+        "not_object",
+        "missing_build",
+        "manual_flag",
+        "old_release",
+        "wrong_archive",
+        "wrong_version",
+        "wrong_record",
+        "unsafe_version",
+    ],
+)
+def test_codex_feature_omits_unattested_ready_records(harness: Harness, tmp_path: Path, case: str) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            catalog = configured_catalog(tmp_path, route={"default": CODEX_MODEL, "allowed": [CODEX_MODEL]})
+            configure_codex(env, tmp_path, catalog)
+            version = ".." if case == "unsafe_version" else f"ready-{case}"
+            lima_name = f"golden-ready-{case}"
+            await add_ready_golden(env, version, lima_name)
+            if case not in {"missing", "unsafe_version"}:
+                path = write_codex_receipt(tmp_path, version, lima_name)
+                if case == "malformed":
+                    path.write_text("{", encoding="utf-8")
+                elif case == "not_object":
+                    path.write_text("[]", encoding="utf-8")
+                elif case == "missing_build":
+                    path.write_text(json.dumps({"version": version, "lima_name": lima_name}), encoding="utf-8")
+                elif case == "manual_flag":
+                    write_codex_receipt(tmp_path, version, lima_name, attestation=True)
+                elif case == "old_release":
+                    source = golden.load_source()
+                    write_codex_receipt(
+                        tmp_path,
+                        version,
+                        lima_name,
+                        attestation={
+                            "capability": "codex-app-server-0.0.0",
+                            "sha256": source.versions["codex_tarball_sha256"],
+                        },
+                    )
+                elif case == "wrong_archive":
+                    source = golden.load_source()
+                    write_codex_receipt(
+                        tmp_path,
+                        version,
+                        lima_name,
+                        attestation={
+                            "capability": f"codex-app-server-{source.versions['codex']}",
+                            "sha256": "0" * 64,
+                        },
+                    )
+                elif case == "wrong_version":
+                    document = json.loads(path.read_text(encoding="utf-8"))
+                    document["version"] = "another-ready-version"
+                    path.write_text(json.dumps(document), encoding="utf-8")
+                elif case == "wrong_record":
+                    document = json.loads(path.read_text(encoding="utf-8"))
+                    document["lima_name"] = "another-golden"
+                    path.write_text(json.dumps(document), encoding="utf-8")
+            assert await connection_features(env.context) == ANNOUNCED
+
+    run(body)
+
+
+def test_codex_feature_without_a_store_keeps_ordinary_features() -> None:
+    config = SimpleNamespace(
+        github_oauth_client_id=None,
+        github_client_id=None,
+        operator_github_token_file=None,
+    )
+    context = SimpleNamespace(config=config, pool=None)
+    assert run(lambda: connection_features(context)) == ANNOUNCED
+
+
+def test_codex_feature_without_a_ready_golden_keeps_ordinary_features(harness: Harness, tmp_path: Path) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            catalog = configured_catalog(tmp_path, route={"default": CODEX_MODEL, "allowed": [CODEX_MODEL]})
+            configure_codex(env, tmp_path, catalog)
+            assert await connection_features(env.context) == ANNOUNCED
+
+    run(body)
+
+
+@pytest.mark.parametrize("route", [None, {"default": None, "allowed": []}, [], "invalid_json"])
+def test_codex_feature_follows_the_attested_receipt_whatever_the_catalog_says(
+    harness: Harness, tmp_path: Path, route: object
+) -> None:
+    """Rule E-71: the device announces what it can run - the attested runtime of its ready golden -, never a policy of
+    its catalog; whether Codex is offered is the hub's decision (ADR-431)."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            if route == "invalid_json":
+                malformed_catalog = tmp_path / "model-catalog.json"
+                malformed_catalog.write_text("{", encoding="utf-8")
+                catalog: Path | None = malformed_catalog
+            else:
+                catalog = None if route is None else configured_catalog(tmp_path, route=route)
+            configure_codex(env, tmp_path, catalog)
+            await add_ready_golden(env, "ready-route", "golden-ready-route")
+            write_codex_receipt(tmp_path, "ready-route", "golden-ready-route")
+            assert await connection_features(env.context) == (*ANNOUNCED, ws_module.CODEX_APP_SERVER)
 
     run(body)
 
@@ -503,19 +709,46 @@ def test_a_device_without_its_login_program_announces_no_logins_until_it_is_inst
     run(body)
 
 
+def test_relay_and_secrets_are_announced_only_while_the_installation_can_serve_them() -> None:
+    """A capability report, not a choice: with `RELAY_URL` and `RELAY_LISTEN` (`relay.tasks.configured`) the runner
+    announces `central.relay` and `central.secrets` before the central features; without either setting it announces
+    neither, so the hub never names `relay` or `secrets` for an executor that cannot serve them."""
+
+    def announced(**relay: Any) -> tuple[str, ...]:
+        return ws_module.features(SimpleNamespace(config=SimpleNamespace(login_argv=None, **relay)))
+
+    assert ws_module.RELAY_FEATURES == ("central.relay", "central.secrets")
+    present = announced(relay_url="https://relay.example/relay/v1", relay_listen=("127.0.0.1", 8443))
+    assert present[-4:] == (*ws_module.RELAY_FEATURES, *ws_module.CENTRAL_FEATURES)
+    for absent in (
+        {"relay_url": "https://relay.example/relay/v1"},
+        {"relay_listen": ("127.0.0.1", 8443)},
+        {"relay_url": None, "relay_listen": None},
+        {},
+    ):
+        found = announced(**absent)
+        assert not set(ws_module.RELAY_FEATURES) & set(found)
+        assert found[-2:] == ws_module.CENTRAL_FEATURES
+    assert not set(ws_module.RELAY_FEATURES) & set(ws_module.features(None))
+
+
 def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tmp_path: Path) -> None:
     host = SimpleNamespace(env={"PATH": str(tmp_path)})
     assert ws_module.login_ready(SimpleNamespace()) is True  # no login settings: nothing to check
     assert ws_module.login_ready(SimpleNamespace(config=SimpleNamespace(login_argv=None))) is True
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS)) is False  # no host environment: no `PATH`
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
-    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host))[-1] == ws_module.LOGIN_CLI_MISSING
+    missing = ws_module.features(SimpleNamespace(config=LOGINS, host=host))
+    assert missing[-3:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
     (tmp_path / "claude").mkdir()  # a directory has the execute bit, but is no program
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     (tmp_path / "claude").rmdir()
     executable(tmp_path / "claude")
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is True
-    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host)) == ws_module.FEATURES
+    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host)) == (
+        *ws_module.FEATURES,
+        *ws_module.CENTRAL_FEATURES,
+    )
     # a double as `LOGIN_ARGV` (absolute, as the end-to-end tests set it) decides alone, as in the doctor check
     double = tmp_path / "double"
     double.write_text("", encoding="utf-8")  # not executable
@@ -535,3 +768,80 @@ def test_default_heartbeat_frame(harness: Harness) -> None:
             assert frame["vms"] == []
 
     run(body)
+
+
+def _receipt(
+    build: object, *, version: str = "v1", lima_name: str = "golden-v1", gate: object = "same"
+) -> dict[str, object]:
+    """A receipt whose gate record (`atk_passed`) is by default the attested programs themselves (all passed)."""
+    if isinstance(build, dict) and gate == "same":
+        build = {**build, golden.ATK_PASSED: dict(build)}
+    elif isinstance(build, dict):
+        build = {**build, golden.ATK_PASSED: gate}
+    return {"version": version, "lima_name": lima_name, "build": build}
+
+
+def test_a_program_is_announced_only_when_the_receipt_says_its_gate_passed_for_exactly_its_pins() -> None:
+    """ADR-021, E-76: the passed attack-suite gate is a fact of the release (the build's `atk_passed`), not a choice."""
+    source = golden.load_source()
+    ready = records.GoldenRef(version="v1", lima_name="golden-v1")
+    both = {runtime.attestation: golden.attestation(runtime, source.versions) for runtime in golden.RUNTIMES}
+    assert ws_module.attested_runtimes(_receipt(both, gate={}), ready, source) == ()
+    assert ws_module.attested_runtimes({"version": "v1", "lima_name": "golden-v1", "build": both}, ready, source) == ()
+    for gate in ("passed", ["codex_app_server"], {"codex_app_server": True}, None):
+        assert ws_module.attested_runtimes(_receipt(both, gate=gate), ready, source) == ()
+    stale = {"codex_app_server": {**both["codex_app_server"], "capability": "codex-app-server-0.0.1"}}  # type: ignore[dict-item]
+    assert ws_module.attested_runtimes(_receipt(both, gate=stale), ready, source) == ()
+    only_codex = {"codex_app_server": both["codex_app_server"]}
+    assert ws_module.attested_runtimes(_receipt(both, gate=only_codex), ready, source) == (ws_module.CODEX_APP_SERVER,)
+    # the gate alone announces nothing: the program must be attested by the build as well
+    assert ws_module.attested_runtimes(_receipt({}, gate=both), ready, source) == ()
+
+
+def test_the_receipt_of_a_build_with_the_releases_record_announces_no_program() -> None:
+    """Today's record (`images/atk-gate.json`): not passed for both programs - this release's build announces none."""
+    source = golden.load_source()
+    ready = records.GoldenRef(version="v1", lima_name="golden-v1")
+    build: dict[str, Any] = {}
+    gate: dict[str, Any] = {}
+    for runtime in golden.RUNTIMES:
+        build[runtime.attestation] = golden.attestation(runtime, source.versions)
+        passed = golden.gate_passed(runtime, source)
+        if passed is not None:
+            gate[runtime.attestation] = passed
+    assert ws_module.attested_runtimes(_receipt(build, gate=gate), ready, source) == ()
+
+
+def test_both_further_programs_are_announced_only_from_their_exact_attestation() -> None:
+    """ADR-1027: `agent.codex-app-server` and `agent.antigravity-cli` come from the attested golden receipt only, each
+    for the checkout's current pins; an announcement, never a choice of the device."""
+    source = golden.load_source()
+    ready = records.GoldenRef(version="v1", lima_name="golden-v1")
+    both = {runtime.attestation: golden.attestation(runtime, source.versions) for runtime in golden.RUNTIMES}
+    assert ws_module.attested_runtimes(_receipt(both), ready, source) == (
+        ws_module.CODEX_APP_SERVER,
+        ws_module.ANTIGRAVITY_CLI,
+    )
+    only_third = {"antigravity_cli": both["antigravity_cli"]}
+    assert ws_module.attested_runtimes(_receipt(only_third), ready, source) == (ws_module.ANTIGRAVITY_CLI,)
+    stale = {"antigravity_cli": {**both["antigravity_cli"], "capability": "antigravity-cli-0.0.1"}}  # type: ignore[dict-item]
+    assert ws_module.attested_runtimes(_receipt(stale), ready, source) == ()
+    assert ws_module.attested_runtimes(_receipt(both, version="v2"), ready, source) == ()
+    assert ws_module.attested_runtimes(_receipt(both, lima_name="other"), ready, source) == ()
+    assert ws_module.attested_runtimes(_receipt([both]), ready, source) == ()
+    assert ws_module.attested_runtimes([both], ready, source) == ()
+    assert ws_module.RUNTIME_FEATURES == {
+        "codex_app_server": "agent.codex-app-server",
+        "antigravity_cli": "agent.antigravity-cli",
+    }
+
+
+def test_a_checkout_without_the_pins_of_a_program_announces_nothing_for_it() -> None:
+    source = golden.load_source()
+    unpinned = SimpleNamespace(versions={key: value for key, value in source.versions.items() if key != "agy"})
+    ready = records.GoldenRef(version="v1", lima_name="golden-v1")
+    assert ws_module.attested_runtimes(_receipt({}), ready, cast(Any, unpinned)) == ()
+    codex_only = {"codex_app_server": golden.attestation(golden.RUNTIMES[0], source.versions)}
+    assert ws_module.attested_runtimes(_receipt(codex_only), ready, cast(Any, unpinned)) == (
+        ws_module.CODEX_APP_SERVER,
+    )

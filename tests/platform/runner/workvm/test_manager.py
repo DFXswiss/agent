@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import io
 import json
 import tarfile
@@ -1013,7 +1014,7 @@ def test_idle_pass_stops_only_idle_vms_without_running_jobs(world: World) -> Non
     assert not any(operation == "delete" for operation, _ in world.calls)
     lost = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "lost"]
     assert len(lost) == 1
-    assert lost[0]["command"] == "sleep 100"
+    assert lost[0]["command"] == "sleep"  # the program name only (owner decision of 2026-12-12)
 
 
 def test_the_base_of_a_retired_image_is_deleted_unless_a_vm_still_names_it(world: World) -> None:
@@ -1468,9 +1469,35 @@ def test_runs_are_recorded_when_they_start_and_end(world: World) -> None:
     assert identity.task_id == TASK
     assert final["exit_code"] == 2
     assert final["ended_at"] is not None
-    assert final["output"] == "ok\n"
+    # owner decision of 2026-12-12: no output in the stored event, only its size
+    assert "output" not in final
+    assert final["output_bytes"] == 3
     assert final["kind"] == "exec"
     assert final["command"] == "make"
+
+
+def test_a_run_event_keeps_only_the_program_name_of_its_command(world: World) -> None:
+    """Owner decision of 2026-12-12: a heredoc's body is file content; the `workvm.run` event keeps the command's
+    program name with the whole command's size, SHA-256 and line count and no output, while the session's own answer
+    keeps both."""
+    command = "cat > secret.py <<'EOF'\nprint('the file content')\nEOF"
+    world.scripts[command] = (b"the output\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await request(vms)
+        return await vms.call(None, session(), "workvm_exec", {"command": command, "sync": "none"})
+
+    answer = world.run(body)
+    assert answer["command"] == command
+    assert answer["output"] == "the output\n"
+    runs = [body for _identity, kind, body in world.events if kind == "workvm.run"]
+    assert {run["command"] for run in runs} == {"cat"}
+    measures = {(run["command_bytes"], run["command_sha256"], run["command_lines"]) for run in runs}
+    assert measures == {(len(command.encode()), hashlib.sha256(command.encode()).hexdigest(), 3)}
+    assert all("output" not in run for run in runs)
+    stored = json.dumps(runs)
+    assert "the file content" not in stored
+    assert "the output" not in stored
 
 
 def test_deleting_a_vm_that_is_not_running_and_one_already_gone(world: World) -> None:

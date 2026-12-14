@@ -1,10 +1,13 @@
-# ADR-111: A checkpoint holds only what git does not hold
+# ADR-111: A checkpoint holds no workspace (until 2026-12-12: only what git does not hold)
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
-autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); the deletion rule of 1 December is replaced by
-[E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08)
+autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 2026-12-12 (stored operations carry
+no file contents); the deletion rule of 1 December is replaced by
+[E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08); section 1 is sharpened by the owner's decision of 2026-12-12
+([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
+**a checkpoint holds no workspace** - the hub stores no copies of code, git holds it
 
-- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
+- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
 
 Changes the checkpoint content of [ADR-072](072-session-context-resume.md) §2 and §6. Keeps the zero-knowledge hub of
@@ -21,12 +24,24 @@ the database.**
 
 ## Decision
 
-### 1. Checkpoints: the transcript, a git reference and only what git does not hold
+### 1. Checkpoints: the transcript and a git reference - no workspace
+**Since 2026-12-12 a checkpoint holds no workspace** (owner: „agent hub soll keine code kopieren speichern, das macht
+git“, [E-67](../KONZEPT.md#e-67); [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
+it carries `context.json`, the transcript and `git.json` v2 - repository, branch, the newest pushed commit and an
+unpushed commit after it, per repository directory, no file content and no blob list. The guest exports no workspace;
+the runner leaves every `work/` member of an older guest's archive out before it seals anything
+(`agent_runner.contexts.gitpart.strip`), and nothing goes into the device's blob store any more. What git does not
+hold - uncommitted edits, files outside the repositories - is named by path and count (`unsaved`), never stored. A
+restored session checks its branches out again with `github.checkout`. The bullets "What a checkpoint holds",
+"Restore" and "Incremental checkpoints" below describe the checkpoints sealed until then (since then a checkpoint's
+size is that of the conversation); they are still restored that way (nothing stored is
+deleted, E-66).
+
 - **What the runner knows.** The workspace keeps repositories as plain trees: `github.checkout` imports a commit,
   `github.commit` and `github.push` write to GitHub. The runner records per session and repository directory the
   commit and the blob of every path (`runner.git_tree`, runner migration 0043): the checkout writes the checked-out
   commit, a commit its tree (not yet a base), and the push of that commit makes it the base, with its branch.
-- **What a checkpoint holds.** Before sealing, the runner rewrites the guest's archive
+- **What a checkpoint held until 2026-12-12.** Before sealing, the runner rewrote the guest's archive
   (`agent_runner.contexts.gitpart.reduce`): every file whose content is the blob of the base commit is left out, and so
   is every untracked directory of a fixed list of rebuildable ones (`node_modules`, `.venv`, `__pycache__`,
   `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`, `.nox`) below which git tracks nothing. What a `.gitignore`
@@ -39,7 +54,7 @@ the database.**
   workspace gives a checkpoint of the transcript and the reference only. The log line `checkpoint_taken` names per
   checkpoint the workspace bytes before and the stored bytes after (`workspace_bytes`, `stored_bytes`, `git_files`,
   `git_bytes`, `rebuildable_files`, `rebuildable_bytes`).
-- **Restore.** The runner expands the archive before it stages it (`gitpart.expand`): the committed files come from
+- **Restore of such a checkpoint.** The runner expands the archive before it stages it (`gitpart.expand`): the committed files come from
   copies the device kept when it left them out of a checkpoint - encrypted with a key of the runner's storage key,
   content-addressed by blob, bounded like the checkpoint cache (`<home>/contexts/blobs`); then the archive's changes
   and deletions apply. The guest receives a complete workspace as before; the restored session takes the bases over,
@@ -51,8 +66,9 @@ the database.**
   workspace `partial` and tells the session in its note which commit and branch to check out with `github.checkout`
   before it moves its changes back. A missing copy never fails the restore: the transcript and the changes always come
   back. The note also names the rebuildable directories left out, to install or build again.
-- **Incremental checkpoints.** With the reference a checkpoint is incremental against git: its size is the size of the
-  session's own work, not of the repository. Deltas between two checkpoints are not adopted: each checkpoint is sealed
+- **Incremental checkpoints** (until the addendum of 2026-12-12; since then a checkpoint holds none of the session's
+  work and its size is that of the conversation). With the reference a checkpoint is incremental against git: its size
+  is the size of the session's own work, not of the repository. Deltas between two checkpoints are not adopted: each checkpoint is sealed
   under a key of its own (ADR-072 §3), the hub cannot share chunks without learning which parts of two workspaces are
   equal, and a chain of deltas would have to be kept whole until the next full checkpoint.
 - **How many.** `AGENT_HUB_CONTEXT_KEEP` is **1** per task since part 2 (the owner's rule of 1 December: only what a
@@ -89,8 +105,9 @@ the database.**
 ### 2. No terminal recording is kept (part 2, rule E-46)
 The owner's rule of 1 December: *what is a copy, derivable or only passing through is not kept.* The
 `session.terminal` events are the screen bytes of a session. What the session did is kept already, in a form a person
-reads: the conversation (`session.output`), every tool call with its result (`session.tool`) and the file changes
-(`session.file`). The recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
+reads: the conversation (`session.output`), the facts of every tool call (`session.tool`, no result text) and the file
+changes as path, operation, size and digest (`session.file`), both since the owner's decision of 2026-12-12. The
+recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
 table, against 10 MB for all conversations. Rule E-46 (merged with #349): no terminal recording is kept, and the stored
 ones are deleted completely (on 1 December the production hub held about 4.35 million of them, about 8 GB with their
 indexes). Since E-46 (#357) the guest records nothing, the runner forwards nothing and the hub refuses the kind
@@ -122,13 +139,15 @@ described here.
 ### 3. No full copies of outputs; passing-through rows leave the live tables (part 2)
 Since E-66 (section 7) every "go", "pruned" and "retention" of this section means a move into the table's archive
 `hub.<table>_removed`; nothing is deleted.
-- **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
-  `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
-  transcript, its workspace and git. **`workvm.run`** keeps the first 2048 and the last characters of a job's output
-  (8192 in all); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
+- **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary` and `input_summary` at 8192
+  characters (`agent_runner.sessions.clip.cap`, marked); since the owner's decision of 2026-12-12 a `session.file`
+  holds no patch ([ADR-025](025-interactive-tui-with-gateway-metrics.md) addendum 2026-12-12). The full content stays in the session's
+  transcript, its workspace and git. **`workvm.run`** kept the first 2048 and the last characters of a job's output
+  (8192 in all) until the addendum of 2026-12-12, since which it keeps none of it (only its size); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
   newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
-  `session.file`, 63 MB of `workvm.run` stay); the caps act on everything new.
+  `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
+  none of them; the caps and the reduction act on everything new.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`). Receipts below that position go an hour after they were stored (7
@@ -374,8 +393,8 @@ stops the hub from storing what it does not need. Two changes:
 
 - **A. The guest no longer exports `file-history`.** `agent_guest.contexts.export_context` leaves out
   `file-history/<claude_session_id>/` (it changes ADR-072 §2). The copies Claude Code keeps before each edit are no
-  part of the conversation; the files themselves are in the workspace (whose checkpoint part holds only what git does
-  not, section 1) or on GitHub. The resume needs only the conversation file (the spike of ADR-072 §2); what a restored
+  part of the conversation; the files themselves are in the workspace (whose checkpoint part held only what git did
+  not, section 1; since 2026-12-12 a checkpoint holds no workspace at all) or on GitHub. The resume needs only the conversation file (the spike of ADR-072 §2); what a restored
   session lacks is Claude Code's rewind of file edits made before the restore. The runner drops the same directory
   from the archive of an older guest before sealing (`agent_runner.contexts.gitpart`,
   `agent_runner.contexts.checkpoint`). The guest's `stage` still accepts `transcript/file-history/<id>/`, so an older
@@ -464,3 +483,44 @@ section 1) stays the owner's decision under rule E-66.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
+
+## Addendum 2026-12-12: stored operations carry no file contents
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git". The rule of this ADR since then - a checkpoint holds no workspace, the hub stores no copies of code ([E-67](../KONZEPT.md#e-67)) -
+holds for every event and row of the hub, not only for checkpoints, and without exception: the hub stores no copy of
+code or of a file's content in any form, also not sealed. What the hub needs to show what happened is metadata. The
+one place where file contents the session read or wrote remain is, by the owner's decision, the conversation a
+checkpoint carries (the transcript with its tool results and tool inputs, [ADR-072 addendum
+2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace),
+[E-67](../KONZEPT.md#e-67)): the hub needs it to continue a session.
+
+1. **Operations.** The `operation.params` and `operation.result` events carry a stored form
+   (`agent_runner.operations.contentfree`, 03-api.md section 10 "Stored forms"): a standard input, a content to write, a
+   request body, an output, a content read, a response body by its size and SHA-256; a command by its program name only (its
+   first whitespace-separated word, at most 64 characters, and only when it is a plain word `[A-Za-z0-9._/+-]`, else
+   nothing - already a first line can be code: `python3 -c`, `echo '...' >> f.py`, `sed -i`, `printf`) with the whole
+   command's size, SHA-256 and line count (`host.exec`, `test.run`, and `workvm.request`, whose script sizes the VM); the patches of `github.get_pull_request` and the log excerpts of
+   `github.get_job_logs` are left out (with the number of excerpts). The session gets the whole result with its
+   answer from the device that ran the operation, which keeps it only in its own store sealed with the task's key.
+2. **Runs.** `test.run` and `workvm.run` events carry no output (`tail`, `output`), only its size, and the command's
+   program name as above with the whole command's size, SHA-256 and line count. A longer output is still kept as the run's `log` object; that object is outside this addendum.
+3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
+   through the hub's memory only.
+4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on
+   another device and a `test.run` handed to another device (ADR-631 section 8) answer the stored form with every missing content marked (an output or a body empty and `truncated`, a
+   pull request whose patches were left out `truncated`, a job's excerpts empty and `cut`, a `host.file` read's
+   content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that ran it). This
+   marking holds only on updated runners: until every runner of an organization runs this change, an older runner
+   answers a duplicate or a handed `test.run` with an updated runner's stored form unmarked
+   (`contracts/changes/stored-forms-without-file-contents.md`, "Roll-out"). An operation that a
+   central executor runs (ADR-538 step P4, not yet taken by the runners) would reach its session only through the
+   hub: before that step its content needs a path through the hub's memory like the bridge's.
+5. **Nothing stored is deleted** (E-66): events and rows written before keep their content; the contracts accept both
+   forms. Tests prove that the stored events of these paths carry no content (`tests/platform/runner/operations/
+   test_contentfree.py`, the producers' tests, `tests/platform/hub/hostbridge`).
+6. **Open conflict with E-78, for the owner.** [KONZEPT E-78](../KONZEPT.md#e-78) point 2 wants everything a device
+   holds, except the disks of its VMs and its sign-in key, to reach the hub through the background synchronisation,
+   content the hub must not read as ciphertext. Since this addendum the whole parameters and results of an operation
+   stay only in the runner's own store (point 1; 03-api.md section 10 "Stored forms"), because the owner's decision of
+   2026-12-12 forbids the hub even a sealed copy. The two rules contradict each other for this content; this addendum
+   does not decide between them and changes no code for it - the owner decides.

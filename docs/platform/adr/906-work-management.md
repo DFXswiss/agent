@@ -162,6 +162,88 @@ Settled by the package WM-02 in its own pull request (the editor by WM-19, the s
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
+**Built by WM-02** (amendment of this section; the contract is 03-api.md §4.6.7, the tables 02-data-model.md §2.4.6,
+the contract changes `contracts/changes/WM-02.md`).
+
+- **The one stored form of a default status.** A task's row holds its category in `status` and an own status in
+  `status_id`; `status_id` NULL is the default status of the category, in an own workflow and in the built-in default
+  workflow alike. So no existing row changes, a writer that knows only the status code leaves a valid row, and a topic
+  that gets a workflow moves no task that stands in a default status. The row is answered as it is stored; the
+  transitions read answers the effective status ID.
+- **Integrity is a trigger.** `task_workflow_status` repairs every write of every writer, whatever the switch says:
+  an own status that is not a live, non-default status of the task's category in the workflow of its topic becomes
+  NULL, and the resolution goes when the task is not completed (invariants 6 and 10).
+- **The switch.** While `work_management` is off the routes do not exist, the fields `status_id` and `resolution_id`
+  and the two event kinds are refused, the row carries no new field, and a status code is written without a
+  transition check, exactly as before (invariant 11). Stored workflows stay valid; the trigger keeps every row valid.
+- **Refusals without a new error code.** A refused move is `409 conflict` with `detail.reason` `transition` or
+  `condition` (and `detail.conditions`), so an older client and an older agent tool meet a code they know.
+- **The condition catalog** is an extension point of the hub (`<area>/transition_conditions.py:CONDITIONS`); WM-02
+  registers `assignee_required` and `resolution_required`. A condition names the field of the fields route that can
+  satisfy it in the same request, which the transitions read answers.
+- **Rights** (D-906-2, by its recommendation): org:admin configures, org:member reads; the two event kinds are an
+  admin's. **The hub's own status changes** (D-906-10, by its recommendation (a)) pass no transition and no condition.
+- **A status that goes: the request moves its share, a job the rest.** This section says that the hub "then moves
+  every task concerned"; it names neither a job nor a pending state, and this package settles how. Moving a task costs
+  an audit row and a frame (measured: about 1 ms per task), so one transaction moves at most 2000 tasks. The request
+  that archives a status or gives a topic another workflow stores who takes over (with the archived status; the
+  mapping with the topic), archives the transitions and moves at most 2000 tasks; the hub job `workflows.moves` moves
+  the rest in steps of the same size, each its own transaction, from the stored rows - also after a restart, and
+  whatever the switch says (invariant 10). There is no pending state that refuses anything: until its step a task
+  names the status that went, which takes no new task and is answered with the workflow's archived statuses; its
+  category is unchanged, so the row is valid at every moment. The answer names no task and no number (invariant 2).
+- **The invariant of a move that waits.** At every moment each task that holds a gone status - an archived one, or
+  one of a workflow its topic no longer uses - has exactly one final status, given by the stored configuration
+  alone and the same as a move of every change in one go would give, whatever order requests and steps of the job
+  take (`agent_hub.workflows.store.final_status`): an archived status of the topic's workflow goes to its stored
+  successor (`move_to`), a status of another workflow to what the topic's `mapping` names for it, null and anything
+  else to the default status of the task's category. One step answers, because the writes keep every `move_to` and
+  every value of a `mapping` a live status or null: a status that goes takes over, in the same transaction, every
+  successor and every mapping value of a topic of its workflow that named it; a topic's new `mapping` is carried
+  forward for every status its tasks still hold, through their final status under the old configuration; the
+  request's own move of an archive takes only the tasks of topics that use the workflow. Every move - the
+  request's, the job's (which takes the organization's lock of the configuration, the first lock of every
+  configuration write, and after it only task rows, no workflow or topic row) - moves a task to its final status, and
+  a status change and the answer of the moves a task may take start from it. Such a move tells no watcher, on
+  purpose: it is no change a person made to the task; the notification of WM-16a is called only by the write of a
+  task's fields (`agent_hub.tasks.fields.put_fields`), which neither move goes through, and it stays so when
+  `notify_kind` goes onto `status_id`. Two changes have no clean rule while tasks wait, and
+  are refused with `409 conflict`, `detail.reason` `moving`, until the job has moved them: taking back the archive of
+  a status whose tasks wait (back, they would stay where a move in one go had taken them away), and giving a topic
+  back a workflow some of its tasks still wait to leave (their status would read as their own again). A seeded
+  property test compares random sequences of these changes and of single steps of the job with a model that moves
+  at once (`tests/platform/hub/workflows/test_final_status.py`).
+- **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
+  again; another successor is refused, because its tasks have theirs already.
+- **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and
+  100 stored statuses and 200 live and 400 stored transitions per workflow, 8 conditions per transition. The largest
+  `workflow.profile` - a name, 100 status names and 400 transition names of 60 characters - stays below the event
+  size limit (invariant 9); its contract fixture `largest` is that body.
+- **Not built here, with the row of the package list that owns it:** the workflow editor and the resolutions page
+  (WM-19), the status control of the task page (WM-08), the lozenge (WM-06), table columns, groups, history entries
+  and import columns of the new fields (WM-25), a board's and a rule's own handling of a status that goes (WM-05,
+  WM-14, which extend the path this package owns).
+- **The query fields of the three columns** (section 6; section 3 of the package list: WM-02 depends on WM-10),
+  entered at WM-10's three places - the hub's registry `agent_hub/workflows/query_fields.py`, the shared list
+  `contracts/query/fields.json` and the tables of `agent_platform.queryplan` - with their shared vectors:
+  `workflow_status` (`task.status_id`, an ID; grouped by), `resolution` (`task.resolution_id`, an ID; grouped by)
+  and `status_changed` (`task.status_at`, a time; the list is ordered by it). The language's own field `status`
+  stays the category, as WM-10 built it; the field names follow WM-10's writing of a field (lower case and
+  underscores, `github_org`). The rows carry all three, so a client evaluates them as the hub does. Each is the
+  column as it is stored, because the rows carry it so: `workflow_status` is empty while a task stands in the
+  default status of its category - its one stored form - so such a task is asked by its category
+  (`status = todo AND workflow_status IS EMPTY`), and `resolution` is empty on a completed task with the built-in
+  resolution. A client resolves the name of a status through the newest `workflow.profile` of each live workflow
+  and only for a status that is no default status (the name of a default status names nothing: `value_unknown`),
+  the name of a resolution through `resolution.profile`, and reads those names only for a query that names a value
+  of the field (`agent_platform.tasksearch.names_of`).
+- **Names the reader cannot open** are locked, never empty or older (section 6): the agent tool answers
+  `names_locked` with every workflow, resolution and move it names, and does not write a new version of a workflow
+  over names it cannot open; a profile that does not fit its contract is no profile.
+- **Commands of the agent tool:** `workflow list|show|save|archive|unarchive`, `resolution
+  list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
+  (`agent_platform.workflows`).
+
 ### 2. Issue types, hierarchy and keys
 
 **Decision.**
@@ -219,6 +301,121 @@ Settled by the package WM-03 in its own pull request, the hub's resolution of a 
 a key included (the shared part that names a task and the key link in sealed texts by WM-06, the key in the link form
 of the task page by WM-08, the pages by WM-08, WM-18 and WM-19): routes and their fields, rights per route, audit and
 read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and options, tests.
+
+**Built by WM-03** (amendment of this section; the contract is 03-api.md §4.6.9, the tables 02-data-model.md §2.4.7,
+the contract changes `contracts/changes/WM-03.md`).
+
+- **Types.** A task's type is `task.issue_type`: `epic`, `story`, `task` (the column's default, so every existing task
+  is a Task without a rewrite of its row), `bug`, `subtask`, or `custom` with `task.type_id` naming an own type
+  (`hub.issue_type`: level, icon code, colour name). The closed list of icon codes is
+  `agent_hub.workitems.codes.ICONS` (16 codes, the five built-in types' own among them), checked by the migration and
+  by the route; the colour names are the eight of the labels. An own type's level is set once. A topic's offer is
+  `hub.topic_type`, a full list written whole; a type is hidden, never removed. A type a task does not hold yet must be
+  offered by its topic; a type it holds stays. A list whose every offered entry is an own type archived since offers
+  like no list (the five built-in types and the live own types): archiving a type never leaves a topic offering
+  nothing, and archiving needs no check of the topics.
+- **Hierarchy.** `task.parent_id`, judged with the type of one request together (`agent_hub.workitems.task_fields.settle`,
+  through the new hook `TASK_SETTLE` of the fields route, beside its `TASK_AFTER`): a parent of the task's own workgroup
+  exactly one level above; a sub-task always has a parent and its parent's topic; an epic has none; a task with
+  children keeps its level. Refusals use existing codes: `400 request_invalid` at the field, `409 conflict` with
+  `detail.reason` `hierarchy`, `413 quota_exceeded` (scope `task`) beyond 500 children per parent. Because the levels
+  are strictly ordered, a tree has at most three levels and no cycle. The trigger `task_tree` guards the same for every
+  writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
+  trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
+  `cause` `parent_moved`, with every value the move changed on it: the topic, `status`, `status_id` and
+  `resolution_id` of the new topic's workflow, `key_number`) and sends its frame; the moved task's own row names its
+  `key_number` too (the hook `TASK_DETAIL` of the fields route), so every stored change a request makes is in an audit
+  row that names it (invariant 5). The epic of a task is derived when its row is read and stored nowhere. Invariant 3
+  needs no exception.
+- **Concurrent writes.** One lock order for every writer, written once in `agent_hub.workitems.store.LOCK_ORDER` and
+  cited by the routes, the triggers and the migration: (1) the workgroup's lock of its trees (`TREE_LOCK`; a tree lives
+  in one workgroup), (2) the organization's lock of its keys (`KEY_LOCK`), (3) the base's order of
+  `agent_hub.events.store.append_events` (organization rows, the creation lock of a task, `scope_head` rows) and the
+  rows of tasks, (4) the global audit lock, always last. The trigger `task_tree` takes (1) for every change of a parent,
+  a level or a topic, the trigger `task_key_assign` (2) for every insert with a topic and every topic change - for every
+  writer. The paths of this release take them first, so the triggers find them held: the fields route, once it
+  checked that the task exists and that the caller may write it (without a lock, so a caller without the right takes no
+  lock of a foreign workgroup or organization; checked again under the row lock), before the task's row
+  (`lock_fields`) - (1) only for a request that names `parent_id`, `issue_type`, `type_id`, `topic_id` or
+  `color` (the columns of `task_tree`), (2) only for one that names `topic_id` or `parent_id` (a sub-task follows its
+  parent's topic); the create of a task with a topic (2) before `append_events` (`lock_create`; no insert names a
+  parent, WM-18); a start of keys (2) before its reads and its audit row. A captured task of a person request has
+  neither topic nor parent and takes neither; the writes of types and offers take only the configuration lock and the
+  audit lock. A write of other fields (status, urgency, assignee, resolution) takes neither lock and waits for no tree.
+  So the route's checks (levels, children, the bound of children, the parent's topic) and the trigger read what every
+  earlier change committed, two concurrent changes cannot together build a cycle, a fourth level, a story under a story
+  or a sub-task on another topic than its parent, and no two writers of this release wait for each other in a circle.
+  A deadlock or a serialization failure - possible only beside the previous hub code during a rollout or after a
+  rollback, which takes the triggers' locks after its audit row or its task's row - and a refusal of the trigger after
+  the route's checks are answered `409 conflict`, `hierarchy` (`agent_hub.workitems.store.concurrent`), by the fields
+  route, the create with a topic and the start of keys. What serializes, in both switch states: the hierarchy requests
+  of one workgroup among themselves; requests naming `topic_id` or `parent_id`, creates with a topic and starts of keys
+  of one organization among themselves (switched off only `topic_id` exists of these). The tests make each race
+  deterministic: the first writer holds a lock in an open transaction, the second - a statement on another connection,
+  or a request of a route - is started and seen waiting before the first commits
+  (`tests/platform/hub/workitems/test_concurrency.py`: a cycle, a fourth level in both orders, a story under a story, a
+  sub-task's topic, the bound of children, a start of keys against a move and against a create, a move against a create
+  with a topic in both switch states, a plain write beside a held tree lock, the order of the locks of each path, and
+  the answer to a deadlock and to the trigger's refusal).
+- **Switched off,** the integrity of a tree stays on (invariant 10): the route refuses to move a sub-task made while
+  the feature was on to another topic (`409`, `hierarchy`), as it does while on, instead of answering and auditing a
+  move the trigger would not store (invariant 5); a parent's move takes its sub-tasks along and audits each as stored.
+- **Watchers** (section 9, WM-16a's rule that the field registry says which changes notify): `issue_type`,
+  `type_id`, `parent_id` and `color` are `notifies` without a `notify_kind`, so a change of any of them tells the
+  watchers `task.changed`, once per request. What the triggers change on other tasks (a sub-task following its parent's
+  topic, a sub-task's epic) tells nobody, as the moves of a status that goes tell nobody (section 1)
+  (`tests/platform/hub/watchers/test_workitems_fields.py`).
+- **Children and the epic.** `task_reader.children {total, todo, inProgress, completed}` is the hub's count, one
+  statement per page; the children are the task list with the query `parent = <task>`. `task_row.epic_id` is derived
+  when the row is read and stored nowhere; a story's move sends the frames of its sub-tasks.
+- **Keys.** `hub.topic_key_counter` exists from the start of a topic's keys (`POST …/topics/{topic}/keys/start`,
+  admins, once; the adoption names the tasks of an existing list with their numbers, at most 2000 per start, then
+  every other task of the topic is numbered by creation from the highest named number on); `hub.task_key` holds every
+  number a task was given. The trigger `task_key_assign` numbers every task that enters a topic with keys, whoever
+  writes it and whatever the switch says, and ends the key of a task that leaves, which keeps resolving to it
+  (`GET …/topics/{topic}/keys/{number}`, for a reader of the task, else `404`). A start and an insert or a move are
+  serialized by the organization's advisory lock of its keys, so no task of a started topic is left without a key; a
+  test runs a start, route moves and moves of the previous code in threads at once and checks that every task of the
+  topic ends with exactly one open key and no number twice (it races them, it does not force an order; the order of
+  the locks is the one of "Concurrent writes"). The answer of a start names no last number. A key is written as the
+  grammar of section 6 writes it: leading zeros of the number are taken (`SEC-012` names 12).
+- **The highest key number** is 999999999 (`agent_hub.workitems.store.KEY_NUMBER_MAX`), one value for every writer:
+  the CHECKs of `hub.task_key.number` and `hub.topic_key_counter.last`, the trigger `task_key_assign`, the route's path
+  and body, the contract `task_key_number` and the agent tool (a test compares them). Nine digits, because a key is
+  read and typed by people and every adopted number list of a tracker fits far below it, and within a 32-bit integer,
+  so every client and the database agree; the base's `2^53 - 1` of IDs and counters would let a start that adopts a
+  number near it push the next numbers beyond what any reader takes, and a start happens once and numbers are never
+  reused. A start whose numbers would pass it (the highest named number plus the topic's other tasks) is refused
+  (`409 conflict`, `keys_exhausted`) and writes nothing; a task that would enter a topic whose counter reached it is
+  refused by the trigger (constraint `task_key_exhausted`, answered `409 conflict`, `keys_exhausted` by the fields
+  route and the create with a topic) - never numbered beyond it, never left without a key. A number in a path is judged
+  by its length before it is converted, so no text of any length answers anything but `404`; the start's audit row
+  names `adopted` and `numbered`, every key it gave.
+- **What the hub holds about a key** is the topic and the number; the prefix is the sealed `topic.key` `{key,
+  former_keys}` (the key of the grammar of section 6, at most ten letters or digits, at most ten former prefixes - a
+  rename beyond that drops the oldest, whose keys in old texts then resolve no more), whose form and uniqueness in the
+  organization the agent tool checks before it seals (`agent_platform.taskkeys`). The tool resolves a key through the
+  topic that holds its prefix now before one that held it before; two topics that hold it alike (two current, or no
+  current and two former) are `invalid_argument`, `key_ambiguous`, naming both, never a guess.
+- **The query.** Fields `type`, `own_type`, `parent`, `epic` and `key` (the number of the current key; a key written
+  for `key` names its task) and the list function `childrenOf(task)`; the condition `children_done` joins the catalog
+  of section 1.
+- **The agent tool.** Commands `type list|save|archive|unarchive`, `topic types`, `topic key`, `topic keys-start`
+  (`--adopt <field>` reads the field's values in the workgroups the caller reads, answers a dry run unless `--apply`,
+  always with the notice of the tasks it cannot read), `task hierarchy`, `task children`, `task key`
+  (`agent_platform.issuetypes`). Every command takes a key wherever it names a task (`--task` and `--parent` everywhere,
+  `--to` of `task link`, also as a repeated option; `agent_platform.taskkeys.accept`, called once in
+  `agent_platform.commands.with_account`; a test walks every option of the tool and fails for one that names a task
+  and is not taken), and every object the tool answers for a task carries the handle `#<number>` and `key` beside it
+  while the hub serves work management (`taskkeys.Keys`, in the modules that form the handle: `tasks`, `attention`,
+  `mainagents`, `prwho`, `issuetypes`).
+- **Bounds:** 50 live and 100 stored own types per organization; 105 entries per topic's list; 500 children per parent;
+  2000 named items per start of keys; ten former prefixes per topic.
+- **Not built here, with the package that owns it:** the type icon drawings, the key link and the shared part that
+  names a task (WM-06), the type, parent, children and colour on the task page (WM-08), "Create" with type and parent
+  (WM-18; the hub's `POST /v1/tasks` is unchanged, a client sets type and parent with the fields route), the
+  configuration pages of types and keys (WM-19), the swimlane by epic (WM-05), the sprint unit of a parent and its
+  sub-tasks (WM-07), sums over children (WM-16b), the table columns, groups and import of the new fields (WM-25).
 
 ### 3. Rank, the status board, swimlanes, WIP limits and board configuration
 
@@ -1002,6 +1199,96 @@ due day with the due-day job by WM-09, the kind of an offer and of a rule's noti
 and, for the sentence of each of those kinds, by the web package of its data): routes and their fields, rights per
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
+
+#### Built by WM-16a
+
+Work package WM-16a built watchers, the notification mechanism with the kinds of its own data, and mentions – the hub
+with its contracts, its migration and the agent tool's side. The contracts are `contracts/changes/WM-16a.md`; the
+routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §4.6 (the five routes) and §4.9
+("Notifications of work management"); the tables are 02-data-model.md §2.1 (`user_settings`), §2.4 (`task_watcher`,
+`task_mention`) and §2.6 (`notification`). What it settled beyond the decision above:
+
+- **Watchers** (`hub.task_watcher`, `agent_hub.watchers.store`). Routes: `PUT` / `DELETE /v1/tasks/{task}/watch`
+  (`task:read`, the caller's own watch), `GET /v1/tasks/{task}/watchers` (`task:read`, paged, with the hub's
+  `total`), `POST /v1/tasks/{task}/watchers` (`task:write`, another person). The creator, each assignee and each
+  mentioned person watch from that moment, written in the transaction and with the actor of the act that caused it:
+  a task captured by a person (`POST /v1/tasks`, also an import), a task a session captured for another person
+  (`person.request`, ADR-351: its owner as the creator, the person as the assignee, nobody told `task.assigned` beside
+  `task.attention`), a change of the person (`PUT /v1/tasks/{task}/fields`) and a mention. A person who stopped watching a task is not added again by an automatic source; watching again by choice lifts
+  that. *Why:* otherwise a person could not leave a task they stay assigned to or keep being mentioned in. At most
+  200 open watches per task (invariant 8): one more by choice is `413 quota_exceeded`, an automatic one is left out,
+  so no act fails for it. Whether the caller watches is `watching` of the per-reader object (section 11).
+- **Who watches and who is told is an active member with access to the task's workgroup.** A support person, who
+  reads a released workgroup without being a member, neither watches nor is told (invariant 16: nothing is released
+  to such a reader for work management). The list, its count and every notification take a watcher only while that
+  person reads the task (invariant 2); the watch stays open and counts again when the access returns.
+- **The mechanism** (`agent_hub.notifications.kinds`, `agent_hub.notifications.work`). A kind is an entry of the
+  registry `agent_hub/<area>/notification_kinds.py:KINDS`: its preference key, the split of its content-free
+  reference into the `detail` of the API, whether it collapses while unread, and its feature. `notify` writes the rows
+  of one kind about one task for the recipients its caller names and keeps the rules for every kind: never the acting
+  person, only a recipient who reads the task, not against the recipient's preference, a collapsing kind not while an
+  unread row of it about the task exists, once per recipient, kind, task, reference and time, and nothing while the
+  kind's feature is off (invariant 10). A row of a registered kind names its task and opens it.
+- **The kinds of this package's data:** `task.assigned` (to the person a task was assigned to), `task.status` and
+  `task.changed` (to the watchers), `task.mentioned`. Their reference is `<by>:<what>` – the acting person, empty
+  when no person acted (the hub itself, an agent's session, a rule), then the names of the changed fields or the event
+  that holds the mention. *An agent's session and the hub are no person:* such a change leaves nobody out.
+- **What tells the watchers is read from the registry of task fields** (section 11): `TaskField.notifies`, and
+  `TaskField.notify_kind` for the kind (none: `task.changed`; a field that holds a status names `task.status`). The
+  write of the fields compares the stored values before and after it, so the package of a field – WM-02 for its
+  status field, each later package for its columns – marks its entry and changes nothing in the watchers' code. The
+  four fields of the base are marked. The hub's own status moves tell the watchers too: the move to `inProgress` when
+  an agent starts on a prompt, and every close, whichever route, job or agent closed the task. A change of WM-02's
+  own status `status_id` through `PUT /v1/tasks/{task}/fields` is a status change and tells `task.status`, also a move
+  within one category, while a change of `resolution_id` alone tells `task.changed`; the moves of a status that goes
+  or of a topic given another workflow (section 1), by the request or by the job `workflows.moves`, tell no watcher:
+  they are an administrative repoint of up to 2000 tasks per step, audited per task, not a status change of a person.
+- **Nobody is notified twice.** One write tells a person once (the new assignee `task.assigned`, every other watcher
+  one row with every changed field). Beside the existing kinds: a person a write makes the one the task waits for is
+  told by `task.attention` alone (ADR-351); the owner and the assignee of a task assigned to another person hear of
+  its close by `task.reply` and get no `task.status` for it; a mention in a whiteboard entry that already reached the
+  person as `whiteboard.entry` or `task.reply` tells nothing more, while an edit of the entry tells a person it newly
+  mentions once and not one an earlier event of the entry mentioned already; a write that closes a task - the state
+  after the write decides, not the value of one field - tells of the close and not of an assignment in the same
+  write. The existing kinds and their rules are unchanged.
+- **Preferences** are one switch per preference key of the registered kinds (`assigned`, `status`, `changed`,
+  `mentioned`), stored in `hub.user_settings.work_notifications` and read and written with the person's settings
+  (`GET /v1/me`, `PUT /v1/me/settings`, the existing route of section 13); a key the person never set is on.
+- **Mentions** (`hub.task_mention`, `agent_hub.watchers.mentions`): `POST /v1/tasks/{task}/mentions`
+  `{event_id, user_ids}` (`task:write`, 1 to 20 people) for a text the caller wrote – a prompt, or a whiteboard entry
+  or edit of the task level. A named person who reads the task is stored once per event, watches the task and is told
+  once; one who does not is answered as skipped and gets nothing. In the sealed text a mention is written
+  `@[<name>](user:<user id>)`, the form both clients read; rendering it and the picker are WM-17's.
+- **The agent tool** (`agent_platform.watchers`): `task watch`, `task unwatch`, `task watchers [--add]`,
+  `task mention --event | --text`, `notifications settings [--set KEY=on|off]`.
+- **How a later package adds its kind** (WM-07 a sprint's start and end, WM-09 a due day, WM-14 an offer and a
+  rule's notice; the package list, section 4): it adds `notification_kinds.py` to its area with its kind and
+  preference key, calls `notify` with the recipients its data names (`actor` None for a job or a rule), and enters the
+  kind in the contracts as `contracts/changes/WM-16a.md` says. The database check of `hub.notification.kind` admits
+  the kinds of this section already – `task.due`, `sprint.state`, `task.agent_offer`, `automation.notice` beside the
+  four above – so that no such package rewrites the check from its own base and drops another package's kind; a
+  package that needs another name writes the migration for it. For the same reason the migration of this package
+  writes no list of its own base: it reads the kinds the check admits in the database it runs on and adds its eight,
+  so a kind that a migration of another change admitted before it stays. A migration that still replaces the check
+  with a fixed list and runs after this one must name these eight kinds in its list. The web client's sentence of each kind and the
+  preferences page are WM-17's and the web package's of the data (the package list, section 4); until then a client
+  shows these kinds as it shows any kind it does not know.
+- **The watchers in the query language** (section 6; the row "WM-16a / WM-10" of the package list's section 3):
+  the list function `watchedBy(user)`, registered through WM-10's extension points without a change to the query
+  core - `agent_hub/watchers/query_fields.py:FUNCTIONS`, its row in `contracts/query/fields.json` and in
+  `FUNCTIONS` of `agent_platform.queryplan`. Its argument is a person: a user ID, or `currentUser()` for the reader.
+  It answers the tasks of the person's open watches, a task only while the person reads its workgroup - the rule of
+  the watcher list -, and stands after `IN` and `NOT IN` of `task`; the rows carry no watches, so a client part that
+  holds it is `not_evaluable`. *Whose watching may be asked:* anybody's, because the clause only ever selects among
+  the tasks of the request, which the caller reads, and over those it tells no more than the watcher list of each
+  of them (invariant 2): an unknown user, a user of another organization and a member without watches select the
+  same nothing. Unlike `linkedTasks`, whose argument names a task, it asks for no list of the workgroups the caller
+  reads, so a support person gets what the watcher lists of the released tasks tell that person. Its sub-select
+  names no task of the row and is run once per request. No field of the reader's own watching is registered:
+  `task IN watchedBy(currentUser())` asks the same, a field of it would need a boolean kind the query core does not
+  have, and the per-reader object carries `watching` for every task of an answer.
+- **Not built here, with the owner named by the package list:** the action of a rule that adds a watcher is WM-14's,
+  which calls `agent_hub.watchers.store.add` with the source `rule`.
 
 ### 10. Navigation and visual design
 

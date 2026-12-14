@@ -50,6 +50,16 @@ def test_selftest_passes_on_the_correct_configuration(guest: Guest, capsys: pyte
     assert not list(Path("/srv/sessions").iterdir()), "throw-away sessions were not removed"
 
 
+def test_selftest_passes_in_the_second_programs_unit(guest: Guest) -> None:
+    """The same probe in the second program's unit (``--agent codex``): its own session layout, writable directories,
+    read-only configuration, catalog and protected names - every check as in Claude Code's unit (the program's
+    attack-suite acceptance takes its ``os:`` keys from this run)."""
+    result = selftest.run_selftest(config(guest, agent="codex", codex=guest.claude))
+    assert failed(result) == set(), json.dumps(result, indent=1)
+    assert result["ok"] is True
+    assert not list(Path("/srv/sessions").iterdir()), "throw-away sessions were not removed"
+
+
 def test_selftest_fails_when_the_noexec_mapping_is_lifted(guest: Guest) -> None:
     """Without NoExecPaths=/ the loader maps system binaries again (Landlock does not check mmap)."""
     result = selftest.run_selftest(config(guest, extra_properties=("NoExecPaths=",)))

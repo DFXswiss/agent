@@ -5,12 +5,15 @@
 // the cut list - and the consumption figures of a task list row ordered by one of them.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { exactTime } from '../../src/core/calm/time';
+import { localTimeZone } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { refreshShown, skips } from '../../src/core/store/focus';
 import { type EventEntry, MAX_EVENTS, putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskTabs } from '../../src/ui/registries/task-tabs';
-import { TaskItem } from '../../src/ui/screens/tasks/TaskItem';
+import { TaskEntry, TaskItem, type TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
 import { tab } from '../../src/ui/task-tabs/consumption';
 import { ConsumptionTab, type Item, newestFirst } from '../../src/ui/task-tabs/consumption/ConsumptionTab';
 import { consumptionBody, SHOWN, TOTAL_EQUIVALENT } from '../core/consumption/world';
@@ -631,10 +634,10 @@ describe('an overview task list row', () => {
 });
 
 describe('a task list row ordered by consumption', () => {
-  it('shows the six figures, and nothing without them', async () => {
+  it('shows the figure of the order, the six figures on request, and nothing without them', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { task_id: TASK }) as TaskRow;
-    const item = (consumption?: unknown, ordered = true) => ({
+    const item = (consumption?: unknown, order: TaskItemData['figures'] = 'tokens'): TaskItemData => ({
       org: t.org,
       row: { ...row, consumption },
       title: { status: 'missing' as const },
@@ -642,7 +645,7 @@ describe('a task list row ordered by consumption', () => {
       workgroup: null,
       now: Date.parse('2026-11-21T12:00:00.000Z'),
       attention: undefined,
-      figures: ordered,
+      figures: order,
     });
     const figures = {
       tokens: 6500,
@@ -652,32 +655,225 @@ describe('a task list row ordered by consumption', () => {
       runtime: 4_800_000,
       equivalent: 2_558_083,
     };
+    // one figure per row: the one the list is ordered by, in every order
+    const ordered = [
+      ['tokens', 'Tokens: 6,500'],
+      ['value', 'Comparison value $2.50'],
+      ['core_time', 'CPU 1 min 30 s core time'],
+      ['memory_peak', 'Memory peak 4.0 KiB'],
+      ['runtime', 'Runtime 1 h 20 min'],
+      ['equivalent', 'USD equivalent $2.56'],
+    ] as const;
+    for (const [order, text] of ordered) {
+      mount(t, [{ path: '/', element: <TaskItem item={item(figures, order)} /> }], '/');
+      await waitFor(() => expect(screen.getByTestId('tasks.row.consumption')).toHaveAttribute('data-order', order));
+      expect(screen.getByTestId('tasks.row.figure').textContent).toBe(text);
+      // the other figures are closed until they are asked for
+      expect(screen.getByTestId('tasks.row.figures.toggle')).toHaveTextContent('All figures');
+      expect(screen.getByTestId('tasks.row.figures.toggle')).toHaveAttribute('aria-expanded', 'false');
+      expect(screen.getByTestId('tasks.row.figures.panel')).toBeEmptyDOMElement();
+      // the figures stand below the row's link, never inside it
+      expect(screen.getByTestId('tasks.row.consumption').closest('a')).toBeNull();
+      cleanup();
+    }
     mount(t, [{ path: '/', element: <TaskItem item={item(figures)} /> }], '/');
-    await waitFor(() =>
-      expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
-        'USD equivalent $2.56 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
-          ' KiB · runtime 1 h 20 min',
-      ),
+    fireEvent.click(await screen.findByTestId('tasks.row.figures.toggle'));
+    expect(screen.getByTestId('tasks.row.figures.toggle')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tasks.row.figures.panel').textContent).toBe(
+      'USD equivalent $2.56 · tokens: 6,500 · comparison value $2.50 · CPU 1 min 30 s core time · memory peak 4.0' +
+        ' KiB · runtime 1 h 20 min',
     );
+    fireEvent.click(screen.getByTestId('tasks.row.figures.toggle'));
+    expect(screen.getByTestId('tasks.row.figures.panel')).toBeEmptyDOMElement();
     cleanup();
     // a CPU and memory never measured say so, never 0
-    mount(
-      t,
-      [{ path: '/', element: <TaskItem item={item({ ...figures, core_time: null, memory_peak: null })} /> }],
-      '/',
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId('tasks.row.consumption')).toHaveTextContent(
-        'CPU not measured · memory peak not measured · runtime 1 h 20 min',
-      ),
+    const unmeasured = { ...figures, core_time: null, memory_peak: null };
+    mount(t, [{ path: '/', element: <TaskItem item={item(unmeasured, 'core_time')} /> }], '/');
+    expect((await screen.findByTestId('tasks.row.figure')).textContent).toBe('CPU not measured');
+    fireEvent.click(screen.getByTestId('tasks.row.figures.toggle'));
+    expect(screen.getByTestId('tasks.row.figures.panel')).toHaveTextContent(
+      'CPU not measured · memory peak not measured · runtime 1 h 20 min',
     );
     cleanup();
+    mount(t, [{ path: '/', element: <TaskItem item={item(unmeasured, 'memory_peak')} /> }], '/');
+    expect((await screen.findByTestId('tasks.row.figure')).textContent).toBe('Memory peak not measured');
+    cleanup();
     mount(t, [{ path: '/', element: <TaskItem item={item()} /> }], '/');
+    await waitFor(() => expect(screen.getByTestId('tasks.row.title')).toBeVisible());
     expect(screen.queryByTestId('tasks.row.consumption')).toBeNull();
     cleanup();
     // a row the store kept the figures of shows none in a list of another order (they are not refreshed there)
-    mount(t, [{ path: '/', element: <TaskItem item={item(figures, false)} /> }], '/');
+    mount(t, [{ path: '/', element: <TaskItem item={item(figures, null)} /> }], '/');
     await waitFor(() => expect(screen.getByTestId('tasks.row.title')).toBeVisible());
     expect(screen.queryByTestId('tasks.row.consumption')).toBeNull();
+  });
+});
+
+describe('a task list row and the entry of a task outside a list', () => {
+  const NOW = Date.parse('2026-11-21T12:00:00.000Z');
+  const ACTIVITY = '2026-11-21T11:55:00.000Z';
+  const MARKED = '2026-11-21T11:50:00.000Z';
+  const exact = (time: string) => exactTime(Date.parse(time), { locale: 'en', timeZone: localTimeZone() });
+
+  it('shows an unverifiable title, the workgroup, "No PR" from its time on and the last activity beside the link', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { task_id: TASK, last_activity_at: ACTIVITY, no_pr_at: MARKED }) as TaskRow;
+    const item = (overrides: Partial<TaskItemData> = {}): TaskItemData => ({
+      org: t.org,
+      row,
+      title: { status: 'unverifiable', code: 'key_missing' },
+      owner: null,
+      workgroup: 'Default',
+      now: NOW,
+      attention: undefined,
+      ...overrides,
+    });
+    mount(t, [{ path: '/', element: <TaskItem item={item()} /> }], '/');
+    const title = await screen.findByTestId('tasks.row.title');
+    expect(title).toHaveAttribute('data-status', 'unverifiable');
+    expect(title.textContent).toBe('Unverifiable title (key_missing)');
+    expect(screen.getByRole('link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=details`);
+    expect(screen.getByTestId('tasks.row.wg').textContent).toBe('Default');
+    expect(screen.getByTestId('tasks.row.wg')).toHaveAttribute('data-wg', t.wg);
+    expect(screen.getByTestId('tasks.row.owner').textContent).toBe('Member');
+    // ten minutes after the first change of a repository without a pull request: the badge, a control below the
+    // row's link – never inside it – that says what it means and since when on a press (C7: no tooltip)
+    const noPr = screen.getByTestId('tasks.row.no_pr');
+    expect(noPr.textContent).toBe('No PR');
+    expect(noPr.closest('a')).toBeNull();
+    expect(noPr).not.toHaveAttribute('title');
+    const noPrToggle = screen.getByTestId('tasks.row.no_pr.toggle');
+    expect(noPrToggle.tagName).toBe('BUTTON');
+    expect(noPrToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(noPrToggle).toHaveClass('min-h-11', 'min-w-11');
+    expect(screen.getByTestId('tasks.row.no_pr.panel')).toBeEmptyDOMElement();
+    fireEvent.click(noPrToggle);
+    expect(noPrToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tasks.row.no_pr.panel').textContent).toBe(
+      `Changes a repository without a pull request (marked since ${exact(MARKED)})`,
+    );
+    fireEvent.click(noPrToggle);
+    expect(screen.queryByTestId('tasks.row.no_pr.text')).toBeNull();
+    // the ticket fields share the one wrapping line of the row's facts
+    expect(screen.getByTestId('tasks.row.ticket')).toHaveClass('contents');
+    expect(screen.getByTestId('tasks.row.ticket').parentElement).toHaveClass('flex-wrap');
+    // the last activity (C7): a relative label without milliseconds whose button shows the exact local time, by
+    // keyboard and by touch – beside the row's link, never inside it, and no tooltip
+    const activity = screen.getByTestId('tasks.row.activity');
+    expect(activity.closest('a')).toBeNull();
+    expect(screen.getByRole('link').querySelector('button, time')).toBeNull();
+    expect(screen.getByRole('link').parentElement).toBe(activity.parentElement!.parentElement);
+    expect(activity.querySelector('time')).toHaveAttribute('datetime', ACTIVITY);
+    const toggle = screen.getByTestId('tasks.row.activity.toggle');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.textContent).toBe('5 min. ago');
+    expect(toggle).toHaveAccessibleName('5 min. ago – show the exact time');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // a full touch target
+    expect(toggle).toHaveClass('min-h-11', 'min-w-11');
+    expect(screen.getByTestId('tasks.row.activity.exact')).toBeEmptyDOMElement();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tasks.row.activity.exact').textContent).toBe(exact(ACTIVITY));
+    expect(activity.parentElement).not.toHaveAttribute('title');
+    expect(activity.parentElement).not.toHaveAttribute('aria-label');
+    expect(activity.parentElement).not.toHaveAttribute('data-label');
+    cleanup();
+    // before that time the row carries no badge; a time ahead reads the same way
+    mount(t, [{ path: '/', element: <TaskItem item={item({ now: Date.parse('2026-11-21T11:45:00.000Z') })} /> }], '/');
+    expect((await screen.findByTestId('tasks.row.activity.toggle')).textContent).toBe('in 10 min.');
+    expect(screen.queryByTestId('tasks.row.no_pr')).toBeNull();
+    cleanup();
+    // the overview's row: the time is its last cell, labelled on a phone, outside the link that spans the other cells
+    mount(
+      t,
+      [
+        {
+          path: '/',
+          element: <TaskItem item={item({ overview: true, title: { status: 'verified', text: 'Task' } })} />,
+        },
+      ],
+      '/',
+    );
+    const cell = (await screen.findByTestId('tasks.row.activity')).parentElement!;
+    expect(cell).not.toHaveAttribute('aria-label');
+    expect(cell).not.toHaveAttribute('title');
+    expect(cell).toHaveAttribute('data-label', 'Last activity');
+    expect(cell.closest('a')).toBeNull();
+    expect(cell.previousElementSibling).toBe(screen.getByRole('link'));
+    expect(screen.getByRole('link')).toHaveClass('md:col-span-4', 'md:[grid-template-columns:subgrid]');
+    expect(screen.getByRole('link').children).toHaveLength(4);
+    fireEvent.click(screen.getByTestId('tasks.row.activity.toggle'));
+    expect(screen.getByTestId('tasks.row.activity.exact').textContent).toBe(exact(ACTIVITY));
+    expect(screen.getByTestId('tasks.row.title').textContent).toBe('Task');
+    expect(screen.getByTestId('tasks.row.wg')).toHaveAttribute('aria-label', 'Workgroup: Default');
+  });
+
+  it('shows the entry as one line with its detail closed, the time there with its exact time on request', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, NO_EVENTS);
+    const row = taskRow(t, { task_id: TASK, last_activity_at: ACTIVITY, status: 'todo', no_pr_at: MARKED }) as TaskRow;
+    const entry = (props: { testId?: string; openId?: string; detail?: string }) => (
+      <ul>
+        <TaskEntry
+          org={t.org}
+          row={row}
+          directory={EMPTY_DIRECTORY}
+          now={NOW}
+          workgroup="Default"
+          summary={<span data-testid="entry.summary">Waiting</span>}
+          {...props}
+        >
+          <p data-testid="entry.child">Next step</p>
+        </TaskEntry>
+      </ul>
+    );
+    mount(t, [{ path: '/', element: entry({}) }], '/');
+    const item = await screen.findByTestId('tasks.row');
+    expect(item).toHaveAttribute('data-task', TASK);
+    // the title once, as the link to the task; beside it the summary; everything else closed
+    expect(screen.getByTestId('tasks.row.open')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(1);
+    expect(screen.getByTestId('tasks.row.title')).toHaveAttribute('data-status', 'missing');
+    expect(screen.getByTestId('tasks.row.title').textContent).toBe('Loading title …');
+    expect(screen.getByTestId('entry.summary')).toBeVisible();
+    expect(screen.getByTestId('tasks.row.detail.toggle')).toHaveTextContent('Details');
+    expect(screen.getByTestId('tasks.row.detail.toggle')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('entry.child')).toBeNull();
+    expect(screen.queryByTestId('tasks.row.wg')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.row.detail.toggle'));
+    // the other columns of a task row, without a second title, the ticket status and the status mark
+    expect(screen.getByTestId('entry.child')).toBeVisible();
+    expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(1);
+    expect(screen.getByTestId('tasks.row.wg').textContent).toBe('Default');
+    expect(screen.getByTestId('tasks.row.owner').textContent).toBe('Member');
+    expect(screen.queryByTestId('tasks.row.status')).toBeNull();
+    expect(screen.queryByTestId('tasks.row.state')).toBeNull();
+    // "No PR" in the entry's detail: the mark and what it means as plain text, no control and no tooltip
+    expect(screen.getByTestId('tasks.row.no_pr').textContent).toBe('No PR');
+    expect(screen.getByTestId('tasks.row.no_pr')).not.toHaveAttribute('title');
+    expect(screen.queryByTestId('tasks.row.no_pr.toggle')).toBeNull();
+    expect(screen.getByTestId('tasks.row.no_pr.text').textContent).toBe(
+      `Changes a repository without a pull request (marked since ${exact(MARKED)})`,
+    );
+    // outside a link the time is a control: relative, the exact local time beside it on request, no tooltip
+    const activity = screen.getByTestId('tasks.row.activity');
+    expect(activity.parentElement).not.toHaveAttribute('title');
+    expect(activity.querySelector('time')).toHaveAttribute('datetime', ACTIVITY);
+    expect(screen.getByTestId('tasks.row.activity.toggle').textContent).toBe('5 min. ago');
+    expect(screen.getByTestId('tasks.row.activity.exact')).toBeEmptyDOMElement();
+    fireEvent.click(screen.getByTestId('tasks.row.activity.toggle'));
+    expect(screen.getByTestId('tasks.row.activity.exact').textContent).toBe(exact(ACTIVITY));
+    cleanup();
+    // the situation view's entry: its own test ids and words
+    mount(
+      t,
+      [{ path: '/', element: entry({ testId: 'attention.item', openId: 'attention.open', detail: 'More' }) }],
+      '/',
+    );
+    expect(await screen.findByTestId('attention.item')).toHaveAttribute('data-task', TASK);
+    expect(screen.getByTestId('attention.open')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    expect(screen.queryByTestId('attention.item.open')).toBeNull();
+    expect(screen.getByTestId('attention.item.detail.toggle')).toHaveTextContent('More');
   });
 });

@@ -43,6 +43,9 @@
     "agent_guest.catalog": {
       "policy_from": "format"
     },
+    "agent_guest.codex_stdio": {
+      "DEFAULT_TIMEOUT": "transport"
+    },
     "agent_guest.control": {
       "POLL_SECONDS": "transport",
       "SWITCH_SECONDS": "physics"
@@ -91,15 +94,13 @@
     "agent_guest.sandbox.selftest": {
       "TIMEOUT": "transport"
     },
-    "agent_guest.scanner": {
-      "TEXT_CACHE_BUDGET": "bound"
-    },
     "agent_guest.schema": {
       "_Walk.choice": "format"
     },
     "agent_guest.sessions": {
       "TMUX_CHECK_SECONDS": "physics",
-      "WATCH_INTERVAL_SECONDS": "transport"
+      "WATCH_INTERVAL_SECONDS": "transport",
+      "PIPED_TOOLS_SECONDS": "transport"
     },
     "agent_guest.ticker": {
       "RETRY_SECONDS": "transport",
@@ -123,11 +124,17 @@
     "agent_runner.bulkio": {
       "IDLE_S": "bound"
     },
+    "agent_runner.central_models.checks": {
+      "HTTP_TIMEOUT": "transport"
+    },
     "agent_runner.cfpages.client": {
       "TIMEOUT_SECONDS": "transport"
     },
     "agent_runner.ci.area": {
       "IMAGE_COPY_TIMEOUT": "transport"
+    },
+    "agent_runner.ci.budgets": {
+      "REPORT_TIMEOUT_S": "transport"
     },
     "agent_runner.ci.controller": {
       "ARCHIVE_KEEP_S": "bound"
@@ -163,6 +170,10 @@
     },
     "agent_runner.enroll.platform": {
       "TIMEOUT_S": "transport"
+    },
+    "agent_runner.github.budgets": {
+      "APPS_S": "transport",
+      "PERIOD_S": "transport"
     },
     "agent_runner.github.client": {
       "TIMEOUT_S": "transport",
@@ -486,6 +497,28 @@
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "POLL_SECONDS": "transport"
+    },
+    "agent_runner.model.provision": {
+      "platform_policy": "format"
+    },
+    "agent_runner.model.relay": {
+      "GRANT_WAIT_S": "transport",
+      "POLL_S": "transport"
+    },
+    "agent_runner.relay.server": {
+      "CONNECT_TIMEOUT": "transport",
+      "HANDLER_TIMEOUT": "transport",
+      "READ_TIMEOUT": "transport"
+    },
+    "agent_runner.relay.tasks": {
+      "FLUSH_S": "transport"
+    },
+    "agent_guest.codex_runtime": {
+      "MCP_STARTUP_SECONDS": "transport"
+    },
+    "agent_guest.relay_gateway": {
+      "CONNECT_TIMEOUT": "transport",
+      "READ_TIMEOUT": "transport"
     }
   },
   "settings": {}
