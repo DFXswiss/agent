@@ -5,12 +5,16 @@ A review comment of a kind - Review 1 (the first review run) or Review 2 (the se
 pull request; a further one of the same kind for the same head only with another result, the integer `defects` of its
 machine block. The **hub** decides (`agent_hub.operations.reviews`, check H3b of the registration): it never sees the
 parameters of an operation and does not read GitHub, so the runner reads the facts in the pre-check and names them in
-plaintext in the registration (`review_once`). The runner refuses nothing by a rule of its own (KONZEPT E-76, E-78): a
-fact it cannot read it names as unknown (`None`), and the hub refuses (fail closed).
+plaintext in the registration (`review_once`). The runner refuses no repetition by a rule of its own (KONZEPT E-76,
+E-78): a fact it cannot read it names as unknown (`None`), and the hub refuses (fail closed); the one local refusal is
+the guard's own, of a review block the guard does not read (`checked`).
 
 - `Facts`: `review` - the comment is an A38 review record (`text_rules.kind`: the guard's marker anywhere, or
   `a38_review: true`); `run` - `first` or `second` (the guard's own rule: the lanes of the second run make a second
-  run, `a38_review.check_comment`); `head` - the pull request's current head; `defects` - the new review's number of
+  run, `a38_review.check_comment`); `head` - the head the review's machine block names (a full commit ID), else the
+  pull request's current head: the guard counts a review of an ancestor after markdown-only commits, so a review is
+  held and claimed under the head it names (Review 2 of #1145); it is known only once the pull request read (its
+  author is needed); `defects` - the new review's number of
   defects; `posted` - the review comments of the same kind the pull request already holds for that head: the comments
   of the pull request's author (the only poster the guard counts) whose machine block names the head, each with its
   ID and its `defects`; `None` where nothing was read or a read failed.
@@ -24,8 +28,9 @@ fact it cannot read it names as unknown (`None`), and the hub refuses (fail clos
   the hub keeps one live review of a kind per pull request and head (`agent_hub.operations.reviews.claim`).
 - `web_facts(params)`: the facts of a `web.request` - a request whose decoded texts (`web_texts`: the body and its
   percent and form decodings, JSON at any depth with JSON inside strings and GraphQL variables, as `label_names`
-  reads a label write, and the query string) carry the review marker in any case, or that do not decode to the end, is
-  a review whose other facts stay unknown, so the hub refuses it; nothing is read.
+  reads a label write, and the query string) carry the review marker in any case, or a GraphQL mutation that names a
+  comment (its strings may hide the marker in GraphQL escapes), or that do not decode to the end, is a review whose
+  other facts stay unknown, so the hub refuses it; nothing is read.
 - `message(facts, repo, number)`: the sentence of the refusal `review_duplicate`, naming the existing comment (the hub
   answers only the code; `operations.pipeline` adds it).
 - `hub_takes_facts(desired)`: the hub takes `review_once` (`limits.api` 3); an older hub refuses the unknown field.
@@ -34,6 +39,7 @@ fact it cannot read it names as unknown (`None`), and the hub refuses (fail clos
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any
@@ -181,6 +187,11 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
     author = _user_id(pull) if isinstance(pull, Mapping) else None
     if not isinstance(head, str) or SHA.fullmatch(head) is None or count(author) is None:
         return unknown
+    named = None if data is None else data.get("head")
+    if isinstance(named, str) and SHA.fullmatch(named) is not None:
+        # the head the review names: a Review 1 of an ancestor the guard still counts after markdown-only commits is a
+        # review of that head, held and claimed under it, never under the newer current head (Review 2 of #1145)
+        head = named
     if run is None:
         return Facts(review=True, head=head, defects=defects)
     try:
@@ -193,7 +204,9 @@ async def read_facts(client: GitHubClient, repo: str, number: int, body: str, *,
 
 async def checked(request: PrecheckRequest) -> PrecheckResult:
     """The pre-check of `github.comment` (module docstring): the comment gate, then the facts of the review comments
-    into the pre-check data; the registration carries them to the hub, which decides. Nothing is refused here."""
+    into the pre-check data; the registration carries them to the hub, which decides on a repetition. The only refusal
+    here is the guard's own: a review block the guard does not read is refused locally with `params_invalid` and the
+    guard's reason (`unreadable`), as the executor's guard check would refuse it; nothing else is refused."""
     # the registration imports this module for its facts; the pre-check's modules import the operations' modules
     from agent_runner.github import identity, ops, text_gate  # noqa: PLC0415
     from agent_runner.operations import extensions  # noqa: PLC0415
@@ -248,13 +261,24 @@ def web_texts(body: str, query: str) -> list[str] | None:
     return None if query_texts is None else [*found, *query_texts]
 
 
+MUTATION = re.compile(r"mutation", re.IGNORECASE)
+COMMENT_WORD = re.compile(r"comment", re.IGNORECASE)
+"""A GraphQL mutation that names a comment (`addComment`, `updateIssueComment`, ...): its body text may carry the
+review marker in GraphQL string escapes (`\\u0041`, `\\u{41}`, a block string) the decoding does not read, so it is a
+review whose facts are unknown, as `label_names.adds_ci` reads a mutation that names a label."""
+
+
 def web_facts(params: Mapping[str, Any]) -> Facts:
     """The facts of a `web.request` (module docstring): a request whose decoded texts (`web_texts`) carry the review
-    marker in any case, or whose texts cannot be read to the end, is a review whose other facts are unknown."""
+    marker in any case, or a GraphQL mutation and a comment (`MUTATION`, `COMMENT_WORD`, anywhere in them, without a
+    word boundary), or whose texts cannot be read to the end, is a review whose other facts are unknown."""
     url = params.get("url")
     query = urlsplit(url).query if isinstance(url, str) else ""
     texts = web_texts(str(params.get("body", "")), query)
     if texts is None or any(MARKER.casefold() in text.casefold() for text in texts):
+        return Facts(review=True)
+    joined = " ".join(texts)
+    if MUTATION.search(joined) and COMMENT_WORD.search(joined):
         return Facts(review=True)
     return NOT_A_REVIEW
 

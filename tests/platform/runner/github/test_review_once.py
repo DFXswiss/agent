@@ -119,6 +119,18 @@ def test_only_reviews_of_the_same_kind_head_and_author_are_named() -> None:
     assert second == facts(run="second", defects=1, posted=[{"comment_id": 2, "defects": 0}])
 
 
+def test_a_review_of_an_ancestor_head_is_held_and_claimed_under_the_head_it_names() -> None:
+    """Review 2 of #1145 at 8f7d3f54: the Review 1 of X is on the pull request, its current head is Y, a markdown-only
+    commit after X (the guard still counts a Review 1 of X). The same Review 1 of X posted again names the one of X,
+    so the hub refuses it, and the claim is keyed on X, not on Y."""
+    current = "c" * 40
+    client = Client(pull={"head": {"sha": current}, "user": {"id": AUTHOR}}, comments=[comment(review_body(HEAD))])
+    assert read(client, review_body(HEAD)) == facts(head=HEAD, posted=[{"comment_id": FIRST, "defects": 0}])
+    assert read(client, review_body(current)) == facts(head=current, posted=[])
+    unnamed = review_body().replace(f'"head":"{HEAD}"', '"head":"8379f042"')  # no full commit ID: the current head
+    assert read(client, unnamed)["head"] == current
+
+
 def test_a_comment_that_is_no_review_reads_nothing() -> None:
     client = Client(comments=[])
     assert read(client, "Thanks, merged.", a38_review=False) == review_once.NOT_A_REVIEW.registration()
@@ -285,6 +297,9 @@ def escaped_marker(text: str) -> str:
 
 
 GRAPHQL = 'mutation C($b: String!) { addComment(input: {subjectId: "I", body: $b}) { clientMutationId } }'
+INLINE = 'mutation { addComment(input: {subjectId: "I", body: "MARKER"}) { clientMutationId } }'
+"""An inline mutation whose body string is `MARKER` (replaced by the marker in GraphQL escapes)."""
+UPDATE = 'MUTATION { updateIssueComment(input: {id: "C", body: "x"}) { clientMutationId } }'
 WEB_REVIEWS = [
     {"url": "https://api.github.com/repos/o/r/issues/1/comments", "body": review_body()},
     {"body": json.dumps({"body": review_body()}).replace("<", "\\u003c")},
@@ -296,6 +311,12 @@ WEB_REVIEWS = [
     {"body": json.dumps([{"query": GRAPHQL, "variables": {"b": review_body()}}])},  # a GraphQL batch
     {"url": "https://api.github.com/graphql?variables=" + quote(json.dumps({"b": review_body()}), safe=""), "body": ""},
     {"body": review_body().lower()},  # the marker in another case
+    # Review 2 of #1145 at 8f7d3f54: an inline mutation whose body string writes the marker in GraphQL escapes, which
+    # no JSON or percent decoding reads - a `\u` escape, a braced `\u{...}` escape, and a block string with `\"""`
+    {"body": json.dumps({"query": INLINE.replace("MARKER", "\\u0041\\u0033\\u0038-REVIEW:v1")})},
+    {"body": json.dumps({"query": INLINE.replace("MARKER", "\\u{41}38-REVIEW:v1")})},
+    {"body": json.dumps({"query": INLINE.replace('"MARKER"', '"""A38-REV\\"""IEW:v1"""')})},
+    {"body": json.dumps({"query": UPDATE})},  # a comment mutation whose text cannot be judged: facts unknown
 ]
 
 
@@ -341,6 +362,10 @@ def test_other_web_requests_are_no_review() -> None:
         review_once.NOT_A_REVIEW
     )
     assert review_once.web_facts({"url": 7, "body": "title=A%20bug"}) == review_once.NOT_A_REVIEW
+    query = 'query { repository(owner: "o", name: "r") { issue(number: 1) { comments(first: 1) { totalCount } } } }'
+    assert review_once.web_facts({"body": json.dumps({"query": query})}) == review_once.NOT_A_REVIEW  # no mutation
+    mutation = 'mutation { addStar(input: {starrableId: "R"}) { clientMutationId } }'
+    assert review_once.web_facts({"body": json.dumps({"query": mutation})}) == review_once.NOT_A_REVIEW  # no comment
 
 
 KEY = bytes(range(32))
@@ -529,8 +554,10 @@ def test_the_operation_answer_of_an_older_guest_names_params_invalid(monkeypatch
 class Hub:
     """A mocked GitHub for the executors: one pull request, its labels and the writes."""
 
-    def __init__(self, *, draft: bool = True, labels: tuple[str, ...] = (), state: str = "open") -> None:
-        self.draft, self.labels, self.state = draft, list(labels), state
+    def __init__(
+        self, *, draft: bool = True, labels: tuple[str, ...] = (), state: str = "open", head: object = HEAD
+    ) -> None:
+        self.draft, self.labels, self.state, self.head = draft, list(labels), state, head
         self.writes: list[tuple[str, str, Any]] = []
         self.refuse: dict[str, int] = {}
 
@@ -543,7 +570,7 @@ class Hub:
             "html_url": f"https://github.com/{REPO}/pull/1105",
             "node_id": "PR_1",
             "labels": [{"name": name} for name in self.labels],
-            "head": {"sha": HEAD},
+            "head": None if self.head is None else {"sha": self.head},
             "base": {"ref": "develop", "repo": {"default_branch": "develop"}},
         }
 
@@ -619,6 +646,10 @@ def test_the_platform_s_clean_review_1_on_a_draft_gets_ci_first() -> None:
         (Hub(), review_body(defects=2), "first"),  # a Review 1 with defects starts nothing (ADR-983)
         (Hub(), review_body(second=True), "second"),  # Review 2
         (Hub(), "no block", "first"),
+        # Review 2 of #1145 at 8f7d3f54: a Review 1 of an ancestor head, which the guard counts after markdown-only
+        # commits; the gate counts only a comment of the current head, and ADR-983 lets `ci` through only then
+        (Hub(), review_body(OLDER), "first"),
+        (Hub(head=None), review_body(), "first"),  # a pull request without a readable head
     ],
 )
 def test_no_label_where_the_gate_would_not_start_or_ci_is_there(hub: Hub, body: str, run: str) -> None:

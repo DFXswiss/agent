@@ -7,12 +7,13 @@ count it
 marker is posted only when the guard's report gate would accept it (`a38_report.check`). Both hold in every
 repository, whether or not it adopted A38. The comment gate (`text_gate`) judged the text before.
 
-A defect-free Review 1 comment the guard would count on a draft pull request that does not carry the label `ci` gets
-the label first (`label_first`, ADR-1145): `POST /repos/{r}/issues/{n}/labels {labels: ["ci"]}`, then the comment. So
-the gate of the light checks (`.github/workflows/ci-after-review-1.yml`, ADR-902), which starts them for a draft only
-when it carries `ci` at the time of the comment, finds the label, and no second comment is ever needed. A refusal of
-the label fails the operation and posts nothing (the order would be wrong again); a comment that fails after the label
-was added takes the label back (`label_back`)."""
+A defect-free Review 1 comment the guard would count, whose machine block names the pull request's current head, on a
+draft pull request that does not carry the label `ci` gets the label first (`label_first`, ADR-1145):
+`POST /repos/{r}/issues/{n}/labels {labels: ["ci"]}`, then the comment. So the gate of the light checks
+(`.github/workflows/ci-after-review-1.yml`, ADR-902), which starts them for a draft only when it carries `ci` at the
+time of the comment, finds the label, and no second comment is ever needed. A refusal of the label fails the operation
+and posts nothing (the order would be wrong again); a comment that fails after the label was added takes the label
+back (`label_back`)."""
 
 from __future__ import annotations
 
@@ -28,13 +29,19 @@ CI = "ci"
 
 
 async def label_first(client: GitHubClient, repo: str, number: int, checked: a38.Checked, body: str) -> bool:
-    """The label `ci` on a draft pull request without it, before its defect-free Review 1 comment (module docstring);
-    True when it was added. A refusal of GitHub is raised (`ops.executor` maps it), so nothing is posted."""
+    """The label `ci` on a draft pull request without it, before its defect-free Review 1 comment of the pull request's
+    current head (module docstring); True when it was added. A Review 1 that names an ancestor head (the guard counts
+    it after markdown-only commits) gets no label: the gate counts only a comment that names the current head, and
+    ADR-983 lets `ci` through only then. A refusal of GitHub is raised (`ops.executor` maps it), so nothing is
+    posted."""
     data = review_once.block(body)
     if checked.check.run != "first" or data is None or review_once.count(data.get("defects")) != 0:
         return False
     pull = ops.obj((await client.request("GET", f"/repos/{repo}/pulls/{number}")).data)
     if pull.get("draft") is not True or pull.get("state") != "open" or has_ci(pull.get("labels")):
+        return False
+    head = pull.get("head")
+    if not isinstance(head, dict) or data.get("head") != head.get("sha"):
         return False
     await client.request("POST", f"/repos/{repo}/issues/{number}/labels", body={"labels": [CI]})
     return True

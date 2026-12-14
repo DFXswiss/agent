@@ -14,8 +14,9 @@ the registration, `contracts/api/device-operations.request.json`):
 
 - `review`: the comment carries the A38 review marker, or was asked for with `a38_review: true` (for a `web.request`:
   the request's body carries the marker - a request through a vault item may write a comment on GitHub);
-- `run`: `first` or `second`, the kind of the new review; `head`: the pull request's current head; `defects`: the
-  new review's number of defects;
+- `run`: `first` or `second`, the kind of the new review; `head`: the head the review's machine block names (else
+  the pull request's current head), so a review of an ancestor head is held and claimed under that head; `defects`:
+  the new review's number of defects;
 - `posted`: the review comments of the same kind the pull request already holds for that head - the comments of the
   pull request's author (the only ones the guard counts) whose machine block names the head -, each with its comment ID
   and its `defects` (null when its block names none); null when the comments did not read.
@@ -30,8 +31,9 @@ row `operation.rejected` like every refusal (`refusal`):
   (`CODE`, fail closed: the hub cannot tell that it is no repetition);
 - a posted review of the same kind and head whose `defects` equal the new one's, or are not known: `review_duplicate`.
 
-Facts are what a device reports (`agent_runner.github.review_once`, which reads them and refuses nothing itself, KONZEPT
-E-76 and E-78); the runner names the existing comment in the message of the refusal (`review_once.message`).
+Facts are what a device reports (`agent_runner.github.review_once`, which reads them and refuses no repetition itself,
+KONZEPT E-76 and E-78; it refuses only a review block the guard does not read, with the guard's reason); the runner
+names the existing comment in the message of the refusal (`review_once.message`).
 
 **Two registrations** of the same review close together both read the pull request before either comment is posted,
 so their facts alike name no posted review. The hub therefore keeps one live row of `hub.review_claim` per workgroup,
