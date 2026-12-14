@@ -75,8 +75,9 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
 
 
 RELEASE_GATE_FILE = "platform-release-gate.yml"
-"""A38 stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the
-records of the head through the API and posts the commit status `a38/release-gate`, which main's protection requires."""
+"""Stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the records
+of the head through the API and posts the commit statuses `release gate / <item>` and `release gate`, the one main's
+ruleset requires."""
 CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
@@ -88,7 +89,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "3a8304d2d90bda30c274e6343ff0c5efb10203e3fda56377c2508b98c5c0dc1d",
+    RELEASE_GATE_FILE: "30eebc7ef286beb69d12bb9501c6b746257c2863b43234a436ec8bd53ed8d9fd",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -108,7 +109,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "efa5306f95a8fb5b4227e79077c8363ad279d9218b0384315426df01f22b261b",
+    f"{WF}{RELEASE_GATE_FILE}": "b7bec3f345702f5f7a94767f06b624a1e9cc555a7c12e8a445e980f988225843",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -239,11 +240,13 @@ RELEASE_GATE_CONDITION = (
 )
 """The exact job condition of the release gate: a person's dispatch on main, the release pull request staging -> main of
 this repository, a comment on a pull request whose body holds the release-record marker or held it before the edit, or
-a completed run of a light workflow or heavy suite on staging. Any other pull request into main gets a skipped job,
-which posts no status; a skipped job counts as passed for a required workflow, so this job holds nothing for such a
-pull request by itself: the required workflow `release source branch` (`platform-release-source.yml`, `REFUSAL`), which
-runs on every pull request into main and fails for any head other than staging of this repository, blocks it, and the
-status main requires stays missing. A record comment on a pull request into
+a requested, running or completed run of a light workflow or heavy suite on staging. Any other pull request into main
+gets a skipped job, which posts no status; a skipped job counts as passed for a required workflow, so this job holds
+nothing for such a pull request by itself: the required workflow `release source branch` (`platform-release-source.yml`,
+`REFUSAL`), which runs on every pull request into main and fails for any head other than staging of this repository,
+blocks it. The status main requires stays missing only because the skipped job's check run (`release gate run`) carries
+no status context's name: a skipped check run named `release gate` would satisfy the required status `release gate`.
+A record comment on a pull request into
 develop takes a runner for seconds: the script judges the open release pull request again through the API (a stated
 deviation of ADR-902 like the gate's own review comments: it reads, builds nothing)."""
 RELEASE_GATE_GROUP = (
@@ -271,7 +274,10 @@ RELEASE_GATE_FOLLOWS = [
     "platform-web",
     "platform-web-e2e",
 ]
-"""The workflows whose completed runs the release gate follows (`workflow_run`): the six workflows it judges."""
+"""The workflows whose runs the release gate follows (`workflow_run`): the six workflows it judges."""
+RELEASE_GATE_FOLLOW_TYPES = ["requested", "in_progress", "completed"]
+"""The run events the release gate follows: a run that is requested, in progress or completed, so a heavy suite shows
+`running` on the release head while it runs and its result once it ended (owner decision of 2026-12-14)."""
 RELEASE_GATED: dict[tuple[str, str], str] = {(RELEASE_GATE_FILE, "gate"): RELEASE_GATE_CONDITION}
 """Every job that may take a runner on `pull_request`, with its exact condition."""
 REFUSAL = frozenset({("platform-release-source.yml", "source")})
@@ -386,7 +392,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     RELEASE_GATE_FILE: {
         "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
         "issue_comment": {"types": ["created", "edited", "deleted"]},
-        "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": ["completed"]},
+        "workflow_run": {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES},
         "workflow_dispatch": {},
     },
     "platform-runner.yml": MANUAL_ONLY,
@@ -841,7 +847,7 @@ def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any
                 found.append(f"{name}/{job_name}: takes a runner on issue_comment of an ordinary pull request")
     if "workflow_run" in on and name == RELEASE_GATE_FILE:
         # the release gate follows exactly the six workflows it judges, and only their runs on staging (its condition)
-        if (on.get("workflow_run") or {}) != {"workflows": RELEASE_GATE_FOLLOWS, "types": ["completed"]}:
+        if (on.get("workflow_run") or {}) != {"workflows": RELEASE_GATE_FOLLOWS, "types": RELEASE_GATE_FOLLOW_TYPES}:
             found.append(f"{name}: workflow_run follows {on.get('workflow_run')}, not the six judged workflows")
         for job_name, job in jobs.items():
             if (job_name, normal(str(job.get("if") or ""))) != ("gate", normal(RELEASE_GATE_CONDITION)):

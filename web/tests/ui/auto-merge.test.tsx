@@ -40,6 +40,11 @@ function base(t: TaskWorld, wg = t.wg) {
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
 }
 
+/** Opens the details of a row (calm pages WP-6): the auto-merge settings stand there, closed until asked for. */
+function details(row: HTMLElement = screen.getByTestId('pulls.item')) {
+  fireEvent.click(within(row).getByTestId('pulls.details.toggle'));
+}
+
 async function tab(t: TaskWorld, links: unknown[], wg = t.wg) {
   base(t, wg);
   t.client.on(`GET /v1/workgroups/${wg}/pr-links`, () => ({ items: links, next_cursor: null }));
@@ -56,7 +61,9 @@ describe('the auto-merge of a linked pull request', () => {
     expect(line).toHaveTextContent('Auto-merge: waiting – the checks are not green');
     expect(screen.getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-state', 'waiting');
     expect(screen.getByTestId('pulls.auto-merge.refusals')).toHaveTextContent('Refused attempts on this head: 2');
-    // the settings are closed until asked for
+    // the settings are closed until asked for, in the row's details
+    expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();
+    details();
     expect(screen.queryByTestId('pulls.auto-merge.form')).toBeNull();
     fireEvent.click(screen.getByTestId('pulls.auto-merge.settings.toggle'));
     const form = await screen.findByTestId('pulls.auto-merge.form');
@@ -114,6 +121,8 @@ describe('the auto-merge of a linked pull request', () => {
     const [first, second] = screen.getAllByTestId('pulls.item');
     expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: on');
     expect(within(second!).queryByTestId('pulls.auto-merge')).toBeNull();
+    details(first);
+    details(second);
     fireEvent.click(within(first!).getByTestId('pulls.auto-merge.settings.toggle'));
     expect(within(first!).getByTestId('pulls.auto-merge.approvals')).toHaveValue('2');
     expect(within(first!).getByTestId('pulls.auto-merge.checks')).toHaveValue('lint');
@@ -131,6 +140,8 @@ describe('the auto-merge of a linked pull request', () => {
     const [first, second] = screen.getAllByTestId('pulls.item');
     expect(within(first!).getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'good');
     expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: merged automatically');
+    details(first);
+    details(second);
     expect(within(first!).queryByTestId('pulls.auto-merge.settings')).toBeNull();
     expect(within(second!).queryByTestId('pulls.auto-merge')).toBeNull();
     // a hub before ADR-695 names no setting: the form starts as the task, without conditions
@@ -149,6 +160,8 @@ describe('the auto-merge of a linked pull request', () => {
     await tab(t, [{ ...row, auto_merge: { ...MERGE, state: 'stopped', reason: 'stopped', refusals: 3 } }], one);
     expect(screen.getByTestId('pulls.auto-merge.state')).toHaveAttribute('data-tone', 'bad');
     expect(screen.getByTestId('pulls.auto-merge')).toHaveTextContent('stopped after three refused merges');
+    details();
+    expect(screen.getByTestId('pulls.details.panel')).not.toBeEmptyDOMElement();
     expect(screen.queryByTestId('pulls.auto-merge.settings')).toBeNull();
   });
 
@@ -210,7 +223,11 @@ describe('the workgroup’s auto-merge switch', () => {
     const select = screen.getByTestId('wg-settings.auto-merge.account');
     expect(select).toHaveValue(IDENTITY);
     expect(select).toHaveTextContent('not offered for this workgroup');
-    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({ ...(body as object), set_by: null, set_at: null }));
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({
+      ...(body as object),
+      set_by: null,
+      set_at: null,
+    }));
     fireEvent.change(select, { target: { value: '' } });
     await waitFor(() => expect(screen.getByTestId('wg-settings.auto-merge.account')).toHaveValue(''));
     expect(t.client.of(`PUT /v1/workgroups/${t.wg}/auto-merge`).at(-1)!.body).toEqual({
@@ -234,7 +251,11 @@ describe('the workgroup’s auto-merge switch', () => {
       set_by: null,
       set_at: null,
     }));
-    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({ ...(body as object), set_by: null, set_at: null }));
+    t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({
+      ...(body as object),
+      set_by: null,
+      set_at: null,
+    }));
     settingsPage(t);
     const select = await screen.findByTestId('wg-settings.auto-merge.account');
     await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(2));

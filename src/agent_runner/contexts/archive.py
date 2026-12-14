@@ -18,7 +18,9 @@ the host):
   highest `version` field of the transcript lines that parse is kept (`Context.max_version`, the version rule of
   `restore.compatible`); a line that does not parse, a version with absurdly many digits or a nesting deeper than
   the parser takes is ignored for it. The conversation file itself
-  (`transcript/projects/<key of cwd>/<claude_session_id>.jsonl`) must hold a complete turn - a `user` and an
+  (`transcript/projects/<key of cwd>/<claude_session_id>.jsonl`; for `agent_kind` `codex-app-server`, the second
+  program, the rollout of its thread with that program's records, `conversation_of`, `codex_line_facts`) must hold a
+  complete turn - a `user` and an
   `assistant` record -, otherwise the archive is `context_incomplete`: a checkpoint taken before Claude Code wrote
   its first turn is never sealed, and restoring one could only fail the agent's start (`agent_start_failed`), so a
   restore takes the reported emergency path (`context_invalid`) instead. `Context.turn_ended` tells whether the last
@@ -81,6 +83,17 @@ ENTRY_OVERHEAD_BYTES = 3 * BLOCK + 2 * 4096
 """Archive bytes one entry may need besides its content: its header, a PAX header with a path and a link target of
 up to 4096 bytes each, and the padding of its content."""
 AGENT_KIND = "claude-code"
+CODEX_KIND = "codex-app-server"
+"""The second agent program (ADR-1027; the owner's decision of 2026-12-14 that it runs every session kind of the
+first, checkpoint restore and failover successor included): its conversation is the rollout of its thread,
+`transcript/sessions/YYYY/MM/DD/rollout-<time>-<claude_session_id>.jsonl` (`agent_guest.contexts`), whose turn records
+are `response_item` messages of the `user` and the `assistant` (`codex_line_facts`)."""
+CODEX_CALLS = frozenset({"function_call", "custom_tool_call", "local_shell_call", "web_search_call"})
+"""Rollout items of a tool call of the second program: the turn goes on after them."""
+_ROLLOUT_RE = re.compile(
+    r"transcript/sessions/\d{4}/\d{2}/\d{2}/rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-"
+    r"(?P<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl"
+)
 WORKSPACE_STATES = frozenset({"included", "omitted_too_large", "empty", WORKSPACE_NONE})
 """`context.json` `workspace`: `none` since the hub stores no copies of code (ADR-072 addendum 2026-12-12); the others
 in an archive of an older guest and in a checkpoint sealed before."""
@@ -292,6 +305,39 @@ def _line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None, bool |
     return version_key(value.get("version")), kind, ended
 
 
+def codex_line_facts(line: bytes) -> tuple[tuple[int, ...] | None, str | None, bool | None]:
+    """`_line_facts` of a rollout line of the second program (`CODEX_KIND`): no version (the golden attests the
+    program, `restore.compatible`), the role of a `response_item` message of the `user` or the `assistant` as its
+    record type with whether it ends a turn (an assistant message), and `False` for a tool call (the turn goes on);
+    `(None, None, None)` for every other line (the rule of `agent_guest.contexts.codex_facts`)."""
+    try:
+        value: Any = json.loads(line)
+    except (ValueError, RecursionError):
+        return None, None, None
+    payload = value.get("payload") if isinstance(value, dict) and value.get("type") == "response_item" else None
+    if not isinstance(payload, dict):
+        return None, None, None
+    kind = payload.get("type")
+    if kind in CODEX_CALLS:
+        return None, None, False
+    role = payload.get("role")
+    if kind != "message" or not isinstance(role, str) or role not in TURN_KINDS:
+        return None, None, None
+    return None, role, role == "assistant"
+
+
+LineFacts = Callable[[bytes], tuple[tuple[int, ...] | None, str | None, bool | None]]
+
+
+def conversation_of(context: Context, path: str) -> bool:
+    """`path` is the conversation file of the archive's program: the first program's
+    `transcript/projects/<key of cwd>/<claude_session_id>.jsonl`, the second program's rollout of its thread."""
+    if context.agent_kind == CODEX_KIND:
+        match = _ROLLOUT_RE.fullmatch(path)
+        return match is not None and match["id"] == context.claude_session_id
+    return path == f"{TRANSCRIPT}/projects/{cwd_key(context.cwd)}/{context.claude_session_id}.jsonl"
+
+
 class _Lines:
     """Splits a stream into lines; a line's pieces are joined once, at its end (linear in the line's length)."""
 
@@ -316,16 +362,23 @@ class _Lines:
 
 
 def transcript_version(
-    reader: IO[bytes] | None, size: int, digest: Any, kinds: set[str] | None = None, ended: list[bool] | None = None
+    reader: IO[bytes] | None,
+    size: int,
+    digest: Any,
+    kinds: set[str] | None = None,
+    ended: list[bool] | None = None,
+    *,
+    facts: LineFacts = _line_facts,
 ) -> tuple[int, ...] | None:
     """The highest version the lines of one transcript file name (see the module docstring); the content goes into
     `digest` as well, the turn record types found (`TURN_KINDS`) into `kinds`, and whether the last record of the
-    conversation ends a turn into `ended` (its one item)."""
+    conversation ends a turn into `ended` (its one item). `facts`: the line rule of the archive's program
+    (`codex_line_facts` for the second one)."""
     highest: tuple[int, ...] | None = None
 
     def take(line: bytes) -> None:
         nonlocal highest
-        found, kind, last = _line_facts(line)
+        found, kind, last = facts(line)
         if found is not None and (highest is None or found > highest):
             highest = found
         if kinds is not None and kind in TURN_KINDS:
@@ -410,7 +463,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
     highest: tuple[int, ...] | None = None
     digest = hashlib.sha256()
     spoken = hashlib.sha256()
-    conversation = ""
+    facts: LineFacts = _line_facts
     kinds: set[str] = set()
     ended: list[bool] = []
     git = False
@@ -421,7 +474,7 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
         for index, entry in enumerate(tarsafe.entries(source, limits=limits, links="symlinks")):
             if found is None:
                 found = _context_member(entry, digest)
-                conversation = f"{TRANSCRIPT}/projects/{cwd_key(found.cwd)}/{found.claude_session_id}.jsonl"
+                facts = codex_line_facts if found.agent_kind == CODEX_KIND else _line_facts
                 continue
             if index == 1 and entry.path == GIT_JSON:
                 git, references = _git_member(entry, digest)
@@ -436,13 +489,14 @@ def inspect(source: BinaryIO, limits: tarsafe.Limits) -> Context:
             if held is not None:
                 bundles.add(held)
             if top == TRANSCRIPT and entry.path.endswith(".jsonl"):
-                own = entry.path == conversation
+                own = conversation_of(found, entry.path)
                 version = transcript_version(
                     entry.reader,
                     entry.size,
                     _Tee(digest, spoken) if own else digest,
                     kinds if own else None,
                     ended if own else None,
+                    facts=facts,
                 )
                 if version is not None and (highest is None or version > highest):
                     highest = version

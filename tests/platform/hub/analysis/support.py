@@ -169,8 +169,10 @@ class Reads:
         task: str | None = None,
         session: str | None = None,
         actor: Actor | None = None,
+        detail: dict[str, Any] | None = None,
     ) -> int:
-        """One audit row of the org (of the workgroup `wg`, the scene's when None; "" for none); its `seq`."""
+        """One audit row of the org (of the workgroup `wg`, the scene's when None; "" for none) with `detail` (a valid
+        detail of the action when None); its `seq`."""
         who = actor or self.scene.writer
         place = self.wg if wg is None else wg
         with self.hub.pool.connection() as connection:
@@ -188,7 +190,7 @@ class Reads:
                     session_id=None if session is None else UUID(session),
                     target_kind="test",
                     target_id=action,
-                    detail=valid_detail(action),
+                    detail=valid_detail(action) if detail is None else detail,
                 ),
             )
         return stored.seq

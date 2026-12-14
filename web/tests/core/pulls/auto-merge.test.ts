@@ -88,7 +88,10 @@ describe('the link’s auto_merge', () => {
     expect(isLinkRow({ ...row, auto_merge: MERGE })).toBe(true);
     const other = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
-      items: [{ ...row, auto_merge: MERGE }, { ...other, auto_merge: null }],
+      items: [
+        { ...row, auto_merge: MERGE },
+        { ...other, auto_merge: null },
+      ],
       next_cursor: null,
     }));
     await loadLinks(t.context, t.org, t.wg, TASK);
@@ -166,7 +169,12 @@ describe('the workgroup’s switch', () => {
     const t = await taskWorld();
     const none = { enabled: false, identity_id: null, set_by: null, set_at: null };
     t.client.on(`GET /v1/workgroups/${t.wg}/auto-merge`, () => none);
-    expect(await loadAutoMerge(t.context, t.wg)).toEqual({ enabled: false, identityId: null, setBy: null, setAt: null });
+    expect(await loadAutoMerge(t.context, t.wg)).toEqual({
+      enabled: false,
+      identityId: null,
+      setBy: null,
+      setAt: null,
+    });
     t.client.on(`PUT /v1/workgroups/${t.wg}/auto-merge`, (body) => ({
       ...(body as object),
       set_by: t.me.id,

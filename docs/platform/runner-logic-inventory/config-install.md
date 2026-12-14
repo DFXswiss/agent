@@ -519,11 +519,12 @@
 - risk: high
 
 ### MI-32  Enforcement of the profile on operations, tools and reads
-- where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `tool_type` (65)
-- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`,
-  `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`, `agent_runner.profiles.model:RIGHTS`
+- where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `ceiling_at_hub`, `tool_type` (65)
+- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:ceiling_at_hub`,
+  `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`, `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`, `agent_runner.profiles.model:RIGHTS`
 - kind: policy-check, admit
 - decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and rights (the contract's `tools` map; since ADR-912 the browser tools that act in a page stand for the right `browser.input`, which the hub puts into the profile) and the list of workgroup-wide reads.
+  The `within` check of a child profile is skipped for a session whose profile the hub marked `children_at_hub` (the orchestrator session of ADR-1012; second review of #1012, rule E-76): the runner reads the field the hub sends to a runner that announced `profile.tools` and no longer recognises `task_orchestrator` by name; from an older hub the field is missing and the `within` check applies.
 - inputs: The effective profile (MI-31), the operation or tool name, its arguments.
 - hub knows today: For operations the hub checks too (`profiles/session_request.py` says "the runner and the hub still check every request"); for tool calls and reads answered on the device the hub sees only the audit.
 - two devices differ: The tool mapping and the read list change with the device's release, so the same session is refused a tool or a read on one device and not on another.

@@ -163,7 +163,18 @@ TASK_ORCHESTRATOR_OPERATIONS = [
 """A part of the built-in `task_orchestrator` (`agent_hub.profiles.model.BUILTIN`, ADR-1012 section 2): the classes
 read, delegate, ask, review and merge without the deploys, and the coordinating types of write and run
 (`agent_hub.profiles.model.COORDINATION_WRITES`); no work VM, no commit."""
-TASK_ORCHESTRATOR = {"name": "task_orchestrator", "operations": TASK_ORCHESTRATOR_OPERATIONS, "reads": "all"}
+WITHHELD = ["Edit", "NotebookEdit", "Write"]
+TASK_ORCHESTRATOR = {
+    "name": "task_orchestrator",
+    "operations": TASK_ORCHESTRATOR_OPERATIONS,
+    "reads": "all",
+    "withheld_tools": WITHHELD,
+    "brief": "orchestrator_session",
+}
+"""The profile as the hub sends it for an orchestrator session (`agent_hub.profiles.device_state.device_json`, rule
+E-76): the withheld tools and the brief decided by the hub, without `children_at_hub`, which only the runner reads."""
+NAMED_ONLY = {key: value for key, value in TASK_ORCHESTRATOR.items() if key not in ("withheld_tools", "brief")}
+"""The same profile without what the hub decided: an older runner's or hub's form."""
 
 
 def test_the_task_orchestrator_writes_no_file_and_keeps_every_platform_tool() -> None:
@@ -172,6 +183,7 @@ def test_the_task_orchestrator_writes_no_file_and_keeps_every_platform_tool() ->
     hidden = set(profiles.disallowed_tools(TASK_ORCHESTRATOR))
     assert not profiles.writes_files(TASK_ORCHESTRATOR)
     assert not profiles.hosted(TASK_ORCHESTRATOR)
+    assert profiles.withheld(TASK_ORCHESTRATOR) == frozenset(WITHHELD)
     assert {"Edit", "NotebookEdit", "Write"} <= hidden
     assert not {"Read", "Glob", "Grep", "AskUserQuestion", "WebSearch"} & hidden
     offered = {tool for tool in PLATFORM_TOOLS if f"mcp__platform__{tool}" not in hidden}
@@ -182,9 +194,9 @@ def test_the_task_orchestrator_writes_no_file_and_keeps_every_platform_tool() ->
     workvm = {f"mcp__platform__{tool}" for tool in PLATFORM_TOOLS if tool.startswith("workvm_")}
     browser_input = {f"mcp__platform__{tool}" for tool in BROWSER_INPUT}
     assert hidden == {"Edit", "NotebookEdit", "Write"} | workvm | browser_input
-    # without a write tool everything else equals any profile with the same types (the name withholds only the files)
+    # without a write tool everything else equals any profile with the same types (the list withholds only the files)
     assert hidden - {"Edit", "NotebookEdit", "Write"} == set(
-        profiles.disallowed_tools({**TASK_ORCHESTRATOR, "name": "development"})
+        profiles.disallowed_tools({**NAMED_ONLY, "name": "development"})
     )
     for op_type in ("github.commit", "github.push", "test.run", "workvm.request", "github.create_pull_request"):
         refused = profiles.refusal(TASK_ORCHESTRATOR, op_type)
@@ -193,12 +205,34 @@ def test_the_task_orchestrator_writes_no_file_and_keeps_every_platform_tool() ->
     assert all(profiles.refusal(TASK_ORCHESTRATOR, op_type) is None for op_type in TASK_ORCHESTRATOR_OPERATIONS)
 
 
+def test_the_hub_decides_the_withheld_tools_not_the_name() -> None:
+    """Rule E-76 (second review of #1012): the guest withholds the file tools of whatever profile names them in
+    `withheld_tools`, and of none by its name - `task_orchestrator` without the list (an older runner's or hub's form)
+    keeps them, and one withheld writing tool takes every file write with it (`writes_files`)."""
+    assert profiles.writes_files(NAMED_ONLY)
+    assert profiles.withheld(NAMED_ONLY) == frozenset()
+    assert not {"Edit", "NotebookEdit", "Write"} & set(profiles.disallowed_tools(NAMED_ONLY))
+    assert profiles.withheld(None) == frozenset()
+    renamed = {**TASK_ORCHESTRATOR, "name": "development"}
+    assert not profiles.writes_files(renamed)
+    assert {"Edit", "NotebookEdit", "Write"} <= set(profiles.disallowed_tools(renamed))
+    for one in WITHHELD:
+        alone = {**READ_ONLY, "withheld_tools": [one]}
+        assert not profiles.writes_files(alone), one
+        assert {"Edit", "NotebookEdit", "Write"} <= set(profiles.disallowed_tools(alone)), one
+    # the contract allows exactly the tools the guest knows as writing files, the runner reads the same list
+    common = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))
+    listed = common["$defs"]["device_agent_profile"]["properties"]["withheld_tools"]["items"]["enum"]
+    assert listed == list(profiles.FILE_WRITE_TOOLS) == sorted(runner_profiles.WITHHELD_TOOLS)
+
+
 def test_only_the_hosted_orchestrator_is_hosted() -> None:
     assert profiles.hosted({"name": "orchestrator", "operations": []})
     assert not profiles.hosted(None)
     assert not profiles.hosted(READ_ONLY)
-    assert {"orchestrator", "task_orchestrator"} == profiles.NO_FILE_WRITES
-    assert profiles.TASK_ORCHESTRATOR == runner_profiles.TASK_ORCHESTRATOR
+    assert not profiles.hosted(TASK_ORCHESTRATOR)
+    assert not hasattr(profiles, "NO_FILE_WRITES")
+    assert not hasattr(profiles, "TASK_ORCHESTRATOR")
 
 
 def test_the_hosted_orchestrator_is_offered_what_it_was_before() -> None:
@@ -268,6 +302,24 @@ def test_the_stored_profile(tmp_path: Path, context: ControlContext, monkeypatch
     assert manager.profile(SESSION_ID) == READ_ONLY
     manager._write_meta(SESSION_ID, {"profile": "broken"})
     assert manager.profile(SESSION_ID) is None
+
+
+def test_the_session_facts_carry_the_brief_the_hub_sent(context: ControlContext) -> None:
+    """Rule E-76: the brief of block 5b comes from the profile's `brief`, never from its name."""
+    manager = sessions.manager(context)
+    limits = {"memory_max": 1, "cpu_quota": 1, "tasks_max": 1, "runtime_max_sec": 1}
+    data = {
+        "session_id": SESSION_ID,
+        "task_id": SESSION_ID,
+        "parent_session_id": None,
+        "depth": 0,
+        "model": {"model_id": None},
+        "limits": limits,
+    }
+    found = manager._facts({**data, "profile": TASK_ORCHESTRATOR}, restarted=False)
+    assert (found.profile_name, found.brief) == ("task_orchestrator", "orchestrator_session")
+    assert manager._facts({**data, "profile": NAMED_ONLY}, restarted=False).brief is None
+    assert manager._facts(data, restarted=False).brief is None
 
 
 def test_every_platform_tool_has_a_class_in_the_contract() -> None:

@@ -39,6 +39,7 @@ from agent_platform import (
     messages,
     milestones,
     modelaccess,
+    modelcreds,
     modes,
     monitors,
     optimize,
@@ -107,6 +108,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     window.register,
     connector.register,
     modelaccess.register,
+    modelcreds.register,  # after `models`: a search for a model finds the catalog first
     handling.register,
     pulls.register,
     automerge.register,

@@ -17,8 +17,9 @@ Each workgroup has a default combination of agent program, provider family, acce
   and keeps it (the owner's decision 6 holds per task); a DFX access user's task is `claude-code`/`openrouter`/
   `platform`.
 - `for_creator(...)`: the combination and model a new task of the creator takes (`of`, the migrated default resolved
-  by `current_access`); `first_program(...)` the same for a task that runs only the first agent program (ADR-1027
-  section 13): an admin-set default of the first program as it is, else the creator's current access.
+  by `current_access`); `within(..., programs)` the same for a task that runs only some programs (ADR-1027 section
+  13 and the owner's decision of 2026-12-14: a captured task and an analysis the first and the second program, a window
+  of the agent tool only the first): an admin-set default of one of them as it is, else the creator's current access.
 - `view(connection, wg)`: `agent_default` (the combination with `model_id`, `set_by` and `set_at`; for the migrated
   default `provider_family` and `access_kind` null - "the creator's current access" - and `model_id`, `set_by` and
   `set_at` null) and `agent_combinations` (the table, `combinations.published`) of `GET /v1/workgroups/{wg}`, only
@@ -124,12 +125,15 @@ def for_creator(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -
     return current_access(connection, user, org, root_key), None
 
 
-def first_program(connection: Connection, wg: UUID, user: UUID, root_key: bytes) -> tuple[Combination, str | None]:
-    """The combination and model of a new task that runs only the first agent program (ADR-1027 section 13): an
-    admin-set default of the first program as it is, else the creator's current access with the program's default
-    model (module docstring)."""
+def within(
+    connection: Connection, wg: UUID, user: UUID, root_key: bytes, programs: frozenset[str] | None
+) -> tuple[Combination, str | None]:
+    """The combination and model of a new task that runs only `programs` (None: every program, `for_creator`): an
+    admin-set default of one of them as it is, else the creator's current access with the first program's default
+    model (module docstring) - a captured task and an analysis run the first and the second program
+    (`combinations.FULL_PROGRAMS`), a window of the agent tool only the first (`pinning.WINDOW_PROGRAMS`)."""
     combination, model = of(connection, wg)
-    if combination is not None and combination.program == combinations.CLAUDE_CODE:
+    if combination is not None and (programs is None or combination.program in programs):
         return combination, model
     org = rights.wg_org(connection, wg)
     assert org is not None  # the caller checked the creator's write in the workgroup

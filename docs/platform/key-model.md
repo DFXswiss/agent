@@ -654,7 +654,9 @@ test of a rule that only one component enforces, as `path::test name`.
     Two stated exceptions.
     First (KM-41, [ADR-082](adr/082-agent-own-identity.md) §9.7): the system account `agent-orch` of a session VM holds the main orchestrator's agent tool with its cryptography library in `/opt/agent-orch` (`0750` of root and that account):
     the packages `agent_platform`, `agent_runner` and `agent_guest` (the tool imports the runner's `crypto`, `encoding`, `errors`, `install`, `login`, `sessions` (`clip`, for the text log of local sessions) and `sync` modules and the guest's `tmux`, `transcript` and `scanner`;
-    the rest of both packages is shipped there unused), `agent_cli.keys` and the wheels pinned in `images/versions.json` (`cryptography`, `cffi`, `httpx` and their dependencies) and, while that session is the orchestrator, the agent's own key (`/var/lib/agent-orch`, `0700`); the session (Claude Code) can neither read the key nor start the tool.
+    the rest of both packages is shipped there unused), `agent_cli.keys` and the wheels pinned in `images/versions.json` (`cryptography`, `cffi`, `httpx` and their dependencies;
+    not the Telegram client library: the sign-in that `vault telegram` starts as a program of its own, `agent_platform.telegramlogin` of ADR-904 S2b, runs only on the owner's computer) and, while that session is the orchestrator, the agent's own key (`/var/lib/agent-orch`, `0700`);
+    the session (Claude Code) can neither read the key nor start the tool.
     Second ([ADR-538](adr/538-a-runner-is-only-hardware.md) §3, rule [E-62](KONZEPT.md#e-62), built with step P3; [04-crypto.md](spec/04-crypto.md) §4.15b):
     the guest's control process draws an X25519 **boot key** at each of its starts and holds the private key in its memory only - never in a file, the journal, a log or a socket -, names the public key in its session start answer and opens items sealed to it;
     for that it loads the pinned `cryptography` wheel (with `cffi` and `pycparser`, the pins of `images/versions.json` the first exception uses) from `/opt/agent-guest/crypto`, which belongs to root - the account of the control process;
@@ -1306,6 +1308,19 @@ bearing on keys).
   - Section: –
 - Concept: [E-80](KONZEPT.md#e-80)
   - Bearing on the key model: The A38 standard on all DFX work: the platform checks texts before they reach GitHub with the A38 guard's code and the identity the operation already acts with.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-81](KONZEPT.md#e-81)
+  - Bearing on the key model: Further agent programs ([ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md)): the keys and logins of the families `openai` and `google` are model-access records the owner's client seals to the device key of every valid central executor (verified against the platform log);
+    only the central executor opens them, behind the central model relay of [ADR-538](adr/538-a-runner-is-only-hardware.md) §3, and no runner device, guest or browser reads them back ([E-62](KONZEPT.md#e-62) without exception).
+    The task's combination is metadata the hub stores in clear.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-82](KONZEPT.md#e-82)
+  - Bearing on the key model: Whoever creates a task chooses how it is handled - to-do only, one session or an orchestrator session - and the models of the roles are a setting of the organization ([ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)): metadata the hub stores in clear.
+    The orchestrator session's restriction is a rights profile, no key.
     No new key, no new key holder.
   - Status: none
   - Section: –

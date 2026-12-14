@@ -66,6 +66,8 @@ def test_the_unit_runs_the_script_sandboxed_with_the_audio_on_stdin() -> None:
         "--property=PrivateTmp=yes",
         # the private `/tmp` and `/var/tmp` of `DynamicUser` lie on the guest's disk with no total size: inaccessible
         "--property=InaccessiblePaths=/tmp /var/tmp",
+        # in their place an empty, read-only `tmpfs` of the unit's own that runs nothing, whatever the guest's `/run`
+        "--property=TemporaryFileSystem=/tmp:ro,noexec /var/tmp:ro,noexec",
         # an empty root: of the guest's files only the system's programs and libraries, the script, the engine and the
         # Ogg reader, read-only - no `/etc`, `/opt/agent-guest`, `/var` or `/home`
         "--property=RootDirectory=/run/agent-transcribe/root",
@@ -137,6 +139,7 @@ PINNED_PROPERTIES = (
     "RestrictAddressFamilies=",
     "PrivateTmp=yes",
     "InaccessiblePaths=/tmp /var/tmp",
+    "TemporaryFileSystem=/tmp:ro,noexec /var/tmp:ro,noexec",
     "RootDirectory=/run/agent-transcribe/root",
     "MountAPIVFS=yes",
     "BindReadOnlyPaths=/usr/bin /usr/lib -/usr/lib64 /bin /lib -/lib64 /usr/local/lib/agent-transcribe/transcribe.sh"

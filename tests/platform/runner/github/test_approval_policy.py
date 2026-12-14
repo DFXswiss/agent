@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -22,12 +23,61 @@ def shipped() -> dict[str, Any]:
     return data
 
 
-def test_the_shipped_policy_is_on_in_dev_only_and_serves_dfx() -> None:
+SWITCH_RE = re.compile(r'^ *"(?P<environment>[a-z]+)": (?P<value>true|false),?$')
+"""A line of the shipped file that holds the switch of one environment (`environments`)."""
+
+
+def test_the_shipped_file_is_in_form_with_one_line_per_switch() -> None:
+    """The one test that reads the shipped environment switches, and only for their form (CONTRIBUTING.md, "Switching a
+    feature on or off is a one-line change"): the file loads, each environment's switch is a line of its own, and
+    flipping any one switch is a change of exactly that line, after which the file still loads with only that
+    environment changed. Which environment has the gate on is never a test's business."""
+    text = policy.PATH.read_text(encoding="utf-8")
+    shipped_policy = policy.load()
+    lines = text.splitlines()
+    opening = [number for number, line in enumerate(lines) if re.fullmatch(r' *"environments": \{', line)]
+    assert len(opening) == 1  # the switches are an object of lines of their own, not one line `{...}`
+    places: dict[str, tuple[int, re.Match[str]]] = {}
+    number = opening[0] + 1
+    while not lines[number].lstrip().startswith("}"):
+        match = SWITCH_RE.fullmatch(lines[number])
+        assert match is not None, lines[number]
+        assert match["environment"] not in places, match["environment"]
+        places[match["environment"]] = (number, match)
+        number += 1
+    assert set(places) == set(policy.ENVIRONMENTS)
+    for environment, (number, match) in places.items():
+        flipped = list(lines)
+        value = "false" if match["value"] == "true" else "true"
+        flipped[number] = lines[number][: match.start("value")] + value + lines[number][match.end("value") :]
+        assert sum(a != b for a, b in zip(lines, flipped, strict=True)) == 1
+        found = policy.parse(json.loads("\n".join(flipped)))
+        for name in policy.ENVIRONMENTS:
+            expected = shipped_policy.enabled(name)
+            assert found.enabled(name) is (not expected if name == environment else expected), (environment, name)
+        assert found.rule == shipped_policy.rule
+
+
+@pytest.mark.parametrize("environment", policy.ENVIRONMENTS)
+def test_the_switch_of_an_environment_turns_the_gate_on_there_alone(environment: str) -> None:
+    """The mechanism of the switch, with switches of the test's own."""
+    alone = policy.parse(change(["environments"], {name: name == environment for name in policy.ENVIRONMENTS}))
+    assert [alone.enabled(name) for name in policy.ENVIRONMENTS] == [
+        name == environment for name in policy.ENVIRONMENTS
+    ]
+    others = policy.parse(change(["environments"], {name: name != environment for name in policy.ENVIRONMENTS}))
+    assert [others.enabled(name) for name in policy.ENVIRONMENTS] == [
+        name != environment for name in policy.ENVIRONMENTS
+    ]
+    everywhere = policy.parse(change(["environments"], dict.fromkeys(policy.ENVIRONMENTS, True)))
+    assert everywhere.enabled(None) is False  # a device outside the three environments never runs the gate
+    assert everywhere.enabled("local") is False
+
+
+def test_the_shipped_policy_serves_dfx_by_the_release_rule() -> None:
     found = policy.load()
     assert found.check_name == "agent/approval"
     assert found.check_app_id == 6080269  # "DFX Agent", the rulesets' integration_id (ADR-871 section 2)
-    assert [found.enabled(name) for name in ("dev", "stg", "prd")] == [True, False, False]
-    assert found.enabled(None) is False
     assert found.serves("DFXswiss/agent")
     assert found.serves("dfxswiss/APP")
     assert not found.serves("someone/agent")

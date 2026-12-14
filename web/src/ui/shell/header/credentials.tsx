@@ -25,15 +25,15 @@ function Toast({ notice }: { readonly notice: CredentialRotationNotice }) {
       data-testid="credential-rotation.item"
     >
       <span data-status={result.status}>
-        {t('credentials.rotation.blocked', {
-          kinds: result.kinds.map((kind) => t(`credentials.kind.${kind}`)).join(', '),
+        {t('credentials-shell.rotation.blocked', {
+          kinds: result.kinds.map((kind) => t(`credentials-shell.kind.${kind}`)).join(', '),
         })}
       </span>
       <button
         type="button"
         className="min-h-11 min-w-11 underline"
         onClick={() => dismissCredentialRotation(app.store, notice.id)}
-        aria-label={t('credentials.rotation.close')}
+        aria-label={t('credentials-shell.rotation.close')}
         data-testid="credential-rotation.close"
       >
         ×

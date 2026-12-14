@@ -1,8 +1,8 @@
 # ADR-1049: Milestones – a dated goal that pull requests decide, with its tasks and a checklist
 
 Status: Accepted (2026-12-12; order of the owner).
-Behind the feature switch `milestones` (ADR-906 §11), on in `dev`
-and `local`, off in `stg` and `prd`.
+Behind the feature switch `milestones` (ADR-906 §11,
+`src/agent_hub/features.json`).
 Supersedes nothing; builds on ADR-084, ADR-608, ADR-650 (pull requests linked to
 tasks and their state), ADR-020 (notifications) and ADR-796 (calm pages).
 
@@ -605,7 +605,7 @@ Navigation: category `work` (ADR-642), after "Pull requests".
 
 ### 10. Feature switch
 
-`milestones` in `src/agent_hub/features.json`: `dev` true, `stg` false, `prd` false, `local` true; in `FEATURES`
+`milestones` in `src/agent_hub/features.json`, one line per environment; in `FEATURES`
 (`MILESTONES` in `agent_hub.features`), `KIND_FEATURES` for `milestone.profile` and `milestone.item`, and the web
 client's `KIND_FEATURES` (`web/src/core/work/kinds.ts`) with `contracts/vectors/features/kinds.json`.
 A switch of its

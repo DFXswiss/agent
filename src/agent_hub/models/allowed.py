@@ -2,8 +2,8 @@
 the task service can use it without importing the writes that need the task service.
 
 - `check(catalog, model_id)`: a chosen model must be one the catalog allows for some access kind (the union of
-  `/v1/config.models`; `PUT /v1/me/settings` checks `auto` with it): else `400 params_invalid` at `/model_id`; null (the
-  owner's default) always passes.
+  `/v1/config.models`; `PUT /v1/me/settings` applies the same rule for `auto`, `agent_hub.me.routes.check_model`):
+  else `400 params_invalid` at `/model_id`; null (the owner's default) always passes.
 
 A device that has not announced `task.model` refuses nothing here (ADR-641 section 2 as amended 2026-12-12): a task
 whose model is chosen is placed, moved and resumed only on a device that announced it, and waits `device_outdated`
