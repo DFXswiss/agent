@@ -3610,14 +3610,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
   Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
   Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
-  Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+  Wenn sich an einem […] Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
   In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
   Nicht ein veralteter Zustand, immer der aktuellste Zustand.
   Und wenn ich frage, wie viele offene Pull Requests haben wir?
   Haben die Pull Requests Merge Conflicts?
   Ja oder nein?
   Dann müssen alle diese Informationen innerhalb 100 Millisekunden von Agent Hub kommen.
-  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“
+  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“ (interner Name gekürzt)
   (Entscheid des Auftraggebers vom 2026-12-14, über den Agenten erteilt.)
 - **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
   Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.
