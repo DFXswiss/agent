@@ -18,7 +18,9 @@ change of a pull request's state, head, draft, CI or class is a row of `hub.core
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
   workflow name the reader wrote stays. Then the CI rollup (`agent_hub.pulls.derive`) of every pull request and listed
-  branch with that head is computed again.
+  branch with that head is computed again. A suite is named by its app and a new one is stored with workflow `''`, so
+  the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest suite wins; suites do
+  not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
 - `push` to a listed branch: the branch's head SHA and its CI; every open pull request into it whose merge state was
   current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base).
 

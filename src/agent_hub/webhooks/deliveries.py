@@ -53,7 +53,7 @@ EVENTS = frozenset(
     }
 )
 """The events the platform subscribes to (the owner's checklist, ADR-798 A1.7; `issues` for the count of open issues of
-the repository overview, ADR-1035 section 3; `pull_request_review_comment` for the hub's pull reader, ADR-1137
+the repository overview, ADR-1137 section 3; `pull_request_review_comment` for the hub's pull reader, ADR-1137
 section 3); any other is acknowledged and dropped."""
 PREFIX = "sha256="
 _HEX_RE = re.compile(r"^[0-9a-f]{64}$")

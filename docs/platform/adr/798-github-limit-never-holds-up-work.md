@@ -348,7 +348,7 @@ In this order, the first failure refused and counted by reason
 
 Section 6 names the events: `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`,
 `pull_request_review`, `pull_request_review_comment` (ADR-1137 section 3), `issue_comment`, `push`, `issues`
-(ADR-1035 section 3), and `ping` (GitHub's test of a new hook); any other is answered `ignored`.
+(ADR-1137 section 3), and `ping` (GitHub's test of a new hook); any other is answered `ignored`.
 A delivery is stored with its event, action and the time the payload names, never the payload
 (`hub.github_delivery`, append-only, rule E-66), and every active platform device gets the content-free hint
 `github_events`.

@@ -447,6 +447,29 @@ def test_check_suites_are_kept_beside_the_rollup_and_a_completed_one_reads_its_p
     assert hand(writer, "check_suite", anonymous, 8) == []
 
 
+def test_the_suites_of_one_app_on_one_head_share_one_row_and_leave_the_rollup(writer: Connection) -> None:
+    """The documented gap of ADR-1137: a suite is named by its app, so one workflow's suite overwrites another's."""
+    listed(writer)
+    opened(writer)
+    passed = CheckRun(1, "test", HEAD, "completed", "success")
+    hand(writer, "check_run", gh.check_run(double(), passed, "completed", 1001), 2)
+    rollup = (row(writer)["ci"], row(writer)["ci_counts"])
+    assert rollup == ("success", {"success": 1})
+    first = gh.check_suite(double(), HEAD, "completed", 1100, conclusion="failure", suite_id=10)
+    second = gh.check_suite(double(), HEAD, "completed", 1200, conclusion="success", suite_id=11)
+    hand(writer, "check_suite", first, 3)
+    hand(writer, "check_suite", second, 4)
+    suites = [item for item in checks(writer) if item[1] == "check_suite"]
+    # one row: the newest suite's state and ID
+    assert suites == [(HEAD, "check_suite", "", "GitHub Actions", "completed", "success", 11)]
+    # an older suite of the same app does not overwrite the newer one
+    older = gh.check_suite(double(), HEAD, "completed", 1150, conclusion="failure", suite_id=12)
+    hand(writer, "check_suite", older, 5)
+    assert [item for item in checks(writer) if item[1] == "check_suite"] == suites
+    # suites do not count in the CI rollup of the head
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == rollup
+
+
 @pytest.mark.parametrize(
     "spoil",
     [
