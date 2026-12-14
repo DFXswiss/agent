@@ -133,7 +133,8 @@ differently on the same tip was never told.
 9. **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended;
    `_text_round`): the round judges the title and text of every open pull request it read under the binding rule of
    its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base, the title
-   or the text changed (`Memory.texts`), so a text edited on GitHub outside the platform is judged in the next round -
+   or the text changed (`Memory.texts`), so a text edited on GitHub outside the platform is judged in the next round,
+   and at the latest after `TEXT_AGE_S`, so a rule changed on the base is applied within that bound -
    and reports the codes with the link (`text`, empty when the text keeps the rule; absent when the rule or the
    changed files did not read). The hub keeps them in its pull request state. A text that breaks the rule is handed to
    the link's live session as a notice of the platform (`TEXT_NOTICE`, `_hand`), once per text and session
@@ -1170,6 +1171,10 @@ TEXT_NOTICE = (
     " then github.merge and auto-merge refuse the pull request."
 )
 """The notice of a pull request text that breaks the rule (step 9)."""
+TEXT_AGE_S = 900
+"""A kept judgement of a pull request text is judged again at the latest after this long, also when the pull request did
+not change (step 9): the rule on the base (`CONTRIBUTING.md`) may have changed, and reading it every round would cost
+every link a read per tick. The merge and auto-merge read it themselves at every check."""
 
 
 def _text_key(pull: dict[str, Any]) -> str | None:
@@ -1200,25 +1205,28 @@ async def _text_round(
     if key is None:
         return
     judged = kept.texts.get(link.candidate_key)
-    if judged is None or judged[0] != key:
+    now = datetime.now(UTC)
+    if judged is None or judged[0] != key or (now - judged[2]).total_seconds() >= TEXT_AGE_S:
         try:
             facts = await pull_text.facts_of(client, link.repo, link.number, pull)
         except GitHubError:
             return  # not judged this round: the hub keeps what it has, and the merge reads it itself
         # a repository that states no rule: nothing to judge or report (None), kept so it is not read again
-        judged = (key, pull_text.judged(pull, facts) if pull_text.written(facts) else None, datetime.now(UTC))
+        judged = (key, pull_text.judged(pull, facts) if pull_text.written(facts) else None, now)
         kept.texts[link.candidate_key] = judged
     broken = judged[1]
     if broken is None:
         return
     found.text_codes = sorted({item.code for item in broken}, key=text_rules.CODES.index)
-    if not broken or kept.text_told.get(link.candidate_key) == key or session.state in ENDED:
+    # told once per text and verdict: a rule that changed on the base and judges the same text otherwise is told anew
+    told = f"{key}:{','.join(found.text_codes)}"
+    if not broken or kept.text_told.get(link.candidate_key) == told or session.state in ENDED:
         return
     text = speaker.inline(TEXT_NOTICE.format(repo=link.repo, number=link.number, message=text_rules.message(broken)))
-    seed = hashlib.sha256(f"text:{link.session_id}:{link.repo.lower()}:{link.number}:{key}".encode()).digest()
+    seed = hashlib.sha256(f"text:{link.session_id}:{link.repo.lower()}:{link.number}:{told}".encode()).digest()
     notice = uuid7(int(judged[2].timestamp() * 1000), seed[:10])
     if await _hand(deliverer, session.id, notice, text, await _acting(env, session.id, None)):
-        kept.text_told[link.candidate_key] = key
+        kept.text_told[link.candidate_key] = told
         _line(env, f"text_told session_id={session.id}")
 
 

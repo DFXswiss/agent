@@ -525,6 +525,31 @@ def test_update_is_refused_without_the_required_parts(store_dsn: str) -> None:
     with_github(store_dsn, github, body)
 
 
+def test_a_pull_request_with_more_files_than_the_ceiling_is_no_markdown_only_and_no_read_failure(
+    store_dsn: str,
+) -> None:
+    """Review 2 of #1142: a pull request with 500 or more changed files - or a list with more pages than the cap - is
+    not Markdown-only; its text is judged as a code change, never refused `upstream_error`."""
+    github = GitHub()
+    github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
+    github.pull = httpx.Response(200, json={"number": 1, "base": {"ref": "develop"}, "changed_files": 600})
+
+    async def body(env: Env) -> None:
+        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        assert FILES not in github.seen  # the count alone decides
+        claimed = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
+        assert "docs_only_impact" in str(claimed.message)
+        # GitHub's count says 400, but the list goes on past the page cap: it is cut
+        github.pull = httpx.Response(200, json={"number": 1, "base": {"ref": "develop"}, "changed_files": 400})
+        more = '<https://api.mock/repos/octo-org/hello/pulls/1/files?page=2>; rel="next"'
+        github.changed = httpx.Response(200, json=[DOC_FILE] * 100, headers={"link": more})
+        github.seen.clear()
+        await passes(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + SECTIONS))
+        assert github.seen.count(FILES) == 5
+
+    with_github(store_dsn, github, body)
+
+
 def test_update_fails_closed(store_dsn: str) -> None:
     github = GitHub()
     github.files["CONTRIBUTING.md@develop"] = contents(AGENT_RULES)

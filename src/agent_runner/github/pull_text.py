@@ -104,10 +104,21 @@ def release_of(pull: Mapping[str, Any], repo: str) -> bool:
 
 
 async def markdown_only(client: GitHubClient, repo: str, number: int, changed: object) -> bool:
-    """Whether the existing pull request changes only Markdown files (module docstring)."""
-    files = await client.items(f"/repos/{repo}/pulls/{number}/files", max_pages=FILE_PAGES)
+    """Whether the existing pull request changes only Markdown files (module docstring). A pull request whose
+    `changed_files` is not a count or reaches the guard's ceiling (`readme_only.MAX_FILES`) is not Markdown-only
+    without a read (its list would be cut), and a list that reaches the page cap (`FILE_PAGES`; the client raises
+    `invalid_response` without a status for it) is cut, not a read failure: neither holds back a merge or an update
+    of such a pull request (Review 2 of #1142)."""
+    if not isinstance(changed, int) or isinstance(changed, bool) or changed >= readme_only.MAX_FILES:
+        return False
+    try:
+        files = await client.items(f"/repos/{repo}/pulls/{number}/files", max_pages=FILE_PAGES)
+    except GitHubError as error:
+        if error.kind == "invalid_response" and error.status is None:
+            return False  # more pages than `changed_files` said: the list is cut
+        raise
     entries = [ops.obj(item) for item in files]
-    cut = not isinstance(changed, int) or isinstance(changed, bool) or len(entries) < changed
+    cut = len(entries) < changed
     return readme_only.github_is_markdown_only(entries, truncated=cut or len(entries) >= readme_only.MAX_FILES)
 
 

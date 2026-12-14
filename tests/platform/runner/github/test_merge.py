@@ -1039,3 +1039,30 @@ def test_a_pull_request_text_that_breaks_the_rule_blocks_the_merge(
         assert repo(github).pulls[1].state == "closed"
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_pull_request_with_more_files_than_the_ceiling_merges_on_its_text(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of #1142: a pull request with 500 or more changed files is judged as a code change from GitHub's count
+    alone - no list read that ends in a read failure - so its merge is decided by its text, never `upstream_error`."""
+    world = with_rules()
+    world["repositories"][0]["branches"][1]["commits"][0]["files"].update(
+        {f"src/many/f{n}.md": "x\n" for n in range(501)}
+    )
+    github = start_github(world=world)
+    head = feature(github)
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        pull = repo(github).pulls[1]
+        pull.title, pull.body = "01a27446 - Feature", "EN:\nThe feature.\n\nProduction impact: none - docs only\n"
+        claimed = await r.run(sid, "github.merge", merge(head))
+        assert refused(claimed) == "rights_denied"  # not proved Markdown-only: the docs-only claim is refused
+        assert message(claimed).startswith("comment_rules=section_missing,docs_only_impact:")
+        pull.body = KEPT_BODY
+        done = await r.run(sid, "github.merge", merge(head), key="kept")
+        assert done.state == "succeeded", done.answer
+
+    run10(store_dsn, github, tmp_path, body)

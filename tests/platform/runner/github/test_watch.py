@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -1009,5 +1009,56 @@ def test_a_repository_without_a_written_rule_reports_no_text(
         assert await watch.run_once(deliverer) == 1
         assert "text" not in hub.reports[-1]
         assert files.prompts == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_pull_request_with_more_files_than_the_ceiling_is_judged(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1142: 500 or more changed files are no read failure: the text is judged as a code change."""
+    github = start_github(world=world(**{f"src/many/f{n}.py": "x\n" for n in range(501)}))
+    advance(github, "main", {"CONTRIBUTING.md": RULES})
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        pull = repo(github).pulls[1]
+        pull.title, pull.body = "01a27446 - Feature", KEPT
+        assert await watch.run_once(deliverer) == 1
+        assert hub.reports[-1]["text"] == []
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_a_rule_changed_on_the_base_is_applied_within_the_bound(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1142: the kept judgement of an unchanged pull request is judged again after `TEXT_AGE_S`, so a
+    rule the base took since is reported and told as `github.merge` would refuse it."""
+    github = start_github(world=world())
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await assign(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1
+        assert "text" not in hub.reports[-1]  # no written rule yet
+        advance(github, "main", {"CONTRIBUTING.md": RULES})
+        await watch.run_once(deliverer)
+        assert "text" not in hub.reports[-1]  # the kept judgement holds within the bound
+        kept = watch.memory(r.ok.kit.session_env.context)
+        for key, (text_key, broken, _at) in list(kept.texts.items()):
+            kept.texts[key] = (text_key, broken, datetime.now(UTC) - timedelta(seconds=watch.TEXT_AGE_S))
+        await watch.run_once(deliverer)
+        assert hub.reports[-1]["text"] == ["summary_missing", "title_prefix"]
+        [(to, _id, text, _line)] = files.prompts
+        assert to == sid
+        assert "comment_rules=summary_missing,title_prefix" in text
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
