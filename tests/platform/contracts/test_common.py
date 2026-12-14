@@ -179,15 +179,8 @@ CASES: list[tuple[str, object, bool]] = [
     ("task_key_number", 0, False),
     ("task_key_number", 1000000000, False),
     ("task_key_number", 9007199254740991, False),
-    # ADR-906 section 3: the rank of a task (at most 40 base-36 digits, never ending in 0), the WIP limit of a column
-    # and a board in a path (its ID or default-<topic ID>)
-    ("task_rank", "0000100i", True),
-    ("task_rank", "1", True),
-    ("task_rank", "z" * 40, True),
-    ("task_rank", "z" * 41, False),
-    ("task_rank", "10", False),
-    ("task_rank", "A", False),
-    ("task_rank", "", False),
+    # ADR-906 section 3: the WIP limit of a column and a board in a path (its ID or default-<topic ID>); the rank of a
+    # task is hub-internal and has no contract
     ("board_wip", 1, True),
     ("board_wip", 9999, True),
     ("board_wip", 0, False),

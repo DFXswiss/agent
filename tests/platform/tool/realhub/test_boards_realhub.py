@@ -30,6 +30,13 @@ def real_off(migrated_db: HubDatabase, tmp_path: Path, monkeypatch: pytest.Monke
         yield served
 
 
+def _shown(cards: list[dict[str, object]]) -> list[tuple[object, object]]:
+    """`(key, position)` of each card in its order - the order and the positions, never a rank: the hub answers
+    none."""
+    assert all("rank" not in card for card in cards)
+    return [(card["key"], card["position"]) for card in cards]
+
+
 def test_boards_and_the_rank_through_the_tool(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
@@ -55,11 +62,11 @@ def test_boards_and_the_rank_through_the_tool(real: RealHub) -> None:
     assert run_ok(tool, "topic", "key", "--org", org, "--topic", topic, "--set", "SEC")["key"] == "SEC"
     run_ok(tool, "topic", "keys-start", "--org", org, "--topic", topic)
     moved = run_ok(tool, "task", "rank", "--task", "SEC-3", "--before", "SEC-1")
-    assert (moved["tasks"][0]["task_id"], moved["tasks"][0]["key"]) == (tasks[2], "SEC-3")
+    assert (moved["place"], moved["anchor"], _shown(moved["tasks"])) == ("before", tasks[0], [("SEC-3", 1)])
     many = run_ok(tool, "task", "rank", "--task", tasks[0], "--task", tasks[1], "--after", tasks[2])
-    assert [row["key"] for row in many["tasks"]] == ["SEC-1", "SEC-2"]
+    assert _shown(many["tasks"]) == [("SEC-1", 1), ("SEC-2", 2)]
     view = run_ok(tool, "board", "view", "--org", org, "--board", f"default-{topic}")
-    assert [card["key"] for card in view["columns"][0]["cards"]] == ["SEC-3", "SEC-1", "SEC-2"]
+    assert _shown(view["columns"][0]["cards"]) == [("SEC-3", 1), ("SEC-1", 2), ("SEC-2", 3)]
     bad = tool.run("task", "rank", "--task", tasks[0])[1]
     assert (bad["error"], bad["reason"]) == ("invalid_argument", "rank_needs_before_or_after")
     # a stored board with its sealed names, limits and quick filters

@@ -15,11 +15,14 @@ and has no profile: its columns are named by their statuses.
   stored column, a stored column the list leaves out is archived. `--mode`, `--swimlane`, `--quick-filters` (a JSON
   list of `{name, query, pinned}`, at most 10, each query at most 2000 characters) complete it (admins).
 - **`board archive`**, **`board unarchive`** (admins).
-- **`board view`** answers the board the hub computes - its columns with their counts, WIP marks and first cards by
-  rank, the summary and the lanes -, with `--lane` one lane; `--column` the full list of one column and `--lanes` the
-  full list of the lanes, page by page.
+- **`board view`** answers the board the hub computes - its columns with their counts, WIP marks and first cards in
+  their order (`position`), the summary and the lanes -, with `--lane` one lane; `--column` the full list of one column
+  and `--lanes` the full list of the lanes, page by page.
 - **`task rank`** moves a task (`--task`, repeated for several, in their new order) before or after another one
-  (`--before`, `--after`); a task and an anchor are named by ID or key.
+  (`--before`, `--after`); a task and an anchor are named by ID or key. It answers the place and the moved tasks in
+  their new order.
+
+The rank itself is the hub's own: no answer of the hub names it, and the tool shows order and positions only.
 
 Every object answered for a task carries its handle `#<number>` and its key (`taskkeys.Keys`).
 """
@@ -307,16 +310,23 @@ def board_archive(account: Account, org: str, board: str, archived: bool = True)
 # --- the board the hub computes ---
 
 
-def _card(keys: taskkeys.Keys, org: str, row: Mapping[str, Any]) -> dict[str, Any]:
-    """A card as the tool answers it: the task with its handle and key, its status, rank and assignee."""
+def _card(keys: taskkeys.Keys, org: str, row: Mapping[str, Any], position: int) -> dict[str, Any]:
+    """A card as the tool answers it: the task with its handle and key, its status and assignee, and its `position` in
+    the list it stands in (1 first) - the order, never a rank: the rank is the hub's own and no answer names it."""
     number = row.get("number")
     return {
         "task_id": row.get("task_id"),
+        "position": position,
         "number": number if handle(number) is not None else None,
         "handle": handle(number),
         **keys.of(org, row),
-        **{name: row.get(name) for name in ("status", "status_id", "issue_type", "assignee_id", "urgency", "rank")},
+        **{name: row.get(name) for name in ("status", "status_id", "issue_type", "assignee_id", "urgency")},
     }
+
+
+def _cards(keys: taskkeys.Keys, org: str, rows: Sequence[Any]) -> list[dict[str, Any]]:
+    """The cards of `rows` in their order, positions from 1."""
+    return [_card(keys, org, row, position) for position, row in enumerate(rows, 1)]
 
 
 def _pages(account: Account, path: str, field: str, params: Mapping[str, str]) -> tuple[list[Any], int | None]:
@@ -349,7 +359,7 @@ def board_view(
             "org_id": org,
             "board_id": board,
             "column_id": column,
-            "cards": [_card(keys, org, row) for row in tasks],
+            "cards": _cards(keys, org, tasks),
             "total": total,
         }
     if lanes:
@@ -366,7 +376,7 @@ def board_view(
                 for name in ("column_id", "statuses", "wip_max", "count", "wip_count", "over_limit")
             },
             "name": names.get(entry.get("column_id")),
-            "cards": [_card(keys, org, card) for card in entry.get("cards") or []],
+            "cards": _cards(keys, org, entry.get("cards") or []),
         }
         for entry in answer.get("columns") or []
     ]
@@ -380,7 +390,9 @@ def board_view(
 
 
 def task_rank(account: Account, tasks: Sequence[str], *, before: str | None, after: str | None) -> dict[str, Any]:
-    """`task rank` (module docstring): one task through the fields route, several through `POST /v1/tasks/rank`."""
+    """`task rank` (module docstring): one task through the fields route, several through `POST /v1/tasks/rank`. The
+    answer names the place - `before` or `after` and the anchor - and the moved tasks in their new order (`position`
+    1 the first of them), never a rank."""
     if (before is None) == (after is None):
         raise invalid("rank_needs_before_or_after")
     anchor = uuid_argument(before if before is not None else str(after))
@@ -388,14 +400,13 @@ def task_rank(account: Account, tasks: Sequence[str], *, before: str | None, aft
     keys = taskkeys.Keys(account)
     moved = [uuid_argument(task) for task in tasks]
     if len(moved) == 1:
-        row = _object(_call(account, "PUT", f"/v1/tasks/{segment(moved[0])}/fields", {"rank": place}).get("task"))
-        return {"tasks": [_card(keys, str(row.get("org_id")), row)]}
-    answer = _call(account, "POST", "/v1/tasks/rank", {"task_ids": moved, **place})
-    rows = [_object(_call(account, "GET", f"/v1/tasks/{segment(task)}").get("task")) for task in moved]
-    ranks = {entry.get("task_id"): entry.get("rank") for entry in answer.get("ranks") or [] if isinstance(entry, dict)}
-    return {
-        "tasks": [{**_card(keys, str(row.get("org_id")), row), "rank": ranks.get(row.get("task_id"))} for row in rows]
-    }
+        rows = [_object(_call(account, "PUT", f"/v1/tasks/{segment(moved[0])}/fields", {"rank": place}).get("task"))]
+    else:
+        answer = _call(account, "POST", "/v1/tasks/rank", {"task_ids": moved, **place})
+        rows = [_object(row) for row in answer.get("tasks") or []]
+    # the hub answers every moved task (one at least, `contracts/api/tasks-rank.response.json`)
+    cards = _cards(keys, str(rows[0].get("org_id")), rows)
+    return {"place": "before" if before is not None else "after", "anchor": anchor, "tasks": cards}
 
 
 # --- the commands ---

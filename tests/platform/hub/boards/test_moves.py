@@ -8,13 +8,14 @@ unknown one. A gap too narrow for a midpoint is widened by a spread of the neigh
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.boards import rank, ranks
-from agent_hub.sessions.effects import Effects
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.sessions.taskstate import Actor
 from tests.platform.hub.boards.support import (
     audited,
@@ -42,16 +43,16 @@ def test_a_new_task_is_ranked_after_the_last_of_its_organization(desk: Desk) -> 
     first, second, third = _tasks(desk, 3)
     assert order(desk, [third, first, second]) == [first, second, third]
     assert all(rank.valid(rank_of(desk, task)) for task in (first, second, third))
-    # the task row answers the rank while the hub serves work management
+    # the rank is hub-internal: the task row never answers it (the contract of the row has no such field either)
     row = desk.scene.reader.browser.get(f"/v1/tasks/{first}").json()["task"]
-    assert row["rank"] == rank_of(desk, first)
+    assert "rank" not in row
 
 
 def test_a_move_before_and_after_another_task(desk: Desk, published: Any) -> None:
     first, second, third = _tasks(desk, 3)
     response = move(desk, third, before=first)
     assert response.status_code == 200, response.text
-    assert response.json()["task"]["rank"] == rank_of(desk, third)
+    assert "rank" not in response.json()["task"]
     assert order(desk, [first, second, third]) == [third, first, second]
     assert move(desk, third, after=second).status_code == 200
     assert order(desk, [first, second, third]) == [first, second, third]
@@ -59,10 +60,28 @@ def test_a_move_before_and_after_another_task(desk: Desk, published: Any) -> Non
     assert order(desk, [first, second, third]) == [second, third, first]
     rows = [entry for entry in audited(desk, "task.fields") if "rank" in entry[3]]
     assert [entry[2] for entry in rows] == [third, third, first]
-    assert rows[-1][3] == {"rank": rank_of(desk, first)}
-    # every move sent the task's frame with its new rank
+    # each row names the move and its anchor (of the task's own workgroup), never a rank
+    assert [entry[3] for entry in rows] == [
+        {"rank": "moved", "before_task_id": first},
+        {"rank": "moved", "after_task_id": second},
+        {"rank": "moved", "after_task_id": third},
+    ]
+    # every move sent the task's frame, without a rank
     sent = [entry.data for entry in published.items() if entry.frame == "task"]
-    assert any(data.get("task_id") == first and data.get("rank") == rank_of(desk, first) for data in sent)
+    assert any(data.get("task_id") == first for data in sent)
+    assert all("rank" not in data for data in sent)
+
+
+def test_the_anchor_of_another_workgroup_is_named_in_no_audit_row(desk: Desk) -> None:
+    """A reader of the moved task's workgroup may not read the anchor's: the rows of the move name no anchor then."""
+    other_wg = second_wg(desk, desk.scene.writer)
+    anchor = capture(desk, wg=other_wg)
+    first, second = _tasks(desk, 2)
+    assert move(desk, first, before=anchor).status_code == 200
+    assert rank_many(desk, [second], before=anchor).status_code == 200
+    assert order(desk, [anchor, first, second]) == [first, second, anchor]
+    assert [entry[3] for entry in audited(desk, "task.fields") if entry[2] == first] == [{"rank": "moved"}]
+    assert [entry[3] for entry in audited(desk, "task.rank")] == [{"cause": "moved"}]
 
 
 def test_a_repeated_move_changes_nothing(desk: Desk) -> None:
@@ -114,7 +133,10 @@ def test_a_drop_sets_the_status_and_the_rank_in_one_request(desk: Desk) -> None:
     assert response.status_code == 200, response.text
     assert order(desk, [first, second]) == [second, first]
     (row,) = [entry[3] for entry in audited(desk, "task.fields") if entry[2] == second]
-    assert row == {"rank": rank_of(desk, second), "status": "inProgress"}
+    assert row == {"rank": "moved", "before_task_id": first, "status": "inProgress"}
+    # a drop onto the place the task holds already changes the status alone: the row names no move
+    assert move(desk, second, before=first, status="todo").status_code == 200
+    assert [entry[3] for entry in audited(desk, "task.fields") if entry[2] == second][-1] == {"status": "todo"}
 
 
 @pytest.mark.parametrize(
@@ -159,21 +181,23 @@ def test_many_tasks_are_moved_in_the_order_named(desk: Desk) -> None:
     tasks = _tasks(desk, 5)
     response = rank_many(desk, [tasks[4], tasks[3]], before=tasks[0])
     assert response.status_code == 200, response.text
-    assert [entry["task_id"] for entry in response.json()["ranks"]] == [tasks[4], tasks[3]]
+    # the answer: the moved task rows in the order named, without a rank
+    assert [row["task_id"] for row in response.json()["tasks"]] == [tasks[4], tasks[3]]
+    assert all("rank" not in row for row in response.json()["tasks"])
     assert order(desk, tasks) == [tasks[4], tasks[3], tasks[0], tasks[1], tasks[2]]
     response = rank_many(desk, [tasks[0], tasks[1]], after=tasks[2])
     assert order(desk, tasks) == [tasks[4], tasks[3], tasks[2], tasks[0], tasks[1]]
     rows = audited(desk, "task.rank")
-    assert [(entry[2], entry[3]["cause"]) for entry in rows] == [
-        (tasks[4], "moved"),
-        (tasks[3], "moved"),
-        (tasks[0], "moved"),
-        (tasks[1], "moved"),
+    assert [(entry[2], entry[3]) for entry in rows] == [
+        (tasks[4], {"cause": "moved", "before_task_id": tasks[0]}),
+        (tasks[3], {"cause": "moved", "before_task_id": tasks[0]}),
+        (tasks[0], {"cause": "moved", "after_task_id": tasks[2]}),
+        (tasks[1], {"cause": "moved", "after_task_id": tasks[2]}),
     ]
-    assert all(entry[3]["rank"] != entry[3]["from_rank"] for entry in rows)
-    # a repetition changes nothing and audits nothing
+    # a repetition changes nothing and audits nothing; it answers the same rows
     again = rank_many(desk, [tasks[0], tasks[1]], after=tasks[2])
     assert again.status_code == 200
+    assert [row["task_id"] for row in again.json()["tasks"]] == [tasks[0], tasks[1]]
     assert len(audited(desk, "task.rank")) == 4
 
 
@@ -187,10 +211,10 @@ def test_a_moved_task_that_keeps_its_rank_is_not_audited(desk: Desk) -> None:
     desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", planned[1], kept)
     response = rank_many(desk, [mover, kept], after=anchor)
     assert response.status_code == 200, response.text
-    assert [entry["rank"] for entry in response.json()["ranks"]] == planned
+    assert [rank_of(desk, task) for task in (mover, kept)] == planned
     assert order(desk, [anchor, nxt, kept, mover]) == [anchor, mover, kept, nxt]
     rows = audited(desk, "task.rank")
-    assert [(entry[2], entry[3]["rank"]) for entry in rows] == [(mover, planned[0])]
+    assert [(entry[2], entry[3]) for entry in rows] == [(mover, {"cause": "moved", "after_task_id": anchor})]
 
 
 def test_the_route_of_many_checks_every_task_and_the_anchor(desk: Desk) -> None:
@@ -319,7 +343,7 @@ def test_a_spread_tells_nothing_of_how_many_unseen_tasks_it_shifted(desk: Desk) 
         assert [_shifted_by(desk, task, prefix + rank.DIGITS[index]) for index, task in enumerate(hidden, 3)] == [
             rank.SHIFT
         ] * count
-        answered = answer.json()["task"]["rank"]
+        answered = rank_of(desk, mover)
         found.append(
             (
                 answered[len(prefix) - 16 :],
@@ -394,9 +418,7 @@ def test_a_spread_never_plans_the_current_rank_of_a_moved_task(desk: Desk, monke
 
 def test_store_neighbours_without_neighbours_writes_nothing(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        ranks.store_neighbours(
-            connection, ranks.Plan(["1"]), actor=Actor("user"), now=desk.hub.clock(), effects=Effects()
-        )
+        ranks.store_neighbours(connection, ranks.Plan(["1"]), actor=Actor("user"), now=desk.hub.clock())
     assert audited(desk, "task.rank") == []
 
 
@@ -406,12 +428,28 @@ def test_the_task_list_in_the_order_of_the_rank(desk: Desk) -> None:
     browser = desk.scene.reader.browser
     page = browser.get(f"/v1/workgroups/{desk.wg}/tasks", params={"order": "rank", "limit": 2}).json()
     assert [row["task_id"] for row in page["tasks"]] == [tasks[2], tasks[0]]
+    # the cursor names the page's last task, never a rank (the rank is hub-internal)
+    assert json.loads(b64u_decode(page["next_before"])) == {"id": tasks[0]}
+    assert all("rank" not in row for row in page["tasks"])
     rest = browser.get(
         f"/v1/workgroups/{desk.wg}/tasks", params={"order": "rank", "limit": 2, "before": page["next_before"]}
     ).json()
     assert [row["task_id"] for row in rest["tasks"]] == [tasks[1]]
     assert rest["next_before"] is None
-    for cursor in ("nope", "x" * 500, "eyJyYW5rIjoiMCJ9", "eyJyYW5rIjoxfQ", "W10"):
+    hidden = capture(desk, actor=desk.scene.admin, wg=second_wg(desk))
+    out_of_form = [
+        "nope",
+        "x" * 500,
+        "eyJyYW5rIjoiMCJ9",  # {"rank": "0"}: the form of an earlier build
+        "eyJyYW5rIjoxfQ",
+        "W10",
+        b64u_encode(canonical({"id": 1})),
+        b64u_encode(canonical({"id": tasks[0].upper()})),
+        b64u_encode(canonical({"id": tasks[0], "rank": "1"})),
+        b64u_encode(canonical({"id": new_id()})),  # no task
+        b64u_encode(canonical({"id": hidden})),  # a task of another workgroup: like an unknown one
+    ]
+    for cursor in out_of_form:
         answer = browser.get(
             f"/v1/workgroups/{desk.wg}/tasks",
             params={"order": "rank", "before": cursor},

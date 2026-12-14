@@ -245,7 +245,10 @@ def _create_and_move_last(scene: Any, target_hub: HubHarness, *, ahead: bool) ->
     assert len(oldest) == 2
     moved = writer.put(f"/v1/tasks/{oldest[0]}/fields", json={"rank": {"after_task_id": task}})
     assert moved.status_code == 200, moved.text
-    assert moved.json()["task"]["rank"] > str(found[0])
+    with target_hub.pool.connection() as connection:
+        after = connection.execute("SELECT rank FROM hub.task WHERE id = %s", (oldest[0],)).fetchone()
+    assert after is not None
+    assert str(after[0]) > str(found[0])
     many = writer.post("/v1/tasks/rank", json={"task_ids": [oldest[1]], "after_task_id": oldest[0]})
     assert many.status_code == 200, many.text
     with target_hub.pool.connection() as connection:

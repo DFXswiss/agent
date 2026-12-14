@@ -1,9 +1,10 @@
-"""U-HUB-boards (ADR-906 section 3, "The rank"; section 12, invariant 2; work package WM-05): the source of the ranks of
-new tasks is the organization's own row `hub.task_counter.rank_last`, and a new rank is a time, never a count.
+"""U-HUB-boards (ADR-906 section 3, "The rank"; work package WM-05): the source of the ranks of new tasks is the
+organization's own row `hub.task_counter` (`rank_last`, `rank_offset`). The rank is hub-internal - no client reads it
+(what a reader can fetch is compared for unseen creates and spreads in `test_unseen.py`) -; these tests check the
+source itself.
 
 - Another organization's or another workgroup's creates change nothing in the ranks of a reader's tasks: each new
-  head is the database's clock at its insert (the reviewers' reproduction, at the level of the organization and of the
-  workgroup).
+  head is the database's clock at its insert (at the level of the organization and of the workgroup).
 - A head written from outside - on insert or on update - raises the organization's source, so the next create is
   answered 200 and stands after it (the restore: `tests/platform/hub/backup/test_roundtrip.py`).
 - A head another writer took first is `409 conflict` (`rank`); no head left - also at the type's maximum - is `409`."""
@@ -113,7 +114,8 @@ def test_a_move_tells_nothing_of_a_task_of_another_workgroup(desk: Desk) -> None
     low = rank_of(desk, anchor)
     top = rank.ceiling(low) or ""
     (expected,) = ranks.with_salt([rank.between(low, top)], low, top, [UUID(mover)])
-    assert rank_of(desk, mover) == expected == answer.json()["task"]["rank"]
+    assert rank_of(desk, mover) == expected
+    assert "rank" not in answer.json()["task"]
     assert rank_of(desk, hidden) != expected
 
 
@@ -129,7 +131,8 @@ def test_a_move_of_many_tells_nothing_of_a_task_of_another_workgroup(desk: Desk)
     assert answer.status_code == 200, answer.text
     top = rank.ceiling(low) or ""
     (expected,) = ranks.with_salt([rank.between(low, top)], low, top, [UUID(mover)])
-    assert rank_of(desk, mover) == expected == answer.json()["ranks"][0]["rank"]
+    assert rank_of(desk, mover) == expected
+    assert [row["task_id"] for row in answer.json()["tasks"]] == [mover]
 
 
 def test_a_move_whose_rank_an_unseen_task_holds_takes_the_one_below(desk: Desk) -> None:
