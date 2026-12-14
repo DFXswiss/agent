@@ -4519,7 +4519,6 @@ of the start page and the situation view (#272, #283) and the Claude Code view (
 The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
 `connect` are lazily added as well, which brings it to 223.5 KiB.
-`connect` are lazily added as well, which brings it to 223.5 KiB.
 The device names (#337, #338, #341), the name of the
 default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
@@ -4592,8 +4591,12 @@ Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>
 A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 
 **Measuring production.**
-`docs/platform/performance/measure-page.js`, pasted into the developer console of a signed-in browser, prints the requests of a load and of three in-app visits of the page from `/settings` with their start, duration, time to the first byte, the hub's time and size.
-It only reads.
+A signed-in member measures a page in any environment with the developer tools of the browser, reading only:
+
+1. Open `/settings`, open the developer tools, tab "Network", filter "Fetch/XHR", and clear the list.
+2. Open the page through the app (its link in the navigation), and wait until its content is shown.
+3. The requests of the visit are listed with their start (column "Waterfall"), duration ("Time") and size; a request's "Timing" tab shows its time to the first byte ("Waiting for server response") and the hub's own time ("Server Timing: hub").
+4. The tab "Performance", recording steps 1 and 2, shows when the content was painted and the browser's work after the last answer.
 
 ### 12.3 Accessibility
 
