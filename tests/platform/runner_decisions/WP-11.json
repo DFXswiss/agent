@@ -1,5 +1,5 @@
 {
-  "ceiling": 17,
+  "ceiling": 16,
   "names": {
     "agent_runner.contexts.checkpoint": {
       "BACKOFF_BASE_S": "CT-04",
@@ -11,8 +11,7 @@
     },
     "agent_runner.contexts.gitpart": {
       "Blobs._evict": "CT-09",
-      "Blobs.evict": "CT-09",
-      "_decide": "CT-08"
+      "Blobs.evict": "CT-09"
     },
     "agent_runner.contexts.gittree": {
       "KEEP_DAYS": "CT-24"

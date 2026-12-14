@@ -40,7 +40,7 @@ describe('the navigation entry "Costs"', () => {
     const ids = watch.map((entry) => entry.id);
     expect(ids.indexOf('costs')).toBe(ids.indexOf('monitoring') + 1);
     const [entry] = nav;
-    expect(entry!.labelKey).toBe('costs-shell.nav');
+    expect(entry!.labelKey).toBe('shell.page.costs');
     expect(isCurrent(entry!, '/o/x/costs/people/u')).toBe(true);
   });
 

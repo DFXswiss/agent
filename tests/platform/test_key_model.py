@@ -22,13 +22,17 @@ from typing import Any
 
 import pytest
 
+from tests.platform import doc_rows
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOCS = REPO_ROOT / "docs" / "platform"
 KEY_MODEL = DOCS / "key-model.md"
 KONZEPT = DOCS / "KONZEPT.md"
 VECTORS = REPO_ROOT / "contracts" / "vectors"
 
-RULE_ROW_RE = re.compile(r"^\| (KM-(\d{2})) \| (.+) \| (.+) \| (.+) \|$", re.MULTILINE)
+RULE_ROW_RE = re.compile(r"(KM-(\d{2}))")
+RULE_HEADERS = ("Rule", "Statement", "Enforced by", "Evidence")
+CONCORDANCE_HEADERS = ("Concept", "Bearing on the key model", "Status", "Section")
 VECTOR_RE = re.compile(r"`([a-z0-9-]+\.json)#([A-Za-z0-9_]+)`")
 TEST_RE = re.compile(r"test:`([^`]+?)(?:::([^`]+))?`")
 # A gap names the package that closes it: a KOR package or, since ADR-563, an AUTH package of the one account model.
@@ -90,9 +94,19 @@ def vector_names(document: Any) -> set[str]:
     return names
 
 
+def rule_rows(text: str) -> list[tuple[str, str, str]]:
+    """(rule ID, its number, its evidence) of the rules of section 9 (one entry per rule, ADR-1040; `doc_rows`)."""
+    found = []
+    for entry in doc_rows.entries(section(text, 9), "Rule", RULE_HEADERS[1:]):
+        match = RULE_ROW_RE.fullmatch(entry["Rule"])
+        if match:
+            found.append((match.group(1), match.group(2), entry.get("Evidence", "")))
+    return found
+
+
 def rules(text: str) -> dict[str, str]:
     """Rule ID -> evidence cell of the rule table of section 9."""
-    return {rule: evidence for rule, _, _, _, evidence in RULE_ROW_RE.findall(section(text, 9))}
+    return {rule: evidence for rule, _, evidence in rule_rows(text)}
 
 
 def only_gap(evidence: str) -> bool:
@@ -126,11 +140,11 @@ def evidence_problems(rule: str, evidence: str, root: Path, gap_packages: set[st
 
 def rule_problems(text: str, root: Path) -> list[str]:
     """Problems of the rule table of section 9."""
-    rows = RULE_ROW_RE.findall(section(text, 9))
+    rows = rule_rows(text)
     gap_packages = set(GAP_HEADING_RE.findall(section(text, 11)))
-    numbers = [int(number) for _, number, _, _, _ in rows]
+    numbers = [int(number) for _, number, _ in rows]
     problems = [] if numbers == list(range(1, len(numbers) + 1)) and numbers else ["rules not numbered KM-01 …"]
-    for rule, _, _, _, evidence in rows:
+    for rule, _, evidence in rows:
         problems += evidence_problems(rule, evidence, root, gap_packages)
     return problems
 
@@ -165,9 +179,9 @@ def concordance_problems(text: str, konzept: str) -> list[str]:
     named = set(CONCEPT_LINK_RE.findall(part))
     required = [*CONCEPT_ANCHOR_RE.findall(konzept), *(point for point in KEY_POINTS if f'id="{point}"' in konzept)]
     problems = [f"not in the concordance: {anchor}" for anchor in required if anchor not in named]
-    for line in part.splitlines():
-        if line.startswith("| ["):
-            problems += row_problems([cell.strip() for cell in line.strip().strip("|").split("|")], known, gap_packages)
+    for entry in doc_rows.entries(part, CONCORDANCE_HEADERS[0], CONCORDANCE_HEADERS[1:]):
+        if entry[CONCORDANCE_HEADERS[0]].startswith("["):
+            problems += row_problems(doc_rows.cells(entry, CONCORDANCE_HEADERS), known, gap_packages)
     return problems
 
 
@@ -199,7 +213,7 @@ SAMPLE = f"""# Key model
 | KM-01 | One. | all | `v.json#a`; `v.json#b`; test:`t.py::test_one` |
 | KM-02 | Two. | {DASH} | gap KOR-90 |
 ## 10. Concordance with the concept
-| Concept | Bearing | Status | Section |
+| Concept | Bearing on the key model | Status | Section |
 |---|---|---|---|
 | [§1](KONZEPT.md#k-1) | x | carried | [§9](#9-rules-and-their-evidence), KM-01 |
 | [§2](KONZEPT.md#k-2) | x | none | {DASH} |

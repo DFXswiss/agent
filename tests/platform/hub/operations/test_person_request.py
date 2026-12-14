@@ -128,6 +128,21 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
     assert {note["ref"] for note in _notes(scene.writer, "task.reply")} == {ref, "completed"}
 
 
+def test_the_captured_task_of_a_request_is_a_to_do_until_its_first_prompt(ops: Ops) -> None:
+    """ADR-1012 section 1: the task a request captures is a to-do; its first prompt makes it one session, once."""
+    _asking_task, session = ops.session()
+    _body_sent, task, _answer = _ask(ops, session, ops.scene.admin.id)
+    assert ops.desk.rows("SELECT handling FROM hub.task WHERE id = %s", task) == [("todo",)]
+    owner = ops.scene.writer
+    shown = owner.browser.get(f"/v1/tasks/{task}")
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["task"]["handling"] == "todo"
+    assert ops.desk.prompt(owner, task).status_code == 200
+    assert ops.desk.rows("SELECT handling FROM hub.task WHERE id = %s", task) == [("session",)]
+    changed = ops.desk.rows("SELECT detail FROM hub.audit WHERE action = 'task.handling' AND task_id = %s", task)
+    assert changed == [({"handling": "session"},)]
+
+
 def test_an_answer_sent_to_every_reader_still_reaches_the_asking_session(ops: Ops, bound: None) -> None:
     scene = ops.scene
     _asking, session = ops.session()

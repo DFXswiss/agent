@@ -55,7 +55,8 @@ export interface TaskRow {
    * merged; absent otherwise and from an older hub.
    */
   readonly no_pr_at?: string;
-  /** The model chosen for the task (ADR-641 section 1); null or absent: the person's default (`settings.model_id`). */
+  /** The model of the task (ADR-641 section 1): a person's, its workgroup default's (ADR-1027) or the organization's
+   *  role model the hub stored (ADR-1012 section 4); null or absent: the person's default (`settings.model_id`). */
   readonly model_id?: string | null;
   /** The facts the hub computes (contracts/changes/TASK-SESSION-FACTS.md); absent from an older hub, which shows none
    * of them: the later of the last activity and the last state change, */
@@ -73,6 +74,9 @@ export interface TaskRow {
    *  (contracts/changes/PR-LINKS.md); absent from an older hub. */
   readonly pr_links?: number;
   readonly pr_open?: number;
+  /** How the task is handled: `todo`, `session` or `orchestrator` (ADR-1012, `core/tasks/handling.ts`); absent from an
+   *  older hub. */
+  readonly handling?: string;
   /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
    *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
   readonly combination?: unknown;

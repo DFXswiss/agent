@@ -91,6 +91,12 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "task_key_number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999999999,
+      "description": "the number of a key of a topic (ADR-906 section 2): 1 to 999999999, the same highest number for every writer (agent_hub.workitems.store.KEY_NUMBER_MAX, the CHECK of hub.task_key.number, the trigger task_key_assign and the agent tool); a topic whose numbers reached it numbers no further task (409 conflict, keys_exhausted)"
+    },
     "telegram_counter": {
       "type": "integer",
       "minimum": 0,
@@ -469,6 +475,40 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"
     },
+    "task_handling": {
+      "type": "string",
+      "enum": [
+        "todo",
+        "session",
+        "orchestrator"
+      ],
+      "description": "ADR-1012 section 1: how a task is handled - todo: only the task, nothing starts; session: one session works on it; orchestrator: its main session coordinates with the computed built-in profile task_orchestrator and writes no code itself"
+    },
+    "task_handling_settings": {
+      "type": "object",
+      "properties": {
+        "orchestrator_model": {
+          "$ref": "#/$defs/model_id"
+        },
+        "executor_model": {
+          "$ref": "#/$defs/model_id"
+        },
+        "session_model": {
+          "$ref": "#/$defs/model_id"
+        },
+        "default_handling": {
+          "$ref": "#/$defs/task_handling"
+        }
+      },
+      "required": [
+        "orchestrator_model",
+        "executor_model",
+        "session_model",
+        "default_handling"
+      ],
+      "additionalProperties": false,
+      "description": "ADR-1012 section 4: the organization's role models and the handling the clients preselect"
+    },
     "model_family": {
       "type": "string",
       "enum": [
@@ -696,6 +736,63 @@
         "completed"
       ]
     },
+    "issue_type": {
+      "type": "string",
+      "description": "the type of a task (ADR-906 section 2): a built-in type, or custom with type_id naming an own type of the organization; default task (every existing task)",
+      "enum": [
+        "epic",
+        "story",
+        "task",
+        "bug",
+        "subtask",
+        "custom"
+      ]
+    },
+    "issue_level": {
+      "type": "string",
+      "description": "the level of an issue type (ADR-906 section 2): an epic holds standard tasks, a standard task holds sub-tasks",
+      "enum": [
+        "epic",
+        "standard",
+        "subtask"
+      ]
+    },
+    "issue_icon": {
+      "type": "string",
+      "description": "the closed list of icon codes an issue type takes (ADR-906 sections 2 and 10); each built-in type has the icon of its own code; the hub refuses any other code (agent_hub.workitems.codes.ICONS)",
+      "enum": [
+        "epic",
+        "story",
+        "task",
+        "bug",
+        "subtask",
+        "feature",
+        "improvement",
+        "spike",
+        "research",
+        "incident",
+        "risk",
+        "question",
+        "chore",
+        "test",
+        "documentation",
+        "design"
+      ]
+    },
+    "label_color": {
+      "type": "string",
+      "description": "the colour names of a label (ADR-455 section 3), of an epic's badge and of an own issue type (ADR-906 section 2)",
+      "enum": [
+        "gray",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "purple",
+        "pink"
+      ]
+    },
     "task_urgency": {
       "type": "string",
       "description": "the urgency of a task (ADR-107 section 1); default normal",
@@ -801,6 +898,8 @@
         "filter.profile",
         "workflow.profile",
         "resolution.profile",
+        "type.profile",
+        "topic.key",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -1300,6 +1399,7 @@
                 "recipients_stale",
                 "feature_off",
                 "owner_decision_open",
+                "profile",
                 "not_owner_only",
                 "agent_only",
                 "monitor_off",
@@ -1308,9 +1408,15 @@
                 "in_use",
                 "archived",
                 "moving",
+                "running",
+                "closed",
+                "started",
+                "task_orchestrator",
+                "hierarchy",
+                "keys_exhausted",
                 "personal_agent_only"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write, policy, release into the VMs or confirmation of a session of a revoked vault item (ADR-904 S1a, S1c, S1d); conflict with `vm`: the confirmation of a session of a vault item without a release into the VMs that has not ended (ADR-904 S1d); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`, `vm`, `kind` or `confirm`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4; `vm`: a tool of a work or test VM without the owner's release of the item for the task that has not ended, ADR-904 decision 3; `kind`: a tool of a work or test VM for a kind other than api_key, login or secure_note, or the tool ssh for a kind other than ssh_key, ADR-904 S1c and S1d; `confirm`: the tool ssh for a session the owner has not confirmed while the release asks for a confirmation per session, ADR-904 decision 9); forbidden with `kind`, `declined`, `unconfirmed` or `rate` from POST /v1/device/vault/items/{id}/use for the tool telegram (ADR-904 stage S2b): `kind` an item that is no telegram_account, `declined` or `unconfirmed` a held telegram.send its owner declined or did not confirm in time (decision 8), `rate` more telegram.send with the item in the last minute than the hub allows; conflict with `kind` from PUT /v1/vault/items/{id}/send for an item that sends no messages, and with `decided` or `expired` from PUT /v1/vault/items/{id}/confirmations/{operation} for a held message decided otherwise or run out (ADR-904 stage S2b; the one decision of a held send, also of a held mail.send with the mailbox as {id}, stage S2a); forbidden with `workgroup`, `owner`, `declined` or `unconfirmed` from POST /v1/device/mailboxes/{id}/write-use for writing to a mailbox (ADR-904 stage S2a): `workgroup` the mailbox is not released to the task's workgroup or its owner has no access there, `owner` a personal mailbox for another person's task or outside a workgroup of the owner's private organization where the owner alone writes (decision 13), `declined` or `unconfirmed` a held mail.send its owner declined or did not confirm in time (decision 8); POST /v1/device/mailboxes/{id}/use, the provider sign-in of mail.find (stage S2c), refuses with forbidden without a reason; ADR-1027: conflict of a model-access record or of model.check/model.login: `central_unavailable` - no valid central executor exists, so nothing is sealed or sent (no runner device ever takes it); `recipients_stale` - the record is not sealed to exactly the valid central executors (read them again and seal anew); combination_unavailable (detail.reason, the one key of its detail, 03-api.md section 4.6.8) with `feature_off`: POST /v1/tasks names another agent program than claude-code while the switch multi_agent is off (ADR-1027 section 8), or with `owner_decision_open`: a task pin or a workgroup default with access kind subscription of the family openai or google, PUT /v1/me/model-credentials/{openai_subscription|google_subscription} or a model.login request, refused until the owner decides (ADR-1027 section 12 b and c); forbidden with `not_owner_only`: PUT /v1/workgroups/{wg}/host releases the laptop bridge only to a workgroup of the caller's private organization in which the caller is the only writer (ADR-904 decision 13); forbidden with `agent_only`: the laptop bridge's switch, poll and answer (/v1/me/host) are the caller's agent tool's, never a browser's (ADR-904 section 4); conflict with `monitor_off`: PUT /v1/tasks/{task}/monitor while the task's mode monitor is off (ADR-940); conflict with `transition`: PUT /v1/tasks/{task}/fields names a status no live transition of the workflow of the task's topic leads to from the task's status; conflict with `condition`: a transition leads there and one of its conditions fails (`conditions` names them); conflict with `exists`: PUT /v1/orgs/{org}/workflows/{workflow} would leave two live transitions between the same two statuses; conflict with `archived`: that request names an archived workflow, which is restored first; conflict with `in_use`: POST /v1/orgs/{org}/workflows/{workflow}/archive for a workflow a topic still uses (ADR-906 section 1); conflict with `moving`: PUT /v1/orgs/{org}/workflows/{workflow} takes back the archive of a status whose tasks still wait for their move, or PUT /v1/orgs/{org}/topics/{topic}/workflow gives a topic back a workflow some of its tasks still wait to leave - retried once the job workflows.moves has moved them (ADR-906 section 1); forbidden with `personal_agent_only`: the laptop bridge's switch, poll, answer and release (PUT /v1/workgroups/{wg}/host) never admit an agent paired to a platform session (a hosted orchestrator or hosted session), only the user's personal agent tool or, for the release, the person's browser (ADR-904 stage S4b)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write, policy, release into the VMs or confirmation of a session of a revoked vault item (ADR-904 S1a, S1c, S1d); conflict with `vm`: the confirmation of a session of a vault item without a release into the VMs that has not ended (ADR-904 S1d); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`, `vm`, `kind` or `confirm`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4; `vm`: a tool of a work or test VM without the owner's release of the item for the task that has not ended, ADR-904 decision 3; `kind`: a tool of a work or test VM for a kind other than api_key, login or secure_note, or the tool ssh for a kind other than ssh_key, ADR-904 S1c and S1d; `confirm`: the tool ssh for a session the owner has not confirmed while the release asks for a confirmation per session, ADR-904 decision 9); forbidden with `kind`, `declined`, `unconfirmed` or `rate` from POST /v1/device/vault/items/{id}/use for the tool telegram (ADR-904 stage S2b): `kind` an item that is no telegram_account, `declined` or `unconfirmed` a held telegram.send its owner declined or did not confirm in time (decision 8), `rate` more telegram.send with the item in the last minute than the hub allows; conflict with `kind` from PUT /v1/vault/items/{id}/send for an item that sends no messages, and with `decided` or `expired` from PUT /v1/vault/items/{id}/confirmations/{operation} for a held message decided otherwise or run out (ADR-904 stage S2b; the one decision of a held send, also of a held mail.send with the mailbox as {id}, stage S2a); forbidden with `workgroup`, `owner`, `declined` or `unconfirmed` from POST /v1/device/mailboxes/{id}/write-use for writing to a mailbox (ADR-904 stage S2a): `workgroup` the mailbox is not released to the task's workgroup or its owner has no access there, `owner` a personal mailbox for another person's task or outside a workgroup of the owner's private organization where the owner alone writes (decision 13), `declined` or `unconfirmed` a held mail.send its owner declined or did not confirm in time (decision 8); POST /v1/device/mailboxes/{id}/use, the provider sign-in of mail.find (stage S2c), refuses with forbidden without a reason; ADR-1027: conflict of a model-access record or of model.check/model.login: `central_unavailable` - no valid central executor exists, so nothing is sealed or sent (no runner device ever takes it); `recipients_stale` - the record is not sealed to exactly the valid central executors (read them again and seal anew); combination_unavailable (detail.reason, the one key of its detail, 03-api.md section 4.6.8) with `feature_off`: POST /v1/tasks names another agent program than claude-code while the switch multi_agent is off (ADR-1027 section 8), or with `owner_decision_open`: a task pin or a workgroup default with access kind subscription of the family openai or google, PUT /v1/me/model-credentials/{openai_subscription|google_subscription} or a model.login request, refused until the owner decides (ADR-1027 section 12 b and c), or with `profile`: PUT /v1/tasks/{task}/handling makes no task pinned to another agent program than claude-code an orchestrator task, whose computed profile a further program does not run (ADR-1012 section 1 with ADR-1027 section 13, the owner's decision of 2026-12-13); forbidden with `not_owner_only`: PUT /v1/workgroups/{wg}/host releases the laptop bridge only to a workgroup of the caller's private organization in which the caller is the only writer (ADR-904 decision 13); forbidden with `agent_only`: the laptop bridge's switch, poll and answer (/v1/me/host) are the caller's agent tool's, never a browser's (ADR-904 section 4); conflict with `monitor_off`: PUT /v1/tasks/{task}/monitor while the task's mode monitor is off (ADR-940); conflict with `transition`: PUT /v1/tasks/{task}/fields names a status no live transition of the workflow of the task's topic leads to from the task's status; conflict with `condition`: a transition leads there and one of its conditions fails (`conditions` names them); conflict with `exists`: PUT /v1/orgs/{org}/workflows/{workflow} would leave two live transitions between the same two statuses; conflict with `archived`: that request names an archived workflow, which is restored first; conflict with `in_use`: POST /v1/orgs/{org}/workflows/{workflow}/archive for a workflow a topic still uses (ADR-906 section 1); conflict with `moving`: PUT /v1/orgs/{org}/workflows/{workflow} takes back the archive of a status whose tasks still wait for their move, or PUT /v1/orgs/{org}/topics/{topic}/workflow gives a topic back a workflow some of its tasks still wait to leave - retried once the job workflows.moves has moved them (ADR-906 section 1); conflict with `running`, `closed` or `started` from PUT /v1/tasks/{task}/handling while a main session of the task runs, the task is closed, or (`started`, for `todo` only) the task already had a main session, forbidden with `orchestrator` or `analysis` from it for the hosted orchestrator's task or an analysis, and forbidden with `task_orchestrator` from PUT /v1/tasks/{task}/agent-profile: the built-in profile of an orchestrator session comes only with the task's handling (ADR-1012 sections 1 and 2); conflict with `hierarchy`: PUT /v1/tasks/{task}/fields would break the hierarchy - a parent not exactly one level above, a sub-task without a parent or with a topic of its own, an epic with a parent, a task with children that changes its level - and, beside the previous hub code during a rollout, a deadlock or serialization failure that ended the transaction of PUT /v1/tasks/{task}/fields, of POST /v1/tasks with a topic_id or of POST /v1/orgs/{org}/topics/{topic}/keys/start (the request may be sent again); conflict with `started`: POST /v1/orgs/{org}/topics/{topic}/keys/start for a topic whose keys were started already; conflict with `keys_exhausted`: a start whose numbers would pass the highest key number (999999999), or a task that enters a topic whose numbers reached it - PUT /v1/tasks/{task}/fields with topic_id or parent_id (also for the sub-tasks that follow), POST /v1/tasks with a topic_id (ADR-906 section 2); forbidden with `personal_agent_only`: the laptop bridge's switch, poll, answer and release (PUT /v1/workgroups/{wg}/host) never admit an agent paired to a platform session (a hosted orchestrator or hosted session), only the user's personal agent tool or, for the release, the person's browser (ADR-904 stage S4b)"
             },
             "conditions": {
               "type": "array",
@@ -1539,6 +1645,8 @@
             "filter.profile",
             "workflow.profile",
             "resolution.profile",
+            "type.profile",
+            "topic.key",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",
@@ -4000,7 +4108,7 @@
     },
     "context_reason": {
       "type": "string",
-      "description": "why a main session's continuation is noteworthy (session row context_reason, ADR-072 section 7): with context_restore fallback one of the fallback reasons; with context_restore restored workspace_partial (the conversation is complete, parts of the workspace were left out) or workspace_omitted (the workspace was too large and was not restored); with context_restore restored also golden_switch (the session's VM was switched to a newer golden while it was paused and the whole workspace came along, ADR-093 section 4)",
+      "description": "why a main session's continuation is noteworthy (session row context_reason, ADR-072 section 7): with context_restore fallback one of the fallback reasons; with context_restore restored workspace_partial (the conversation is complete, parts of the workspace were left out) or workspace_omitted (the workspace was too large and was not restored); with context_restore restored also golden_switch (the session's VM was switched to a newer golden while it was paused and the whole workspace came along, ADR-093 section 4); with context_restore restored also workspace_from_git (the checkpoint holds no workspace, git held all of it and the session checks its repositories out again, ADR-072 addendum 2026-12-12) or workspace_unsaved (the same, but changes git did not hold are lost or could not be counted)",
       "enum": [
         "context_missing",
         "context_invalid",
@@ -4011,17 +4119,21 @@
         "context_overflow",
         "workspace_partial",
         "workspace_omitted",
-        "golden_switch"
+        "golden_switch",
+        "workspace_from_git",
+        "workspace_unsaved"
       ]
     },
     "context_workspace": {
       "type": "string",
-      "description": "what a restore brought back of the workspace (audit session.context_restored, ADR-072 section 7): full, partial (some entries were left out and counted), omitted (too large, not part of the checkpoint) or empty (there was nothing)",
+      "description": "what a restore brought back of the workspace (audit session.context_restored, ADR-072 section 7): git (the checkpoint holds no workspace - the hub stores no copies of code, ADR-072 addendum 2026-12-12 - and git held all of it: the session checks its repositories out again), git_unsaved (the same, but the workspace had changes git did not hold, or they could not be counted: they are lost); for a checkpoint sealed before: full, partial (some entries were left out and counted), omitted (too large, not part of the checkpoint) or empty (there was nothing)",
       "enum": [
         "full",
         "partial",
         "omitted",
-        "empty"
+        "empty",
+        "git",
+        "git_unsaved"
       ]
     },
     "context_manifest": {
@@ -4672,7 +4784,7 @@
     },
     "vm_upgrade_hold": {
       "type": "object",
-      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing, workspace_incomplete (a paused session's newest checkpoint is due, missing or left part of the workspace out), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no free slot for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
+      "description": "one cause that keeps an outdated workgroup VM on its golden (ADR-093 section 1): session_active (a session that is not paused; also a paused session whose agent unit still runs in the VM, or - without session_id - a VM whose agent units cannot be read at the stop, ADR-093 addendum of 2026-12-04), subagent (a child session that has not ended), checkpoint_due, checkpoint_missing (a paused session's newest checkpoint is due or missing), workspace_incomplete (a paused session's newest checkpoint is git_unsaved, since the ADR-072 addendum of 2026-12-12 - before, it left part of the workspace out: work git does not hold - edits not committed and pushed, files outside a repository - ends when a later checkpoint is complete (the session commits and pushes) or the session ends; a workspace that could not be counted - too many entries, a walk the kernel broke off, or no trees sent to the guest (every cause in 05-runner.md section 3.6) - ends only when the session ends: a person ends the session in its task to release the VM; a switch by hand does not override this hold, ADR-093 section 5), checkpoint_impossible (a paused session that worked can never be checkpointed on this VM, e.g. its guest has no export route; only a switch by hand moves the VM, ADR-093 addendum HOT-24), capacity (no free slot for the new VM), switch_failed (the last attempt failed); session_id names the session; since is when the device first saw the cause; checkpoint_at (checkpoint_impossible only) is when the checkpoint was taken that the session would continue from after a switch by hand, absent when it would start fresh",
       "properties": {
         "reason": {
           "type": "string",
@@ -5918,10 +6030,11 @@
     },
     "workflow_condition": {
       "type": "string",
-      "description": "a condition of a workflow transition (ADR-906 section 1): a code of the hub's condition catalog, judged by the hub over IDs, codes and numbers of the task. assignee_required: the task has a person; resolution_required: the move names a resolution of the organization. The package whose data a condition needs adds its code.",
+      "description": "a condition of a workflow transition (ADR-906 section 1): a code of the hub's condition catalog, judged by the hub over IDs, codes and numbers of the task. assignee_required: the task has a person; resolution_required: the move names a resolution of the organization; children_done: every child of the task is completed (ADR-906 section 2). The package whose data a condition needs adds its code.",
       "enum": [
         "assignee_required",
-        "resolution_required"
+        "resolution_required",
+        "children_done"
       ]
     }
   }

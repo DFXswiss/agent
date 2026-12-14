@@ -8,7 +8,8 @@ Status: Accepted (2026-11-22)
 ## Context
 05-runner.md §12 and 03-api.md §8.3/§9 define "register-then-execute" for every `request_operation`: formal checks on
 plaintext, a dedupe tag, registration at the hub, execution only after `accepted`, the encrypted result, the
-transition and the answer to the pending MCP call. The specification leaves open:
+transition and the answer to the pending MCP call.
+The specification leaves open:
 - how the GitHub executors (RUN-09, RUN-10) contribute the checks that need GitHub or the workspace
   (`repo_not_accessible`, the commit snapshot with parent and tree SHA, secret scan, sizes) and the dedupe fields only
   known at check time (`github.checkout` resolved `ref`, `github.commit` `parent_sha`/`tree_sha`), without editing
@@ -22,7 +23,8 @@ transition and the answer to the pending MCP call. The specification leaves open
 ## Decision
 - **Pipeline** in `agent_runner/operations/` (task `operations`): the journal handler records `operation.request` as
   `received` inside the journal page's transaction and sends `NOTIFY runner_operation`; a listener wakes the pipeline
-  after the commit (plus a scan every 5 s). Each operation runs in its own asyncio task through checks →
+  after the commit (plus a scan every 5 s).
+  Each operation runs in its own asyncio task through checks →
   registration → decision → execution → result → answer, every step persisted in `runner.operation` (migration
   0004), so a restarted daemon continues at the stored state.
 - **Registration body written once** (`registration` column) before the first attempt: the params event is sealed

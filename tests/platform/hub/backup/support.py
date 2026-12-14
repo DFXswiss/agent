@@ -235,6 +235,7 @@ class Estate:
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item = new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
+        own_type, keyed_topic = new_id(), new_id()
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -335,6 +336,27 @@ class Estate:
                 "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
                 " VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), org, workflow, writer.id, now),
+            ),
+            # an own issue type offered by a topic, and the keys of a topic with the task's key (ADR-906 section 2)
+            (
+                "INSERT INTO hub.issue_type (id, org_id, level, icon, created_by, created_at)"
+                " VALUES (%s, %s, 'standard', 'feature', %s, %s)",
+                (own_type, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.topic_type (id, topic_id, org_id, issue_type, type_id, position)"
+                " VALUES (%s, %s, %s, 'custom', %s, 0)",
+                (new_id(), keyed_topic, org, own_type),
+            ),
+            (
+                "INSERT INTO hub.topic_key_counter (topic_id, org_id, last, started_by, started_at)"
+                " VALUES (%s, %s, 1, %s, %s)",
+                (keyed_topic, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_key (topic_id, number, task_id, org_id, assigned_at, ended_at)"
+                " VALUES (%s, 1, %s, %s, %s, %s)",
+                (keyed_topic, self.task, org, now, now),
             ),
             (
                 # the writer's pin of the task (ADR-715)
@@ -503,6 +525,13 @@ class Estate:
                 "INSERT INTO hub.auto_merge_release (wg_id, org_id, enabled, identity_id, set_by, set_at)"
                 " VALUES (%s, %s, true, %s, %s, %s)",
                 (wg, org, company, writer.id, now),
+            ),
+            (
+                # the organization's role models and preselected handling (ADR-1012 section 4)
+                "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+                " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
+                " 'claude-opus-5-5', 'orchestrator', %s, %s)",
+                (org, writer.id, now),
             ),
             (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"

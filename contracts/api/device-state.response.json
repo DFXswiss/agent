@@ -1277,7 +1277,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "contexts interface version"
+              "description": "contexts interface version: 1 the limits and size with a chunk upload; 2 (ADR-072 addendum 2026-12-12) also session.context_restored with workspace git or git_unsaved and unsaved, stored as context_reason workspace_from_git or workspace_unsaved - a runner names them only to a hub with api 2 or more, else full or partial without unsaved"
             },
             "max_object_bytes": {
               "$ref": "../common.json#/$defs/count"

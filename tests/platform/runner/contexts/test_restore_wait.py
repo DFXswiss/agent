@@ -61,7 +61,10 @@ def test_a_follow_up_right_after_a_stop_waits_for_the_final_checkpoint(rig: Rig)
         assert STALE_TEXT not in request["restore"]["note"]
         await observe(ck, session_id(2), state="agent_starting", at=TS)
         [audit] = await ck.audits(RESTORED)
-        assert audit["detail"] == {"object_id": final.object_id, "workspace": "full", "stale": False}
+        # notes.txt of the final state was never in git: lost with the old workspace (`git_unsaved`, which a hub
+        # without `contexts.api` 2 hears as `partial`, ADR-072 addendum 2026-12-12)
+        assert audit["detail"] == {"object_id": final.object_id, "workspace": "partial", "stale": False}
+        assert "notes.txt" in request["restore"]["note"]
 
     run(rig, body)
 
@@ -73,7 +76,7 @@ def test_the_wait_ends_after_its_limit_and_says_the_checkpoint_may_be_stale(rig:
         follow_up(ck, 2, sid, older)
         request = await start(ck)
         assert request["restore"]["object_id"] == older
-        assert request["restore"]["note"].endswith(STALE_TEXT)
+        assert STALE_TEXT in request["restore"]["note"]
         assert sum(env.clock.sleeps) >= 10.0
         assert any("context_wait_timeout" in line for line in ck.lines)
         await observe(ck, session_id(2), state="agent_starting", at=TS)

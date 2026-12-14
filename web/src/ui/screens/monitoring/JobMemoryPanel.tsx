@@ -7,6 +7,7 @@
 // end; reopening reads it again too).
 // Below it the job's CPU use: its peak and the chart of the cores it used between neighbouring points (a pair with a
 // missed point is a gap, never 0). Every figure is the hub's (`summary`, `cores`; E-58): this panel only formats it.
+import '../../../core/i18n/lazy/monitoring';
 import { useEffect, useState } from 'react';
 import {
   jobChartData,

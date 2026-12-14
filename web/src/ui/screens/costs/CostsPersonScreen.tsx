@@ -6,6 +6,7 @@
 // period answers zeros. The period is the overview's, kept in the address. The tasks in the hub's order (`sort`:
 // computed or real costs, the task's number; "Load more" asks the next page in the same order) and a search by number
 // in the rows the page holds (the hub reads no title).
+import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
 import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
 import { Disclosure } from '../../calm/Disclosure';
@@ -14,7 +15,6 @@ import { useI18n } from '../../i18n';
 import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, useHubSort, useTaskText } from './lists';
 import { ByType, costsPath, Course, Headline, PeriodBar, ReadState, StaleFailure, usePersonName } from './parts';
 import { useCostPerson, useCostPeriod } from './useCosts';
-import '../../../core/i18n/lazy/costs';
 
 export function CostsPersonScreen() {
   const { org, user } = useParams() as { org: string; user: string };
