@@ -449,6 +449,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
 ### What still stays with a person
 
 - the release pull requests and every base of a release rule, `staging`, `main` and a default branch that is no allowed base (§2);
+- every release, whoever asks: `github.merge` itself refuses it with `merge_release_base`, also for a session and for the hub's attempt (addendum "github.merge refuses every release" below);
 - pull requests from a fork (D3);
 - every pull request that changes a protected path of §4, this addendum's own files included;
 - a link a person set `off`, and every link while the workgroup's switch is off or no merge account is named;
@@ -458,6 +459,29 @@ Then the hub orders the merge at once, with the head and the method in the attem
 
 - A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
 - An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who posts the Review 1 comment again, starts the gate.
+
+## Addendum of 2026-12-14: github.merge refuses every release
+
+The release pull request #1223 (`develop` → `staging`) was merged by the platform's GitHub identity, although only a person merges releases.
+§2 kept the hub's auto-merge away from release branches, but the operation `github.merge` of a session had no such rule.
+The owner ordered that the platform refuses every such merge.
+
+1. **The rule.**
+   `github.merge` refuses a release with the operation error code `merge_release_base` and the sentence that a person merges releases.
+   A release is a pull request whose base is `staging` or `main`, or one whose head is the branch `develop`, `staging` or `main` of the same repository, into any base.
+   A head of that name in a fork is no release of the repository; a head whose fork was deleted names no repository and is none either.
+2. **Read at the merge, fail closed.**
+   The runner reads base and head of the pull request at exactly `head_sha` in the pre-check and again right before the merge call (`merge._exact`, `merge.release_refusal`).
+   A base or head branch that does not read, or a release-named head whose repository does not read, is refused with the same code.
+3. **Every path.**
+   The rule sits in the merge gate itself, so it holds for a session's `github.merge` and for the hub's attempt (§10), whatever the workgroup's settings, merge criteria or checks say.
+   The attempt reports the refusal as `refused` `rights_denied`, the code its contract knows.
+4. **Older guests.**
+   A guest without the change `MERGE-RELEASE-BASE` gets `rights_denied` with the same message (`contracts/changes/MERGE-RELEASE-BASE.md`).
+5. **What it does not cover.**
+   The rule binds the platform's operations only.
+   A token a person puts into a work VM (`gh pr merge`) is outside the platform; GitHub's own branch protection of `staging` and `main` is what stops it.
+   `github.create_branch`, `github.commit`, `github.push`, `github.rebase` and `github.merge_base` on `staging` or `main` are refused (`branch_protected`) only where the workgroup lists the branch in its protected branches, and otherwise only GitHub's own protection stops them ([ADR-079](079-no-approval-as-precondition.md), protected branches and A17: no platform default).
 
 ## Consequences
 

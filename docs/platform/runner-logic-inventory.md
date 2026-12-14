@@ -636,7 +636,7 @@ covers that.
   - Verdict: moves
   - Kind: admit, policy-check, local-state
   - Where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `merge` (448), `list_reviews` (177-191)
-  - Decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
+  - Decides: whether a pull request may be merged: open, exact head, no release (`merge_release_base`: a base `staging` or `main`, or a head `develop`, `staging` or `main` of the same repository, fail closed; ADR-695 addendum of 2026-12-14), base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
   - Package: WP-29
 - ID: GA-48
   - Risk: high

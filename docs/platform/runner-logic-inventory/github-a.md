@@ -661,7 +661,7 @@
 - where: `src/agent_runner/github/merge.py` `_decide` (199), `merge_check` (417), `merge` (448), `list_reviews` (177-191)
 - names: `agent_runner.github.merge:_decide`, `agent_runner.github.merge:merge_check`, `agent_runner.github.merge:merge`, `agent_runner.github.merge:list_reviews`, `agent_runner.reviews.criteria:refusal`, `agent_runner.reviews.store:verdicts`, `agent_runner.reviews.store:committers`
 - kind: admit, policy-check, local-state
-- decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
+- decides: whether a pull request may be merged: open, exact head, no release (`merge_release_base`: a base `staging` or `main`, or a head `develop`, `staging` or `main` of the same repository, fail closed; ADR-695 addendum of 2026-12-14), base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
 - inputs: workgroup settings as loaded on the device, `runner` review store (verdicts and committers per workgroup on this device), GitHub pull request, reviews, checks.
 - hub knows today: the workgroup's merge settings (it stores them; I did not verify whether it reads them or they are sealed), the registered `review.verdict` and `github.merge` operations and their outcome; it does not evaluate the criteria.
 - two devices differ: a verdict given by a review session on device A is unknown to the merge session on device B: the merge is refused, or a `rejected` verdict on A is not seen and B merges.
