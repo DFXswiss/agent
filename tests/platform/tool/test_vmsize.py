@@ -44,6 +44,7 @@ def test_the_tool_is_the_catalogue() -> None:
     assert (vmsize.MIN_CPUS, vmsize.MAX_CPUS) == (LOW, HIGH)
     every = [size["cpus"] for found in CATALOGUE["classes"].values() for size in found["sizes"]]
     assert max(every) == vmsize.MAX_STORED_CPUS
+    assert vmsize.STORED_SIZES == tuple(sorted(set(every)))  # every size of every class: what a record may name
     # every row of the table of the class sold: 2 GiB RAM and 15 GiB disk per core, the largest size's RAM is the
     # device's VM budget (at least 2 GiB per core)
     for size in SOLD["sizes"]:
