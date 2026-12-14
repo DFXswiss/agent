@@ -122,9 +122,9 @@ refused the order, `limits.refuse`). The runner's refusal also bars the owner's 
 record (`own_step`) and DFX access (`platform_step`) on that device while it holds. A deferral holds for new
 placements only: the session that runs on a deferred subscription keeps it (`KEPT`), and a start whose candidates are
 all deferred waits until the first deferral ends (`WAITED`, `deferral`), as on a used-up one. A record on probation
-(`limits.probation`: a reading ended its block, and no answered request on it came since) is `deferred` for a session
-while another live session was placed on it since that end, until `limits.PROBATION_SPACING` after the newest such
-placement: one session at a time tries it (`_on_probation`). Among
+(`limits.probation`: a reading or an answered request ended its block, and no answered request on it was made after
+that end) is `deferred` for a session while another live session runs on it by an order made since that end, until
+`limits.PROBATION_SPACING` after the newest such order: one session at a time tries it (`_on_probation`). Among
 the rest the highest **rank** wins: the free figure of "My subscriptions" (`summary.account_free`, the Fable variant
 for a Fable model) less `START_SHARE` points for each other session placed on it - on any device - after the
 `fetched_at` of the reading the figure comes from. A candidate without a figure ranks after every one with a figure,

@@ -314,7 +314,7 @@ def usage_item(item: ItemContext, body: UsageBody) -> None:
     if body.at is None:
         return
     record = None if body.subscription_id is None else str(UUID(body.subscription_id))
-    key = limits.worked(item.connection, session, min(moment(body.at), item.now), record)
+    key = limits.worked(item.connection, session, min(moment(body.at), item.now), record, now=item.now)
     if key is not None:
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
         _serve(item, [key], trigger=access.OBSERVATION)

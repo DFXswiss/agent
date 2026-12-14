@@ -68,31 +68,39 @@ while the record had free quota):
   out, made after the block and after the current version was written. An item without `at` (an older runner) ends
   nothing: it may report a request made before the block.
 
+A confirmed block ("Bounded flapping" below) ends by neither.
+
 The block holds only while its `identity` is the record's version (`_ACTIVE`), so the end concerns that version
 alone. **Bounded flapping**: the usage endpoint may accept a token whose model requests the provider refuses. Then a
 reading would end each block and the sessions placed there would be refused again, at the cost of a session each
 time. Two rules bound that, both read from stored rows only (`ended_by`, `identity`, `at`, `ended_at`, the `success`
 rows of `hub.access_observation`, the placements of `hub.session_access`): the hub answers from its database.
 
-- **Probation** (`probation`): after a reading ended the newest block of the record's current version, the record is
-  unproven until an answered request on it after that end (`worked` keeps it as a row `success`), at most for
-  `CONFIRMED_WITHIN`. While it is unproven, the decision places one session at a time on it: a further session finds
-  it deferred until `PROBATION_SPACING` (600 s, the time of one act of a session, `ONE_ACT`) after the newest placement
-  on it since the end (`agent_hub.models.access.candidates`), and waits for that or takes another access.
+- **Probation** (`probation`): after a reading or an answered request ended the newest block of the record's current
+  version, the record is unproven until an answered request on it made after that end (`worked` keeps it as a row
+  `success`; the request that ended the block is made at the end and does not count), at most for `CONFIRMED_WITHIN`
+  after the end. While it is unproven, the decision places one session at a time on it: a further session finds it
+  deferred until `PROBATION_SPACING` (600 s, the time of one act of a session, `ONE_ACT`) after the newest placement
+  on it since the end (`agent_hub.models.access.candidates`), and waits for that or takes another access. A record that
+  really works leaves probation with the next answer of the session placed on it.
 - **Confirmation**: a block made within `CONFIRMED_WITHIN` (24 hours) after an earlier block of the same record
-  version was ended by a reading is confirmed: no reading ends it, only a success or a new version. 24 hours is longer
-  than one version of a record lives between two automatic renewals (measured up to 7.5 hours), while a block of the
-  race after a renewal is never confirmed: it names the new version, whose earlier blocks were none.
+  version was ended - by a reading or by an answered request - is confirmed: neither a reading nor an answered request
+  ends it, only a new version (a new login or a renewal). 24 hours is longer than one version of a record lives
+  between two automatic renewals (measured up to 7.5 hours), while a block of the race after a renewal is never
+  confirmed: it names the new version, whose earlier blocks were none.
 
-So a really refused version costs the session refused first and the session placed on probation, which is refused and
-confirms the block: two sessions - and one more for each further `PROBATION_SPACING` in which the session on probation
-made no request (it may then be refused as well).
+So a version whose model requests the provider really refuses costs, per 24 hours: the sessions on it that were
+refused before its first block moved them; after a reading or an answered request ended that block, the one session on
+probation, and one more for each further `PROBATION_SPACING` in which the session on probation made no request; and
+only when an answered request made after that end ends the probation, the sessions the hub then places on it at once.
+The next block of that version within 24 hours is confirmed and holds until a new version.
 
 A success is the untrusted guest's word: the `usage` item is made from what the gateway of the session journaled.
-A guest that forges an answered request after a real refusal ends the block or the probation of a record its session's
-order named at that time, and nothing else: the next session placed there is refused, which blocks the record again
-(`_pool`); the damage is one refused session per forged success, the same as one wrong placement, and the guest cannot
-end the block of a record the hub did not order onto it, nor a block of an own subscription, a token file or a DFX key.
+A guest can forge an answered request only for a record its session's order named at that time, and it cannot end a
+confirmed block, nor a block of an own subscription, a token file or a DFX key. Forged answers therefore cost at most
+what the bound above names: a forged end of the first block puts the record on probation (one session, refused, then
+confirmed), and a forged end of the probation lets the sessions placed at once after it be refused, once per version
+and 24 hours - the first of them confirms the block.
 
 **The runner's own check** (ADR-818 section 5): a runner that refuses an access order provisions nothing and reports
 `access_refused`. `refuse` keeps that as a limit of kind `runner_refused` on the access the order named, with the
@@ -558,16 +566,17 @@ _WORKS = (
 made before `at`, of that version, which was written before `at`."""
 _UNCONFIRMED = (
     " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
-    " AND p.identity = l.identity AND p.ended_by = 'reading' AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s)"
+    " AND p.identity = l.identity AND p.ended_by IS NOT NULL AND p.ended_at <= l.at"
+    " AND p.ended_at > l.at - %(within)s)"
 )
-"""Only a block that is not confirmed: no reading ended a block of the same version within `CONFIRMED_WITHIN` before
-it."""
+"""Only a block that is not confirmed: no reading or answered request ended a block of the same version within
+`CONFIRMED_WITHIN` before it."""
 
 
 def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
-    """End the blocks of the record `key` whose current version worked at `at` (`_WORKS`), for a reading only those
-    that are not confirmed (`_UNCONFIRMED`); the number ended."""
-    query = _WORKS + (_UNCONFIRMED if cause == ENDED_BY_READING else "")
+    """End the blocks of the record `key` whose current version worked at `at` (`_WORKS`) that are not confirmed
+    (`_UNCONFIRMED`), with `cause`; the number ended."""
+    query = _WORKS + _UNCONFIRMED
     values = {"at": at, "cause": cause, "key": key, "record": UUID(key), "within": CONFIRMED_WITHIN}
     return connection.execute(query, values).rowcount
 
@@ -604,7 +613,7 @@ _IN_EFFECT = (
 _PROBATION = (
     "SELECT l.access_key, max(l.ended_at) FROM hub.access_limit l JOIN hub.credential c"
     " ON c.id = CASE WHEN l.access_key ~ %(record)s THEN l.access_key::uuid END"
-    " WHERE l.access_key = ANY(%(keys)s) AND l.kind = 'blocked' AND l.ended_by = 'reading'"
+    " WHERE l.access_key = ANY(%(keys)s) AND l.kind = 'blocked' AND l.ended_by IS NOT NULL"
     " AND l.identity = c.version::text AND l.ended_at > %(now)s - %(within)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.access_limit n WHERE n.access_key = l.access_key AND n.kind = 'blocked'"
     " AND n.at > l.at)"
@@ -614,9 +623,9 @@ _PROBATION = (
 
 
 def probation(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, datetime]:
-    """The records among `keys` on probation at `now` (module docstring, "Bounded flapping"), each with the time the
-    reading ended its newest block: that block is of the record's current version, ended by a reading within
-    `CONFIRMED_WITHIN`, no block came after it and no answered request after its end."""
+    """The records among `keys` on probation at `now` (module docstring, "Bounded flapping"), each with the time its
+    newest block ended: that block is of the record's current version, ended by a reading or an answered request
+    within `CONFIRMED_WITHIN` before `now`, no block came after it and no answered request after its end."""
     wanted = sorted({key for key in keys if RECORD_RE.fullmatch(key)})
     if not wanted:
         return {}
@@ -624,9 +633,12 @@ def probation(connection: Connection, keys: Iterable[str], now: datetime) -> dic
     return {row[0]: row[1] for row in connection.execute(_PROBATION, values).fetchall()}
 
 
-def _proven(connection: Connection, key: str, session: UUID, order: tuple[Any, ...], at: datetime) -> bool:
-    """Keep an answered request made at `at` on a record on probation as a row `success` (it ends the probation);
-    True when it did. `order` is the session's order in effect at `at`."""
+def _proven(
+    connection: Connection, key: str, session: UUID, order: tuple[Any, ...], at: datetime, *, now: datetime
+) -> bool:
+    """Keep an answered request made at `at` after the end that put a record on probation as a row `success`
+    received at the hub's time `now` (it ends the probation); True when it did. The request that ended the block is
+    made at that end and ends no probation. `order` is the session's order in effect at `at`."""
     since = probation(connection, [key], at).get(key)
     if since is None or at <= since:
         return False
@@ -641,19 +653,19 @@ def _proven(connection: Connection, key: str, session: UUID, order: tuple[Any, .
         "model": None,
         "effect": SUCCESS,
         "at": at,
-        "now": at,
+        "now": now,
         "retry_after": None,
     }
     connection.execute(_OBSERVED, values)
     return True
 
 
-def worked(connection: Connection, session: UUID, at: datetime, record: str | None) -> str | None:
+def worked(connection: Connection, session: UUID, at: datetime, record: str | None, *, now: datetime) -> str | None:
     """An answered request of a session made at `at` on the record `record` (the item's `subscription_id`; None: the
-    access the session runs on now) ends the blocks of that record of the organization that its current version
-    shows wrong, and its probation (module docstring, "A record that works again", "Bounded flapping") - only while
-    the session's order in effect at `at` named the record and was carried out. The access key whose blocks or
-    probation ended, None when nothing did."""
+    access the session runs on now), received at the hub's time `now`, ends the blocks of that record of the
+    organization that its current version shows wrong and are not confirmed, or else its probation (module
+    docstring, "A record that works again", "Bounded flapping") - only while the session's order in effect at `at`
+    named the record and was carried out. The access key whose blocks or probation ended, None when nothing did."""
     key = record
     if key is None:
         row = connection.execute(_PLACED, (session,)).fetchone()
@@ -664,7 +676,7 @@ def worked(connection: Connection, session: UUID, at: datetime, record: str | No
     if order is None or order[3] != key or not order[4]:
         return None
     ended = _works(connection, key, at, ENDED_BY_SUCCESS)
-    return key if _proven(connection, key, session, order, at) or ended else None
+    return key if _proven(connection, key, session, order, at, now=now) or ended else None
 
 
 _SESSIONS = (

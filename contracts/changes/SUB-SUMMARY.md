@@ -47,4 +47,4 @@ Fixture
 
 ## Amendment 2026-12-14 (ADR-818 section 6, "A record that works again")
 ADR-027 section 3, description only: no field, type or bound changes, and every answer and fixture stays valid.
-`api/subscriptions-summary.response.json`, `held`: a `blocked` subscription holds until a new login or until its current version is shown to work after the block by a reading or an answered request on it.
+`api/subscriptions-summary.response.json`, `held`: a `blocked` subscription holds until a new login or until its current version is shown to work after the block by a reading or an answered request on it; a block made within 24 hours after such an end of a block of the same version holds until a new login.
