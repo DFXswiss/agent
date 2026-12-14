@@ -57,9 +57,9 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
 - `review2`: the newest second-run review comment the guard counts on the head (`agent_cli.a38_review`, the selection
   of `evaluate_review_gate`, judged as the review rule of every merge judges it, `review_rule.review2_of`): `clean`
   with defects 0 and, where the central approval policy names a Review 2 model for the base
-  (`review_rule.central_model`), that model on every pass lane; `defects` with any (also a blocking one), `waived` for
-  an opener in `one_review_authors` of the trusted file with no second run (or only a stale one, or one of another
-  model), else `missing` - also for a run of another model and when it cannot be read;
+  (`review_rule.central_model`), that model on every pass lane; `defects` with any (also a blocking one), else
+  `missing` - also for a run of another model, for an opener in `one_review_authors` of the trusted file (it waives no
+  Review 2 for a merge, ADR-1153) and when it cannot be read;
 - `checks`: the check runs and statuses of the head together with those of GitHub's merge commit (`merge_commit_sha`)
   as Ready reads them (`merge.checks_state` over both lists): `failure`, `pending`, `success`, `none`; a list read only
   in part, or not at all, `failure`. Stricter for what the trusted file's `lifecycle` requires (`required_lifecycle`:
@@ -866,12 +866,12 @@ def hold_state(status: str, hold: Any, *, draft: bool, head: str, first_head: st
     return "none" if released else "held"
 
 
-def review2_of(status: str, comment: Mapping[str, Any] | None, one_review: bool, model: str | None = None) -> str:
+def review2_of(status: str, comment: Mapping[str, Any] | None, model: str | None = None) -> str:
     """`review2` of the guard's selection of the newest second run (module docstring): the review rule of every merge
-    (`review_rule.review2_of`) in the words of the contract - a stale run or one of another model than `model` is
-    `missing`."""
-    found = review_rule.review2_of(status, comment, one_review, model)
-    return found if found in ("clean", "defects", "waived") else "missing"
+    (`review_rule.review2_of`, no waiver) in the words of the contract - a stale run or one of another model than
+    `model` is `missing`."""
+    found = review_rule.review2_of(status, comment, model)
+    return found if found in ("clean", "defects") else "missing"
 
 
 @dataclass(frozen=True)
@@ -914,7 +914,7 @@ def people_of(author_id: object, comments: Iterable[Mapping[str, Any] | None]) -
 def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping[str, Any]) -> Guarded:
     """The guard's facts as it reads them (`Guarded`; synchronous: in a worker thread); any failure of the guard's code
     is the failing value, only a transient GitHub failure is raised."""
-    from agent_cli import a38_guard, a38_review, pr_guard_config, readme_only  # noqa: PLC0415
+    from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api
     try:
@@ -949,8 +949,7 @@ def guard_sync(api: FactsApi, repo: str, number: int, head: str, config: Mapping
             }
             first, _reasons = a38_review.select_review_comment(comments, **args)
             status, second = a38_review._second_run_selection(comments, **args)
-            one_review = pr_guard_config.one_review_for(config, snap.author_login)
-            review2 = review2_of(status, second, one_review, review_rule.central_model(repo, snap.base_ref))
+            review2 = review2_of(status, second, review_rule.central_model(repo, snap.base_ref))
             people = people_of(snap.author_id, (first, second))
             if first is not None:
                 record: dict[str, Any] = {}

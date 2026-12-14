@@ -197,7 +197,8 @@ The review does not change files.
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
   A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
-  One review is enough only for an opener listed in `one_review_authors` of the trusted `.github/pr-guard.json` of the default branch.
+  `one_review_authors` of `.github/pr-guard.json` does not waive Review 2 for a merge: every merge needs Review 1 and a defect-free Review 2 of the merged head, whoever opened the pull request.
+  The account that opens the platform's own pull requests is listed there, so that waiver would let exactly the merges of this incident through with Review 1 only.
   `github.merge` and auto-merge refuse every other head with `rights_denied` and `review_rule=<code>`: `review1_missing`, `review2_missing`, `review_head_mismatch`, `review2_defects`, `review2_model` or `review_unreadable`.
   The release pull requests of the release automation keep their own rules.
   A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
@@ -458,6 +459,7 @@ Ready for review requires all of:
    One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
    A missing file, a missing key, or an empty list keeps two reviews required.
    An entry that exists only on the pull request head does not count.
+   That one-review rule is for Ready only: `one_review_authors` does not waive Review 2 for a merge (point 8, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
    Then one comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
    That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
    Then mark the GitHub pull request ready for review (`isDraft=false`).
@@ -465,6 +467,7 @@ Ready for review requires all of:
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
 8. A human merges, only with every check of the head green and a Review 2 without any defect (**Merge** above); while auto-merge is on, the platform merges instead (**Auto-merge** above).
+   This holds for every opener: `one_review_authors` does not waive Review 2 for a merge.
    Claim pull-request completion only after that merge is verified.
    When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.
 

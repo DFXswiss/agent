@@ -8,19 +8,20 @@ sources. Whoever merged does not matter: the facts decide.
 
 - **The device** (source `device`): the device that reports what became of a task's pull request (`POST
   /v1/device/pr-outcomes`, `agent_hub.tasks.completion`) reports with `merged` the review facts at the merged head
-  (`reviews`: `review1` and `review2`, the words of `review_rule`, read with the A38 guard's own parser, the trusted
-  `one_review_authors` and the model of Review 2 the approval policy names). For a pull request of a core repository
-  (ADR-1137, `hub.core_repo`; the hub names their list in its answer, `core_repos`) it also names the pull request in
-  the clear (`pull`), as the involvement of ADR-1137 section 6 does.
+  (`reviews`: `review1` and `review2`, the words of `review_rule`, read with the A38 guard's own parser and the model
+  of Review 2 the approval policy names; `one_review_authors` waives no Review 2 for a merge). For a pull request of a
+  core repository (ADR-1137, `hub.core_repo`; the hub names their list in its answer, `core_repos`) it also names the
+  pull request in the clear (`pull`), as the involvement of ADR-1137 section 6 does.
 - **The hub** (source `hub`, `observe_core`, the job `pulls.merge_obligations`): the hub's own state of the pull
   requests of the core repositories (ADR-1137: `hub.core_pull` with its review state, `hub.core_pull_change` `merged`,
-  the responsible task of `hub.core_pull_task`). The hub knows neither the trusted waiver nor the model nor which files
-  changed after a review, so it opens an obligation only on facts no such rule can lift (`decisive`): no Review 1
-  comment at all, or a Review 2 of the merged head that found a defect. It does so only for a merge into a base the
-  approval policy asks A38 reviews for (`REVIEWED_BASES`), never for a release pull request.
+  the responsible task of `hub.core_pull_task`). The hub knows neither the model nor which files changed after a
+  review, so it opens an obligation only on facts no such rule can lift (`decisive`): no Review 1 comment at all, no
+  Review 2 comment at all - `one_review_authors` waives none -, or a Review 2 of the merged head that found a defect.
+  It does so only for a merge into a base the approval policy asks A38 reviews for (`REVIEWED_BASES`), never for a
+  release pull request.
 
 **Opened** (`observe`, `observe_core`): a merged pull request of a task whose facts are not complete and clean -
-`review1` other than `ok`, or `review2` other than `clean` or `waived` - opens one obligation (`hub.merge_obligation`;
+`review1` other than `ok`, or `review2` other than `clean` - opens one obligation (`hub.merge_obligation`;
 the append-only rows with their times are its record). A merge whose reviews were complete and clean opens none; a
 merged link reported without facts (an older device) opens none either. One merge has one obligation: it names the
 link of the device's report and the core pull request when known, and a device's report of a core pull request whose
@@ -31,7 +32,8 @@ source are appended (`hub.merge_obligation_step` `facts` with its `source`).
 those of the hub - and the steps:
 
 - `review` ("merged, review pending"): Review 1 or Review 2 of the merged head is missing, stale, unread or of another
-  model than the rules name;
+  model than the rules name (`waived`, the word of an older runner for an opener of `one_review_authors` without
+  Review 2, is missing too);
 - `fix` ("merged, fix pending"): both reviews are there and Review 2 found a defect - now or in any earlier facts -,
   and no fix pull request merged yet;
 - `met`: both reviews are there and, when Review 2 found a defect, a fix pull request merged (`fixed`).
@@ -77,9 +79,9 @@ Connection = psycopg.Connection[Any]
 REVIEW1 = ("ok", "missing", "stale", "unread")
 REVIEW2 = ("clean", "defects", "missing", "stale", "waived", "model", "unread")
 """The words of the review facts (`agent_runner.github.review_rule`)."""
-REVIEWED2 = ("clean", "waived", "defects")
-"""Review 2 is there (with or without a defect)."""
-PASSING2 = ("clean", "waived")
+REVIEWED2 = ("clean", "defects")
+"""Review 2 is there (with or without a defect); `waived` (an older runner's word) is no Review 2 (ADR-1153)."""
+PASSING2 = ("clean",)
 REVIEW, FIX, MET = "review", "fix", "met"
 OPEN_STATES = (REVIEW, FIX)
 DEVICE, HUB = "device", "hub"
@@ -113,9 +115,9 @@ class Facts:
 
     @property
     def decisive(self) -> bool:
-        """The hub's facts open an obligation (module docstring, "The hub"): no Review 1 at all, or a Review 2 of the
-        merged head with a defect."""
-        return self.review1 == "missing" or self.review2 == "defects"
+        """The hub's facts open an obligation (module docstring, "The hub"): no Review 1 at all, no Review 2 at all, or
+        a Review 2 of the merged head with a defect."""
+        return self.review1 == "missing" or self.review2 in ("missing", "defects")
 
 
 UNKNOWN = Facts("unread", "unread")

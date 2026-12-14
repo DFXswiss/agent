@@ -20,8 +20,8 @@
   `comment_rules=<codes>` and the fix, also for a text edited on GitHub outside the platform; a rule or file list that
   does not read refuses), and the A38 review comments of exactly `head_sha` let it merge (`review_rule`, ADR-1153: on
   a base of a repository the approval policy serves that asks for `a38` reviews, Review 1 and Review 2 of that head,
-  Review 2 without any defect and, where the base names one, of its model; one review for an opener of
-  `one_review_authors`; `rights_denied` with `review_rule=<code>` otherwise - a merge never waives them). The executor
+  Review 2 without any defect and, where the base names one, of its model, for every opener - `one_review_authors`
+  waives nothing; `rights_denied` with `review_rule=<code>` otherwise - a merge never waives them). The executor
   reads and checks everything again right before the merge call (a verdict
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
   with `sha` = `head_sha` and the caller's method (default `merge`; a squash with `squash_text` as title and message,

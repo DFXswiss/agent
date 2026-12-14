@@ -51,29 +51,25 @@ def test_review_1_is_the_guards_choice_of_the_first_run(first: Any, reasons: lis
 
 
 @pytest.mark.parametrize(
-    ("status", "comment", "one_review", "model", "expected"),
+    ("status", "comment", "model", "expected"),
     [
-        ("clear", second(), False, FABLE, "clean"),
-        ("clear", second(), False, None, "clean"),
-        ("clear", second(2), False, FABLE, "defects"),  # defects that do not block the merge still count
-        ("blocking", None, False, FABLE, "defects"),
-        ("blocking", None, True, FABLE, "defects"),
-        ("clear", second(model="claude-opus-5-5"), False, FABLE, "model"),
-        ("clear", second(model="claude-opus-5-5"), True, FABLE, "waived"),
-        ("clear", second(schema="a38-review/v1"), False, FABLE, "clean"),  # v1 lanes may name a model number too
-        ("clear", {"body": "no block"}, False, FABLE, "missing"),
-        ("clear", None, False, FABLE, "missing"),
-        ("absent", None, False, FABLE, "missing"),
-        ("absent", None, True, FABLE, "waived"),
-        (STALE, None, False, FABLE, "stale"),
-        (STALE, None, True, FABLE, "waived"),
-        ("review ancestry unavailable", None, True, FABLE, "missing"),
+        ("clear", second(), FABLE, "clean"),
+        ("clear", second(), None, "clean"),
+        ("clear", second(2), FABLE, "defects"),  # defects that do not block the merge still count
+        ("blocking", None, FABLE, "defects"),
+        ("clear", second(model="claude-opus-5-5"), FABLE, "model"),
+        ("clear", second(schema="a38-review/v1"), FABLE, "clean"),  # v1 lanes may name a model number too
+        ("clear", {"body": "no block"}, FABLE, "missing"),
+        ("clear", None, FABLE, "missing"),
+        ("absent", None, FABLE, "missing"),
+        (STALE, None, FABLE, "stale"),
+        ("review ancestry unavailable", None, FABLE, "missing"),
     ],
 )
 def test_review_2_is_the_guards_newest_second_run_judged_strictly(
-    status: str, comment: Any, one_review: bool, model: str | None, expected: str
+    status: str, comment: Any, model: str | None, expected: str
 ) -> None:
-    assert review_rule.review2_of(status, comment, one_review, model) == expected
+    assert review_rule.review2_of(status, comment, model) == expected
 
 
 @pytest.mark.parametrize(
@@ -95,7 +91,7 @@ def test_the_model_must_be_named_on_every_pass_lane(payload: dict[str, Any], exp
     ("review1", "review2", "expected"),
     [
         ("ok", "clean", None),
-        ("ok", "waived", None),
+        ("ok", "waived", "review2_missing"),  # an older runner's word for a one-review opener lets nothing merge
         ("unread", "clean", "review_unreadable"),
         ("ok", "unread", "review_unreadable"),
         ("missing", "missing", "review1_missing"),
@@ -163,7 +159,7 @@ def readers(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[tuple[str, 
 
 def test_the_readers_give_both_reviews_and_skip_no_comment_as_a_guards(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = readers(monkeypatch)
-    found = review_rule.read_sync(object(), REPO, 1, HEAD, config={}, model=FABLE)
+    found = review_rule.read_sync(object(), REPO, 1, HEAD, model=FABLE)
     assert (found.review1, found.review2, found.first) == ("ok", "clean", FIRST)
     covering = next(kwargs for name, kwargs in seen if name == "covering")
     assert covering == {"base_sha": OLD, "author_id": 3, "guard_user_id": review_rule.NO_GUARD}
@@ -172,11 +168,14 @@ def test_the_readers_give_both_reviews_and_skip_no_comment_as_a_guards(monkeypat
     assert (chosen["guard_user_id"], chosen["head"]) == (0, HEAD)
 
 
-def test_the_one_review_opener_comes_from_the_trusted_file(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_opener_is_waived_review_2(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1153: `one_review_authors` waives no Review 2 for a merge - the rule does not read the trusted file, so an
+    opener listed there (`solo`) without a second run has Review 2 `missing`, refused `review2_missing`."""
     readers(monkeypatch, second=("absent", None))
-    assert review_rule.read_sync(object(), REPO, 1, HEAD, config={}).review2 == "missing"
-    trusted = {"one_review_authors": ["Solo"]}
-    assert review_rule.read_sync(object(), REPO, 1, HEAD, config=trusted).review2 == "waived"
+    found = review_rule.read_sync(object(), REPO, 1, HEAD, model=FABLE)
+    assert (found.review1, found.review2) == ("ok", "missing")
+    assert review_rule.code(found) == "review2_missing"
+    assert "does not waive Review 2" in review_rule.refusal_text("review2_missing")
 
 
 @pytest.mark.parametrize(
@@ -192,13 +191,13 @@ def test_the_one_review_opener_comes_from_the_trusted_file(monkeypatch: pytest.M
 )
 def test_facts_that_do_not_read_are_unread(monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any]) -> None:
     readers(monkeypatch, **answers)
-    assert review_rule.read_sync(object(), REPO, 1, HEAD, config={}) == review_rule.UNREAD_FACTS
+    assert review_rule.read_sync(object(), REPO, 1, HEAD) == review_rule.UNREAD_FACTS
 
 
 def test_a_transient_failure_is_raised(monkeypatch: pytest.MonkeyPatch) -> None:
     readers(monkeypatch, collect_comments=Transient(GitHubError("rate_limited", retryable=True)))
     with pytest.raises(Transient):
-        review_rule.read_sync(object(), REPO, 1, HEAD, config={})
+        review_rule.read_sync(object(), REPO, 1, HEAD)
 
 
 # --- where it applies ------------------------------------------------------------------------------------------------
@@ -294,9 +293,9 @@ def test_a_policy_that_does_not_load_names_no_model_and_refuses_the_merge(
     asyncio.run(body())
 
 
-def test_the_refusal_reads_the_facts_of_the_head_with_the_trusted_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_refusal_reads_the_facts_of_the_head_and_no_waiver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The trusted file names the opener in `one_review_authors`; the rule reads the head's facts with the model of the
+    base and nothing of that file (ADR-1153)."""
     serve(tmp_path, monkeypatch, {"main": A38})
     trusted = {
         "schema": "pr-guard/v1",
@@ -307,8 +306,8 @@ def test_the_refusal_reads_the_facts_of_the_head_with_the_trusted_file(
     client = github({".github/pr-guard.json": content})
     asked: list[tuple[Any, ...]] = []
 
-    def read(api: Any, repo: str, number: int, head: str, *, config: Any, model: Any) -> review_rule.Reviews:
-        asked.append((repo, number, head, config.get("one_review_authors"), model))
+    def read(api: Any, repo: str, number: int, head: str, **kwargs: Any) -> review_rule.Reviews:
+        asked.append((repo, number, head, kwargs))
         return review_rule.Reviews("ok", "defects")
 
     monkeypatch.setattr(review_rule, "read_sync", read)
@@ -322,10 +321,10 @@ def test_the_refusal_reads_the_facts_of_the_head_with_the_trusted_file(
         await review_rule.refusal(client, REPO, 1, head=HEAD, base_ref="topic", failure=Refused)  # no rule
 
     asyncio.run(body())
-    assert asked == [(REPO, 1, HEAD, ["solo"], FABLE)]
+    assert asked == [(REPO, 1, HEAD, {"model": FABLE})]
 
 
-def test_a_trusted_file_out_of_form_is_unread_and_a_transient_failure_is_githubs(
+def test_a_trusted_file_out_of_form_changes_nothing_and_a_transient_failure_is_githubs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     serve(tmp_path, monkeypatch, {"main": A38})
@@ -335,8 +334,9 @@ def test_a_trusted_file_out_of_form_is_unread_and_a_transient_failure_is_githubs
         raise Transient(GitHubError("rate_limited", retryable=True))
 
     async def body() -> None:
+        monkeypatch.setattr(review_rule, "read_sync", lambda *args, **kwargs: review_rule.Reviews("ok", "missing"))
         broken = github({".github/pr-guard.json": {"type": "dir"}})
-        assert await review_rule.facts(broken, REPO, 1, HEAD, need) == review_rule.UNREAD_FACTS
+        assert await review_rule.facts(broken, REPO, 1, HEAD, need) == review_rule.Reviews("ok", "missing")
         monkeypatch.setattr(review_rule, "read_sync", transient)
         with pytest.raises(GitHubError, match="rate_limited"):
             await review_rule.facts(github(), REPO, 1, HEAD, need)

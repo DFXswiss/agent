@@ -2,8 +2,8 @@
 operation pipeline against the GitHub double, with the A38 guard's real selection of the review comments
 (`agent_runner.github.review_rule`, nothing of the guard replaced): on a base whose approval policy asks for `a38`
 reviews a merge needs Review 1 and Review 2 of exactly the head, Review 2 without any defect and of the model the base
-names; one review only for an opener of `one_review_authors`. The worked comments of `examples/a38-review-comments.md`
-are the review comments."""
+names, for every opener - `one_review_authors` waives no Review 2 for a merge. The worked comments of
+`examples/a38-review-comments.md` are the review comments."""
 
 from __future__ import annotations
 
@@ -88,12 +88,46 @@ def test_a_merge_without_review_2_of_the_head_is_refused(
         post(github, FIRST_RUN, head)
         op = await r.run(sid, "github.merge", merge(head), key="first")
         assert refusal_code(op) == "review2_missing"
-        assert "one_review_authors" in message(op)
+        assert "does not waive Review 2" in message(op)
         assert repo(github).pulls[1].state == "open"
         post(github, SECOND_RUN, head)
         done = await r.run(sid, "github.merge", merge(head), key="both")
         assert done.state == "succeeded", done.answer
         assert repo(github).pulls[1].state == "closed"
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+TRUSTED = {
+    "schema": "pr-guard/v1",
+    "a38": {"enforce": ["main"], "exclude": [], "default": "enforce"},
+    "one_review_authors": ["octo-user"],
+}
+
+
+def test_an_opener_in_one_review_authors_is_refused_without_review_2(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The incident: the account that opens the platform's pull requests is listed in `one_review_authors` of the
+    trusted `.github/pr-guard.json`. That waives no Review 2 for a merge - `review2_missing` until Review 2 of the
+    head is there (ADR-1153)."""
+    policy(tmp_path, monkeypatch)
+    github = start_github()
+    github.double.world.add_commit(
+        {"repo": REPO, "branch": "main", "commit": {"files": {".github/pr-guard.json": json.dumps(TRUSTED)}}}
+    )
+    head = head_of(github)
+    post(github, FIRST_RUN, head)  # by the opener, `octo-user`
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        op = await r.run(sid, "github.merge", merge(head))
+        assert refusal_code(op) == "review2_missing"
+        assert repo(github).pulls[1].state == "open"
+        post(github, SECOND_RUN, head)
+        done = await r.run(sid, "github.merge", merge(head), key="both")
+        assert done.state == "succeeded", done.answer
 
     run10(store_dsn, github, tmp_path, body)
 

@@ -146,6 +146,7 @@ def test_a_review_2_defect_needs_a_merged_fix_pull_request_of_the_task(checkpoin
         ("ok", "stale", "review"),
         ("ok", "model", "review"),  # #1087: Review 2 of another model than the rules name
         ("ok", "unread", "review"),
+        ("ok", "waived", "review"),  # an older runner's word for a one-review opener: no Review 2 (ADR-1153)
         ("ok", "defects", "fix"),
     ],
 )
@@ -343,7 +344,7 @@ def kinds(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
 def test_the_hub_opens_an_obligation_of_a_core_pull_request_merged_without_review_1(checkpoints: Checkpoints) -> None:
     """A core pull request merged on GitHub without any Review 1: the hub's own state (ADR-1137) opens the obligation
     for the responsible task, which is not done meanwhile. The device's report of the same pull request names it in
-    the clear and joins the one obligation; its facts - which know the trusted waiver - close it."""
+    the clear and joins the one obligation; its facts - which know the model of Review 2 - close it."""
     task, session = checkpoints.outbox.session()
     repo = core_repo(checkpoints, task)
     assert link(checkpoints, session)[0] == 200
@@ -365,7 +366,7 @@ def test_the_hub_opens_an_obligation_of_a_core_pull_request_merged_without_revie
     # the device reads the facts and names the core pull request: the link joins the obligation, which orders the
     # instruction; Review 1 still missing
     status, body = report(
-        checkpoints, merged(session, "missing", "waived", pull={"repo": "Octo-Org/hello", "number": 7})
+        checkpoints, merged(session, "missing", "missing", pull={"repo": "Octo-Org/hello", "number": 7})
     )
     owed = obligation(body)
     assert (owed["state"], owed["instruct"]) == ("review", True)
@@ -373,11 +374,38 @@ def test_the_hub_opens_an_obligation_of_a_core_pull_request_merged_without_revie
     assert [row[:2] for row in kinds(checkpoints)] == [("facts", "hub"), ("linked", None), ("facts", "device")]
     [entry] = listed(checkpoints, "obligation")
     assert entry["obligation"]["state"] == "review"
-    # Review 1 posted; the opener needs one review only (`waived`): the device's facts decide, the obligation is met
+    # Review 1 posted: Review 2 is still owed - `waived`, an older runner's word for a one-review opener, is none
     status, body = report(checkpoints, merged(session, "ok", "waived", pull={"repo": REPO, "number": 7}))
+    assert obligation(body)["state"] == "review"
+    # Review 2 posted and clean: the device's facts decide, the obligation is met
+    status, body = report(checkpoints, merged(session, "ok", "clean", pull={"repo": REPO, "number": 7}))
     assert body["items"][0]["task"] == {"task_id": task, "state": "completed"}
     assert obligation(body)["state"] == "met"
     assert sweep(checkpoints) == 0
+
+
+def test_an_outside_merge_without_review_2_opens_an_obligation_whatever_one_review_authors_says(
+    checkpoints: Checkpoints,
+) -> None:
+    """The incident: a core pull request into develop by an opener listed in `one_review_authors` (the account that
+    opens the platform's pull requests) merged on GitHub with Review 1 only. The hub's job opens the obligation for
+    the responsible task - `one_review_authors` waives no Review 2 (ADR-1153) - and only Review 2 of the merged head
+    meets it."""
+    task, session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    idle(checkpoints, task, session)
+    core_pull(checkpoints, repo, 7, review1=CLEAN, review2=NONE)
+    core_task(checkpoints, repo, 7, task)
+    assert sweep(checkpoints) == 1
+    assert kept(checkpoints) == [(task, None, None, repo, 7)]
+    assert kinds(checkpoints) == [("facts", "hub", "ok", "missing", None, None)]
+    [found] = owed_of(checkpoints, task)
+    assert found.state == "review"
+    core_pull(checkpoints, repo, 7, review1=CLEAN, review2=CLEAN)  # Review 2 of the merged head, clean
+    assert sweep(checkpoints) == 0
+    [found] = owed_of(checkpoints, task)
+    assert found.state == "met"
+    assert [row[0] for row in kinds(checkpoints)] == ["facts", "facts", "met"]
 
 
 def test_a_review_2_defect_at_a_merged_core_head_needs_a_merged_core_fix(checkpoints: Checkpoints) -> None:
@@ -413,7 +441,6 @@ def test_a_review_2_defect_at_a_merged_core_head_needs_a_merged_core_fix(checkpo
     "case",
     [
         (CLEAN, CLEAN, "develop", False, "merged", True),  # complete and clean
-        (CLEAN, NONE, "develop", False, "merged", True),  # the trusted waiver may lift Review 2: the device decides
         (OLD, CLEAN, "develop", False, "merged", True),  # a later Markdown-only change may keep it: the device decides
         (NONE, NONE, "staging", False, "merged", True),  # a base without A38 reviews
         (NONE, NONE, "develop", True, "merged", True),  # a release pull request keeps its own rules

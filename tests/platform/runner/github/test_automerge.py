@@ -1600,23 +1600,20 @@ def second_run(defects: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("status_word", "comment", "one_review", "expected"),
+    ("status_word", "comment", "expected"),
     [
-        ("blocking", None, False, "defects"),
-        ("clear", "zero", False, "clean"),
-        ("clear", "two", False, "defects"),
-        ("clear", "broken", False, "missing"),
-        ("clear", None, False, "missing"),
-        ("absent", None, False, "missing"),
-        ("absent", None, True, "waived"),
-        ("review is stale: aaaaaaa -> bbbbbbb", None, True, "waived"),
-        ("review is stale: aaaaaaa -> bbbbbbb", None, False, "missing"),
-        ("review ancestry unavailable", None, True, "missing"),
-        ("blocking", None, True, "defects"),
+        ("blocking", None, "defects"),
+        ("clear", "zero", "clean"),
+        ("clear", "two", "defects"),
+        ("clear", "broken", "missing"),
+        ("clear", None, "missing"),
+        ("absent", None, "missing"),
+        ("review is stale: aaaaaaa -> bbbbbbb", None, "missing"),
+        ("review ancestry unavailable", None, "missing"),
     ],
 )
 def test_review_2_is_the_guards_newest_second_run(
-    monkeypatch: pytest.MonkeyPatch, status_word: str, comment: Any, one_review: bool, expected: str
+    monkeypatch: pytest.MonkeyPatch, status_word: str, comment: Any, expected: str
 ) -> None:
     """Stricter than the guard: a second run with any defect is `defects`, also when they do not block the merge."""
     parsed = {"zero": {"defects": 0}, "two": {"defects": 2}}
@@ -1629,7 +1626,7 @@ def test_review_2_is_the_guards_newest_second_run(
     monkeypatch.setattr(a38_review, "parse_review_block", parse)
     monkeypatch.setattr(a38_review, "is_stale_review_reason", lambda reason: str(reason).startswith("review is stale"))
     found = None if comment is None else {"body": comment}
-    assert automerge.review2_of(status_word, found, one_review) == expected
+    assert automerge.review2_of(status_word, found) == expected
 
 
 class StubApi:
@@ -1714,22 +1711,24 @@ def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.Monke
 
 def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1153 (#1087): the shipped policy names the model of Review 2 for `develop`; a clean second run of another
-    model does not count - `missing`, `waived` for a one-review opener. A base it names none for takes any."""
+    model does not count - `missing`, also for a one-review opener. A base it names none for takes any."""
     guard_world(monkeypatch)
     other = [{**lane, "model_number": "claude-opus-5-5"} for lane in FABLE_LANES]
     monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": other})
     api: Any = StubApi()
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "waived"
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
     guard_world(monkeypatch, fetch_pull=replace(SNAP, base_ref="feature-base"))
     monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": other})
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "clean"
 
 
-def test_the_one_review_opener_is_read_from_the_trusted_file(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_one_review_opener_has_no_review_2_waived(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1153: the opener is listed in `one_review_authors` of the trusted file (`CONFIG`); without a second run its
+    Review 2 is `missing`, so the hub orders no auto-merge."""
     guard_world(monkeypatch, second=("absent", None))
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "waived"
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
 
 
@@ -1742,7 +1741,7 @@ def test_the_one_review_opener_is_read_from_the_trusted_file(monkeypatch: pytest
         ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None)),
         ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None)),
         ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE)),
-        ({"second": ("absent", None)}, ("none", "waived", 11, frozenset({3}))),
+        ({"second": ("absent", None)}, ("none", "missing", 11, frozenset({3}))),
         ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None)),  # a counted poster unknown
         ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE)),
         ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE)),

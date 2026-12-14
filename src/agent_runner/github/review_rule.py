@@ -24,10 +24,14 @@ Only comments of the pull request's author count, as the guard counts them; no c
 - `review1`: `ok` (a valid first run covers the head), `stale` (the newest declaration names an older head with code
   changes after it, or a head that is not this pull request), else `missing`.
 - `review2`: `clean` (defects 0 and, where the base names a model, that model number on every pass lane), `defects`
-  (any defect, also one that does not block the merge), `model` (a clean second run of another model), `stale`,
-  `waived` (an opener in `one_review_authors` of the trusted `.github/pr-guard.json` of the default branch without a
-  counted second run, or with one of another model), else `missing`.
+  (any defect, also one that does not block the merge), `model` (a clean second run of another model), `stale`, else
+  `missing`.
 - A fact that does not read is `unread` (fail closed); a transient GitHub failure is raised (`Transient`).
+
+**No waiver** (owner decision of 2026-12-14, ADR-1153): `one_review_authors` of the trusted `.github/pr-guard.json`
+waives no Review 2 for a merge. The account that opens the platform's own pull requests is listed there, so the waiver
+would let exactly the merges of the incident through with Review 1 only; the rule does not read the file. The A38
+guard's own reading of the file (its status) stays as it is.
 
 **The refusal** (`code`, `refusal_text`): the first of `CODES` that holds, as `review_rule=<code>: <sentence>` inside
 `rights_denied` (the form of `comment_rules=<codes>` of the text rule).
@@ -40,15 +44,14 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from agent_runner.github import ops
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubClient
 
 NO_GUARD = 0
 """The guard user of the selection: GitHub has no user 0, so no comment is skipped as the guard's own."""
 OK, MISSING, STALE, UNREAD = "ok", "missing", "stale", "unread"
-CLEAN, DEFECTS, MODEL, WAIVED = "clean", "defects", "model", "waived"
-PASSING = frozenset({CLEAN, WAIVED})
+CLEAN, DEFECTS, MODEL = "clean", "defects", "model"
+PASSING = frozenset({CLEAN})
 """The values of `review2` that let a merge pass."""
 CODES: Mapping[str, str] = {
     "review_unreadable": "The A38 review comments of the head could not be read; try again.",
@@ -58,8 +61,8 @@ CODES: Mapping[str, str] = {
         " request: post the review again for exactly this head."
     ),
     "review2_missing": (
-        "Review 2 of this head is missing: post the Review 2 comment for exactly this head (one review is enough"
-        " only for an opener in one_review_authors of the trusted .github/pr-guard.json)."
+        "Review 2 of this head is missing: post the Review 2 comment for exactly this head (one_review_authors of"
+        " .github/pr-guard.json does not waive Review 2 for a merge)."
     ),
     "review2_defects": "Review 2 of this head found defects: fix every one, then post Review 2 again for the new head.",
     "review2_model": (
@@ -111,18 +114,20 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
-def review2_of(status: str, second: Mapping[str, Any] | None, one_review: bool, model: str | None) -> str:
-    """`review2` of the guard's choice of the newest second run (module docstring)."""
+def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None) -> str:
+    """`review2` of the guard's choice of the newest second run (module docstring; no waiver, "No waiver")."""
     from agent_cli.a38_review import is_stale_review_reason  # noqa: PLC0415
 
     if status == "clear" and second is not None:
-        return _counted(second, one_review, model)
-    if status == "absent" or is_stale_review_reason(status):
-        return WAIVED if one_review else MISSING if status == "absent" else STALE
+        return _counted(second, model)
+    if status == "absent":
+        return MISSING
+    if is_stale_review_reason(status):
+        return STALE
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], one_review: bool, model: str | None) -> str:
+def _counted(second: Mapping[str, Any], model: str | None) -> str:
     """`review2` of a second run the guard counts as clear (no blocking defect): its defects and its model."""
     from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
 
@@ -131,16 +136,14 @@ def _counted(second: Mapping[str, Any], one_review: bool, model: str | None) -> 
     except ReviewError:
         return MISSING
     if model is not None and not model_named(payload, model):
-        return WAIVED if one_review else MODEL
+        return MODEL
     return CLEAN if payload.get("defects") == 0 else DEFECTS
 
 
-def read_sync(
-    api: Any, repo: str, number: int, head: str, *, config: Mapping[str, Any], model: str | None = None
-) -> Reviews:
+def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None = None) -> Reviews:
     """The review facts of `head` (module docstring) with the guard's interface `api`; `UNREAD_FACTS` when they do not
     read, `Transient` raised."""
-    from agent_cli import a38_guard, a38_review, pr_guard_config, readme_only  # noqa: PLC0415
+    from agent_cli import a38_guard, a38_review, readme_only  # noqa: PLC0415
 
     guard: Any = api
     try:
@@ -172,8 +175,7 @@ def read_sync(
         raise
     except Exception:  # fail closed: the guard's code may raise anything on an answer it does not expect
         return UNREAD_FACTS
-    one_review = pr_guard_config.one_review_for(config, snap.author_login)
-    return Reviews(review1_of(first, reasons), review2_of(status, second, one_review, model), first, second)
+    return Reviews(review1_of(first, reasons), review2_of(status, second, model), first, second)
 
 
 def code(reviews: Reviews) -> str | None:
@@ -182,13 +184,11 @@ def code(reviews: Reviews) -> str | None:
         return "review_unreadable"
     if reviews.review1 != OK:
         return "review1_missing" if reviews.review1 == MISSING else "review_head_mismatch"
-    found = {
-        MISSING: "review2_missing",
-        STALE: "review_head_mismatch",
-        DEFECTS: "review2_defects",
-        MODEL: "review2_model",
-    }
-    return found.get(reviews.review2)
+    if reviews.review2 in PASSING:
+        return None
+    found = {STALE: "review_head_mismatch", DEFECTS: "review2_defects", MODEL: "review2_model"}
+    # every other word - also `waived`, which no reader gives any more - is no Review 2 (module docstring, "No waiver")
+    return found.get(reviews.review2, "review2_missing")
 
 
 def refusal_text(found: str, model: str | None = None) -> str:
@@ -225,26 +225,14 @@ async def requirement(client: GitHubClient, repo: str, base_ref: str) -> Require
     return Requirement(base.review2_model)
 
 
-async def trusted(client: GitHubClient, repo: str) -> Mapping[str, Any]:
-    """The trusted `.github/pr-guard.json` of the default branch (`automerge.trusted_config`): who needs one review."""
-    from agent_runner.github import automerge  # noqa: PLC0415 - auto-merge imports `merge`
-
-    default = ops.obj((await client.request("GET", f"/repos/{repo}")).data).get("default_branch")
-    return await automerge.trusted_config(client, repo, str(default))
-
-
 async def facts(client: GitHubClient, repo: str, number: int, head: str, need: Requirement) -> Reviews:
     """The review facts of `head` read with `client` in a worker thread (`read_sync`); a transient failure raises its
-    `GitHubError`, a trusted file that does not read is `UNREAD_FACTS`."""
-    from agent_runner.github import approval_gate, automerge  # noqa: PLC0415 - both import `merge`
+    `GitHubError`. No trusted file is read: nothing waives Review 2 (module docstring, "No waiver")."""
+    from agent_runner.github import approval_gate  # noqa: PLC0415 - the gate imports `merge`
 
-    try:
-        config = await trusted(client, repo)
-    except automerge.Unread:
-        return UNREAD_FACTS
     api = approval_gate.GateApi(client, asyncio.get_running_loop())
     try:
-        return await asyncio.to_thread(read_sync, api, repo, number, head, config=config, model=need.model)
+        return await asyncio.to_thread(read_sync, api, repo, number, head, model=need.model)
     except Transient as transient:
         raise transient.error from None
 

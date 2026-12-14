@@ -6,7 +6,7 @@ Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
-- Summary: Every merge needs Review 1 and Review 2 of exactly the merged head, and Review 2 without any defect.
+- Summary: Every merge needs Review 1 and Review 2 of exactly the merged head, and Review 2 without any defect, for every opener (`one_review_authors` waives nothing for a merge).
   Where the approval policy names a model for Review 2 of a base, a Review 2 of another model does not count.
   `github.merge` and auto-merge refuse every other head with a code that names what is missing.
   A merge outside the platform leaves an obligation on the task that opened the pull request, which the platform instructs and which keeps the task open until the reviews are posted and every fix is merged.
@@ -29,6 +29,7 @@ Why they passed:
 - The approval gate (`agent/approval`, ADR-871) judges the A38 review rule, but it lets a Review 2 with defects that do not block the merge pass, does not know a model of Review 2, and the merges of the platform did not read its verdict.
 - Auto-merge required a clean Review 2 (`review2`), but no model.
 - A person's merge on GitHub passes no check of the platform at all.
+- `one_review_authors` of the trusted `.github/pr-guard.json` lets one review suffice for its openers, and the account that opens the platform's own pull requests is listed there: a waiver of Review 2 for those openers would let exactly the merges of this incident through with Review 1 only.
 
 ## Decision
 
@@ -36,12 +37,13 @@ Why they passed:
    On a base of a repository the shipped approval policy serves whose rule asks for `a38` reviews, a merge needs, at exactly the head that is merged:
    Review 1 (the A38 guard's choice of the first run), Review 2 (the guard's choice of the newest second run) with `defects` 0, and, where the base names `review2_model`, that model number on every pass lane of Review 2.
    A review of an older head counts only where the A38 rule keeps it (every later change is a `.md` file).
-   One review is enough only for an opener listed in `one_review_authors` of the trusted `.github/pr-guard.json` of the default branch.
+   This holds for every opener: `one_review_authors` of the trusted `.github/pr-guard.json` does not waive Review 2 for a merge, and the rule does not read that file.
+   The list keeps its meaning for Ready (the A38 guard's status); whether it stays as it is, is a person's decision, and this decision does not change the file.
    The comments are read with the guard's own selection and parser (`agent_cli.a38_review`), never a second parser.
 2. **Refusals.**
    `github.merge` (its pre-check and its executor right before the merge call) and the attempt of auto-merge refuse with `rights_denied` and `review_rule=<code>`, the first that holds:
    `review_unreadable`, `review1_missing`, `review_head_mismatch` (a review of an older head with code changes after it, or of a head that is not this pull request), `review2_missing`, `review2_defects`, `review2_model`.
-   Auto-merge's fact `review2` is `missing` for a Review 2 of another model, so the hub orders no such merge.
+   Auto-merge's fact `review2` is `missing` for a Review 2 of another model and for an opener of `one_review_authors` without Review 2, and the hub orders an auto-merge only for `clean`; `waived`, the word of an older runner, no longer passes.
    The release pull requests (bases whose reviews are `none`) keep their own rules, and a repository the policy does not serve has none of these.
 3. **The model.**
    The approval policy names the model per base (`bases.<base>.review2_model`, only beside `reviews: a38`); a repository's override may not change it.
@@ -50,8 +52,9 @@ Why they passed:
    The device that reports what became of a task's pull request (`POST /v1/device/pr-outcomes`) reads, for a merged one, the review facts at its merged head with the same rule and reports two words (`review1`, `review2`), never a comment.
    The hub decides: a merged link whose facts are not complete and clean opens an obligation, whoever merged; a merge the platform allowed has complete and clean facts and opens none.
    The hub also uses its own state of the pull requests of the core repositories ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md): `core_pull`, `core_pull_change`, `core_pull_task`) instead of a second record of them.
-   Every minute the job `pulls.merge_obligations` reads each merge into a base with A38 reviews that the hub recorded, never a release pull request, and opens an obligation for the responsible task where the hub's facts decide alone: no Review 1 comment at all, or a Review 2 of the merged head with a defect.
-   The trusted waiver of Review 2, the model of Review 2 and a later Markdown-only change are known only to the device's facts, which decide the state once a device reports them.
+   Every minute the job `pulls.merge_obligations` reads each merge into a base with A38 reviews that the hub recorded, never a release pull request, and opens an obligation for the responsible task where the hub's facts decide alone: no Review 1 comment at all, no Review 2 comment at all (no opener is waived), or a Review 2 of the merged head with a defect.
+   The model of Review 2 and a later Markdown-only change are known only to the device's facts, which decide the state once a device reports them.
+   A device's `waived` (the word of an older runner for an opener of `one_review_authors`) counts as no Review 2.
    A device's report names a merged pull request of a core repository in the clear (`pull`, only for the repositories the hub's answer names in `core_repos`), so the link joins the obligation of that pull request and one merge has one obligation.
    For such an obligation, the fix pull request is a later core pull request of the same task into the same base that merged.
    Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, a later pull request of the same task merged.
