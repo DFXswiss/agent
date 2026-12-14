@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/health-backup.response.json",
+  "title": "GET /v1/health/backup response",
+  "description": "The state of the daily backup of the hub database from the status file of the backup script (03-api.md section 4.1, contracts/changes/HEALTH-BACKUP.md). `200` carries `ok` or `degraded`; `503` carries this same body with `failed`, `stale` or `unknown` (not the error body). No path, byte figure or host name.",
+  "type": "object",
+  "properties": {
+    "status": {
+      "enum": [
+        "ok",
+        "degraded",
+        "stale",
+        "unknown",
+        "failed"
+      ]
+    },
+    "reasons": {
+      "type": "array",
+      "maxItems": 8,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "status_unreadable",
+          "no_run_recorded",
+          "last_run_failed",
+          "no_success_recorded",
+          "last_success_too_old",
+          "space_unknown",
+          "space_low",
+          "no_space_for_dump"
+        ]
+      }
+    },
+    "last_success_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "last_dump_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "generations_fit": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "status",
+    "reasons",
+    "last_success_at",
+    "last_dump_at",
+    "generations_fit"
+  ],
+  "additionalProperties": false
+}

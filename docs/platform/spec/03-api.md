@@ -98,6 +98,7 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 1 to 2^53−1 bytes, ADR-111 addendum 2026-12-08), `CONTEXT_KEEP` (1 complete checkpoint per task since HOT-37, 1–1000), `CONTEXT_CLOSED_DAYS` (days after the close at which a task's checkpoints and logs go: 30, 1–3650),
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
+`BACKUP_STATUS_DIR` (absolute path of an existing directory, mounted read-only, in which the backup script of the hub host writes `agent_hub_backup.prom`; unset: `GET /v1/health/backup` answers `404 not_found`; §4.1),
 `CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes).
 `HUB_KEY_ID` MUST match `[a-z0-9-]{1,64}` (required by the reused `HubSigner`).
 Tests: `AGENT_HUB_TEST_POSTGRES`.
@@ -178,6 +179,18 @@ The hub is operated as exactly one process
     `commit` is the full SHA (40 lower-case hex) of the commit the running hub image was built from (`AGENT_HUB_COMMIT`, §2), or `"unknown"` when the image names none or a malformed one - never another value and never a reason for `503`.
     `version` is the package version and the same on every environment; which commit an environment runs after its release is read here (`runbooks/platform-release.md` §0).
     The commit is that of a public repository and also in the public `build-manifest.json` of the web build, so the anonymous answer reveals nothing secret (contracts/changes/HEALTH-COMMIT.md)
+- Endpoint: `GET /v1/health/backup`
+  - Right: anon
+  - Request → Response: → `{"status":"ok"|"degraded"|"stale"|"unknown"|"failed","reasons":[…],"last_success_at":<time>|null,"last_dump_at":<time>|null,"generations_fit":<number>|null}`, the state of the daily backup of the hub database for an outside monitor (contracts/changes/HEALTH-BACKUP.md).
+    The hub reads only the status file `agent_hub_backup.prom` that the backup script writes into `AGENT_HUB_BACKUP_STATUS_DIR` (§2), at most 64 KiB and at most once in 30 seconds per process; no database access, and the hub sends nothing itself.
+    `ok` and `degraded` answer `200`; `failed`, `stale` and `unknown` answer `503` with the same body, not the error body.
+    `unknown`: no readable file (`status_unreadable`) or no gauges of a full run (`no_run_recorded`).
+    `failed`: the last full run failed (`last_run_failed`), or free plus prunable space less the reserve is below the estimate of the next dump (`no_space_for_dump`).
+    `stale`: no complete backup (`no_success_recorded`) or the last one is older than 26 hours (`last_success_too_old`).
+    `degraded`: fewer than 2 further full backups fit (`space_low`); `generations_fit` is that number, one decimal rounded down.
+    `space_unknown`: a figure of the space is absent, so the verdict that needs it is not given; it changes no state.
+    The worst reason wins, and the answer carries `Cache-Control: public, max-age=30` and names no path, byte figure or host name.
+    Unset `AGENT_HUB_BACKUP_STATUS_DIR`: `404 not_found`
 - Endpoint: `GET /v1/config`
   - Right: anon
   - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"cost_monitoring":bool,"multi_agent":bool}}` (model allow-lists per access kind,

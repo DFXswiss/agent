@@ -1,0 +1,472 @@
+"""`GET /v1/health/backup` (03-api.md section 4.1, contracts/changes/HEALTH-BACKUP.md): the setting, the parser of the
+status file, the bounded read, the pure rule from gauges and time to the state, the cache and the route."""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg_pool import ConnectionPool
+
+from agent_hub.config import BACKUP_STATUS_DIR, ConfigError, HubConfig, load_config
+from agent_hub.health import backup
+from agent_hub.health.backup import (
+    FREE_BYTES,
+    LAST_DUMP_TIMESTAMP,
+    LAST_RUN_SUCCESS,
+    LAST_RUN_TIMESTAMP,
+    LAST_SUCCESS_TIMESTAMP,
+    MAX_STATUS_BYTES,
+    NEXT_DUMP_BYTES,
+    NEXT_FULL_BYTES,
+    PRUNABLE_BYTES,
+    RESERVE_BYTES,
+    STATUS_FILE,
+    BackupState,
+    StateCache,
+    StatusUnparsable,
+    backup_state,
+    parse_gauges,
+    read_status,
+)
+from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubHarness, contracts_registry, hub_environ, start_hub
+
+GIB = 1024**3
+NOW = datetime(2026, 11, 21, 12, 0, 0, tzinfo=UTC)
+T = int(NOW.timestamp())
+HOUR = 3600
+STALE = 26 * HOUR
+RESPONSE = "api/health-backup.response.json"
+
+# A status file as the backup script writes it (HELP/TYPE in its style), with the space gauges of its draft.
+SCRIPT_TEXT = f"""# HELP agent_hub_backup_last_run_timestamp_seconds End of the last full run of bin/backup.sh.
+# TYPE agent_hub_backup_last_run_timestamp_seconds gauge
+agent_hub_backup_last_run_timestamp_seconds {T - HOUR}
+# HELP agent_hub_backup_last_run_exit_code Exit code of the last full run (0 = complete backup).
+# TYPE agent_hub_backup_last_run_exit_code gauge
+agent_hub_backup_last_run_exit_code 0
+# HELP agent_hub_backup_last_run_success 1 when the last full run wrote a complete backup.
+# TYPE agent_hub_backup_last_run_success gauge
+agent_hub_backup_last_run_success 1
+# HELP agent_hub_backup_last_run_dump_only 1 when the last full run kept only the pg_dump.
+# TYPE agent_hub_backup_last_run_dump_only gauge
+agent_hub_backup_last_run_dump_only 0
+# HELP agent_hub_backup_last_success_timestamp_seconds End of the last run that wrote a complete backup (0: none).
+# TYPE agent_hub_backup_last_success_timestamp_seconds gauge
+agent_hub_backup_last_success_timestamp_seconds {T - HOUR}
+# HELP agent_hub_backup_last_dump_timestamp_seconds End of the last run that kept a valid pg_dump (0: none).
+# TYPE agent_hub_backup_last_dump_timestamp_seconds gauge
+agent_hub_backup_last_dump_timestamp_seconds {T - HOUR}
+
+# HELP agent_hub_backup_free_bytes Free bytes of the backup file system at the end of the last run.
+# TYPE agent_hub_backup_free_bytes gauge
+agent_hub_backup_free_bytes {100 * GIB}
+agent_hub_backup_next_full_bytes {8 * GIB}
+agent_hub_backup_next_dump_bytes {4 * GIB}
+agent_hub_backup_reserve_bytes {10 * GIB}
+agent_hub_backup_last_full_bytes {4 * GIB}
+agent_hub_backup_last_dump_bytes {2 * GIB}
+"""
+
+
+def gauges(**changes: float | None) -> dict[str, float]:
+    """A healthy status (last run an hour ago, 90 GiB headroom, 8 GiB per full run) with `changes` by short name
+    (`free`, `prunable`, `reserve`, `next_full`, `next_dump`, `run_success`, `run_at`, `success_at`, `dump_at`);
+    None removes the gauge."""
+    names = {
+        "free": FREE_BYTES,
+        "prunable": PRUNABLE_BYTES,
+        "reserve": RESERVE_BYTES,
+        "next_full": NEXT_FULL_BYTES,
+        "next_dump": NEXT_DUMP_BYTES,
+        "run_success": LAST_RUN_SUCCESS,
+        "run_at": LAST_RUN_TIMESTAMP,
+        "success_at": LAST_SUCCESS_TIMESTAMP,
+        "dump_at": LAST_DUMP_TIMESTAMP,
+    }
+    found: dict[str, float] = {
+        LAST_RUN_SUCCESS: 1,
+        LAST_RUN_TIMESTAMP: T - HOUR,
+        LAST_SUCCESS_TIMESTAMP: T - HOUR,
+        LAST_DUMP_TIMESTAMP: T - HOUR,
+        FREE_BYTES: 100 * GIB,
+        RESERVE_BYTES: 10 * GIB,
+        NEXT_FULL_BYTES: 8 * GIB,
+        NEXT_DUMP_BYTES: 4 * GIB,
+    }
+    for short, value in changes.items():
+        if value is None:
+            found.pop(names[short], None)
+        else:
+            found[names[short]] = value
+    return found
+
+
+def status_text(values: dict[str, float]) -> str:
+    return "".join(f"# HELP {n} help\n# TYPE {n} gauge\n{n} {v:.0f}\n" for n, v in values.items())
+
+
+def write_status(directory: Path, values: dict[str, float]) -> None:
+    (directory / STATUS_FILE).write_text(status_text(values), encoding="utf-8")
+
+
+# --- the rule --------------------------------------------------------------------------------------------------------
+
+
+def test_healthy() -> None:
+    state = backup_state(gauges(), NOW)
+    assert state == BackupState(
+        "ok", (), NOW - timedelta(hours=1), NOW - timedelta(hours=1), 11.2
+    )  # (100 - 10) / 8 = 11.25
+    assert state.healthy
+    assert state.body() == {
+        "status": "ok",
+        "reasons": [],
+        "last_success_at": "2026-11-21T11:00:00.000Z",
+        "last_dump_at": "2026-11-21T11:00:00.000Z",
+        "generations_fit": 11.2,
+    }
+
+
+def test_no_file_is_unknown() -> None:
+    state = backup_state(None, NOW)
+    assert state == BackupState("unknown", ("status_unreadable",), None, None, None)
+    assert not state.healthy
+    assert state.body() == {
+        "status": "unknown",
+        "reasons": ["status_unreadable"],
+        "last_success_at": None,
+        "last_dump_at": None,
+        "generations_fit": None,
+    }
+
+
+@pytest.mark.parametrize("missing", ["run_success", "run_at"])
+def test_no_run_gauges_is_unknown(missing: str) -> None:
+    """A file without the gauges of a full run (only release runs so far) is `unknown`, and still shows the rest."""
+    state = backup_state(gauges(**{missing: None}), NOW)
+    assert state.status == "unknown"
+    assert state.reasons == ("no_run_recorded",)
+    assert state.last_success_at == NOW - timedelta(hours=1)
+    assert not backup_state({}, NOW).healthy
+
+
+@pytest.mark.parametrize("value", [0, 2])
+def test_failed_run(value: float) -> None:
+    state = backup_state(gauges(run_success=value), NOW)
+    assert (state.status, state.reasons) == ("failed", ("last_run_failed",))
+    assert not state.healthy
+
+
+@pytest.mark.parametrize("value", [None, 0])
+def test_no_success_is_stale(value: float | None) -> None:
+    state = backup_state(gauges(success_at=value), NOW)
+    assert (state.status, state.reasons, state.last_success_at) == ("stale", ("no_success_recorded",), None)
+
+
+def test_stale_boundary() -> None:
+    """Exactly 26 h is still fresh, one second more is stale."""
+    assert backup_state(gauges(success_at=T - STALE), NOW).status == "ok"
+    late = backup_state(gauges(success_at=T - STALE - 1), NOW)
+    assert (late.status, late.reasons) == ("stale", ("last_success_too_old",))
+    assert backup_state(gauges(success_at=T - 27 * HOUR), NOW).status == "stale"
+
+
+def test_timestamp_beyond_the_calendar_counts_as_none() -> None:
+    state = backup_state(gauges(success_at=1e20, dump_at=1e20), NOW)
+    assert (state.status, state.reasons) == ("stale", ("no_success_recorded",))
+    assert state.last_dump_at is None
+
+
+def test_no_dump_yet() -> None:
+    assert backup_state(gauges(dump_at=0), NOW).body()["last_dump_at"] is None
+    assert backup_state(gauges(dump_at=None), NOW).body()["last_dump_at"] is None
+
+
+def test_generations_boundary() -> None:
+    """Exactly 2 further full backups fit: `ok`; one byte less: `degraded`."""
+    exact = backup_state(gauges(free=26 * GIB), NOW)  # (26 - 10) / 8 = 2
+    assert (exact.status, exact.reasons, exact.generations_fit) == ("ok", (), 2.0)
+    short = backup_state(gauges(free=26 * GIB - 1), NOW)
+    assert (short.status, short.reasons, short.generations_fit) == ("degraded", ("space_low",), 1.9)
+    assert short.healthy
+
+
+def test_prunable_counts() -> None:
+    """What the next run may prune counts as free; absent it counts 0."""
+    without = backup_state(gauges(free=20 * GIB), NOW)  # (20 - 10) / 8 = 1.25
+    assert (without.status, without.generations_fit) == ("degraded", 1.2)
+    with_prunable = backup_state(gauges(free=20 * GIB, prunable=6 * GIB), NOW)  # (20 + 6 - 10) / 8 = 2
+    assert (with_prunable.status, with_prunable.reasons, with_prunable.generations_fit) == ("ok", (), 2.0)
+
+
+def test_reserve_counts() -> None:
+    """The reserve is not free for backups: without it 20 GiB would hold 2.5 full runs."""
+    state = backup_state(gauges(free=20 * GIB, reserve=10 * GIB), NOW)
+    assert (state.status, state.generations_fit) == ("degraded", 1.2)
+    assert backup_state(gauges(free=20 * GIB, reserve=0), NOW).generations_fit == 2.5
+
+
+def test_dump_boundary() -> None:
+    """Headroom exactly the next dump: not failed; one byte less: failed (and fewer than 2 fit)."""
+    exact = backup_state(gauges(free=14 * GIB), NOW)  # headroom 4 GiB = next dump
+    assert (exact.status, exact.reasons, exact.generations_fit) == ("degraded", ("space_low",), 0.5)
+    short = backup_state(gauges(free=14 * GIB - 1), NOW)
+    assert (short.status, short.reasons) == ("failed", ("space_low", "no_space_for_dump"))
+    assert not short.healthy
+    prunable = backup_state(gauges(free=14 * GIB - 1, prunable=1), NOW)
+    assert prunable.status == "degraded"
+
+
+def test_below_the_reserve_fits_nothing() -> None:
+    state = backup_state(gauges(free=5 * GIB), NOW)
+    assert (state.status, state.generations_fit) == ("failed", 0.0)
+
+
+@pytest.mark.parametrize("missing", ["free", "reserve"])
+def test_no_space_verdict_without_free_or_reserve(missing: str) -> None:
+    state = backup_state(gauges(**{missing: None}), NOW)
+    assert (state.status, state.reasons, state.generations_fit) == ("ok", ("space_unknown",), None)
+    # even with too little space by every other figure: no verdict
+    tight = backup_state(gauges(**{missing: None, "next_full": 1000 * GIB, "next_dump": 1000 * GIB}), NOW)
+    assert (tight.status, tight.reasons) == ("ok", ("space_unknown",))
+
+
+@pytest.mark.parametrize("next_full", [None, 0])
+def test_no_generations_without_the_full_estimate(next_full: float | None) -> None:
+    """Without (or with a 0) estimate of the next full run there are no generations; the dump verdict stays."""
+    state = backup_state(gauges(next_full=next_full), NOW)
+    assert (state.status, state.reasons, state.generations_fit) == ("ok", ("space_unknown",), None)
+    tight = backup_state(gauges(next_full=next_full, free=12 * GIB), NOW)
+    assert (tight.status, tight.reasons) == ("failed", ("space_unknown", "no_space_for_dump"))
+
+
+def test_no_dump_verdict_without_the_dump_estimate() -> None:
+    state = backup_state(gauges(next_dump=None, free=12 * GIB), NOW)
+    assert (state.status, state.reasons, state.generations_fit) == ("degraded", ("space_unknown", "space_low"), 0.2)
+
+
+def test_the_worst_state_wins() -> None:
+    every = backup_state(gauges(run_success=0, success_at=T - 30 * HOUR, free=20 * GIB), NOW)
+    assert (every.status, every.reasons) == ("failed", ("last_run_failed", "last_success_too_old", "space_low"))
+    unknown = backup_state(gauges(run_at=None, success_at=0, free=20 * GIB), NOW)
+    assert (unknown.status, unknown.reasons) == ("unknown", ("no_run_recorded", "no_success_recorded", "space_low"))
+    stale = backup_state(gauges(success_at=T - 30 * HOUR, free=20 * GIB), NOW)
+    assert (stale.status, stale.reasons) == ("stale", ("last_success_too_old", "space_low"))
+    space = backup_state(gauges(run_at=None, free=12 * GIB), NOW)
+    assert (space.status, space.reasons) == ("failed", ("no_run_recorded", "space_low", "no_space_for_dump"))
+
+
+def test_every_reason_names_a_state() -> None:
+    schema = contracts_registry().schemas[RESPONSE]
+    assert set(backup.REASON_STATE) == set(schema["properties"]["reasons"]["items"]["enum"])
+    assert set(backup.SEVERITY) == set(schema["properties"]["status"]["enum"])
+    assert set(backup.REASON_STATE.values()) <= set(backup.SEVERITY)
+
+
+# --- the parser and the read -----------------------------------------------------------------------------------------
+
+
+def test_parse_the_script_file() -> None:
+    found = parse_gauges(SCRIPT_TEXT)
+    assert found[LAST_RUN_SUCCESS] == 1
+    assert found["agent_hub_backup_last_run_exit_code"] == 0
+    assert found[FREE_BYTES] == 100 * GIB
+    assert len(found) == 12
+    assert backup_state(found, NOW).status == "ok"
+    assert parse_gauges("") == {}
+    assert parse_gauges("a 1.5\nb 2e3\n") == {"a": 1.5, "b": 2000.0}
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("garbage\n", "line 1 is no gauge"),
+        ("# HELP a x\na 1\nnot a gauge line\n", "line 3 is no gauge"),
+        ('a{job="x"} 1\n', "line 1 is no gauge"),  # labels are no output of the script
+        ("a 1 1795000000\n", "line 1 is no gauge"),  # nor a timestamp
+        ("1a 1\n", "line 1 is no gauge"),
+        ("a -1\n", "line 1 is no gauge"),
+        ("a NaN\n", "line 1 is no gauge"),
+        ("a +Inf\n", "line 1 is no gauge"),
+        ("a 1_000\n", "line 1 is no gauge"),
+        ("a\n", "line 1 is no gauge"),
+        ("a 1e999\n", "line 1 is no finite number"),
+        ("a 1\n# TYPE a gauge\na 2\n", "line 3 names a gauge twice"),
+    ],
+)
+def test_parse_refuses(text: str, message: str) -> None:
+    with pytest.raises(StatusUnparsable, match=message):
+        parse_gauges(text)
+
+
+def test_read_status(tmp_path: Path) -> None:
+    assert read_status(tmp_path) is None  # no file
+    write_status(tmp_path, gauges())
+    assert read_status(tmp_path) == gauges()
+    (tmp_path / STATUS_FILE).write_bytes(b"a 1\n\xff\n")
+    assert read_status(tmp_path) is None  # no UTF-8
+    (tmp_path / STATUS_FILE).write_text("a 1\na 1\n", encoding="utf-8")
+    assert read_status(tmp_path) is None  # a gauge twice
+    (tmp_path / STATUS_FILE).unlink()
+    (tmp_path / STATUS_FILE).mkdir()
+    assert read_status(tmp_path) is None  # unreadable: a directory
+
+
+def test_read_status_size_cap(tmp_path: Path) -> None:
+    text = status_text(gauges())
+    padded = text + "#" * (MAX_STATUS_BYTES - len(text) - 1) + "\n"
+    assert len(padded.encode()) == MAX_STATUS_BYTES
+    (tmp_path / STATUS_FILE).write_text(padded, encoding="utf-8")
+    assert read_status(tmp_path) == gauges()
+    (tmp_path / STATUS_FILE).write_text(padded + "\n", encoding="utf-8")
+    assert read_status(tmp_path) is None
+
+
+def test_cache(tmp_path: Path) -> None:
+    cache = StateCache()
+    write_status(tmp_path, gauges())
+    assert cache.state(tmp_path, NOW).status == "ok"
+    write_status(tmp_path, gauges(run_success=0))
+    assert cache.state(tmp_path, NOW + timedelta(seconds=29)).status == "ok"  # computed at most once in 30 s
+    assert cache.state(tmp_path, NOW + timedelta(seconds=30)).status == "failed"
+    write_status(tmp_path, gauges())
+    assert cache.state(tmp_path, NOW).status == "ok"  # the clock went back: computed anew
+    other = tmp_path / "other"
+    other.mkdir()
+    assert cache.state(other, NOW).status == "unknown"  # one entry per directory
+
+
+# --- the setting -----------------------------------------------------------------------------------------------------
+
+
+def test_setting(tmp_path: Path) -> None:
+    assert BACKUP_STATUS_DIR == "AGENT_HUB_BACKUP_STATUS_DIR"
+    assert load_config(hub_environ()).backup_status_dir is None
+    assert load_config(hub_environ(AGENT_HUB_BACKUP_STATUS_DIR="")).backup_status_dir is None
+    assert load_config(hub_environ(AGENT_HUB_BACKUP_STATUS_DIR=str(tmp_path))).backup_status_dir == tmp_path.resolve()
+    message = "AGENT_HUB_BACKUP_STATUS_DIR must be the absolute path of an existing directory"
+    with pytest.raises(ConfigError, match=message):
+        load_config(hub_environ(AGENT_HUB_BACKUP_STATUS_DIR="relative/dir"))
+    with pytest.raises(ConfigError, match=message):
+        load_config(hub_environ(AGENT_HUB_BACKUP_STATUS_DIR=str(tmp_path / "missing")))
+
+
+# --- the route -------------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def status_dir(tmp_path: Path) -> Path:
+    directory = tmp_path / "backup-status"
+    directory.mkdir()
+    return directory
+
+
+@pytest.fixture
+def backup_hub(
+    hub_config: HubConfig,
+    hub_pool: ConnectionPool[psycopg.Connection[Any]],
+    clock: FixedClock,
+    status_dir: Path,
+) -> Iterator[HubHarness]:
+    """The test hub with `AGENT_HUB_BACKUP_STATUS_DIR` set to `status_dir`."""
+    yield from start_hub(dataclasses.replace(hub_config, backup_status_dir=status_dir), hub_pool, clock)
+
+
+def hub_seconds() -> int:
+    """The test hub's clock (`FIXED_NOW`) in whole seconds."""
+    return int(FIXED_NOW.timestamp())
+
+
+def hub_gauges(**changes: float | None) -> dict[str, float]:
+    """`gauges` shifted to the test hub's clock."""
+    found = gauges(**changes)
+    for name in (LAST_RUN_TIMESTAMP, LAST_SUCCESS_TIMESTAMP, LAST_DUMP_TIMESTAMP):
+        if found.get(name):
+            found[name] += hub_seconds() - T
+    return found
+
+
+def test_route_absent_without_setting(hub: HubHarness) -> None:
+    assert hub.config.backup_status_dir is None
+    response = hub.anon.get("/v1/health/backup")
+    assert response.status_code == 404
+    assert response.json() == {"error": "not_found"}
+
+
+def test_route_ok(backup_hub: HubHarness, status_dir: Path) -> None:
+    write_status(status_dir, hub_gauges())
+    response = backup_hub.anon.get("/v1/health/backup")  # anonymous; the contract hook validates the body
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["reasons"] == []
+    assert body["generations_fit"] == 11.2
+    assert body["last_success_at"] == "2026-11-21T11:00:00.000Z"
+    assert response.headers["cache-control"] == "public, max-age=30"
+    assert "agent-hub-signature" not in response.headers
+    for leak in (str(status_dir), "backup-status", STATUS_FILE, str(100 * GIB), "localhost"):
+        assert leak not in response.text
+
+
+def test_route_degraded_is_200(backup_hub: HubHarness, status_dir: Path) -> None:
+    write_status(status_dir, hub_gauges(free=20 * GIB))
+    response = backup_hub.anon.get("/v1/health/backup")
+    assert response.status_code == 200
+    assert response.json()["status"] == "degraded"
+
+
+@pytest.mark.parametrize(
+    ("changes", "status", "reasons"),
+    [
+        ({"run_success": 0}, "failed", ["last_run_failed"]),
+        ({"free": 12 * GIB}, "failed", ["space_low", "no_space_for_dump"]),
+        ({"success_at": 0}, "stale", ["no_success_recorded"]),
+        ({"run_at": None}, "unknown", ["no_run_recorded"]),
+    ],
+)
+def test_route_bad_states_are_503(
+    backup_hub: HubHarness, status_dir: Path, changes: dict[str, float | None], status: str, reasons: list[str]
+) -> None:
+    write_status(status_dir, hub_gauges(**changes))
+    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
+    assert response.status_code == 503
+    body = response.json()
+    contracts_registry().validate(RESPONSE, body)  # the same body as the 200, not the error body
+    assert (body["status"], body["reasons"]) == (status, reasons)
+    assert response.headers["cache-control"] == "public, max-age=30"
+    assert str(status_dir) not in response.text
+
+
+def test_route_without_file_is_503_unknown(backup_hub: HubHarness, status_dir: Path) -> None:
+    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "unknown",
+        "reasons": ["status_unreadable"],
+        "last_success_at": None,
+        "last_dump_at": None,
+        "generations_fit": None,
+    }
+    assert str(status_dir) not in response.text
+
+
+def test_route_oversized_file_is_unknown(backup_hub: HubHarness, status_dir: Path) -> None:
+    (status_dir / STATUS_FILE).write_text(status_text(hub_gauges()) + "#" * MAX_STATUS_BYTES, encoding="utf-8")
+    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
+    assert (response.status_code, response.json()["status"]) == (503, "unknown")
+
+
+def test_route_reads_at_most_every_30_seconds(backup_hub: HubHarness, status_dir: Path) -> None:
+    write_status(status_dir, hub_gauges())
+    assert backup_hub.anon.get("/v1/health/backup").status_code == 200
+    write_status(status_dir, hub_gauges(run_success=0))
+    assert backup_hub.anon.get("/v1/health/backup").status_code == 200
+    backup_hub.clock.advance(30)
+    response = backup_hub.anon.get("/v1/health/backup", extensions={"contract": False})
+    assert (response.status_code, response.json()["status"]) == (503, "failed")

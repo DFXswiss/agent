@@ -114,6 +114,7 @@ BOUNDS: dict[str, str] = {
         " explicit change of a writer or an admin (administrative set)"
     ),
     "/v1/health": ONE,
+    "/v1/health/backup": "structural: one object (at most 8 reasons, a closed list)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
     "/v1/me/agents": "structural: the user's agents (each one a confirmed pairing)",
     # HOME-TOTALS: one entry per membership, complete like the memberships of `GET /v1/me`
