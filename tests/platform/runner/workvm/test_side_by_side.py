@@ -49,7 +49,7 @@ def test_work_vms_of_a_peak_boot_side_by_side(world: World) -> None:
         sessions = [
             session(f"0193000a-0000-7000-8000-0000000000d{n}", task_id=task) for n, task in enumerate([TASK, TASK_B])
         ]
-        requests = [asyncio.ensure_future(vms.request(found, {})) for found in sessions]
+        requests = [asyncio.ensure_future(vms.request(found, {"cpus": 4})) for found in sessions]
         for _ in range(300):  # 3 s: the boots wait at the clone, the queue does not
             if len(inside) == 2:
                 break

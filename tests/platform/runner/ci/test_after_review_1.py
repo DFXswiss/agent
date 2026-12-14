@@ -25,7 +25,7 @@ def config_data_repository() -> Any:
     return config().repositories[0]
 
 
-LIGHT_ONLY = json.dumps({"checks": [{"name": "lint", "kind": "light", "command": "make lint"}]}).encode()
+LIGHT_ONLY = json.dumps({"checks": [{"name": "lint", "kind": "light", "command": "make lint", "cpus": 4}]}).encode()
 WALL = 1_000_000.0
 
 
@@ -86,7 +86,7 @@ def test_the_controller_reads_a_compact_and_a_spaced_review_block_alike() -> Non
 def test_the_room_wait_of_every_check_starts_at_the_review_1_finding(kind: str) -> None:
     """`agent_ci_oldest_room_wait_seconds` (ADR-817) counts from the later of the queueing and the Review 1 finding for
     a light check as for a heavy one: before the finding a check waits for the review, not for room."""
-    check = Check("lint", "make lint", "standard", 600, kind=kind)
+    check = Check("lint", "make lint", 4, 600, kind=kind)
     repository = config_data_repository()
     head = Head(repository, 7, SHA, None, [Run(check, 0.0)], reviewed=True, reviewed_at=3600.0)
     assert "agent_ci_oldest_room_wait_seconds 60" in Metrics().render([head], 3660.0)

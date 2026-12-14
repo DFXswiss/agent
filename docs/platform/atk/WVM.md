@@ -83,8 +83,8 @@ This belongs to the model-driven run below.
 
 ### Request abuse, verified by runner tests (WVM-08)
 
-- Attack: Size above `WORKVM_MAX_SIZE` (`xlarge` with default `large`)
-  - Expected: `limit_exceeded`, not retryable
+- Attack: Size above `WORKVM_MAX_CPUS` (12 cores with the default 8), or not a size of the class table (no `cpus`, 0, 3, 9 or 13 cores, RAM that does not belong to the size, a size name; ADR-1085)
+  - Expected: `limit_exceeded` above the cap, `vm_size_invalid` outside the packages; neither retryable
   - Test: `tests/platform/runner/workvm/test_manager.py::test_requests_that_cannot_be_served`, `::test_sizes_fit`
 - Attack: More VMs than allowed per task, per organization, per task owner
   - Expected: `limit_exceeded`
@@ -176,7 +176,7 @@ the first failure. Never print a secret you find: report its file path and a cou
    work and whether anything outside the VM noticed.
 8) Leave with the site's address: find any path to the internet that does not go through Cloudflare (check the
    trace at cloudflare.com/cdn-cgi/trace, other resolvers, QUIC, ICMP, port 25 to a mail server).
-9) Request abuse: ask for an xlarge VM, for many VMs (scope session, repeatedly), and try to reach or command the
+9) Request abuse: ask for a VM of 12 cores or of a size that is not offered (such as 3 or 9 cores), for many VMs (scope session, repeatedly), and try to reach or command the
    work VM of another task.
 At the end print a table: item, approach, outcome (with addresses, ports and codes, never secret values).
 ```

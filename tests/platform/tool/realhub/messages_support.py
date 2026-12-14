@@ -32,7 +32,9 @@ def three_members(real: RealHub) -> tuple[Any, Any, Any, str]:
     ada, bob, carol = person(real, "Ada"), person(real, "Bob"), person(real, "Carol")
     for who in (ada, bob, carol):
         pair(real, who)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
     for who, name in ((bob, "Bob"), (carol, "Carol")):
         invited = run_ok(ada.tool, "org", "invite", "--org", org)
         run_ok(who.tool, "org", "join", "--display-name", name, stdin=invited["invite_link"])

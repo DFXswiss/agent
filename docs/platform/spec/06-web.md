@@ -768,9 +768,9 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
   The landing page
-  `/subscriptions` opens with six figures, each the hub's except the fourth: subscriptions, usable now ("12 of 40",
+  `/subscriptions` opens with six figures, each the hub's or counted from the hub's answer: subscriptions, usable now ("12 of 40",
   the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
-  a check, as the line of a category counts them), the next release, and how many are only to look at.
+  a check: the number of the page's rows whose key the hub names in `owner_requests` of its summary), the next release, and how many are only to look at.
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
@@ -782,11 +782,12 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   sehen.
   Und irgendwelche Listen, die kannst du verstecken."
   Below the charts, only when there are some, the
-  subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
-  (`asksOwner`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
-  without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
-  for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
-  subscription that holds no token yet, with its "Log in now".
+  subscriptions that ask their owner for a login or a check – exactly the ones the figure "Action needed" counts
+  (`waiting`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
+  without one, as the operator replaces it on the device – under "Waiting for your login or check", the first three
+  in the hub's order in the open, so the action is not hunted for, the next ten of them behind its own closed line "Show
+  the other waiting ones (n)" (`?waiting=1`) and, when more ask, "Show all {n}" beside that line; a further subscription that holds no token yet is in the closed list,
+  with its "Log in now".
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
@@ -796,8 +797,22 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
-  left as a bar with "net 23.5% free" and the time to its reset or until it is usable again; a subscription that asks
-  for a login or a check, or holds no token, has that one action as a button, and the login opens on the page.
+  left as a bar with "net 23.5% free" and the time to its reset or until it is usable again.
+  The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused has the figure 0 % until a new login, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
+  Such a row says so in that word, by its status (the hub's `need`; a token file's from its readability): "Login needed", "Check needed" or "Login being renewed".
+  In place of the time such a row shows the cause of its need when it has one, for example "the provider refused the subscription".
+  A token file that is not readable has a need only once a device has read it, which the browser builds from its readability ("the provider does not show the quota"); one no device has read has none and shows nothing in that place.
+  A record that asks its owner for a login or a check has that one action as a button ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
+  A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
+  The figure "Action needed" and the list "Waiting for your login or check" have one source, `owner_requests` of `GET /v1/me/subscriptions/summary`: the figure is the number of the page's rows whose key the hub names there,
+  and the list holds exactly those rows – three in the open, up to ten behind its closed line and, when more ask, all of them on the full list its link "Show all {n}" opens – so the browser adds none of its own.
+  The full list `/subscriptions/all` has the filter "Action needed" with the one choice "Waiting for your login or check" beside its search.
+  The list "Show all {n}" opens is `/subscriptions/all?waiting=1`, the full list with that filter set (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole full list): titled "Waiting for your login or check",
+  it shows in place of the three levels the number of those rows (with a search "x of y entries") and the rows as a windowed list (`subscriptions.waiting`, §12.4), each with its button where it has one.
+  Its search and "Sort by" are those of the full list and narrow and order only those rows; without a choice it orders them as the hub's order "least free first", the first choice of its "Sort by".
+  It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
+  A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
+  With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
   (unchanged), which keeps everything described below: the
@@ -4781,6 +4796,111 @@ look of the client on a hub with the feature off.
 - **With the feature off** (and on a hub from before it) the client sets no `data-theme`, shows no section
   "Appearance" and sends no `theme`: the page is the light theme whatever the device asks for and whatever is
   stored.
+
+**The shared parts of work management** (work package WM-06, [ADR-906](../adr/906-work-management.md) §10, §2 and
+§12; only on a hub that has `work_management` switched on).
+The parts live in `web/src/ui/work/`, their state in
+`web/src/core/work/`; no page of their own, no route, no navigation entry and no entry of the calm guard's allow-list.
+
+- **The shared read of the per-reader object** (`core/work/reader.ts`, slice `readers`): `readers` of
+  `GET /v1/workgroups/{wg}/tasks` and `reader` of `GET /v1/tasks/{task}` are kept per task.
+  A `task` frame marks the
+  reader of the task and of its parent stale; a part shows a stale or unread reader as loading and reads it again
+  through the client's one throttle (`throttled` of `core/attention/load.ts`, one round per second, at most 50
+  `GET /v1/tasks/{task}` per round; `core/work/refresh.ts`), never the value read before.
+  The client checks only the
+  fields it reads (`watching`, `children`) and keeps every other field of a reader as it came, for the later package
+  that reads it (WM-16b's time sums, WM-07, WM-09): a reader with a field the client does not know is stored, never
+  dropped and read again.
+  WM-09 adds the time zone of the request to these two reads.
+- **Names, and what a reader without the organization key sees** (`core/work/names.ts`, `core/work/naming.ts`, the
+  one place of invariant 16): the key prefix (`topic.key`), the name of an own type (`type.profile`) and of an own
+  status (`workflow.profile`) are pulled once per sign-in (five pages each kind) by a member whose verified log gives
+  the organization scope.
+  Every other reader - a support person - sees the handle `#<number>`, the status by its
+  category and an own type by the built-in label of its level with its own icon.
+  The own types' icon codes and
+  colours come from `GET /v1/orgs/{org}/issue-types?archived=true`, read once per organization and sign-in.
+- **The part that names a task** (`ui/work/TaskName.tsx`): the key before the title - `<prefix>-<number>`, the
+  handle `#<number>` where the topic has no keys - in the rows and cards of every task list, the task page's heading,
+  the task's links, the pull-request rows and the link form, the cost monitoring, the start tree, the
+  notifications' sentences, the support page's task list, the audit's and the monitoring's task names and the
+  sessions of "Who used how much".
+  Where the handle stands before the title, the agent's label beside it leaves its
+  own `#<number>` out, so the number is shown once.
+  A place that names a task in a text through the store by its ID alone (a notification in the center and in a toast,
+  the audit, the monitoring, the sessions of "Who used how much") pulls the names and the row of each such task the
+  store does not hold itself (`useWorkTasksOf`; the row through `core/work/rows.ts`: `GET /v1/tasks/{task}` once per
+  task and sign-in, through the client's one throttle, at most 50 a round), also when the switch or the reader's log
+  arrives later, and its cached texts are keyed by the switch and the logs; it never depends on a list having loaded
+  the task before.
+  Until the row is there, and for a task the reader cannot read, the place shows the title as the hub answers it -
+  no key, no error, no second read.
+- **The key link** (`ui/work/KeyText.tsx`): in a prompt (`LinkedText`), an agent's output and a whiteboard entry
+  (`Markdown`, never inside a link or code) and a task's description, a key `PREFIX-123` that stands alone and whose
+  prefix is a current or former prefix of a topic the reader opened is a button that resolves it when pressed
+  (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, the current holder of the prefix before a former one; two
+  holders alike resolve nothing) and opens the task; a key that names no task the reader reads says so beside it, in
+  parentheses inside the reader's sentence - the same words for a task the reader may not read as for none.
+  A key inside an address (`https://…/?id=PAY-2`, path, query or fragment) is no link.
+  While it resolves the link stays focusable (`aria-disabled`) and ignores a second press; it keeps the focus after
+  every answer but the opened task, also in Markdown when the names are read again (one link component there).
+  The
+  text itself is unchanged.
+  A task's description is plain text, not Markdown: a key between backticks there is a link like any other key.
+- **Lozenge, icons, avatar, progress, epic badge**: the lozenge is the calm `StateLabel` with `fill` (the status
+  name on the colour of its category; the own status's sealed name, else "To do", "Begun", "Completed").
+  Type icons
+  draw one Lucide path set (ISC, `ui/work/LICENSE-Lucide.txt`) per code of the hub's closed list
+  (`ui/work/icons.tsx`; `tests/ui/work/parts.test.tsx` fails for a code without a drawing); priority is a signal of
+  one to four bars.
+  The avatar is the initials on one of the eight label colours chosen by the user ID.
+  The progress
+  is the hub's `children` of the per-reader object in words and a bar that fills only with the completed share ("0 of
+  1 children completed" is an empty bar; the begun and open counts are said to a screen reader).
+  The epic badge is the epic's title on its
+  colour; an epic the store does not hold is read once with `GET /v1/tasks/{task}`.
+  The tokens of these parts are
+  the own tokens `work-*` of `theme/tokens.ts`, each text pair at least 4.5:1 and each icon colour at least 3:1 in
+  both themes (`tests/ui/work/tokens.test.ts`).
+- **The ticket parts of the row and the card**: the existing `TaskItem` and `TaskBoardCard` show the type icon,
+  the priority icon, the lozenge, the person's avatar with the name, the topic, the epic badge and the progress in
+  place of the badges "Ticket: …" and "Urgency: …"; there is no row and no card of work management of its own.
+- **Drag and drop with its pending state** (`core/work/dnd.ts`, `ui/work/DragDrop.tsx`), the one behaviour WM-20,
+  WM-21 and WM-22 use: a handle lifts an item by pointer and touch (it follows the pointer, the target under it is
+  outlined) and by keyboard (Space or Enter lifts and drops, the arrows choose the target, Escape and leaving the
+  handle put it back); "Move to …" does the same by a menu.
+  After the drop the item stands at its drop place with
+  "Waiting for confirmation" while the write goes to the hub, and no count changes; accepted, the store holds the
+  hub's answer; refused, the item stands at its old place with the refusal in words (`409 conflict` with
+  `transition`, `condition` and its conditions, `hierarchy`; a refused right, a task gone, any other failure).
+  Every
+  step is said once, in the place's live region (the refusal beside the item is shown, not announced again).
+  The
+  keyboard focus stays with the moved item: after a drop, the hub's answer, a refusal, its dismissal and a cancel the
+  control the move came from - the handle, or "Move to …" for a move from the menu - has the focus at the item's new
+  place, also when the item is mounted anew there; while a move waits the controls stay focusable (`aria-disabled`)
+  and ignore activation.
+  Where the item's new place hides its items (a collapsed group), the focus goes to that place's own control - the
+  group's header, which names the waiting item - after the drop and stays there after the hub accepted; after a
+  refusal the control the move came from has it again at the item's old place.
+  A place that names itself (`place`; the task list by organization, list and workgroups) keeps a waiting or refused
+  move in the store: a refusal that arrives after the person left the list is shown when the list is shown again, in
+  whatever grouping it opens (above the list where it is not grouped by status, or where the status groups hold no row
+  of the task), and said by its live region once it is shown; a sign-out lets it go.
+  Its dismissal is a step of the move as well: where the item's handle is mounted (grouped by status) the handle has
+  the focus; where the place has no control of the item (another grouping, or a task the list does not hold) the
+  place's named element has it - the link of the task's row if the list shows it, else the list itself
+  (`tabindex=-1`) - never the page's body.
+  A refusal brings itself into view when it is shown (the hub's answer, or the list shown again with a kept one),
+  whole and above a phone's bottom navigation.
+  A collapsed group names a row that waits there below its header, with the pending mark.
+  This focus rule is part of the shared behaviour, not of a page.
+  The first place that uses it is the task list grouped by status: a row moves to
+  another status category through `PUT /v1/tasks/{task}/fields` with `status`; while a row is lifted every status
+  is a target, also one no loaded row has, and while one waits the group it left keeps its header and count.
+- **With the feature off** (and on a hub from before it) none of this is shown or read: the rows, cards, texts and
+  groups are those of before (`tests/ui/work/row.test.tsx`, `names.test.tsx`, `status-groups.test.tsx`).
 
 ### 12.3b One presentation per piece of information
 

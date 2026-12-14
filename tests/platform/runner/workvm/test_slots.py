@@ -129,9 +129,9 @@ def test_an_idle_vm_gives_its_slot_to_a_waiting_request_after_the_idle_time(worl
     add_session(world, main_of(TASK), TASK, "working")  # used just now by a working session: not idle yet
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[str], dict[str, Any]]:
-        first = await vms.request(of(TASK), {})
+        first = await vms.request(of(TASK), {"cpus": 4})
         polls = hold_polls(vms)
-        waiting = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        waiting = asyncio.ensure_future(vms.request(of(TASK_B), {"cpus": 4}))
         # it waits once it looked and pauses: only then the clock may move past its deadline
         await until(lambda: len(vms.queue) == 1 and len(polls) == 1, "the second request waits")
         assert waits(world) == 1
@@ -152,7 +152,7 @@ def test_an_idle_vm_gives_its_slot_to_a_waiting_request_after_the_idle_time(worl
 
 def test_a_vm_with_a_call_in_progress_is_not_idle(world: World) -> None:
     async def body(vms: WorkVms) -> list[str]:
-        created = await vms.request(of(TASK), {})
+        created = await vms.request(of(TASK), {"cpus": 4})
         world.now += timedelta(seconds=world.settings.idle_seconds + 1)
         vms.calls[created["workvm_id"]] += 1  # e.g. a long `workvm_sync`
         return await vms.idle_pass()
@@ -162,10 +162,10 @@ def test_a_vm_with_a_call_in_progress_is_not_idle(world: World) -> None:
 
 def test_the_end_of_a_call_counts_as_activity(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[int, Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         vm = await vm_of(vms, TASK)
         world.now += timedelta(seconds=30)
-        await vms.call(None, of(TASK), "workvm_exec", {"command": "true", "sync": "none"})
+        await vms.call(None, of(TASK), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         return vms.calls[vm.id], vms.last_call[vm.id]
 
     assert world.run(body) == (0, START + timedelta(seconds=30))
@@ -176,9 +176,9 @@ def test_a_closed_task_gives_its_slot_to_a_waiting_request_at_once(world: World)
     add_session(world, main_of(TASK), TASK, "working")
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], list[float]]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         polls = hold_polls(vms)
-        waiting = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        waiting = asyncio.ensure_future(vms.request(of(TASK_B), {"cpus": 4}))
         await until(lambda: len(polls) == 1, "the second request waits")
         await vms.close_task(TASK)
         return await asyncio.wait_for(waiting, 5), polls
@@ -201,19 +201,19 @@ def test_waiting_requests_go_in_order_and_a_stopped_vm_waits_for_its_own_slot(wo
         add_session(world, main_of(task_id), task_id, "working")  # every VM in use: none gives its slot away
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], dict[str, Any]]:
-        first = await vms.request(of(TASK), {})
+        first = await vms.request(of(TASK), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
-        await vms.request(of(TASK_B), {})  # slot 1: a free slot without a stopped VM comes first
-        await vms.request(of(TASK_C), {})  # slot 0: the only free one, beside the stopped VM's disk
+        await vms.request(of(TASK_B), {"cpus": 4})  # slot 1: a free slot without a stopped VM comes first
+        await vms.request(of(TASK_C), {"cpus": 4})  # slot 0: the only free one, beside the stopped VM's disk
         hold_polls(vms)
-        resumed = asyncio.ensure_future(vms.request(of(TASK), {}))  # waits for its own slot 0
+        resumed = asyncio.ensure_future(vms.request(of(TASK), {"cpus": 4}))  # waits for its own slot 0
         await until(lambda: len(vms.queue) == 1, "the stopped VM waits")
-        new = asyncio.ensure_future(vms.request(of(TASK_D), {}))  # came later
+        new = asyncio.ensure_future(vms.request(of(TASK_D), {"cpus": 4}))  # came later
         await until(lambda: len(vms.queue) == 2, "D waits")
         await vms.close_task(TASK_B)  # slot 1 is free: the stopped VM cannot use it, so D goes first
         await asyncio.wait_for(new, 5)
         assert not resumed.done()
-        late = asyncio.ensure_future(vms.request(of(TASK_E), {}))
+        late = asyncio.ensure_future(vms.request(of(TASK_E), {"cpus": 4}))
         await until(lambda: len(vms.queue) == 2, "E waits")
         await vms.close_task(TASK_C)  # slot 0 is free: the stopped VM before E
         again = await asyncio.wait_for(resumed, 5)
@@ -233,11 +233,11 @@ def test_a_new_vm_prefers_a_free_slot_without_stopped_vms(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=3)
 
     async def body(vms: WorkVms) -> tuple[list[int], int | None]:
-        await vms.request(of(TASK), {})
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.request(of(TASK_B), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")  # slot 0 keeps a stopped VM's disk
-        await vms.request(of(TASK_C), {})
-        await vms.request(of(TASK_D), {})
+        await vms.request(of(TASK_C), {"cpus": 4})
+        await vms.request(of(TASK_D), {"cpus": 4})
         return [(await vm_of(vms, task_id)).slot for task_id in (TASK_C, TASK_D)], await vms._free_slot()
 
     assert world.run(body) == ([2, 0], None)
@@ -251,13 +251,13 @@ def test_a_stopped_vm_starts_again_with_its_state_on_a_new_request(world: World)
     world.scripts["true"] = (b"", "exited", 0)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        first = await vms.call(None, of(TASK), "workvm_exec", {"command": "true"})  # mirrors the workspace
+        first = await vms.call(None, of(TASK), "workvm_exec", {"cpus": 4, "command": "true"})  # mirrors the workspace
         vm = await vm_of(vms, TASK)
         world.now += timedelta(seconds=world.settings.idle_seconds)
         stopped = await vms.idle_pass()
         status = await vms.call(None, of(TASK), "workvm_status", {})
-        again = await vms.request(of(TASK), {})
-        second = await vms.call(None, of(TASK), "workvm_exec", {"command": "true"})
+        again = await vms.request(of(TASK), {"cpus": 4})
+        second = await vms.call(None, of(TASK), "workvm_exec", {"cpus": 4, "command": "true"})
         later = await vm_of(vms, TASK)
         return {"vm": vm, "stopped": stopped, "first": first, "status": status, "again": again, "second": second,
                 "later": later}  # fmt: skip
@@ -278,10 +278,10 @@ def test_a_stopped_vm_takes_its_slot_back_from_a_ready_pool_entry(world: World) 
     world.settings = dataclasses.replace(world.settings, slots=1, pool_size=1)
 
     async def body(vms: WorkVms) -> tuple[dict[str, Any], int]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
         assert await vms.pool_pass() == 1  # the stopped VM holds no slot: the pool takes slot 0
-        again = await vms.request(of(TASK), {})
+        again = await vms.request(of(TASK), {"cpus": 4})
         return again, len(await records.pool(vms.deps.db))
 
     again, pool = world.run(body)
@@ -292,11 +292,11 @@ def test_a_stopped_vm_waits_while_a_starting_pool_entry_holds_its_slot(world: Wo
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=2)
 
     async def body(vms: WorkVms) -> str:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
         await records.pool_add(vms.deps.db, records.Pooled("wp-t-wvm-000000ab", 0, "img", 8192, "starting", START))
         with pytest.raises(OperationFailed) as caught:
-            await vms.request(of(TASK), {})
+            await vms.request(of(TASK), {"cpus": 4})
         return caught.value.code
 
     assert world.run(body) == "timeout"
@@ -312,18 +312,18 @@ def test_a_task_keeps_its_place_over_a_time_out_and_a_new_request(world: World) 
     add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})  # holds the one slot
+        await vms.request(of(TASK), {"cpus": 4})  # holds the one slot
         with pytest.raises(OperationFailed) as timed_out:
-            await vms.request(of(TASK_B), {})
+            await vms.request(of(TASK_B), {"cpus": 4})
 
         async def no_time(seconds: float) -> None:  # the waits from here on take no time of the world's clock
             await asyncio.sleep(0.01)
 
         vms.deps.sleep = no_time
-        other = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        other = asyncio.ensure_future(vms.request(of(TASK_C), {"cpus": 4}))
         while len(vms.queue) < 1:
             await asyncio.sleep(0.01)
-        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {"cpus": 4}))
         while len(vms.queue) < 2:
             await asyncio.sleep(0.01)
         order = [waiter.place for waiter in vms.queue]
@@ -357,12 +357,12 @@ def test_a_request_that_continues_a_kept_place_is_mirrored_with_its_first_age(wo
         await asyncio.sleep(0.01)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})  # holds the one slot
+        await vms.request(of(TASK), {"cpus": 4})  # holds the one slot
         with pytest.raises(OperationFailed):
-            await vms.request(of(TASK_B), {})
+            await vms.request(of(TASK_B), {"cpus": 4})
         began = vms.places[("task", TASK_B)].began
         vms.deps.sleep = no_time
-        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {"cpus": 4}))
         mirrored = None
         for _ in range(500):
             if vms.queue and (mirrored := since_of(world, vms.queue[0].ticket)) is not None:
@@ -384,9 +384,9 @@ def test_a_time_out_is_never_retried_inside_the_operation_also_without_a_queue_t
     add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
 
     async def body(vms: WorkVms) -> float | None:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         with pytest.raises(OperationFailed) as caught:
-            await vms.request(of(TASK_B), {})
+            await vms.request(of(TASK_B), {"cpus": 4})
         return caught.value.retry_after
 
     retry_after = world.run(body)
@@ -405,11 +405,11 @@ def test_parallel_requests_of_one_session_do_not_carry_their_first_age_forward(w
         await asyncio.sleep(0.01)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})  # holds the one slot
+        await vms.request(of(TASK), {"cpus": 4})  # holds the one slot
         vms.deps.sleep = no_time
         waiting = []
         for task_id, scope in ((TASK_B, "run"), (TASK_C, "task"), (TASK_B, "run")):
-            waiting.append(asyncio.ensure_future(vms.obtain(of(task_id), scope=scope, size="standard")))
+            waiting.append(asyncio.ensure_future(vms.obtain(of(task_id), scope=scope, cpus=4)))
             while len(vms.queue) < len(waiting):
                 await asyncio.sleep(0.01)
         order = [waiter.place for waiter in vms.queue]
@@ -454,7 +454,7 @@ def test_a_slot_taken_inside_the_queue_ends_the_place(world: World, monkeypatch:
     async def body(vms: WorkVms) -> list[Any]:
         monkeypatch.setattr(records, "insert", taken)
         with pytest.raises(OperationFailed) as conflict:
-            await vms.request(of(TASK), {})
+            await vms.request(of(TASK), {"cpus": 4})
         return [conflict.value.code, conflict.value.message, dict(vms.places), list(vms.queue)]
 
     code, message, places, queue = world.run(body)
@@ -473,13 +473,13 @@ def test_the_answer_of_a_time_out_estimates_from_the_admissions_of_the_last_half
         clock = [0.0]
         vms.deps.admission.clock = lambda: clock[0]
         vms.deps.admission.born = -3600.0
-        await vms.request(of(TASK), {})  # one VM admitted at 0 s
+        await vms.request(of(TASK), {"cpus": 4})  # one VM admitted at 0 s
         clock[0] = 1500.0
         with pytest.raises(OperationFailed) as estimated:
-            await vms.request(of(TASK_B), {})
+            await vms.request(of(TASK_B), {"cpus": 4})
         clock[0] = 4000.0  # that admission is older than half an hour now
         with pytest.raises(OperationFailed) as unknown:
-            await vms.request(of(TASK_C), {})
+            await vms.request(of(TASK_C), {"cpus": 4})
         return [str(estimated.value.message), str(unknown.value.message)]
 
     estimated, unknown = world.run(body)
@@ -495,10 +495,10 @@ def test_a_kept_place_ends_with_its_session_or_after_the_kept_time(world: World)
     add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         for task_id in (TASK_B, TASK_C):
             with pytest.raises(OperationFailed) as timed_out:
-                await vms.request(of(task_id), {})
+                await vms.request(of(task_id), {"cpus": 4})
         kept = sorted(vms.places)
         await vms.session_ended(of(TASK_B))
         after_end = sorted(vms.places)
@@ -539,15 +539,15 @@ def test_a_place_is_kept_for_a_session_that_asks_again_after_the_wait_its_answer
     async def body(vms: WorkVms) -> list[Any]:
         vms.deps.device_name = named
         places.append(vms.places)
-        await vms.request(of(TASK), {})  # holds the one slot
+        await vms.request(of(TASK), {"cpus": 4})  # holds the one slot
         with pytest.raises(OperationFailed) as timed_out:
-            await vms.request(of(TASK_B), {})
+            await vms.request(of(TASK_B), {"cpus": 4})
         first = vms.places[("task", TASK_B)]
         world.now += timedelta(seconds=float(timed_out.value.retry_after or 0))  # it waits as the answer asks
         vms.deps.sleep = no_time
-        other = asyncio.ensure_future(vms.request(of(TASK_C), {}))
+        other = asyncio.ensure_future(vms.request(of(TASK_C), {"cpus": 4}))
         await until(lambda: len(vms.queue) == 1, "the request of another task waits")
-        again = asyncio.ensure_future(vms.request(of(TASK_B), {}))
+        again = asyncio.ensure_future(vms.request(of(TASK_B), {"cpus": 4}))
         await until(lambda: len(vms.queue) == 2, "the request asked again waits")
         order = [waiter.place for waiter in vms.queue]
         continued = vms.places[("task", TASK_B)] is first and first.kept_until is None
@@ -577,9 +577,9 @@ def test_an_unreadable_device_name_leaves_the_answer_as_it_is(world: World) -> N
 
     async def body(vms: WorkVms) -> OperationFailed:
         vms.deps.device_name = unreadable
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         with pytest.raises(OperationFailed) as timed_out:
-            await vms.request(of(TASK_B), {})
+            await vms.request(of(TASK_B), {"cpus": 4})
         return timed_out.value
 
     error = world.run(body)
@@ -617,11 +617,11 @@ def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(worl
     add_session(world, main_of(TASK_B), TASK_B, "working")  # the VM in its slot is in use: it does not give way
 
     async def body(vms: WorkVms) -> CallFailed:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK_B), {"cpus": 4})
         with pytest.raises(CallFailed) as caught:
-            await vms.call(None, of(TASK), "workvm_exec", {"command": "true", "sync": "none"})
+            await vms.call(None, of(TASK), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         return caught.value
 
     failed = world.run(body)
@@ -631,13 +631,13 @@ def test_a_call_answers_unavailable_while_the_stopped_vm_waits_for_its_slot(worl
 
 
 def test_a_short_disk_quota_deletes_the_oldest_stopped_vm_visibly(world: World) -> None:
-    world.settings = dataclasses.replace(world.settings, disk_quota_gib=100)
+    world.settings = dataclasses.replace(world.settings, disk_quota_gib=120)
 
     async def body(vms: WorkVms) -> dict[str, Any]:
-        await vms.request(of(TASK), {})
-        await vms.request(of(TASK_B), {})
-        await vms.stop(await vm_of(vms, TASK), reason="idle")  # its slot is free, its 50 GiB are not
-        return await vms.request(of(TASK_C), {})
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.request(of(TASK_B), {"cpus": 4})
+        await vms.stop(await vm_of(vms, TASK), reason="idle")  # its slot is free, its 60 GiB are not
+        return await vms.request(of(TASK_C), {"cpus": 4})
 
     assert world.run(body)["created"] is True
     [gone] = [row for row in rows(world) if row["state"] == "deleted"]
@@ -650,8 +650,8 @@ def test_a_short_disk_quota_deletes_the_oldest_stopped_vm_visibly(world: World) 
 
 def test_the_start_reconciliation_resolves_every_assignment_left_over(world: World) -> None:
     async def body(vms: WorkVms) -> set[int]:
-        await vms.request(of(TASK), {})
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.request(of(TASK_B), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK_B), reason="idle")
         await records.wait_add(vms.deps.db, "00000000000000aa", None, START)  # a request of the old daemon
         fresh = WorkVms(vms.deps)  # the restarted runner
@@ -677,7 +677,9 @@ def test_the_slot_pass_resolves_assignments_without_a_vm(world: World) -> None:
         add_session(world, main_of(task_id), task_id, "working")
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str], list[str]]:
-        created = [(await vms.request(of(task_id), {}))["workvm_id"] for task_id in (TASK, TASK_B, TASK_C, TASK_D)]
+        created = [
+            (await vms.request(of(task_id), {"cpus": 4}))["workvm_id"] for task_id in (TASK, TASK_B, TASK_C, TASK_D)
+        ]
         _missing, interrupted, _outside, _fine = created
         world.instances.pop((await vm_of(vms, TASK)).lima_name)  # deleted by hand
         await records.update(vms.deps.db, interrupted, state="starting")  # a start nobody finishes
@@ -730,7 +732,7 @@ def test_the_slot_pass_finishes_an_interrupted_stop_of_a_running_vm(world: World
     add_session(world, SESSION, TASK, "idle")
 
     async def body(vms: WorkVms) -> list[str]:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         await records.update(vms.deps.db, created["workvm_id"], state="stopping")
         return await vms.slot_pass()
 
@@ -741,7 +743,7 @@ def test_the_slot_pass_finishes_an_interrupted_stop_of_a_running_vm(world: World
 
 def test_the_slot_pass_deletes_a_run_vm_that_no_longer_runs(world: World) -> None:
     async def body(vms: WorkVms) -> list[str]:
-        run = await vms.obtain(session(), scope="run", size="standard")
+        run = await vms.obtain(session(), scope="run", cpus=4)
         world.instances[run.lima_name] = "Stopped"
         return await vms.slot_pass()
 
@@ -758,10 +760,10 @@ def test_the_slot_pass_releases_vms_whose_sessions_all_ended(world: World) -> No
     add_session(world, other, TASK_B, "working")
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
-        task_vm = await vms.request(session(), {})
-        own = await vms.request(session(CHILD), {"scope": "session"})
-        await vms.request(session(other, task_id=TASK_B), {})
-        await vms.obtain(session(), scope="run", size="standard")  # its run ends it, not the slot pass
+        task_vm = await vms.request(session(), {"cpus": 4})
+        own = await vms.request(session(CHILD), {"cpus": 4, "scope": "session"})
+        await vms.request(session(other, task_id=TASK_B), {"cpus": 4})
+        await vms.obtain(session(), scope="run", cpus=4)  # its run ends it, not the slot pass
         return sorted(await vms.slot_pass()), sorted([task_vm["workvm_id"], own["workvm_id"]])
 
     changed, expected = world.run(body)
@@ -782,7 +784,7 @@ def test_the_slot_pass_leaves_vms_alone_that_are_busy_or_whose_slot_it_cannot_li
 
     async def body(vms: WorkVms) -> list[str]:
         for task_id in (TASK, TASK_B, TASK_C):
-            await vms.request(of(task_id), {})
+            await vms.request(of(task_id), {"cpus": 4})
         locked, starting, unlisted = [await vm_of(vms, task_id) for task_id in (TASK, TASK_B, TASK_C)]
         for vm in (locked, starting, unlisted):
             world.instances.pop(vm.lima_name)
@@ -805,7 +807,7 @@ def test_a_stop_that_finished_meanwhile_is_not_stopped_again(world: World, monke
     add_session(world, SESSION, TASK, "working")
 
     async def body(vms: WorkVms) -> list[str]:
-        created = await vms.request(session(), {})
+        created = await vms.request(session(), {"cpus": 4})
         world.instances[(await vm_of(vms, TASK)).lima_name] = "Stopped"
 
         async def settled(vm: WorkVm, *, ended: Ended | None) -> None:
@@ -838,10 +840,10 @@ def test_new_vms_are_admitted_while_the_free_resources_last(world: World) -> Non
         world.free_mib = 2 * 8400  # room for two work VMs
         found: list[Any] = []
         for task_id in (TASK, TASK_B):
-            found.append((await vms.request(of(task_id), {}))["created"])
+            found.append((await vms.request(of(task_id), {"cpus": 4}))["created"])
             world.free_mib -= 8192  # the started VM holds its RAM
         with pytest.raises(OperationFailed) as short:
-            await vms.request(of(TASK_C), {})  # no RAM left: waits, then times out
+            await vms.request(of(TASK_C), {"cpus": 4})  # no RAM left: waits, then times out
         found.append(short.value.code)
         world.free_mib = 1_000_000
         load[0] = 0.9  # the CPU is busy: waits until the load is down again
@@ -851,7 +853,7 @@ def test_new_vms_are_admitted_while_the_free_resources_last(world: World) -> Non
 
         world.on_sleep = calm
         # a busy CPU holds a work VM back only while another start boots (owner, 2026-12-03): none boots, it goes
-        found.append((await vms.request(of(TASK_C), {}))["created"])
+        found.append((await vms.request(of(TASK_C), {"cpus": 4}))["created"])
         found.append(len(world.sleeps))
         return found
 
@@ -885,15 +887,15 @@ def test_a_waiting_session_with_fewer_active_gets_the_room_first(world: World) -
             return sessions_active
 
         vms.deps.admission.counters[SESSION] = sessions
-        await vms.request(of(TASK_B), {})  # one work VM is active now
+        await vms.request(of(TASK_B), {"cpus": 4})  # one work VM is active now
         await vms.deps.admission.refused(SESSION, 8192)
         with pytest.raises(OperationFailed) as held:
-            await vms.request(of(TASK), {})
+            await vms.request(of(TASK), {"cpus": 4})
         world.free_mib = 2 * 8400
-        both = (await vms.request(of(TASK), {}))["created"]
+        both = (await vms.request(of(TASK), {"cpus": 4}))["created"]
         world.free_mib = 8400
         sessions_active = 5  # more sessions are active than work VMs: the work request goes first now
-        third = (await vms.request(of(TASK_C), {}))["created"]
+        third = (await vms.request(of(TASK_C), {"cpus": 4}))["created"]
         await vms.deps.admission.started(SESSION)
         return [held.value.code, both, third, await vms.deps.admission.waiting()]
 
@@ -908,11 +910,13 @@ def test_work_vms_give_way_to_workgroup_vms_only_when_idle(world: World) -> None
     async def body(vms: WorkVms) -> list[Any]:
         assert await vms.pool_pass() == 1
         for task_id in (TASK, TASK_B, TASK_C):
-            await vms.request(of(task_id), {})  # the first takes the pool entry; two cold clones
-        run = await vms.obtain(of(TASK_D), scope="run", size="standard")
+            await vms.request(of(task_id), {"cpus": 4})  # the first takes the pool entry; two cold clones
+        run = await vms.obtain(of(TASK_D), scope="run", cpus=4)
         assert await vms.pool_pass() == 1  # warm again
         world.now += timedelta(seconds=60)
-        await vms.call(None, of(TASK_C), "workvm_exec", {"command": "true", "sync": "none"})  # used later than B
+        await vms.call(
+            None, of(TASK_C), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}
+        )  # used later than B
         world.helper.jobs.clear()  # (the fake's job table is shared by all VMs)
         vms.calls[(await vm_of(vms, TASK)).id] += 1  # TASK is busy: a call in progress
         first = await vms.give_way(8192)  # the pool entry is enough
@@ -949,10 +953,10 @@ def test_an_idle_work_vm_gives_way_before_a_request_waits(world: World) -> None:
 
     async def body(vms: WorkVms) -> list[Any]:
         released_into_the_room(world, vms)
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK_B), {"cpus": 4})
         world.now += timedelta(seconds=world.settings.idle_seconds)
         world.free_mib = 1024  # the host is short of a standard VM
-        created = (await vms.request(of(TASK), {}))["created"]
+        created = (await vms.request(of(TASK), {"cpus": 4}))["created"]
         return [created, (await vm_of(vms, TASK_B)).state]
 
     assert world.run(body) == [True, "stopped"]
@@ -967,13 +971,13 @@ def test_an_idle_work_vm_gives_way_before_a_stopped_vm_waits_to_start_again(worl
 
     async def body(vms: WorkVms) -> list[Any]:
         released_into_the_room(world, vms)
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         world.now += timedelta(seconds=world.settings.idle_seconds)
         assert len(await vms.idle_pass()) == 1  # the VM of TASK is stopped, its disk stays
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK_B), {"cpus": 4})
         world.now += timedelta(seconds=world.settings.idle_seconds)
         world.free_mib = 1024  # the host is short of a standard VM
-        again = await vms.request(of(TASK), {})
+        again = await vms.request(of(TASK), {"cpus": 4})
         return [again["created"], (await vm_of(vms, TASK)).state, (await vm_of(vms, TASK_B)).state]
 
     assert world.run(body) == [False, "running", "stopped"]
@@ -989,7 +993,7 @@ def test_the_pressure_pass_stops_idle_vms_while_the_host_is_short(world: World) 
 
     async def body(vms: WorkVms) -> list[Any]:
         for task_id in (TASK, TASK_B):
-            await vms.request(of(task_id), {})
+            await vms.request(of(task_id), {"cpus": 4})
         world.helper.jobs.clear()
         world.now += timedelta(seconds=world.settings.idle_seconds)
         calm = await vms.pressure_pass()
@@ -1017,8 +1021,8 @@ def test_a_vm_a_working_session_used_seconds_ago_does_not_give_way(world: World)
 
     async def body(vms: WorkVms) -> list[Any]:
         for task_id in (TASK, TASK_B):
-            await vms.request(of(task_id), {})
-        await vms.call(None, of(TASK), "workvm_exec", {"command": "true", "sync": "none"})
+            await vms.request(of(task_id), {"cpus": 4})
+        await vms.call(None, of(TASK), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
         world.helper.jobs.clear()  # the job ended: no job and no call in progress
         world.now += timedelta(seconds=5)
         kept = await vms.give_way(2 * 8192)  # both used seconds ago by a working session: none is stopped
@@ -1043,7 +1047,7 @@ def test_an_idle_stop_backs_off_from_work_begun_after_the_look(world: World) -> 
     world.settings = dataclasses.replace(world.settings, slots=2, pool_size=0)
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         vm = await vm_of(vms, TASK)
         vms.calls[vm.id] += 1  # a call began after the look
         during_call = await vms.stop(vm, reason="idle", unless_busy=True)
@@ -1068,7 +1072,7 @@ def test_a_call_that_ended_between_the_look_and_the_stop_keeps_the_vm(world: Wor
 
     async def body(vms: WorkVms) -> list[Any]:
         for task_id in (TASK, TASK_B):
-            await vms.request(of(task_id), {})
+            await vms.request(of(task_id), {"cpus": 4})
             world.now += timedelta(seconds=1)  # TASK's VM was used first: it is stopped first
         world.helper.jobs.clear()
         world.now += timedelta(seconds=world.settings.idle_seconds)  # both unused: both on the list
@@ -1076,7 +1080,9 @@ def test_a_call_that_ended_between_the_look_and_the_stop_keeps_the_vm(world: Wor
 
         async def stopping(vm: Any, *, reason: str, unless_busy: bool = False) -> bool:
             if vm.task_id == TASK:  # while the first VM is stopped, TASK_B's session makes a short call
-                await vms.call(None, of(TASK_B), "workvm_exec", {"command": "nohup sleep 100 &", "sync": "none"})
+                await vms.call(
+                    None, of(TASK_B), "workvm_exec", {"cpus": 4, "command": "nohup sleep 100 &", "sync": "none"}
+                )
                 world.helper.jobs.clear()  # the call and its job ended: a background process is left
             return await stop(vm, reason=reason, unless_busy=unless_busy)
 
@@ -1096,7 +1102,7 @@ def test_a_call_that_began_while_the_idle_stop_changed_the_state_keeps_the_vm(
     update = records.update
 
     async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         vm = await vm_of(vms, TASK)
         world.helper.jobs.clear()
 
@@ -1121,7 +1127,7 @@ def test_giving_way_takes_only_what_is_needed_and_passes_over_a_vm_that_stopped_
         filled = await vms.pool_pass() + await vms.pool_pass()  # one entry per pass
         dropped = await vms.give_way(8192)  # one of the two pool entries is enough: the other stays
         kept = len(await records.pool(vms.deps.db))
-        await vms.request(of(TASK), {})
+        await vms.request(of(TASK), {"cpus": 4})
         world.helper.jobs.clear()
 
         async def gone(vm: Any, *, reason: str, unless_busy: bool = False) -> bool:  # it stopped meanwhile
@@ -1140,8 +1146,8 @@ def test_the_slot_state_and_its_metrics(world: World) -> None:
     world.settings = dataclasses.replace(world.settings, slots=3)
 
     async def body(vms: WorkVms) -> tuple[SlotState, SlotState | None]:
-        await vms.request(of(TASK), {})
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK), {"cpus": 4})
+        await vms.request(of(TASK_B), {"cpus": 4})
         await vms.stop(await vm_of(vms, TASK), reason="idle")
         vms.queue.append(Waiter("00000000000000dd"))
         context = SimpleNamespace()
@@ -1157,7 +1163,7 @@ def test_the_slot_state_and_its_metrics(world: World) -> None:
         waiting=1,
         memory_free_mib=1_000_000,
         cpu_load=0.0,
-        disk_used_gib=100,
+        disk_used_gib=120,  # two VMs of 4 cores, 15 GiB disk per core
         kinds={"session": (0, 0), "work": (1, 0), "ci": (0, 0)},
     )
     assert measured == state
@@ -1192,5 +1198,5 @@ def test_a_failing_mirror_row_does_not_hold_the_queue(world: World, monkeypatch:
         raise psycopg.OperationalError("gone")
 
     monkeypatch.setattr(records, "wait_remove", broken)
-    assert world.run(lambda vms: vms.request(of(TASK), {}))["created"] is True
+    assert world.run(lambda vms: vms.request(of(TASK), {"cpus": 4}))["created"] is True
     assert waits(world) == 1  # the mirror is for display only; the next start of the daemon clears it

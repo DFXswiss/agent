@@ -74,8 +74,8 @@ NEW = "b" * 40
 DEFINITION = json.dumps(
     {
         "checks": [
-            {"name": "unit", "kind": "light", "command": "pytest"},
-            {"name": "lint", "kind": "light", "command": "make lint", "size": "large"},
+            {"name": "unit", "kind": "light", "command": "pytest", "cpus": 4},
+            {"name": "lint", "kind": "light", "command": "make lint", "cpus": 8},
         ]
     }
 ).encode()
@@ -114,7 +114,7 @@ class FakeLink:
 
     def __init__(self) -> None:
         self.pulls: dict[int, Any] = {7: PR_OWNER, 8: OTHER_OWNER}
-        self.fits: dict[str, bool] = {}
+        self.fits: dict[int, bool] = {}
         self.first: dict[str, bool] = {}
         """The answer of `review` per head (default: the Review 1 comment was posted)."""
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -132,7 +132,7 @@ class FakeLink:
             owner = self.pulls.get(body["number"])
             return {"owner": None if owner is None else owner.body()}
         if op == "capacity":
-            return {"fits": self.fits.get(body["size"], True)}
+            return {"fits": self.fits.get(body["cpus"], True)}
         if op == "review":
             return {"first": self.first.get(body["sha"], True)}
         if op == "check":
@@ -295,9 +295,9 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
         "key": f"{REPO}#7@{SHA}/{VERSION}/unit",
         # the head the check's command gets as AGENT_CI_* (ADR-817)
         "head": {"repo": REPO, "number": 7, "sha": SHA, "base_ref": "develop"},
-        "check": {"name": "unit", "command": "pytest", "cwd": ".", "size": "standard", "timeout_seconds": 3600},
+        "check": {"name": "unit", "command": "pytest", "cwd": ".", "cpus": 4, "timeout_seconds": 3600},
     }
-    assert [body["size"] for body in link.ops("capacity")] == ["standard", "large"]
+    assert link.ops("capacity") == [{"cpus": 4}, {"cpus": 8}]  # keyed by cores, no size name
     assert _statuses(github, "agent/unit") == [("pending", "queued"), ("pending", "running")]
     _tick(control)  # the same head: nothing new
     assert len(link.ops("pull")) == 1
@@ -326,7 +326,7 @@ def test_an_agent_pull_request_is_checked_and_its_statuses_follow_the_checks(tmp
         "basis": "pull_request",
         "reason": None,
         "result": "passed",
-        "size": "standard",
+        "cpus": 4,
         "duration_ms": 125_000,
         "workvm_id": "wvm-0000000a",
         "job_id": "j-00000000000a",  # JOB-TIMELINE: names the check's memory and CPU timeline
@@ -356,7 +356,7 @@ def test_an_ended_check_of_an_older_area_is_audited_without_the_job_key(tmp_path
         "basis",
         "reason",
         "result",
-        "size",
+        "cpus",
         "duration_ms",
         "workvm_id",
     }
@@ -437,9 +437,13 @@ def test_the_checks_are_those_of_the_base_branch_not_of_the_head(tmp_path: Path)
     change of it in the pull request takes effect after the merge. The head's code is still what the checks run on."""
     control, link, github, clock, _logs = _controller(tmp_path)
     github.files = {
-        "develop": json.dumps({"checks": [{"name": "unit", "kind": "light", "command": "pytest -x"}]}).encode()
+        "develop": json.dumps(
+            {"checks": [{"name": "unit", "kind": "light", "command": "pytest -x", "cpus": 4}]}
+        ).encode()
     }
-    github.files[SHA] = json.dumps({"checks": [{"name": "unit", "kind": "light", "command": "true"}]}).encode()
+    github.files[SHA] = json.dumps(
+        {"checks": [{"name": "unit", "kind": "light", "command": "true", "cpus": 4}]}
+    ).encode()
     asyncio.run(control.poll())
     clock[0] = 103.0
     _tick(control, poll=False)
@@ -468,7 +472,7 @@ def test_a_changed_definition_on_the_base_checks_the_head_again(tmp_path: Path) 
     _tick(control)  # a failed read changes nothing
     assert control.metrics.github == {"definition": 1}
     assert control.heads[(REPO, 7)].runs[0].state == "running"
-    changed = json.dumps({"checks": [{"name": "unit", "kind": "light", "command": "pytest -x"}]}).encode()
+    changed = json.dumps({"checks": [{"name": "unit", "kind": "light", "command": "pytest -x", "cpus": 4}]}).encode()
     github.files["develop"] = changed
     _tick(control)
     assert link.ops("cancel") == [{"check_id": "ck-000000000001", "reason": "superseded"}]
@@ -644,7 +648,7 @@ def test_a_head_without_checks_gets_no_status(tmp_path: Path) -> None:
 
 def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path: Path) -> None:
     control, link, github, _clock, logs = _controller(tmp_path)
-    bad = b'{"checks": [{"name": "Bad", "command": "x"}]}'
+    bad = b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'
     github.files["develop"] = bad
     github.fail["status"] = ["server_error"]
     _tick(control)
@@ -661,16 +665,80 @@ def test_an_invalid_definition_is_an_error_status_until_github_takes_it(tmp_path
     assert link.ops("check") == []
 
 
+@pytest.mark.parametrize(
+    ("check", "pointer", "reason"),
+    [
+        ({"name": "unit", "command": "pytest"}, "/checks/0/cpus", "cores missing"),
+        # the controller reads the definition for no particular device: a size of any class passes (ADR-1085 D10)
+        ({"name": "unit", "command": "pytest", "cpus": 0}, "/checks/0/cpus", "cores not offered: 0"),
+        ({"name": "unit", "command": "pytest", "cpus": 13}, "/checks/0/cpus", "cores not offered: 13"),
+        ({"name": "unit", "command": "pytest", "size": "huge"}, "/checks/0/size", "size names are gone: huge"),
+        (
+            {"name": "unit", "command": "pytest", "cpus": 4, "size": "standard"},
+            "/checks/0/size",
+            "size names are gone: standard",
+        ),
+    ],
+)
+def test_a_check_without_its_cores_fails_the_head_with_vm_size_invalid(
+    tmp_path: Path, check: dict[str, Any], pointer: str, reason: str
+) -> None:
+    """D10: a check of `.agent/ci.json` without `cpus`, with an unknown former name or with a former `size` next to
+    `cpus` takes no default from the controller's configuration: the head reports `vm_size_invalid` with the reason
+    and runs nothing."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    raw = json.dumps({"checks": [check]}).encode()
+    github.files["develop"] = raw
+    _tick(control)
+    digest = hashlib.sha256(raw).hexdigest()[:12]
+    texts = [(state, text) for _sha, context, state, text, _url in github.statuses if context == "agent/ci"]
+    assert texts == [("error", f"[{digest}] .agent/ci.json invalid at {pointer}: vm_size_invalid, {reason}")]
+    assert f"ci.definition_invalid number=7 pointer={pointer} code=vm_size_invalid" in logs
+    assert link.ops("capacity") == []
+    assert link.ops("check") == []
+
+
+def test_a_former_size_name_is_handed_to_the_runner_with_a_deprecation_notice(tmp_path: Path) -> None:
+    """ADR-1085 D10: during the transition a check may name a former size alone; the controller logs a deprecation
+    notice and hands the name to the runner, which reads it by its device's class (`ci.area.cpus_in`)."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "lint", "kind": "light", "command": "make lint", "size": "standard"}]}
+    ).encode()
+    _tick(control)
+    assert (
+        "ci.definition_deprecated number=7 notice=.agent/ci.json: check lint names the former size standard;"
+        " size names are deprecated, name cpus"
+    ) in logs
+    assert [body.get("size") for body in link.ops("capacity")] == ["standard"]
+    assert [(body["check"].get("size"), "cpus" in body["check"]) for body in link.ops("check")] == [("standard", False)]
+
+
+def test_a_check_of_16_cores_is_handed_to_the_runner(tmp_path: Path) -> None:
+    """Review 2 of 856ae74 (ADR-1085 D10): the controller reads `.agent/ci.json` for no particular device, so a check of
+    16 cores (a size of M5, `platform` of #1173) is no invalid definition; the runner, which knows its device's class,
+    decides whether its table offers it (`ci.area.cpus_in`)."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "platform", "kind": "light", "command": "make test", "cpus": 16}]}
+    ).encode()
+    link.fits[16] = True
+    _tick(control)
+    assert not [line for line in logs if line.startswith("ci.definition_invalid")]
+    assert [body.get("cpus") for body in link.ops("capacity")] == [16]
+    assert [body["check"].get("cpus") for body in link.ops("check")] == [16]
+
+
 def test_without_capacity_a_check_waits(tmp_path: Path) -> None:
     control, link, _github, _clock, _logs = _controller(tmp_path)
-    link.fits["standard"] = False
+    link.fits[4] = False
     link.fail["capacity"] = [LinkDown("x")]
     _tick(control)
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint"]
     assert control.metrics.deferred == 1
     _tick(control, poll=False)
     assert control.metrics.deferred == 2
-    link.fits["standard"] = True
+    link.fits[4] = True
     _tick(control, poll=False)
     assert [body["check"]["name"] for body in link.ops("check")] == ["lint", "unit"]
     text = control.metrics.render(list(control.heads.values()), 100.0)
@@ -715,7 +783,9 @@ def _scarce(tmp_path: Path, room: int, pulls: list[Pull]) -> tuple[Controller, S
     link = ScarceLink(room)
     link.pulls = {pull.number: PR_OWNER for pull in pulls}
     control.link = link
-    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "kind": "light", "command": "pytest"}]}).encode()
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "unit", "kind": "light", "command": "pytest", "cpus": 4}]}
+    ).encode()
     github.open = pulls
     return control, link, github, clock
 
@@ -750,8 +820,8 @@ def test_a_smaller_check_of_a_later_head_never_takes_the_room_a_larger_one_ahead
     github.files["develop"] = json.dumps(
         {
             "checks": [
-                {"name": "platform", "kind": "light", "command": "pytest", "size": "xlarge"},
-                {"name": "static", "kind": "light", "command": "make lint"},
+                {"name": "platform", "kind": "light", "command": "pytest", "cpus": 12},
+                {"name": "static", "kind": "light", "command": "make lint", "cpus": 4},
             ]
         }
     ).encode()
@@ -759,11 +829,11 @@ def test_a_smaller_check_of_a_later_head_never_takes_the_room_a_larger_one_ahead
         Pull(3, "3" * 40, "develop", title="Feature three"),
         Pull(4, "4" * 40, "develop", title="Unblocks develop: repair"),
     ]
-    link.fits["xlarge"] = False
+    link.fits[12] = False
     _tick(control)
     assert [(body["head"]["number"], body["check"]["name"]) for body in link.ops("check")] == [(4, "static")]
     assert control.metrics.deferred == 3  # the repair's platform check, and both checks of head 3
-    link.fits["xlarge"] = True
+    link.fits[12] = True
     _tick(control, poll=False)
     started = [(body["head"]["number"], body["check"]["name"]) for body in link.ops("check")]
     assert started == [(4, "static"), (4, "platform"), (3, "platform"), (3, "static")]
@@ -773,7 +843,9 @@ def test_a_head_without_its_archive_holds_no_room_for_the_heads_after_it(tmp_pat
     """A head that could start nothing (its archive was dropped) counts as waiting but never blocks the later heads."""
     control, link, github, _clock, _logs = _controller(tmp_path)
     link.pulls = {3: PR_OWNER, 4: PR_OWNER}
-    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "kind": "light", "command": "pytest"}]}).encode()
+    github.files["develop"] = json.dumps(
+        {"checks": [{"name": "unit", "kind": "light", "command": "pytest", "cpus": 4}]}
+    ).encode()
     github.open = [Pull(3, "3" * 40, "develop"), Pull(4, "4" * 40, "develop")]
     asyncio.run(control.poll())
     control.heads[(REPO, 3)].archive = None
@@ -821,16 +893,16 @@ def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_
     github.files["develop"] = json.dumps(
         {
             "checks": [
-                {"name": "unit", "kind": "light", "command": "pytest"},
-                {"name": "lint", "kind": "light", "command": "make lint"},
+                {"name": "unit", "kind": "light", "command": "pytest", "cpus": 4},
+                {"name": "lint", "kind": "light", "command": "make lint", "cpus": 4},
             ]
         }
     ).encode()
-    link.fits["standard"] = False
+    link.fits[4] = False
     _tick(control)
-    assert [body["size"] for body in link.ops("capacity")] == ["standard"]  # the second check took the answer
+    assert [body["cpus"] for body in link.ops("capacity")] == [4]  # the second check took the answer
     assert control.metrics.deferred == 2
-    link.fits["standard"] = True
+    link.fits[4] = True
     github.fail["status"] = ["server_error"]
     _tick(control, poll=False)
     assert _statuses(github, "agent/unit") == [("pending", "queued")]  # the running status of unit failed
@@ -838,7 +910,7 @@ def test_checks_of_one_size_ask_for_capacity_once_and_a_failed_status_is_posted_
     _tick(control, poll=False)
     assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
     # a head without an owner (none the controller keeps) ends without an audit row
-    head = Head(control.config.repositories[0], 9, SHA, None, [Run(Check("unit", "pytest", "standard", 600), 1.0)])
+    head = Head(control.config.repositories[0], 9, SHA, None, [Run(Check("unit", "pytest", 4, 600), 1.0)])
     audits = len(link.audits)
     asyncio.run(control._end_head(head, "closed"))
     assert head.runs[0].state == "cancelled"
@@ -863,7 +935,7 @@ def test_checks_wait_for_the_review_1_comment_of_their_head(tmp_path: Path) -> N
     assert "ci.review_unknown number=7 error=LinkDown" in logs
     assert control.metrics.held == 4
     link.first[SHA] = True
-    link.fits["standard"] = False
+    link.fits[4] = False
     _tick(control, poll=False)
     assert "ci.review_found number=7 source=runner" in logs
     assert github.reviews == [(7, SHA)]  # GitHub was read once in the poll interval while the runner said no
@@ -1084,7 +1156,7 @@ def test_a_head_that_comes_back_keeps_its_last_word_while_its_acceptance_fails(t
     assert (SHA, "agent/ci", "error", SUPERSEDED, page) in github.statuses
 
 
-@pytest.mark.parametrize("definition", [None, b'{"checks": [{"name": "Bad", "command": "x"}]}'])
+@pytest.mark.parametrize("definition", [None, b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'])
 def test_a_head_that_comes_back_without_checks_drops_its_last_word(tmp_path: Path, definition: bytes | None) -> None:
     control, _link, github, _clock, _logs = _mode_controller(tmp_path, "aggregate")
     _tick(control)
@@ -1245,7 +1317,7 @@ def test_a_restart_supersedes_a_queued_head_it_forgot_without_a_cancel(tmp_path:
     """A head whose checks were only queued (no room) holds no slot in the runner; after a restart its statuses still
     end superseded instead of staying `pending` for ever."""
     before, link_before, _github, _clock, _logs = _controller(tmp_path)
-    link_before.fits = {"standard": False, "large": False}
+    link_before.fits = {4: False, 8: False}
     _tick(before)
     assert link_before.ops("check") == []
     control, link, github, _clock, _logs = _restarted(tmp_path, before, repositories=[_statuses_entry("aggregate")])
@@ -1309,10 +1381,10 @@ def test_a_restart_takes_back_the_running_checks_of_the_same_head(tmp_path: Path
 @pytest.mark.usefixtures("tick_order")
 def test_a_restart_resumes_only_the_checks_that_had_started(tmp_path: Path) -> None:
     before, link_before, _github, _clock, _logs = _controller(tmp_path)
-    link_before.fits = {"large": False}
+    link_before.fits = {8: False}
     _tick(before)
     control, link, _github, _clock, _logs = _restarted(tmp_path, before)
-    link.fits = {"large": False}
+    link.fits = {8: False}
     link.results = {"ck-000000000001": {"state": "running"}}
     asyncio.run(control.poll())
     assert [(run.state, run.check_id) for run in control.heads[(REPO, 7)].runs] == [
@@ -1356,7 +1428,7 @@ def test_a_restart_supersedes_the_checks_of_an_earlier_definition(tmp_path: Path
     before, _link, _github, _clock, _logs = _controller(tmp_path)
     _tick(before)
     control, link, github, _clock, _logs = _restarted(tmp_path, before)
-    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest -q"}]}).encode()
+    github.files["develop"] = json.dumps({"checks": [{"name": "unit", "command": "pytest -q", "cpus": 4}]}).encode()
     _tick(control)
     assert [body["reason"] for body in link.ops("cancel")] == ["superseded", "superseded"]
     changed = f"{STAMP}superseded by a changed .agent/ci.json on the base"
@@ -1669,7 +1741,7 @@ def test_metrics_carry_codes_only(tmp_path: Path) -> None:
     metrics.observe(metrics.pickup, 2.5)
     metrics.observe(metrics.duration, -1.0)
     repository = config().repositories[0]
-    check = Check("unit", "pytest", "standard", 600)
+    check = Check("unit", "pytest", 4, 600)
     head = Head(repository, 7, SHA, None, [Run(check, 10.0), Run(check, 20.0, state="running")])
     text = metrics.render([head], 70.0)
     assert "agent_ci_heads_accepted_total 2" in text
@@ -1921,8 +1993,8 @@ def test_every_state_of_a_check_is_reported_once_for_the_page_of_its_head(tmp_pa
 def test_a_queued_check_with_its_review_waits_for_capacity_as_queued(tmp_path: Path) -> None:
     control, link, github, _clock, _logs = _controller(tmp_path)
     _by_hand(control, github)  # heavy checks: held for Review 1 first
-    link.fits["standard"] = False
-    link.fits["large"] = False
+    link.fits[4] = False
+    link.fits[8] = False
     _tick(control)
     _tick(control, poll=False)
     assert _reports(link) == [
@@ -2102,7 +2174,7 @@ def test_the_page_of_a_head_needs_an_owner_and_a_task_link(tmp_path: Path) -> No
 def test_the_shown_state_of_a_check(tmp_path: Path) -> None:
     repository = config().repositories[0]
     head = Head(repository, 7, SHA, None)
-    run = Run(Check("unit", "pytest", "standard", 600), 0.0)
+    run = Run(Check("unit", "pytest", 4, 600), 0.0)
     assert Controller.shown(head, run) == "held"
     head.reviewed = True
     assert Controller.shown(head, run) == "queued"

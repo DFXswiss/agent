@@ -82,7 +82,7 @@ from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreach
 from agent_runner.model import access, orders
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, harness, records
-from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice
+from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice, workgroup_cpus
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
@@ -156,6 +156,8 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         owner_id=session.owner_id or "",
         model_access_pref=session.model_access or "auto",
         model_id_pref=model,
+        # the size of a new VM: the hub's `vm_cpus` of the listed sessions of its workgroup
+        vm_cpus=workgroup_cpus(env.desired, session.wg_id),
         model_required=required,
         # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
         access=orders.remembered(env.context, session.id),

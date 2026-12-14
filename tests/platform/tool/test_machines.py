@@ -99,6 +99,21 @@ def test_the_owners_test_run_and_a_lost_one() -> None:
     assert (large["size"], large["cpus"], large["memory_mib"]) == ("large", None, None)
 
 
+def test_a_run_and_a_vm_of_the_packages_name_their_cores() -> None:
+    """VM packages (owner rule of 2026-12-14): a record written since names its cores, memory and disk and no size
+    name; the reader shows them without the hub's `sizes`."""
+    packaged = {key: value for key, value in run("tr-00000000000a").items() if key != "size"}
+    packaged.update(cpus=6, memory_mib=12288, disk_gib=100)
+    [row] = machines.machines([(at(5), packaged)], [], [], NOW_MS, sizes={})["test_runs"]
+    assert (row["size"], row["cpus"], row["memory_mib"]) == (None, 6, 12288)
+    vm = "wvm-0000000c"
+    plain = {key: value for key, value in state(vm, "created", 10).items() if key != "size"}
+    plain.update(cpus=2, memory_mib=4096)
+    found = machines.machines([], [(at(9), job("j-00000000000c", vm, 9))], [(at(10), plain)], NOW_MS, sizes={})
+    [first] = found["jobs"]
+    assert (first["size"], first["cpus"], first["memory_mib"]) == (None, 2, 4096)
+
+
 def test_jobs_wait_for_their_vm_only_once() -> None:
     vm, other, waiting, failed = "wvm-0a1b2c3d", "wvm-0000000b", "wvm-0000000c", "wvm-0000000d"
     states = [

@@ -168,8 +168,14 @@ export function subjectOf(type: string, params: Readonly<Record<string, unknown>
   }
   if (type === 'subagent.stop') return text(params.session_id);
   if (type === 'task.set_title') return text(params.title);
-  // ADR-390: a request for a command gets the size its script declares, not `size`
-  if (type === 'workvm.request') return commandOf(params) ?? text(params.size) ?? 'standard';
+  // ADR-390 and the VM packages (owner rule of 2026-12-14): a request names its cores (`cpus`) or a command whose
+  // script declares them; the `size` of an older request is history
+  if (type === 'workvm.request') {
+    // what the request named, shown as it is (the hub decided whether it was a size on offer)
+    const cores = Number.isSafeInteger(params.cpus) && (params.cpus as number) > 0 ? `${params.cpus} CPU` : null;
+    const command = commandOf(params);
+    return command !== null && cores !== null ? `${cores}: ${command}` : (command ?? cores ?? text(params.size));
+  }
   if (type === 'workvm.release') return text(params.scope) ?? 'task';
   if (type === 'mac.request') return text(params.purpose);
   if (type === 'mac.release') return text(params.scope) ?? 'task';

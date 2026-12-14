@@ -1033,8 +1033,8 @@ def test_fix_conflicts_chooses_the_task(tool: Tool, hub: HubFake, account: User)
     elsewhere = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--task", other, "--anyway")[1]
     assert (elsewhere["reason"], elsewhere["tasks"]) == ("linked_elsewhere", [task])
     # linked in two workgroups to two tasks: the task must be named
-    team = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
-    second_wg = str(tool.run("wg", "create", "--org", team, "--name", "Research")[1]["wg_id"])
+    team = str(tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["org_id"])
+    second_wg = str(tool.run("wg", "create", "--session-vm-cpus", "4", "--org", team, "--name", "Research")[1]["wg_id"])
     second = new_task(tool, second_wg, "Second")
     device_link(hub, account, second, "Octo/Repo", 5)
     ambiguous = tool.run("pr", "fix-conflicts", "Octo/Repo#5", "--anyway")[1]

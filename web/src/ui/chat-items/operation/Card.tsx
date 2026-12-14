@@ -33,8 +33,16 @@ import { TriggeredBy } from '../../task-tabs/people';
 import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { useKeyedText } from '../../work/TaskName';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/testrun';
+
+/** The task a succeeded `person.request` captured (its verified result), else '' (no task). */
+export function capturedTask(view: OperationView): string {
+  if (view.type !== 'person.request' || view.result.status !== 'verified') return '';
+  const id = view.result.value.result?.task_id;
+  return typeof id === 'string' ? id : '';
+}
 
 export const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'github.list_repositories',
@@ -310,6 +318,9 @@ export function CardBody({
   const { t, error } = useI18n();
   const typeLabel = useTypeLabel();
   const renamed = view.type === 'task.set_title';
+  // the one task a card names - the task a person request captured (ADR-351) - by its key before its title while work
+  // management is on and the store holds its row (ADR-906 section 2; WM-06); the subject as before otherwise
+  const subject = useKeyedText(capturedTask(view), view.subject ?? '');
   return (
     <div
       className="flex flex-col gap-1"
@@ -332,7 +343,7 @@ export function CardBody({
       </div>
       {view.subject !== null && (
         <p className="break-all text-sm" data-testid="operation.subject">
-          <LinkedText text={view.subject} />
+          <LinkedText text={subject} />
         </p>
       )}
       {view.facts.length > 0 && (

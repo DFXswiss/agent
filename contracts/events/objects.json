@@ -4112,12 +4112,14 @@
           "$ref": "../ops/objects.json#/$defs/workvm_scope"
         },
         "size": {
-          "$ref": "../ops/objects.json#/$defs/workvm_size"
+          "$ref": "../ops/objects.json#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
         },
         "cpus": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 64
+          "maximum": 64,
+          "description": "the VM's cores; a VM of the packages has 1 to 12 and 2048 MiB per core (13-work-vm.md section 2), a record of an older size may name more"
         },
         "memory_mib": {
           "type": "integer",
@@ -4178,7 +4180,6 @@
         "workvm_id",
         "state",
         "scope",
-        "size",
         "cpus",
         "memory_mib",
         "disk_gib",
@@ -4223,7 +4224,12 @@
           "maxLength": 4096
         },
         "size": {
-          "$ref": "../ops/objects.json#/$defs/workvm_size"
+          "$ref": "../ops/objects.json#/$defs/workvm_size",
+          "description": "a size of a record written before the VM packages: history only, never written into a new record"
+        },
+        "cpus": {
+          "$ref": "../common.json#/$defs/vm_cpus",
+          "description": "the packages of the run's VM (1 CPU core and 2 GiB RAM each, 13-work-vm.md section 2); a record names cpus or, written before the packages, size"
         },
         "state": {
           "$ref": "../ops/objects.json#/$defs/test_run_state"
@@ -4283,7 +4289,6 @@
         "kind",
         "command",
         "cwd",
-        "size",
         "state",
         "exit_code",
         "started_at",

@@ -43,6 +43,7 @@ import {
   part,
   preview,
   ranked,
+  requests,
   section,
   totals,
   variant,
@@ -428,6 +429,68 @@ describe('the answer', () => {
     ]);
     body.general.preview.lines[0].held = 'x';
     expect(parseSummary(body).general!.preview.held.get('workspace:claude')).toEqual([]);
+  });
+
+  it('reads the held subscriptions with and without the keys the hub names (the page lists them by their need)', () => {
+    // the good answer with its token file refused by the provider (state `blocked`), as the hub sends it: not usable
+    // without a release (`other`, 0 %), no next release; it counts at now and leaves the line just after now (the
+    // usable one alone, 40 %, 100 % after its week resets), named in `held` by its key
+    const body = copy();
+    const file = body.general.subscriptions.find((found: { key: string }) => found.key === 'operator:team-a');
+    Object.assign(file, {
+      state: 'other',
+      release: null,
+      figure: figure(0, false, null),
+      entry: entry('team-a', { state: 'blocked', used_percent: 100, fetched_at: iso(NOW) }),
+    });
+    for (const totals_ of [body.general.sections[0], body.general.sections[0].groups[0]]) totals_.next_release = null;
+    const held = { reason: 'blocked', count: 1, subscriptions: ['operator:team-a'] };
+    const line = {
+      category: 'workspace',
+      provider: 'claude',
+      values: [20, 40, 100, 100],
+      milestones: [
+        { mark: 50, at: iso(NOW + DAY) },
+        { mark: 75, at: iso(NOW + DAY) },
+        { mark: 100, at: iso(NOW + DAY) },
+      ],
+      held: [held],
+    };
+    body.general.preview = preview(NOW, [line], [NOW, NOW + 1, NOW + DAY, NOW + 7 * DAY]);
+    // the chart's preview of a range of 7 days: the same
+    body.general.ahead = structuredClone(body.general.preview);
+    const found = parseSummary(body).general!;
+    expect(found.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
+    expect(found.ahead!.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
+    // an older hub names no keys
+    body.general.preview.lines[0].held = [{ reason: 'blocked', count: 1 }];
+    expect(parseSummary(body).general!.preview.held.get('workspace:claude')).toEqual([{ reason: 'blocked', count: 1 }]);
+  });
+
+  it('reads the keys of the subscriptions the hub names as asking the user to act, none from an older hub', () => {
+    const body = copy();
+    // an older hub sends no `owner_requests`
+    expect(parseSummary(body).asking).toBeNull();
+    // the record whose need names a blocker (the token file can be read: it asks nobody)
+    body.owner_requests = requests([id(1)]);
+    expect(parseSummary(body).asking).toEqual([id(1)]);
+    body.owner_requests = requests([]);
+    expect(parseSummary(body).asking).toEqual([]);
+    // a malformed one names none: no object, no list, a count that is not their number, a key that is no text
+    for (const value of [
+      'x',
+      { count: 0 },
+      { count: 0, subscriptions: 'x' },
+      { count: 2, subscriptions: [id(1)] },
+      { count: 1, subscriptions: [5] },
+    ]) {
+      body.owner_requests = value;
+      expect(parseSummary(body).asking).toBeNull();
+    }
+    // an answer of one variant (SUB-VARIANT) names them as well
+    body.owner_requests = requests([id(1)]);
+    body.fable = null;
+    expect(parseSummary(body)).toMatchObject({ asking: [id(1)], fable: null });
   });
 
   it('leaves a malformed subscription out', () => {

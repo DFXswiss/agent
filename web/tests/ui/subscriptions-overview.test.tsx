@@ -17,6 +17,7 @@ import { T0 } from '../core/log/world';
 import {
   account as sub,
   answer,
+  asked,
   factor,
   figure,
   headline,
@@ -385,9 +386,13 @@ describe('My subscriptions: the landing page', () => {
     expect(state(3)).toHaveTextContent(/^Login needed$/);
     expect(state(3)).toHaveAttribute('data-tone', 'bad');
     expect(within(row(id(3))).queryByTestId('subscriptions.row.bar')).toBeNull();
-    expect(within(row(id(3))).getByTestId('subscriptions.row.when')).toBeEmptyDOMElement();
+    // why, in place of the time: the cause of the hub's `need`
+    expect(within(row(id(3))).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login has ended$/);
     expect(state(4)).toHaveTextContent(/^Login being renewed$/);
     expect(state(4)).toHaveAttribute('data-tone', 'busy');
+    expect(within(row(id(4))).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^the provider refuses the login$/,
+    );
     expect(state(5)).toHaveTextContent(/^no data$/);
     expect(state(6)).toHaveTextContent(/^not measured yet$/);
     expect(state(7)).toHaveTextContent(/^not measured yet$/);
@@ -412,7 +417,7 @@ describe('My subscriptions: the landing page', () => {
     expect(within(flow).getByRole('heading', { level: 2 })).toHaveTextContent('Night');
   });
 
-  it('shows at most three that need an action in the open, the further ones in the closed list', async () => {
+  it('shows at most three that need an action in the open, the further ones behind the closed line of the same list', async () => {
     const t = await world();
     const numbers = [1, 2, 3, 4, 5];
     // five subscriptions whose login expired without a mailbox: each asks its owner, "Log in now"
@@ -421,14 +426,16 @@ describe('My subscriptions: the landing page', () => {
     for (const n of numbers) await serve(t, n, `Expired ${n}`);
     const subs = numbers.map((n) => sub(id(n), { measured_at: iso(FRESH), unreadable: true }));
     t.client.on(SUMMARY, () =>
-      answer(
+      // the hub names all five (`owner_requests`)
+      asked(
         NOW,
+        numbers.map(id),
         variant(NOW, subs, {
           sections: [
             section(
               'workspace',
-              numbers.map((n) => part(id(n), null, 'unmeasured')),
-              { counted: 5, usable: 0 },
+              numbers.map((n) => part(id(n), null, 'unreadable')),
+              { counted: 5, usable: 0, unreadable: 5 },
             ),
           ],
         }),
@@ -438,13 +445,16 @@ describe('My subscriptions: the landing page', () => {
     await screen.findByTestId('subscriptions.acting');
     const open = keys('subscriptions.acting.list');
     expect(open).toHaveLength(3);
-    // the figure counts every one
+    // the figure counts every one; no other subscription is listed, so there is no closed list of the others
     expect(figureOf('asking')).toHaveTextContent('Action needed5');
-    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (2)');
-    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
-    expect(address(router)).toBe('/subscriptions?list=1');
-    const closed = keys();
+    expect(screen.queryByTestId('subscriptions.rows')).toBeNull();
+    expect(screen.getByTestId('subscriptions.acting.more.toggle')).toHaveTextContent('Show the other waiting ones (2)');
+    fireEvent.click(screen.getByTestId('subscriptions.acting.more.toggle'));
+    expect(address(router)).toBe('/subscriptions?waiting=1');
+    const closed = keys('subscriptions.acting.rest');
     expect(closed).toHaveLength(2);
+    // two behind the line, fewer than its ten: no way to a list of all of them
+    expect(screen.queryByTestId('subscriptions.acting.show-all')).toBeNull();
     expect(new Set([...open, ...closed])).toEqual(new Set(numbers.map(id)));
     for (const key of closed) expect(within(row(key!)).getByTestId('subscriptions.row.login')).toBeInTheDocument();
   });

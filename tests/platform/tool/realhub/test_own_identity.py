@@ -67,7 +67,9 @@ def test_an_agent_converts_itself_once_its_account_has_a_passkey(
 def test_an_agent_leaves_every_log_when_it_revokes_itself(real: RealHub) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
     revoked = run_ok(ada.tool, "agents", "revoke", "--id", ada.agent_id)
     assert (revoked["this_agent_revoked"], revoked["agent_id"]) == (True, ada.agent_id)
     assert {item["org_id"] for item in revoked["left"]} >= {org}
