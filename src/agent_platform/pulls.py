@@ -663,7 +663,11 @@ def pr_show(
         "repo": repo,
         "number": number,
         "links": links,
-        "involved": {**involved, "tasks": _with_urls(account, found["tasks"])},
+        "involved": {
+            **involved,
+            "tasks": _with_urls(account, found["tasks"]),
+            "entries": _with_urls(account, found["entries"]),
+        },
         "unverified": found["unverified"],
     }
     kept = next((link["watch"] for link in links if link.get("watch") is not None), None)
