@@ -2072,7 +2072,7 @@ class _Handler(DoubleHandler):
             error = {"type": "NOT_FOUND", "path": ["repository", "pullRequest"], "message": message}
             return 200, {"data": {"repository": {"pullRequest": None}}, "errors": [error]}, []
         mergeable, state = render.mergeability(repo, pull, repo.read_mergeability(pull))
-        head, base, _changes, _commits = render.pull_changes(repo, pull)
+        head, _base, _changes, _commits = render.pull_changes(repo, pull)
         token, errors = call.the_token, []
         commit: dict[str, Any] = {"oid": head}
         path = ["repository", "pullRequest", "commits", "nodes", 0, "commit"]
@@ -2104,7 +2104,7 @@ class _Handler(DoubleHandler):
             "headRefName": pull.head,
             "headRefOid": head,
             "baseRefName": pull.base,
-            "baseRefOid": base,
+            "baseRefOid": repo.recorded_base(pull),
             "commits": {"nodes": [{"commit": commit}] if head else []},
         }
         answer: dict[str, Any] = {"data": {"repository": {"pullRequest": node}}}
@@ -2174,7 +2174,7 @@ class _Handler(DoubleHandler):
         earlier = pull.mergeable_for if stale else None
         known = True if earlier is not None else repo.read_mergeability(pull)
         mergeable, _state = render.mergeability(repo, pull, known, None if earlier is None else earlier[1])
-        head, base, changes, _commits = render.pull_changes(repo, pull)
+        head, _base, changes, _commits = render.pull_changes(repo, pull)
         source = pull.source or repo
         head_tip, base_tip = source.branch(pull.head), repo.branch(pull.base)
         merged = pull.merged_at is not None
@@ -2189,7 +2189,7 @@ class _Handler(DoubleHandler):
             "headRepository": {"nameWithOwner": source.full_name},
             "headRef": None if head_tip is None else {"target": {"oid": head_tip}},
             "baseRefName": pull.base,
-            "baseRefOid": base,
+            "baseRefOid": repo.recorded_base(pull),
             "baseRef": None if base_tip is None else {"target": {"oid": base_tip}},
             # GitHub's GraphQL answers an empty text as "" (REST as null) and the author's kind as its type name
             "title": pull.title,
