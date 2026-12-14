@@ -2067,11 +2067,18 @@ class Controller:
         check with an open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label
         `ci` - queued, or stopped by `_pause` - is queued to start again. A check that ended is not started twice,
         except one that ended `error` (a fault of the platform, never `failure` or `success`): a new command that names
-        it orders it again (`_order_again`); a handled command is never applied again (`_orders`), so a replay does
-        not."""
+        it orders it again (`_order_again`), also one whose `error` end is still held while the hub's schedule is not
+        known (`Run.unjudged`): that end is audited first (`_take_end`), then the command runs it again; a handled
+        command is never applied again (`_orders`), so a replay does not."""
         for run in head.runs:
             named = run.check.name in head.orders or (run.check.heavy and ALL_HEAVY in head.orders)
-            if named and run.state == "error":
+            if named and run.unjudged is not None:
+                # the person's command decides now: the held `error` end is audited as it ended (Review 1 at 0daf1b72
+                # of #1061), never judged by the schedule, and the check runs again under its next key
+                answer, run.unjudged, run.unjudged_since = run.unjudged, None, None
+                await self._take_end(head, run, answer)
+                self._order_again(head, run)
+            elif named and run.state == "error":
                 self._order_again(head, run)
             if named and run.state not in FINAL:
                 run.ordered = True
@@ -2365,6 +2372,12 @@ class Controller:
             reason = answer.get("reason") if isinstance(answer.get("reason"), str) else "unknown"
             run.want = ("pending", f"ended ({reason}), waiting for the retry schedule")
             return
+        await self._take_end(head, run, answer)
+        self._again(head, run)
+
+    async def _take_end(self, head: Head, run: Run, answer: Mapping[str, Any]) -> None:
+        """Take the end of a check as the runner answered it: its state, reason and status, the metrics, the log
+        `ci.check_ended` and the audit row `ended` (once per run, `Run.audited`)."""
         state = str(answer.get("state"))
         reason = answer.get("reason") if isinstance(answer.get("reason"), str) else None
         duration = answer.get("duration_ms")
@@ -2383,7 +2396,6 @@ class Controller:
             workvm_id=workvm if isinstance(workvm, str) else None,
             job_id=job if isinstance(job, str) else None,
         )
-        self._again(head, run)
 
     @staticmethod
     def _name_attempts(run: Run) -> None:

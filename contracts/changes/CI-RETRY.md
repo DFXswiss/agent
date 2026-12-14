@@ -27,7 +27,8 @@ device's desired state").
   contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses `not_ready`
   (not known yet), and the controller then judges no `error` end of a light check until the answer is known - its
   status meanwhile `pending` "ended (REASON), waiting for the retry schedule", at most 300 s (`UNJUDGED_KEEP_S`),
-  then it is judged as without a schedule. An older runner answers `unknown_op`; the controller then repeats nothing.
+  then it is judged as without a schedule; a person's new command that names such a check meanwhile audits the held
+  end as it ended and runs the check again under its next key. An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
   status; after the last run its `error` names the attempts ("... after M attempts"). The ledger keeps the count of
   each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the contract's 3600 s from a

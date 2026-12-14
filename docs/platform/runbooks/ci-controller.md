@@ -746,7 +746,8 @@ the status reads `pending` "ended (vm_lost), waiting for the retry schedule" (th
 Once the runner has its device state the end is judged by the hub's schedule; after 300 s without one
 (`UNJUDGED_KEEP_S`, log `ci.check_unjudged_ended number=<n> check=<name>`) it is judged as without a schedule and ends
 `error` - a runner that has no device state that long is not reaching the hub (check its log and the hub), and a new
-command runs the check again.
+command runs the check again. A new command that names the check while its end is still held does not wait: the held
+end is audited as it ended and the check runs again under its next key (`ci.check_ordered_again`).
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

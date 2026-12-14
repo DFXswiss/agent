@@ -634,6 +634,57 @@ def test_a_new_command_runs_a_check_that_ended_in_an_error_again(tmp_path: Path)
     assert len(link.ops("check")) == 3
 
 
+@pytest.mark.parametrize(
+    ("schedule", "late", "later"),
+    [(None, 1, 10.0), (SCHEDULE, 1_000, UNJUDGED_KEEP_S + 10.0)],
+    ids=["schedule-none", "limit-passed"],
+)
+def test_a_new_command_runs_a_light_check_whose_error_end_is_held_again(
+    tmp_path: Path, schedule: dict[str, Any] | None, late: int, later: float
+) -> None:
+    """Review 1 at 0daf1b72 of #1061: a light check ended `error` while the runner had no device state yet, so its end
+    is held (`Run.unjudged`); a person's new command that names it decides: the held end is audited once as it ended,
+    and the check runs again under its next key - also when the hub's schedule then comes as none, or the limit of the
+    held end passes, either of which would judge it final and leave the command unapplied."""
+    control, link, github, clock, logs = _scene(tmp_path, schedule)
+    orders: list[Order] = []
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    control.commands = commands
+    _started(control, link, github, clock)
+    held = LateLink(schedule, late=late)
+    held.results, held.next_check = link.results, link.next_check
+    held.audits = link.audits
+    control.link = held
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "ended (vm_lost), waiting for the retry schedule")
+    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    clock[0] += 10.0
+    _tick(control)  # the command is read: the held end is audited, the check queued under its next key
+    clock[0] += later
+    _tick(control, poll=False)
+    keys = [body["key"] for body in held.ops("check")]
+    assert keys == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
+    ended = [
+        audit["detail"]
+        for audit in held.audits
+        if audit["detail"]["stage"] == "ended" and audit["detail"]["reason"] == "vm_lost"
+    ]
+    assert len(ended) == 1  # the held end of `unit`, audited once
+    assert ended[0]["result"] == "error"  # as it ended
+    assert any(line == "ci.check_ordered_again number=7 check=unit" for line in logs)
+    held.finish("ck-000000000003")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1][0] == "success"
+
+
 @pytest.mark.parametrize("state", ["failed", "passed", "timed_out"])
 def test_a_new_command_never_runs_a_failure_or_a_success_again(tmp_path: Path, state: str) -> None:
     control, link, github, clock, orders = _ordered(tmp_path)
