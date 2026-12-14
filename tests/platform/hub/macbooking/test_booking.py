@@ -535,6 +535,32 @@ def test_the_hubs_expiry_of_the_creating_request_voids_the_booking(
     assert [row[0] for row in bookings(bill)] == ["void", "pending"]
 
 
+def test_the_expiry_voids_every_pending_booking_also_past_a_full_batch(
+    bill: Bill, ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene(bill)
+    _task, first = bill.meter.session()
+    ask(ops, first)  # the booking of this workgroup, pending on its mac.request
+    # a pending booking of another workgroup, created by another operation that expires with it
+    other, _answer = ops.decide(first)
+    foreign = store.Session(
+        id=UUID(new_id()),
+        task_id=UUID(new_id()),
+        wg_id=UUID(new_id()),
+        org_id=UUID(new_id()),
+        device_id=UUID(bill.device.id),
+    )
+    with bill.hub.pool.connection() as connection, connection.transaction():
+        store.book(connection, foreign, duration=timedelta(hours=1), now=bill.hub.clock(), operation=UUID(other))
+    assert [row[0] for row in bookings(bill)] == ["pending", "pending"]
+    bill.hub.clock.advance(30 * 60)
+    monkeypatch.setattr(jobs, "BATCH", 1)
+    assert jobs.expire(ops.hub.app.state.hub) >= 2
+    # one booking per pass of the sweep: the full batch repeats it until both are void
+    assert [row[0] for row in bookings(bill)] == ["void", "void"]
+    assert jobs.void_bookings(ops.hub.app.state.hub) == 0
+
+
 def test_a_request_that_takes_a_members_pending_booking_counts_its_duration_from_the_start(
     bill: Bill, ops: Ops
 ) -> None:
