@@ -295,6 +295,7 @@ type and code; parameters and results stay sealed.
   Rejected.
 - Rebase onto the base with a forced update: forbidden by A2.
 - A plaintext pull-request table: violates the zero-knowledge hub (ADR-003).
+  Changed by rule E-83 (2026-12-14) for the core repositories: the hub keeps such a table for them ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   An encrypted per-workgroup event
   stream: more than the button needs (§11 Punkt 7).
 - The client reading pull-request results from all task events: does not cover linked foreign pull requests and

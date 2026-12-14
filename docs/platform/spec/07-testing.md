@@ -971,11 +971,18 @@ starts only the jobs that decide something about it: `platform-static`, which th
 `platform-pr-check`, one job of seconds.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
-`scripts/affected_tests.py`, #621) selects all twenty-eight shards, the guest tests and the whole gate for an event that
-is no pull request; the shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured
-worker-seconds of `tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen,
-0.745 s per worker-second, within the 390 s a 9-minute job leaves after its setup), and `combine` checks that every
-module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces 100 %.
+`scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
+pull request.
+The shards deal out the test files by their measured seconds (`SHARD_SECONDS`, 490 measured worker-seconds of
+`tests/platform/shard_seconds.json`, at most about 365 s of tests on the slowest GitHub runner seen, 0.745 s per
+worker-second, within the 390 s a 9-minute job leaves after its setup).
+`plan` computes their count on every run, the fewest that keep each within that limit, a file the table lacks at the
+shard plugin's default (`whole_suite_shards`, at most `MAX_SHARDS`), so new test files raise it without a change of
+the scripts.
+A test file that alone holds more than the limit runs in a shard of its own, and the log of `plan` names it to be split
+(ADR-552).
+`combine` checks that every module of the gate is in the coverage data (`scripts/ci_plan.py measured`) and enforces
+100 %.
 A manual run of `test`
 runs the four legacy shards, `timing` and `pytest` with `fail_under`.
 The selection of `plan` for a pull request (the
@@ -991,7 +998,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands
 - Workflow: `platform-runner.yml`
   - Trigger: manual on any branch only (ADR-863)
-  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: twenty-eight shards of `tests/platform` (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
+  - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
     the macOS code paths run on Linux with injected tools

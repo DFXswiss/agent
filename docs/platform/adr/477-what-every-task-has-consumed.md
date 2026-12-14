@@ -68,6 +68,7 @@ Nothing summed a task, and nothing survived the retention.
   session.
   Since rule [E-66](../KONZEPT.md#e-66) (2026-12-08) pruning moves the samples into
   `hub.metric_sample_removed` instead of deleting them ([ADR-111](111-bounded-hub-storage.md) §7).
+  Since 2026-12-14 pruning deletes them without a copy again (ADR-111 addendum 2026-12-14); the fold above runs first, so the totals are unchanged.
   The first pass
   after the update folds every rollup still kept (up to 90 days back); older history is gone and stays not measured.
 - **Live.**

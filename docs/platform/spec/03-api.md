@@ -698,7 +698,7 @@ New audit actions: `auth.method_add`,
   - Right: task:write
   - Request → Response: `{chunks,size,digest}` → `{completed_at,replayed}`: the caller's upload of the workgroup (`404 not_found` for another workgroup or none, `403 forbidden` for another uploader) becomes `complete` when `chunks` is the number of stored chunks with the indexes `0..chunks-1`,
     `size` their sealed bytes and `digest` the digest over their SHA-256 in index order (`400 request_invalid` at the field); audit `attachment.stored {chunks,size}`; the same values again `replayed: true`, other values after the commit `409 id_conflict`.
-    An upload without a chunk for 6 h is removed (job `attachments.expire`; its rows move to `attachment_object_removed` / `attachment_chunk_removed`, E-66)
+    An upload without a chunk for 6 h is removed (job `attachments.expire`; the object moves to `attachment_object_removed`, E-66; its chunks are deleted without a copy since 2026-12-14, ADR-111 addendum 2026-12-14)
 - Endpoint: `GET /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` **(new, ATT-01)**
   - Right: wg:read
   - Request → Response: → `{ct}` of a chunk of a **complete** attachment of the workgroup; read log `read.workgroup.attachment.chunk`; an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`.
@@ -762,6 +762,23 @@ New audit actions: `auth.method_add`,
     Both lists are in the order of the request.
     In the sealed text a mention is written `@[<name>](user:<user id>)`; the hub never sees it.
     `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader without `task:write`
+- Endpoint: `GET /v1/tasks/{task}/worklogs?before&limit` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:read
+  - Request → Response: → `{worklogs:[work_log],next_before,time}`: every work log of the task, live and voided, newest first (`created_at`, then the log's ID, both descending), `limit` 1–200 (default 50) with the cursor of the other lists; `work_log` `{worklog_id,user_id,started_at,seconds,created_at,created_by,voided_at,voided_by,replaces_id}`;
+    `time {original,remaining,spent}` of the task (§4.6.10); read log `read.task.worklogs`; `404 not_found` for a task the caller cannot read
+- Endpoint: `POST /v1/tasks/{task}/worklogs` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{worklog_id,started_at,seconds,user_id?,adjust?,remaining_seconds?,replaces_id?}` → `{worklog,time}`: work logged on the task (§4.6.10): `seconds` 60–604800, `started_at` in the years 1900–2999, `user_id` whose work (default the caller, and for an edit the person of the replaced log, so an admin's correction stays that person's work;
+    another person: an admin of the organization, `403 forbidden` otherwise;
+    the person is an active member with access to the task's workgroup, else `400 request_invalid` at `/user_id`), `adjust` `auto` (default) | `set` (with `remaining_seconds`, 0–999999999, and only with it: `400` at `/remaining_seconds`) | `leave`, `replaces_id` the live log of this task the new one corrects (it is voided in the same transaction;
+    another task's or an unknown one `400` at `/replaces_id`, a voided one `409 conflict` `detail.reason: voided`).
+    A repetition of `worklog_id` with the same values changes nothing; other values are `409 id_conflict`.
+    The 2001st live log of a task is `413 quota_exceeded` `{scope: task, limit, used}`.
+    Audit `task.worklog`; the task's frame is sent, its last activity stays
+- Endpoint: `POST /v1/tasks/{task}/worklogs/{worklog}/void` **(new, ADR-906 §9, WM-16b; feature `work_management`)**
+  - Right: task:write
+  - Request → Response: `{remaining_seconds?}` → `{worklog,time}`: the live log is voided (`voided_at`, `voided_by`; the row stays, E-66); the remaining estimate stays unless `remaining_seconds` names it; another person's log needs an admin of the organization (`403 forbidden`); a log of another task or none is `404 not_found`, a voided one `409 conflict` `voided`.
+    Audit `task.worklog_void`
 - Endpoint: `PUT /v1/tasks/{task}/pin` / `DELETE /v1/tasks/{task}/pin` **(new, ADR-715)**
   - Right: task:read
   - Request → Response: `{}` / – → `{task_id,pinned_at}`: the caller's pin of a task it reads (`404 not_found` otherwise), stored on the hub (`hub.task_pin`, rule E-50); a repeated pin keeps its time; removing a pin ends it (`unpinned_at`, the row stays, E-66) and removing a missing one changes nothing; audit `task.pin` / `task.unpin` on the task
@@ -805,6 +822,10 @@ orchestrator is `400 request_invalid` at `/start`; a repetition with `start` of 
 captured one) is `409 id_conflict`.
 `GET /v1/workgroups/{wg}/tasks`
 filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`), and by `mine` ("My tasks", below).
+Every task row names `monitor_state` (ADR-940 section 8) for a task that has a monitor: its state as
+`GET /v1/tasks/{task}/monitor` names it (`off` for a closed task), read in the row's own statement (one LEFT JOIN on
+`hub.monitor` and the mode); absent for a task that never had the mode monitor.
+Every change of a monitor's state publishes the `task` frame with the new `monitor_state`.
 Title, description, GitHub organisation and
 repository are sealed in `task.meta` (§10), topic names in `topic.profile`.
 
@@ -2045,6 +2066,67 @@ The new fields of a task, and
 what a request's triggers changed on the task and its sub-tasks (`status`, `status_id`, `resolution_id`,
 `key_number`), are audited in `task.fields`.
 
+#### 4.6.10 Work logs and time estimates (WM-16b, ADR-906 §9)
+
+Everything here belongs to the feature `work_management` (§4.6, ADR-906 §11): while it is off the three routes of the
+work logs answer like an unknown path, the two fields are refused at their pointer, a task row carries no `time` and an
+answer no `reader`; stored logs and estimates stay as they are, and the trigger of a log stays on.
+The tables are
+02-data-model.md §2.4.8, the contracts `contracts/changes/WM-16b.md`.
+
+- **Units are presentation.**
+  The hub holds seconds: a log 60–604800, an estimate 0–999999999
+  (`agent_hub.worklogs.store.ESTIMATE_MAX`, the same bound in the CHECKs, the contracts and the agent tool).
+  Both
+  clients read and write `2w 3d 4h 30m` with a day of 8 hours and a week of 5 days.
+- **Estimates.**
+  `PUT /v1/tasks/{task}/fields` takes `estimate_seconds` (the original estimate) and
+  `remaining_seconds`, each an integer 0–999999999 or null (anything else `400 request_invalid` at the field); the route
+  writes the value as it is - setting the original estimate does not set the remaining one -, audits it in
+  `task.fields` and tells the watchers `task.changed`.
+- **The remaining estimate follows a log** by `adjust`: `auto` lowers it by the logged seconds, not below zero - from
+  the remaining estimate, or from the original one while the task has none, and not at all while it has neither; for an
+  edit (`replaces_id`) by the difference between the new and the replaced log, never above 999999999 -; `set` sets it,
+  `leave` leaves it.
+  A void leaves it unless it names `remaining_seconds`.
+  Every change of it is in the audit row
+  (`remaining_before`, `remaining_after`) and its old value in the history (`task_history_time`).
+- **The time spent** is the sum of the live logs of a task; a voided or replaced log counts nowhere, its replacement
+  once.
+  `task_row.time {original, remaining, spent}` (every route that answers task rows, and the task frames).
+  The
+  hub sends the task's frame after every log, edit and void.
+- **The per-reader object** gains `time_children {original, remaining, spent}` - the sums over the task's direct
+  children (estimates over the children that hold one, null when none does; the time spent over their live logs) - and
+  `time_total`, the task's own figures plus those, so no client adds them (ADR-906 §12 invariant 7).
+  A tree lives in one
+  workgroup, so the sums are the same for every reader of the task.
+- **Who.**
+  A person who may write the task logs their own work and corrects and voids their own logs; another
+  person's work needs an admin of the organization who may write the task.
+  The person of a log is an active member with
+  access to the task's workgroup: a support person logs nothing (ADR-906 §12 invariant 16).
+- **Concurrency.**
+  Every write of the time takes the task's row lock first (step 3 of
+  `agent_hub.workitems.store.LOCK_ORDER`) and the audit lock last; no lock is added.
+  Logs, edits, voids and the fields
+  route's write of the estimates of one task run one after the other: no log is counted twice, voided twice or replaced
+  twice, and no change of the remaining estimate is lost.
+  A deadlock or serialization failure the database still chooses such a write for (the previous hub code during a
+  rollout) is rolled back and answered `409 conflict` with `detail.reason` `hierarchy`, never a `5xx`.
+  The ID of a log is unique over every task, and the insert takes a conflict as an answer (`ON CONFLICT DO NOTHING`): an ID or a replacement that a writer outside the task's row lock committed meanwhile is answered as a repetition, `409 id_conflict` or `409 conflict` `voided`, never a `5xx`.
+- **Watchers** (§4.9): a log, an edit and a void tell the task's watchers `task.changed` with the fields `worklogs`,
+  and `remaining_seconds` when the remaining estimate changed; a change of an estimate through the fields route tells
+  `task.changed` with the field's name.
+- **The note** of a log is the sealed workgroup event `task.worklog` `{note}` (1–500 characters), header `task` the task
+  and `ref` the log's ID, written by a person with write access to the workgroup (`POST /v1/events`); the newest
+  verified event of a ref is the note.
+  The hub never sees it.
+- **The query** (ADR-906 §6, WM-10): the hub fields `original_estimate` (alias `originalestimate`),
+  `remaining_estimate` (alias `remainingestimate`) - both empty without an estimate, the list is ordered by them - and
+  `time_spent` (alias `timespent`; derived from the live logs, never empty, no order), each a number of seconds; the
+  rows carry all three (`time.original`, `time.remaining`, `time.spent`).
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -2853,14 +2935,16 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
   - Answer: `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off`
 - Method and path: `GET /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `task:read`
-  - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing; `404` for a task that never had the mode (read resource `task.monitor`)
+  - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off or the task is closed: closing the task ends the monitor) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing;
+    `404` for a task that never had the mode (read resource `task.monitor`)
 - Method and path: `PUT /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `wg:write` (`task:write`)
-  - Answer: `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off;
+  - Answer: `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off or the task is closed (nothing is written);
     the hosted orchestrator's agent sends only `paused` (`403 forbidden` reason `paused_only` for any other field, ADR-940 §7); audit `monitor.update` (the changed fields) and `monitor.state`; the task's devices get `reconcile {}`
 - Method and path: `GET /v1/monitors` **(ADR-940)**
   - Auth, right: browser, `user`
-  - Answer: `{monitors: [monitor], truncated}`: the monitors of the tasks the user reads, the newest change first, at most 100; `truncated` says the list was cut (read resource `monitors`)
+  - Answer: `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads (a record, or the mode on without one yet: the defaults, as the task route shows them), the newest change first, at most 100;
+    `total` and `by_state` count every monitor of those tasks (the state as `monitor` names it), `truncated` is true when the list leaves some out - all read from the database at request time with the readability rule of the items (`task:read` on the task's workgroup) (read resource `monitors`)
 
 `POST /v1/tasks` takes the optional `modes` (names, at most 16): the creating person chooses them in the same
 transaction (ways as above).
@@ -3488,7 +3572,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device:session
   - Request → Response: `{session_id,ct,kind?}` (`ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11; `kind` `context` (default), `workspace` (ADR-631 §8, only to a hub that sends `capacity_move`: the sealed copy of a workspace a `test.run` or a CI check is handed over with, committed like a checkpoint and read by the target device with the reads below;
     released (kept, no longer readable) when the run or check ends, never deleted (KONZEPT E-66), never a checkpoint) or `log` (KOR-43: a log, chunks up to 256 KiB + 28 B, `04-crypto.md` §4.12; it may belong to a subagent session; a chunk of another kind than its object's is `409 id_conflict`; quotas `AGENT_HUB_LOG_MAX_OBJECT_BYTES` per log and `AGENT_HUB_LOG_ORG_BYTES` apart from the checkpoints;
-    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP` (moved to `context_object_removed` / `context_chunk_removed`, E-66); checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
+    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP` (the objects move to `context_object_removed`, E-66; their chunks are deleted since 2026-12-14); checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
     Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint (a log or a workspace copy: `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; `limit` names the limit that applied), `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
@@ -3497,7 +3581,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
     `chunks`/`size`/`digest` equal the stored chunks `0..chunks-1` (`400` at the field).
     Atomically `complete`; the same manifest and signature again `replayed`, anything else afterwards `409 id_conflict`.
-    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables and move to `context_object_removed` / `context_chunk_removed` (E-66); audit `session.context_saved {chunks,size,pruned}`
+    In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) leave the live tables: the objects move to `context_object_removed` (E-66), their chunks are deleted without a copy (since 2026-12-14, ADR-111 addendum 2026-12-14); audit `session.context_saved {chunks,size,pruned}`
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`
@@ -5191,7 +5275,7 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
 - Item: Context checkpoints (ADR-072 §6)
   - Value: chunk ≤ 2 MiB of compressed plaintext (sealed + 28 B); per checkpoint 32 MiB (ADR-111 addendum 2026-12-08), 1 per task in the live tables (`AGENT_HUB_CONTEXT_KEEP`) and 30 days after the task closed, 200 GiB per organisation (config `AGENT_HUB_CONTEXT_*`); a log has its own object limit, 8 GiB (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`), never the 32 MiB of a checkpoint;
-    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal is a move into the archives `context_*_removed`
+    an upload without a new chunk for 6 h is removed (job `contexts.expire`, every 10 min); since E-66 every such removal moves the object into `context_object_removed`; its chunks are deleted without a copy since 2026-12-14 (ADR-111 addendum 2026-12-14)
 - Item: List reads (ADR-086 §2)
   - Value: pages: events and logs ≤ 1000 (default 200), lists ≤ 200 (default 50); hard caps without paging: whiteboard history 10 000 events, invitations 1 000, device lists 10 000, the log of `GET /v1/platform/enrollments` 10 000 entries, monitoring overview 2 000 sessions; UI health read 10 000 rows
 - Item: UI health report
