@@ -90,7 +90,9 @@ fixture or commit names internal host names, IP addresses or secrets.
                                                       └──────────────────────────────────────────────────┘
  Outside services: model providers (OpenRouter, Anthropic), GitHub (App, REST), mailbox (IMAP) – reached
  only from the execution device. The hub never talks to them on behalf of content - with one exception: the
- log store of the production logs, which the hub queries itself with its own read login (loki.query, ADR-775).
+ log store of the production logs, which the hub queries itself with its own read login (loki.query, ADR-775),
+ and GitHub for the pull requests of the core repositories, which the hub reads itself with a read-only
+ GitHub App (ADR-1137, rule E-83).
 ```
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): the credential vault,
@@ -109,7 +111,7 @@ fixture or commit names internal host names, IP addresses or secrets.
   - Repo / path: `agent-core`: `src/agent_hub/`
   - Runs on: hub device
   - Responsibility: Authentication (passkey session keys, device keys), membership-log enforcement, rights, ciphertext storage, plaintext metadata (tasks, sessions, operations, metrics), deterministic duplicate detection on opaque tags, device scheduling, live fan-out, audit and read log, serving the web build.
-    Never sees confidential content, except the parameters and the relayed result of a `loki.query` (ADR-775, §3).
+    Never sees confidential content, except the parameters and the relayed result of a `loki.query` (ADR-775, §3) and the pull requests of the core repositories, which it reads itself with a read-only GitHub App and keeps in the clear (ADR-1137, rule E-83, §3).
 - ID: WEB
   - Component: Web client
   - Repo / path: `agent-core`: `web/`
@@ -183,6 +185,7 @@ fixture or commit names internal host names, IP addresses or secrets.
   - Enforced by: TLS, per-credential scoping (GitHub App, OpenRouter guardrail), formal operation checks.
     Target of ADR-538 (E-62): the central executor, not the runner device of the platform, is this boundary's inner side (note in §1).
     Exception ([ADR-775](../adr/775-production-logs-through-the-hub.md)): towards the log store of the production logs the hub is the inner side, with its own read login, Basic authentication over TLS and no other path than `query_range`.
+    Second exception ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](../KONZEPT.md#e-83)): towards GitHub the hub is the inner side for reading the pull requests of the core repositories, with a read-only GitHub App of its own and GraphQL reads only.
 - Boundary: B7 Agent tool ↔ Hub (ADR-056, `11-agent-access.md`)
   - Trusted side: agent tool `agent-platform` on the user's computer: a trusted client of the user (holds the user's identity, decrypts, verifies like a browser)
   - Untrusted side: hub
@@ -200,6 +203,7 @@ One exception
 ([ADR-775](../adr/775-production-logs-through-the-hub.md)): the hub sees the parameters of a `loki.query` (the LogQL
 text, time range, limit, direction) and stores them in its record of log queries, and it holds the query's result in
 the memory of the request that relays it, never stored.
+A second exception ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md), rule [E-83](../KONZEPT.md#e-83)): the hub reads the pull requests of the core repositories of `docs/a38.md` itself and keeps their names, titles, authors, branches, states and checks in the clear (`04-crypto.md` §7); their texts it never stores.
 
 ### 3.1 Where each check happens (binding)
 
@@ -461,7 +465,7 @@ the new platform starts empty; the legacy Team Record remains readable from its 
   - Meaning: Session started by the platform after an accepted `subagent.request` operation; linked to the same task and to the requesting (parent) session.
 - Term: Hub
   - Meaning: `agent_hub`, central coordinator.
-    Zero knowledge of confidential content, except the parameters and the relayed result of a `loki.query` ([ADR-775](../adr/775-production-logs-through-the-hub.md); see §3).
+    Zero knowledge of confidential content, except the parameters and the relayed result of a `loki.query` ([ADR-775](../adr/775-production-logs-through-the-hub.md); see §3) and the pull requests of the core repositories ([ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md); see §3).
 - Term: Runner / runner device
   - Meaning: Execution device with `agent-runner`.
     **Platform device**: provided by DFX and certified in the platform log.

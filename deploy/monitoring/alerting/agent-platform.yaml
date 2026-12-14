@@ -111,13 +111,13 @@
 #
 # agent-hub-database-growth (warning, 60m). The hub database grew by more than
 # 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
-# hours earlier: two samples, no state in the hub; task 01a2699c). Measured
-# before 2026-12-14: the archive of superseded checkpoints alone took about
-# 6-14 GB a day since 2026-12-10 (audit sample). Migration
-# 20261214104832_drop_unneeded_archives dropped that archive, so 2 GiB a day
-# applies from that release on (a day before it fires as expected); its basis
-# is in the runbook hub-storage.md, section 5 - a day above it is a table that
-# lost its bound or a class of rows that is no real data.
+# hours earlier: two samples, no state in the hub; task 01a2699c). Since
+# migration 20261214104832_drop_unneeded_archives the database is about 61 GB
+# and the tables with a retention reuse their space; what grows is event,
+# audit, row_history and the small object metadata. 2 GiB a day is about 3 %
+# of the database a day; its basis is in the runbook hub-storage.md, section 5
+# - a day above it is a table that lost its bound or a class of rows that is no
+# real data. Replace it by the measured daily growth once measured.
 #
 # agent-hub-data-volume-warning (warning, 10m) and agent-hub-data-volume-critical
 # (critical, 5m). The file system that holds the hub database is more than 80
@@ -756,11 +756,11 @@ groups:
           summary: The hub database grew by more than 2 GiB within 24 hours
           description: >-
             agent_hub_database_bytes is more than 2 GiB above its value of 24
-            hours earlier, for an hour. Superseded checkpoints took 6-14 GB a
-            day until their archive was dropped on 2026-12-14; 2 GiB a day
-            applies since, its basis in the runbook hub-storage.md, section 5.
-            Measure with agent-hub storage-cleanup --measure (growth per
-            archive and day) and look at agent_hub_table_bytes.
+            hours earlier, for an hour. Since the archives were dropped on
+            2026-12-14 only event, audit, row_history and the object metadata
+            grow; the basis of 2 GiB a day is in the runbook hub-storage.md,
+            section 5. Measure with agent-hub storage-cleanup --measure (growth
+            per keep table and day) and look at agent_hub_table_bytes.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -792,8 +792,8 @@ groups:
               datasource: { type: __expr__, uid: __expr__ }
               expression: B
               conditions:
-                # 2 GiB a day: applies since the archives were dropped on
-                # 2026-12-14; before, superseded checkpoints added 6-14 GB a day
+                # 2 GiB a day, about 3 % of the 61 GB database after the drop of
+                # the archives (2026-12-14); runbook hub-storage.md section 5
                 - evaluator: { type: gt, params: [2147483648] }
                   operator: { type: and }
                   query: { params: [C] }

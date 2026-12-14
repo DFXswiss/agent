@@ -356,6 +356,26 @@ def test_apply_removes_only_the_named_classes_in_batches(
             cleanup.apply(run, ())
 
 
+@pytest.mark.parametrize(("batch", "sizes"), [(3, [3, 3, 3, 1]), (4, [4, 4, 2]), (25, [10])])
+def test_a_history_class_deletes_at_most_batch_rows_a_batch(
+    batch: int, sizes: list[int], store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """The cap of the batch classes: `--batch` rows a batch at most, the lock of `row_history` held per batch only."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        scene = Scene(store, owner)
+        device, t0 = str(UUID(int=30)), store.now() - timedelta(hours=1)
+        for minute in range(11):  # 11 versions within 1 s of each other: the newest stays, 10 go
+            since = f"2026-11-21T09:00:00.{minute * 10:03d}Z"
+            scene.version(
+                "device_vm_queue", "device_id", device, {"entries": entries(("t", since))}, t0 + timedelta(minutes=minute)
+            )
+        run = run_of(owner_pool, store, io.StringIO(), batch=batch)
+        done, _skipped = cleanup.apply(run, ("history-queue-jitter",))
+        assert done["history-queue-jitter"].events == 10
+        assert run.sizes["history-queue-jitter"] == sizes
+        assert triggers_always(owner) == ALWAYS
+
+
 @pytest.mark.parametrize("name", ["history-queue-jitter", "history-capacity-measured"])
 def test_a_failing_batch_restores_the_trigger_and_keeps_the_rows(
     name: str, store: Store, migrated_db: HubDatabase, owner_pool: Pool

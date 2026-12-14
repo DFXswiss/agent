@@ -233,21 +233,23 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   Since 2026-12-14 only `context_object_removed` and `attachment_object_removed` remain of the archives (section 8).
 - Alert `agent-hub-database-growth` (warning, 1 h): `agent_hub_database_bytes` is more than **2 GiB** above its value
   24 hours earlier (two samples of the same series in Prometheus, no state in the hub).
-  Basis of the figure: the
-  steady growth of section 6 is about 352 MB a day for receipts, raw samples and rollups (deleted again since
-  2026-12-14, so they no longer add up), plus `row_history` of a few MB per device and busy session and day; the jitter
-  of the VM start queue (up to 115 MB per device and day) ended with the hub of task 01a2699c
-  (`handlers_metrics.steady_entries`), and since E-67 a checkpoint is the conversation, at most 32 MiB.
-  Measured before 2026-12-14: the archive of superseded checkpoints alone took about 6-14 GB a day since 2026-12-10 (a
-  sample of the audit's `session.context_saved` sizes; every commit moved the task's previous checkpoint into
-  `context_chunk_removed`).
-  That archive is dropped since migration `20261214104832_drop_unneeded_archives` (section 8): a superseded
-  checkpoint's chunks are deleted and their space reused, so 2 GiB a day applies from that release on - about five
-  times the known steady growth, with room for the object metadata and `row_history`.
-  A day before that release fires the warning as expected.
-  Replace it by the measurement: the line `growth` of `storage-cleanup --measure` gives the rows and bytes each keep
-  table took per day of the last 14 days; set the threshold (`agent-platform.yaml`, refId C) to about twice the
-  measured daily sum.
+  Basis of the figure, the state after migration `20261214104832_drop_unneeded_archives` (section 8, ADR-111 addendum
+  2026-12-14): the database is about 61 GB (110 GB before; measured 2026-12-14: `context_chunk` 28 GB, `event` 21 GB,
+  `audit` 9.3 GB, the live receipts, samples and rollups below 2 GB together).
+  The tables with a retention no longer grow the database: `context_chunk` (one checkpoint per task, closed tasks after
+  30 days), receipts, samples, rollups and nonces delete without a copy, and the space they free is reused.
+  What still grows is what grows with use: `event` (the conversations), `audit`, `row_history` (a few MB per device and
+  busy session and day; the jitter of the VM start queue ended with the hub of task 01a2699c,
+  `handlers_metrics.steady_entries`) and the small object metadata in `context_object_removed` and
+  `attachment_object_removed`.
+  The archive growth measured before 2026-12-14 - about 6-14 GB a day of superseded checkpoints in
+  `context_chunk_removed` since 2026-12-10 - no longer applies: that archive is dropped.
+  No daily figure of `event`, `audit` and `row_history` is measured yet; 2 GiB a day is about 3 % of the database a
+  day, far above what these tables took at their sizes of 2026-12-14, and a day above it means a table lost its bound.
+  Replace it by the measurement within the first two weeks after the release: the line `growth` of
+  `storage-cleanup --measure` gives the rows and bytes each keep table took per day of the last 14 days, and
+  `agent_hub_table_bytes` the day's growth of `event` and `audit`; set the threshold (`agent-platform.yaml`, refId C)
+  to about twice the measured daily sum.
 - When it fires: run `storage-cleanup --measure`, find the table of the `growth` line that took the day, then the cause
   (a live table without its bound in `agent_hub_table_bytes`, or a class of section 3 that grows again).
 
