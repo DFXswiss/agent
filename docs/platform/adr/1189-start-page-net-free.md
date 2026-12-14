@@ -98,12 +98,20 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - Place: the sub-page `/o/:org/situation?show=<situation>`, unchanged, with every task of the situation
 - Part: "In other organizations"
   - Place: the sub-page `/o/:org/situation?show=<situation>`, above its list: the other organizations with tasks of that situation and the hub's number of each, each a link to the same sub-page there
+- Part: the split line below the heading of the shown list (`attention.overview.list.scope`: "{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
+  - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same text, the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
+- Part: the hub's number of the situation's tasks in this organization, named in "Show all {n}"
+  - Place: the sub-page of the situation: in the split line where other organizations have tasks of it, else as "{n} in this organization" (`mainagent.situation.here`, `home.situation.scope`, `data-count`); nothing while the hub's counters are unknown
+- Part: "In other organizations" of the view "By person" (the hub's `open_total` of each other organization)
+  - Place: the sub-page `/o/:org/people`, above its list (`overview.elsewhere`), each organization a link to its sub-page `/o/<other>/people`
 - Part: the view "By person" (`?by=person`)
   - Place: the link "By person" (`tasks.people`) on "Tasks" to the sub-page `/o/:org/people`, unchanged
 - Part: "New task" (`home.new`, `?new=1`) with the composer, the workgroup selector and the suggestions
   - Place: "New task" (`tasks.new`) of each workgroup page `/o/:org/w/:wg`, its composer with the suggestions while the switch is on
   - Empty state of "Tasks": "Create a task in <workgroup>" (`tasks.overview.create`) leads to `/o/:org/w/<wg>?new=1` of the workgroup the former composer preselected (`newTaskTarget` of `web/src/core/tasks/send.ts`: the default workgroup if the user may write it, else the first one the user may write); for a user who may write none, neither the link nor its explaining sentence is rendered
   - Old address: `/o/:org?new=1` leads to "New task" of the workgroup the former composer preselected (the default workgroup, else the first one the user may write); a user who may write none stays on the start page
+  - Empty state of the full list `/o/:org/tasks/all`: the same as on "Tasks", through the same component (`FirstTask` of `web/src/ui/screens/tasks/FirstTask.tsx`)
+  - Name of the workgroup in "Create a task in <workgroup>": as the former composer named it (`workgroupName`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other; the German sentence says "Arbeitsgruppe" as the button does
 - Part: "Optimize processes" of the organization (scope `org`)
   - Place: the closed control "Process analysis" (`tasks.org-analysis`) on "Tasks", for a user who may write a workgroup
 - Part: the note for a user who may write no workgroup (`home.read-only`)
