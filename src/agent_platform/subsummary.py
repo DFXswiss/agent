@@ -28,7 +28,12 @@ tool's.
   subscriptions of one rank by name. The subscriptions of other owners follow the own ones apart, in the same order
   among themselves, as on the page. Every figure is the page's; the names behind a reason and their `next` are the
   tool's own: the page's sentence below the chart gives the count per reason (a written exception of
-  `docs/platform/agent-parity.md`, rows `subscriptions-summary` and `subscriptions-preview`).
+  `docs/platform/agent-parity.md`, rows `subscriptions-summary` and `subscriptions-preview`). From a hub that sends
+  `owner_requests` (SUB-REFUSED) also the subscriptions that ask the caller for a login or a check - the figure
+  "Action needed" of the page and its list "Waiting for your login or check": `owner_requests` with the hub's `count`
+  as it is and its `subscriptions` in the hub's order, each `id`, `name` and `next` as in `not_recovering`
+  (`_held_one`), and the line "Action needed: 2 (seat-a, Team)" after the lines of the categories ("Action needed: 0"
+  without one); from an older hub neither.
 - `subscriptions history [--range 1h|5h|24h|7d|30d|90d] [--fable] [--preview]`: the course of "net x% free" per category
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
@@ -39,7 +44,8 @@ tool's.
   Workspace" as on the page: it is named by its label of `subscriptions list` (`shared_label`: `shared-` and the
   last eight characters of its ID), never by its owner, and marked `shared`; every one counts (the hub cuts none,
   ADR-788 section 2 l).
-- `summary_lines(account, entries)`: the line of every category for `subscriptions list`.
+- `summary_lines(account, entries)`: the lines of `subscriptions summary` for `subscriptions list`: the line of every
+  category and the line "Action needed".
 
 A malformed answer of the hub is `response_invalid`.
 """
@@ -282,6 +288,38 @@ def _not_recovering(
     return found
 
 
+ASKING_TEXT = "Action needed"
+"""The figure of the page that counts the subscriptions asking their owner for a login or a check."""
+
+
+def _owner_requests(
+    answer: dict[str, Any], items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]
+) -> Json | None:
+    """`owner_requests` of the hub's answer (SUB-REFUSED: the subscriptions that ask the caller to act, behind the
+    figure "Action needed" and the list "Waiting for your login or check" of the page) as the tool shows it: `count`
+    the hub's number as it is - the tool counts nothing - and each key named by `_held_one` in the hub's order, so its
+    `next` follows the list's rule; None from an older hub, which sends none. A field that is not `{count: integer,
+    subscriptions: [texts]}` with `count` their number is `response_invalid`."""
+    found = answer.get("owner_requests")
+    if found is None:
+        return None
+    count = found.get("count") if isinstance(found, dict) else None
+    keys = found.get("subscriptions") if isinstance(found, dict) else None
+    if not isinstance(count, int) or isinstance(count, bool) or not isinstance(keys, list):
+        raise unverified("response_invalid")
+    # the keys are texts and `count` is their number, as the page's parser requires (`asking` of `summary.ts`)
+    if not all(isinstance(key, str) for key in keys) or count != len(keys):
+        raise unverified("response_invalid")
+    return {"count": count, "subscriptions": [_held_one(key, items, entries) for key in keys]}
+
+
+def _asking_line(found: Json) -> str:
+    """The line of the figure "Action needed": the hub's count and in brackets the names of the subscriptions behind
+    it in the hub's order, e.g. "Action needed: 2 (seat-a, Team)"; "Action needed: 0" when none asks."""
+    names = ", ".join(part["name"] for part in found["subscriptions"])
+    return f"{ASKING_TEXT}: {found['count']}" + (f" ({names})" if names else "")
+
+
 def _held_text(item: dict[str, Any]) -> str:
     """One reason of the line: its count and text, then in brackets the action it needs and the names of the
     subscriptions behind it, e.g. "3 refused by the provider (a new login: Zeta, seat-b, shared-0000b0b0)"; a reason the
@@ -347,18 +385,24 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
                 "accounts": [_account(items[key], by_id) for key in keys],
             }
         )
-    return {
+    asking = _owner_requests(answer, items, by_id)
+    found: dict[str, Any] = {
         "at": answer["at"],
         "fable": fable,
         "sort": sort,
         "note": NOTE,
-        "lines": [category["line"] for category in categories],
+        # the line of the figure "Action needed" after the categories' lines; none from an older hub
+        "lines": [category["line"] for category in categories] + ([] if asking is None else [_asking_line(asking)]),
         "categories": categories,
     }
+    if asking is not None:
+        found["owner_requests"] = asking
+    return found
 
 
 def summary_lines(account: Account, entries: list[dict[str, Any]]) -> list[str]:
-    """The line of every category for `subscriptions list` (as the page shows it, switch "Fable" off)."""
+    """The lines of `subscriptions summary` for `subscriptions list` (as the page shows them, switch "Fable" off): the
+    line of every category and, from a hub that sends `owner_requests`, the line "Action needed"."""
     lines: list[str] = overview(read(account, entries), entries, fable=False, sort="name")["lines"]
     return lines
 
@@ -446,8 +490,8 @@ def register(tree: Tree) -> None:
         _summary,
         'how much is left of the subscriptions, with the figures exactly as the page "My subscriptions" shows them: per'
         ' category "usable now: x of y", "net x% free", the next release, when it is free again, the subscriptions that'
-        " do not recover without an action (by name, the tool's own: the page gives the count per reason), and every"
-        " subscription",
+        " do not recover without an action (by name, the tool's own: the page gives the count per reason), the ones"
+        ' that need your login or check ("Action needed", by name), and every subscription',
         example="agent-platform subscriptions summary",
         words=(
             "restguthaben rest übrig wie viel frei netto nutzbar abos cloud-abos kontingent zusammenfassung sortiert"

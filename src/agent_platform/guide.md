@@ -359,6 +359,8 @@ In `not_recovering` such a reason has `subscriptions` beside `reason` and `count
 One of them also has `next`, the command that logs it in again, exactly when its entry of `subscriptions list` has
 that command as `next`.
 `subscriptions history --preview` names them the same way in `held`.
+The last line of `lines`, "Action needed: 2 (seat-a, Team)", is the figure "Action needed" of the page: the subscriptions that wait for your login or check, as data `owner_requests` with `count` and `subscriptions`, each with `id`, `name` and `next` as above.
+An older hub sends no such line and no `owner_requests`.
 These names and that command are the tool's own: the page's sentence below the chart gives the count per reason, and
 every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the

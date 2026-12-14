@@ -25,9 +25,9 @@
 //   nutzbar … und natürlich noch eine Version alphabetisch") orders the subscriptions inside every category and
 //   provider – alphabetical (the default: the own subscription first, then by name), least free or usable now first,
 //   then the soonest usable again (the hub's orders); it sorts, it never leaves one out. Every figure has its (i): how
-//   it is computed, with the numbers of its line (`Why`). With `?waiting=1` it is the full list of exactly the waiting
-//   ones instead (`WaitingBody`: titled "Waiting for your login or check", in the hub's order, windowed, without search
-//   and order).
+//   it is computed, with the numbers of its line (`Why`). Its filter "Action needed" (`?waiting=1`, a chip with
+//   "Reset" back to the whole list) makes it the full list of exactly the waiting ones (`WaitingBody`: titled "Waiting
+//   for your login or check", one windowed list, with the same search and "Sort by", the least free first by default).
 //
 // On both: every figure is the hub's, computed once and shown as it is (`useSummary`, `core/subscriptions/summary.ts`,
 // ADR-091 sections 3b-3d as of 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir,
@@ -64,6 +64,7 @@ import {
   type Variant,
 } from '../../../core/subscriptions/summary';
 import { Disclosure } from '../../calm/Disclosure';
+import type { FilterDef } from '../../calm/FilterBar';
 import { useChartCode } from '../../charts/Chart';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
@@ -77,7 +78,7 @@ import { loginTarget } from '../../shell/guard';
 import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
-import { type OnLogin, SectionList, useOwnerNames } from '../../subscriptions/ProviderList';
+import { type OnLogin, SectionList, shownEntries, useOwnerNames } from '../../subscriptions/ProviderList';
 import { overviewAttributes, type OverviewEntry, overviewKey, OverviewRow } from '../../subscriptions/SubscriptionRows';
 import { OwnerNames, TICK_MS, useTexts } from '../../subscriptions/texts';
 import { useNamedSummary, useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
@@ -596,21 +597,38 @@ function AllBody({ state, view }: { readonly state: PageState; readonly view: Li
 const WAITING_PAGE = 25;
 const WAITING_MAX_ROWS = 200;
 
-/** The full list of exactly the waiting ones (`/subscriptions/all?waiting=1`, ADR-796 C3): every subscription the
- *  figure "Action needed" counts (`waiting`: the page's rows whose key the hub names in `owner_requests`), the least
- *  free first (the hub's order), windowed (`WindowedList`), each with its action. The way to it is "Show all {n}"
- *  beside the closed line of the waiting list of `/subscriptions`, shown when more wait than that line holds. */
-function WaitingBody({ state }: { readonly state: PageState }) {
-  const { t, locale } = useTexts();
+/** The order of the full list of the waiting ones without `?sort=`: the hub's order of "least free first", in which
+ *  the landing page lists them, as its first choice of "Sort by". */
+const WAITING_SORTS: readonly SortOrder[] = ['least-free', 'name', 'usable-again'];
+
+/** The full list filtered to exactly the waiting ones (`/subscriptions/all?waiting=1`, ADR-796 C3–C5): every
+ *  subscription the figure "Action needed" counts (`waiting`: the page's rows whose key the hub names in
+ *  `owner_requests`), searched and ordered as the three levels are (`shownEntries`; the least free first without a
+ *  choice), windowed (`WindowedList`), each with its action. The way to it is "Show all {n}" beside the closed line of
+ *  the waiting list of `/subscriptions`, shown when more wait than that line holds. */
+function WaitingBody({ state, view }: { readonly state: PageState; readonly view: ListView }) {
+  const { t, locale, rowTitle } = useTexts();
   const { page, now, onLogin } = state;
+  const order: SortOrder = isOrder(view.sort) ? view.sort : WAITING_SORTS[0]!;
+  // the hub's set; the search only narrows it and the order only orders it
+  const named = useMemo(
+    () => (page === null ? [] : waiting(page.entries, page.variant, page.asking).map((entry) => entry.account.key)),
+    [page],
+  );
   const items = useMemo(
     () =>
       page === null
         ? []
-        : waiting(page.entries, page.variant, page.asking).map((entry): OverviewEntry => ({ entry, now, onLogin })),
-    [page, now, onLogin],
+        : shownEntries(
+            { entries: page.entries, order, orders: page.variant.orders, query: view.query },
+            named,
+            rowTitle,
+            locale,
+          ).map((entry): OverviewEntry => ({ entry, now, onLogin })),
+    [page, order, view.query, named, rowTitle, locale, now, onLogin],
   );
   const owners = useOwnerNames(useMemo(() => items.map((item) => item.entry.row), [items]));
+  const count = (value: number) => formatNumber(value, locale);
   return (
     <>
       <SubscriptionsLoadState {...state.load} />
@@ -618,9 +636,11 @@ function WaitingBody({ state }: { readonly state: PageState }) {
       {page !== null && (
         <OwnerNames.Provider value={owners}>
           <p className="text-sm text-gray-600" role="status" data-testid="subscriptions.waiting.count">
-            {items.length === 1
-              ? t('calm.list.count.one')
-              : t('calm.list.count', { count: formatNumber(items.length, locale) })}
+            {view.query !== ''
+              ? t('calm.list.count.filtered', { shown: count(items.length), total: count(named.length) })
+              : named.length === 1
+                ? t('calm.list.count.one')
+                : t('calm.list.count', { count: count(named.length) })}
           </p>
           <WindowedList
             listId="subscriptions.waiting"
@@ -636,7 +656,7 @@ function WaitingBody({ state }: { readonly state: PageState }) {
             rowClassName="min-w-0 px-3 py-2"
             empty={
               <p className="text-sm text-gray-600" data-testid="subscriptions.waiting.none">
-                {t('subscriptions.waiting.none')}
+                {t(named.length > 0 ? 'calm.list.none' : 'subscriptions.waiting.none')}
               </p>
             }
           />
@@ -651,28 +671,38 @@ export function SubscriptionsAllScreen() {
   // the full list shows no chart: its figures are read without a course
   const state = useSubscriptionsPage(null);
   const { fable } = state;
-  // `?waiting=1`: the full list of exactly the waiting ones (`WaitingBody`) in place of the three levels
+  // the filter "Action needed" (`?waiting=1`, ADR-796 C5): the full list of exactly the waiting ones (`WaitingBody`)
+  // in place of the three levels; its chip and "Reset" lead back to the whole full list
   const [waitingValue] = useQueryParam(WAITING_KEY);
   const only = waitingValue === '1';
   const sorts = useMemo<readonly SortChoice[]>(
-    () => SORT_ORDERS.map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
+    () => (only ? WAITING_SORTS : SORT_ORDERS).map((id) => ({ id, label: t(`subscriptions.sort.${id}`) })),
+    [t, only],
+  );
+  const filters = useMemo<readonly FilterDef[]>(
+    () => [
+      {
+        key: WAITING_KEY,
+        label: t('subscriptions.figure.asking'),
+        options: [{ value: '1', label: t('subscriptions.acting') }],
+      },
+    ],
     [t],
   );
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
-  // the search, the order and the switch "Fable" only once there is something to search, order and switch; the list of
-  // the waiting ones is in the hub's order and searches nothing
+  // the search, the order, the filter and the switch "Fable" only once there is something to search, order, filter and
+  // switch
   const { listed } = state;
   return (
-    // the shell of every full list (ADR-796: way back, heading, marker, search and order in the address) around a
-    // body of its own – the three levels are no flat list of rows
+    // the shell of every full list (ADR-796: way back, heading, marker, search, filter and order in the address) around
+    // a body of its own – the three levels are no flat list of rows
     <FullListPage
       title={t(only ? 'subscriptions.acting' : 'subscriptions.all.title')}
       back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
-      search={listed && !only}
+      search={listed}
       searchLabel={t('subscriptions.all.search')}
-      {...(listed && { intro: <FableSwitch state={state} /> })}
-      {...(listed && !only && { sorts })}
-      body={(view) => (only ? <WaitingBody state={state} /> : <AllBody state={state} view={view} />)}
+      {...(listed && { sorts, filters, intro: <FableSwitch state={state} /> })}
+      body={(view) => (only ? <WaitingBody state={state} view={view} /> : <AllBody state={state} view={view} />)}
       testId="subscriptions.all"
     />
   );

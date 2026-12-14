@@ -806,8 +806,11 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   The figure "Action needed" and the list "Waiting for your login or check" have one source, `owner_requests` of `GET /v1/me/subscriptions/summary`: the figure is the number of the page's rows whose key the hub names there,
   and the list holds exactly those rows – three in the open, up to ten behind its closed line and, when more ask, all of them on the full list its link "Show all {n}" opens – so the browser adds none of its own.
-  That full list is `/subscriptions/all?waiting=1`: in the shell of the full list, titled "Waiting for your login or check",
-  it shows in place of the three levels the number of entries and those rows in the hub's order "least free first" as a windowed list (`subscriptions.waiting`, §12.4), each with its button where it has one, without search and order, and "No subscription is waiting for your login or check." when there is none.
+  The full list `/subscriptions/all` has the filter "Action needed" with the one choice "Waiting for your login or check" beside its search.
+  The list "Show all {n}" opens is `/subscriptions/all?waiting=1`, the full list with that filter set (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole full list): titled "Waiting for your login or check",
+  it shows in place of the three levels the number of those rows (with a search "x of y entries") and the rows as a windowed list (`subscriptions.waiting`, §12.4), each with its button where it has one.
+  Its search and "Sort by" are those of the full list and narrow and order only those rows; without a choice it orders them as the hub's order "least free first", the first choice of its "Sort by".
+  It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
   With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details

@@ -449,10 +449,13 @@ subscriptions of the operator, records measured by the central executor, and end
      when its entry of `subscriptions list` has that command as `next`; the line never holds a command.
      Those names and that command are the tool's own: the page's sentence below the chart gives the count per reason, a
      written exception of `docs/platform/agent-parity.md` (`subscriptions-summary`, `subscriptions-preview`), because the
-     page names the subscriptions in lists of their own – on the landing page in the open at most three of those that
-     ask their owner for a login or a check and behind one closed line the ten least free of the others, each with its
-     state, and every one in its full list `/subscriptions/all`, its status among its facts on a click –, while the
-     tool's summary is one answer of its own, and an agent must know which one to log in without a second call.
+     page names the subscriptions in lists of their own – on the landing page the list "Waiting for your login or
+     check" with three of those that ask their owner for a login or a check in the open, up to ten more behind its own
+     closed line and all of them on `/subscriptions/all?waiting=1`, and behind one closed line the ten least free of
+     the others, each with its state, and every one in its full list `/subscriptions/all`, its status among its facts on
+     a click –, while the tool's summary is one answer of its own, and an agent must know which one to log in without a
+     second call.
+     `subscriptions summary` also gives the hub's `owner_requests` – the figure "Action needed" and the subscriptions behind it, each named with `next` as above – as `owner_requests` and as its line "Action needed: n (names)", which `subscriptions list` carries as well; from an older hub neither.
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.

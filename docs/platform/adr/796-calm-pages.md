@@ -516,7 +516,7 @@ For this page only, therefore:
    further subscription that holds no token yet among them, with its "Log in now"), so
    no row is shown twice.
    The next ten that ask stand behind a closed line of their own below the first three, "Show the other waiting ones (n)" (`?waiting=1`), at most ten as every list of a landing page (C3).
-   When more ask than these thirteen, "Show all {n}" beside that line leads to the full list of exactly them, `/subscriptions/all?waiting=1` (no further sub-page: the full list shows only the waiting ones, windowed, in place of its three levels).
+   When more ask than these thirteen, "Show all {n}" beside that line leads to the full list of exactly them, `/subscriptions/all?waiting=1`: the full list `/subscriptions/all` with its filter "Action needed" set (a chip with "Reset", C5), which shows only the waiting ones in place of its three levels, windowed, with its search and its "Sort by" (C4).
    So the list "Waiting for your login or check" – its open rows, the rows behind its line and, beyond them, that full list – holds exactly the subscriptions the figure "Action needed" counts (owner, 2026-12-14).
    Three, not ten: the two open charts take most of the height of C2 (point 6).
 4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the

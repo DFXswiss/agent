@@ -2173,13 +2173,75 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(
       within(rows.find((node) => node.dataset.key === id(4))!).getByTestId('subscriptions.row.login'),
     ).toHaveTextContent('Check now');
-    // the one that needs nothing is not in it, and the three levels, the search and the order are not shown
+    // the one that needs nothing is not in it, and the three levels are not shown; the search and "Sort by" of the
+    // full list stay (ADR-796 C4), the least free first without a choice
     expect(rows.some((node) => node.dataset.key === id(3))).toBe(false);
     expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
-    expect(screen.queryByTestId('subscriptions.all.sort')).toBeNull();
+    expect(screen.getByTestId('subscriptions.all.sort')).toHaveValue('least-free');
+    expect(screen.getByTestId('calm.filter.search')).toBeInTheDocument();
     // its action opens the login on the sub-page
     fireEvent.click(within(rows.find((node) => node.dataset.key === id(5))!).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(5));
+  });
+
+  it("searches and orders the list of all waiting ones as the full list, never beyond the hub's set", async () => {
+    const t = await refusedWorld(13);
+    mount(t, ALL, '/subscriptions/all?waiting=1');
+    await screen.findByTestId('subscriptions.waiting.list');
+    await opened();
+    // the rows of the list (a list without a row shows only its empty text)
+    const keys = () =>
+      [...(screen.queryByTestId('subscriptions.waiting.list')?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].map(
+        (node) => node.dataset.key,
+      );
+    const count = () => screen.getByTestId('subscriptions.waiting.count');
+    // without a choice the hub's order "least free first" (one rank by name, the own subscription first), its first
+    // choice of "Sort by"
+    expect(screen.getByTestId('subscriptions.all.sort')).toHaveValue('least-free');
+    expect(keys().slice(0, 3)).toEqual([id(2), id(1), id(4)]);
+    expect(keys()).toHaveLength(16);
+    // alphabetical: the own subscription first, then by name ("Checked", "Ended 10", … "Refused" last)
+    fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(keys().slice(0, 3)).toEqual([id(2), id(4), id(10)]));
+    expect(keys().at(-1)).toBe(id(1));
+    // usable again first: the one asking for a check is usable now, then the refused ones; the one that needs nothing
+    // (usable now as well) is no waiting one and stays out
+    fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'usable-again' } });
+    await waitFor(() => expect(keys().slice(0, 3)).toEqual([id(4), id(2), id(1)]));
+    expect(keys()).not.toContain(id(3));
+    // the search narrows the hub's set only: the one that needs nothing is never found here
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Fine' } });
+    await waitFor(() => expect(keys()).toEqual([]));
+    expect(screen.getByTestId('subscriptions.waiting.none')).toHaveTextContent('No entry matches this selection.');
+    expect(count()).toHaveTextContent('0 of 16 entries');
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Ended 1' } });
+    await waitFor(() => expect(keys()).toHaveLength(8));
+    expect(new Set(keys())).toEqual(new Set([10, 11, 12, 13, 14, 15, 16, 17].map(id)));
+    expect(count()).toHaveTextContent('8 of 16 entries');
+  });
+
+  it('shows the waiting ones as a filter of the full list, with its chip and "Reset" back to the whole list', async () => {
+    const t = await refusedWorld(13);
+    const { router } = mount(t, ALL, '/subscriptions/all?waiting=1');
+    await screen.findByTestId('subscriptions.waiting.list');
+    await opened();
+    const chip = screen.getByTestId('calm.filter.chip');
+    expect(chip).toHaveTextContent('Action needed: Waiting for your login or check');
+    expect(chip).toHaveAttribute('data-key', 'waiting');
+    // the chip removes the filter: the whole full list in its three levels
+    fireEvent.click(chip);
+    expect(await screen.findByTestId('subscriptions.sections')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByTestId('subscriptions.all.title')).toHaveTextContent('All subscriptions');
+    expect(screen.queryByTestId('subscriptions.waiting.list')).toBeNull();
+    // the filter of the full list sets it again
+    fireEvent.change(screen.getByTestId('calm.filter.select'), { target: { value: '1' } });
+    expect(await screen.findByTestId('subscriptions.waiting.list')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?waiting=1');
+    // "Reset" clears it with the search
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(await screen.findByTestId('subscriptions.sections')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
   });
 
   it('keeps the switch "Fable" on the way to the list of all waiting ones', async () => {

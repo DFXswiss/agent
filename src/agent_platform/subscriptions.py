@@ -23,7 +23,9 @@ measure only). The token is created on the device and never printed here.
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
   subscriptions, "usable now: x of y", "net x% free", the next release; `agent_platform.subsummary`) - every figure of
-  "how much is left" is in `subscriptions summary`, never computed from the readings here.
+  "how much is left" is in `subscriptions summary`, never computed from the readings here. From a hub that names the
+  subscriptions asking their owner (`owner_requests`) `summary` ends with the line of the figure "Action needed" of
+  `subscriptions summary`.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
   `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
   selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
@@ -1183,7 +1185,8 @@ def remove(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
     found = overview(account)
-    # the line of every category of the page, from the hub (`subscriptions summary` has every figure)
+    # the line of every category of the page and the line "Action needed", from the hub (`subscriptions summary` has
+    # every figure)
     return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"])}
 
 

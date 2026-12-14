@@ -177,7 +177,9 @@ def test_the_lines_of_the_page(tool: Tool, hub: HubFake, account: User) -> None:
     seed(hub, account)
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
-    workspace, view = found["lines"]
+    workspace, view, asking = found["lines"]
+    # the figure "Action needed" of the page: the hub names none in the fixture
+    assert asking == "Action needed: 0"
     general = ANSWER["general"]
     section = general["sections"][0]
     assert workspace.startswith(
@@ -242,11 +244,13 @@ def test_an_unknown_order_is_refused(tool: Tool, hub: HubFake, account: User) ->
     assert (found["error"], found.get("reason")) == ("invalid_argument", "sort")
 
 
-def test_the_list_carries_the_line_of_every_category(tool: Tool, hub: HubFake, account: User) -> None:
+def test_the_list_carries_the_line_of_every_category_and_the_one_of_action_needed(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
     seed(hub, account)
     code, found = tool.run("subscriptions", "list")
     assert code == 0, found
-    assert [line.split(":")[0] for line in found["summary"]] == ["DFX Workspace", "View only"]
+    assert [line.split(":")[0] for line in found["summary"]] == ["DFX Workspace", "View only", "Action needed"]
 
 
 def test_without_any_subscription_nothing_is_counted(tool: Tool, hub: HubFake, account: User) -> None:
@@ -592,6 +596,103 @@ def test_a_held_subscription_gets_the_login_exactly_where_the_list_asks_for_it(
             for part in item["subscriptions"]
         ]
         assert {part["id"]: part.get("next") for part in parts} == expected, argv
+
+
+def test_the_subscriptions_that_need_an_action_are_the_hubs_with_the_lists_login(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """SUB-REFUSED: the hub names the subscriptions that ask the caller to act (`owner_requests`, the figure "Action
+    needed" and the list "Waiting for your login or check" of the page) once for both variants. The tool gives the hub's
+    `count` as it is and names each subscription as `not_recovering` does, in the hub's order, with the login command
+    exactly where `subscriptions list` gives it, and ends its lines - and the list's `summary` - with the line "Action
+    needed".
+
+    As the hub can send it: the keys are the verified own records whose need names a blocker (`owner_keys`, in the order
+    of the rows): the further ones the provider refused (login) or that wait for a check, and the primary one the
+    provider refused - never the renewing one, the shared refused one or the one that does not verify."""
+    seed(hub, account)
+    since = "2026-12-14T08:00:00.000Z"
+    records = {
+        "L": add(hub, account.id, sealed(hub, account, body(name="L"))),
+        "C": add(hub, account.id, sealed(hub, account, body(name="C"))),
+        "R": add(hub, account.id, sealed(hub, account, body(name="R"))),
+    }
+    needs = state_of(hub).needs
+    needs[records["L"]] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    needs[records["C"]] = {"cause": "token_expired", "blocker": "human_check", "since": since}
+    needs[records["R"]] = {"cause": "token_refused", "blocker": None, "since": since}
+    needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
+    other = "0193002d-0000-7000-8000-00000000b0b0"
+    answer = json.loads(json.dumps(ANSWER))
+    hold(answer, PRIMARY, category="workspace")
+    hold(answer, other, source="shared", category="workspace")
+    for key in records.values():
+        hold(answer, key)
+    rows = [row["key"] for row in answer["general"]["subscriptions"]]
+    asking = [key for key in rows if key in {records["L"], records["C"], PRIMARY}]
+    refused = [key for key in rows if key in records.values()]
+    for name in ("general", "fable"):
+        lines = answer[name]["preview"]["lines"]
+        lines[0]["held"] = [{"reason": "blocked", "count": 2, "subscriptions": [PRIMARY, other]}]
+        lines[1]["held"] = [{"reason": "blocked", "count": len(refused), "subscriptions": refused}]
+    answer["owner_requests"] = {"count": len(asking), "subscriptions": asking}
+    assert_hub_order(answer)
+    state_of(hub).summary = answer
+    beside(hub, account, answer)
+    names = {records["L"]: "L", records["C"]: "C", PRIMARY: "own sessions"}
+    shown = [
+        {
+            "id": key,
+            "name": names[key],
+            # the primary one logs in in its credentials: `subscriptions list` gives it no login command
+            **({} if key == PRIMARY else {"next": subsummary.login_command(key)}),
+        }
+        for key in asking
+    ]
+    line = f"Action needed: 3 ({', '.join(names[key] for key in asking)})"
+    for argv in ((), ("--fable",)):
+        code, found = tool.run("subscriptions", "summary", *argv)
+        assert code == 0, found
+        assert found["owner_requests"] == {"count": 3, "subscriptions": shown}, argv
+        assert found["lines"][-1] == line
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    assert listed["summary"][-1] == line
+    # the hub's count as it is, never counted by the tool
+    answer["owner_requests"] = {"count": 0, "subscriptions": []}
+    code, found = tool.run("subscriptions", "summary")
+    assert (found["owner_requests"], found["lines"][-1]) == ({"count": 0, "subscriptions": []}, "Action needed: 0")
+    # an older hub sends none: no `owner_requests` and no line of it
+    del answer["owner_requests"]
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    assert "owner_requests" not in found
+    assert not any(text.startswith("Action needed") for text in found["lines"])
+    # a malformed field is a malformed answer
+    for broken in (
+        "x",
+        {"count": 1},
+        # a truth value is no number, also where it would equal the number of the keys
+        {"count": True, "subscriptions": [records["L"]]},
+        {"count": 1, "subscriptions": "x"},
+        {"count": 1, "subscriptions": [1]},
+        # a count that is not the number of the keys
+        {"count": 2, "subscriptions": [records["L"]]},
+    ):
+        answer["owner_requests"] = broken
+        code, found = tool.run("subscriptions", "summary")
+        assert (code != 0, found["error"], found["reason"]) == (True, "hub_refused", "response_invalid"), broken
+
+
+def test_an_unreadable_token_file_that_needs_an_action_is_named_by_its_label() -> None:
+    """A token file that cannot be read asks its operator (`owner_keys`): the tool names it by its label and gives no
+    command, as it has no entry of `subscriptions list`."""
+    key = "operator:seat-b"
+    item: dict[str, Any] = {"key": key, "source": "operator", "verdict": "verified"}
+    found = subsummary._owner_requests({"owner_requests": {"count": 1, "subscriptions": [key]}}, {key: item}, {})
+    assert found == {"count": 1, "subscriptions": [{"id": key, "name": "seat-b"}]}
+    assert subsummary._asking_line(found) == "Action needed: 1 (seat-b)"
+    assert subsummary._owner_requests({}, {}, {}) is None
 
 
 def test_a_held_record_the_hub_would_not_hold_follows_the_list_rule_as_well(

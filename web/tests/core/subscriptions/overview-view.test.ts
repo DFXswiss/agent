@@ -47,6 +47,8 @@ function page() {
     row('windows'),
     row('new', 'logged_in'),
     row('checked', 'check_needed', { need: { ...NEED, blocker: 'human_check' }, primary: true }),
+    // the browser's row of a record carries no state (`recordRow` sets `state` null for every record); the hub's
+    // blocked state of the list (`further_state`: not usable, no binding, no release) is the account's `exhausted`
     row('refused', 'login_needed', { need: { ...NEED, cause: 'provider_refused' } }),
     row('renewed', 'renewing', { need: { ...NEED, cause: 'token_expiring', blocker: null } }),
   ];
