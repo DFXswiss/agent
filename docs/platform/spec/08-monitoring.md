@@ -857,7 +857,8 @@ Before that bound, and for `30d`, it is read from the two-hour rollups `metric_r
 A step read from the device steps, from the two-hour rollups or from the 5-minute rollups is the same figure, bit for bit: a device step is computed by the expression a step summed from the 5-minute rollups uses.
 The runner usage reads the raw samples after the bucket the rollup pass reached, before it the two-hour rollups for the whole two-hour buckets from that back-fill bound on and the 5-minute rollups for the rest (`usage_plan`).
 A two-hour row holds sums, never averages, in `numeric`: per gauge the samples that measured it and the sum of each 5-minute average times its samples, so a step summed from either table gives exactly the same figure.
-Two-hour buckets keep the 90-day windows within the bound of 50 ms per request (CONTRIBUTING.md, "Every page within 100 ms").
+Both routes answer every range within the bound of 50 ms per request at the hub (CONTRIBUTING.md, "Every page within 100 ms"), measured as the median of 15 requests through the hub on synthetic data of 90 days with 10 and with 50 devices, 5000 sessions and 2000 work VMs.
+The slowest were the free capacity of `90d` with 50 devices (45 ms) and the runner usage of `90d` (43 to 48 ms), whose cost grows with the number of sessions and work VMs in the window.
 There is no forecast part.
 
 **Free device capacity (chart 1).**
