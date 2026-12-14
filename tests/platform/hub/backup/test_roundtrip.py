@@ -102,10 +102,11 @@ def test_restore_of_every_org_reproduces_every_table(
     # ... and every device's last contact, ended at the export at the latest
     assert [row[:2] for row in presence] == source_presence
     assert all(row[2] is not None for row in presence)
-    # the restore added no history of its own and the archives number on after the restored rows
+    # the restore added no history of its own and the archives number on after the restored rows (rollups: a receipt
+    # leaves no copy since decision B, migration 20261214164822_narrow_archives)
     with target.connect(target.writer_role, autocommit=True) as connection:
-        connection.execute("DELETE FROM hub.outbox_receipt")
-        numbers = connection.execute("SELECT removed_seq FROM hub.outbox_receipt_removed ORDER BY 1").fetchall()
+        connection.execute("DELETE FROM hub.metric_rollup")
+        numbers = connection.execute("SELECT removed_seq FROM hub.metric_rollup_removed ORDER BY 1").fetchall()
     assert len(numbers) == len({number for (number,) in numbers}) >= 2
     # agents are restored revoked and without their sealed identity (decisions KOR-24 item 16)
     agents = "SELECT id, user_id, state, bundle_ct, revoked_at FROM hub.agent ORDER BY id"

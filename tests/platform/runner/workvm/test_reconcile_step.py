@@ -92,9 +92,9 @@ def test_the_step_closes_tasks_and_stops_the_vms_of_an_exhausted_organization(
     async def body(vms: WorkVms) -> list[dict[str, Any]]:
         context = SimpleNamespace()
         service.install(context, vms)
-        await vms.request(session(), {})
-        await vms.request(session(CHILD, task_id=TASK_B), {})
-        await vms.obtain(session(CHILD, task_id=TASK_B), scope="run", size="standard")
+        await vms.request(session(), {"cpus": 4})
+        await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
+        await vms.obtain(session(CHILD, task_id=TASK_B), scope="run", cpus=4)
         await reconcile.step(run_of(context=context, desired=None))  # no desired state: nothing
         await reconcile.step(run_of(context=SimpleNamespace(), desired={}))  # no work VMs: nothing
         world.exhausted.add(ORG)

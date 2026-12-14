@@ -507,15 +507,14 @@ ARCHIVED: tuple[str, ...] = (
 
 ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
 """The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
-them (DEV, STG, and production unless the operator step of ADR-111 addendum 2026-12-14 kept the drop from running
-there); on a database that kept them it changes nothing."""
+them (DEV and STG); on a database that kept them it changes nothing. Where both are pending (production, a fresh
+database) `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`)."""
 
 NARROWED_BY = "20261214164822_narrow_archives"
 """The migration of the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14),
 after `ARCHIVES_RESTORED_BY`, which it requires and checks is applied: the archives of `ARCHIVED_WHEN` receive only
-the rows named there, and the copy triggers of `NOT_ARCHIVED` are dropped. It deletes no stored row; whether the
-production archives still hold their rows depends on the operator step of the runbook hub-storage section 8, which
-keeps `20261214104832_drop_unneeded_archives` from running."""
+the rows named there, and the copy triggers of `NOT_ARCHIVED` are dropped. It deletes no stored row; the production
+archives keep theirs because the same run records `20261214104832_drop_unneeded_archives` without running it."""
 
 NOT_ARCHIVED: tuple[str, ...] = ("outbox_receipt", "request_nonce")
 """Tables whose deleted rows no archive receives since `NARROWED_BY` (class `not-archived`); their archives stay, with
@@ -612,6 +611,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
         "cost_hour": ("additive", "an update only adds (ADR-1010 section 4)"),
+        "unheld_cost_hour": ("additive", "an update only adds (ADR-1085 D15, 20261214122510_unheld_cost_hour)"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
         "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),

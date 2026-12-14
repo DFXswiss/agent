@@ -3,12 +3,14 @@
 
 - `20261214104832_drop_unneeded_archives` stays as merged and drops the six archives wherever it runs;
   `ARCHIVES_RESTORED_BY` creates them again exactly as `20261210092541_removed_archives` did, wherever they are missing;
-- the plain path (DEV and STG): the drop runs, then the restore - the archives exist empty and fill again; production
-  must never take it (the owner's decision R2: without the operator step the full drop would run, about 49 GB of
-  archive rows lost);
-- the operator step, required for the production release that carries #1133: on a database of the schema before #1133
-  with rows in every archive, the row of the drop is inserted by hand with the runbook's exact SQL, so
-  `agent-hub migrate` skips the drop - every archive row stays, no archive is rewritten, and a new delete is copied;
+- the plain path (DEV and STG, migrated with the drop before the restore existed): the drop runs, then the restore -
+  the archives exist empty and fill again; production must never take it (the owner's decision R2, about 49 GB of
+  archive rows);
+- the release to production: a database of the schema before #1133 with rows in every archive, migrated by the code
+  that carries both files, gets the row of the drop without the drop running (`migrate.RECORDED_ONLY`) - every archive
+  row stays, no archive is rewritten, and a new delete is copied; a run that fails leaves no row of the drop, so the
+  previous release still accepts the database;
+- the former operator step (the runbook's INSERT by hand) still ends in the same state;
 - the restore migration runs twice without a change.
 
 The paths above end at the restore: the migration after it, `NARROWED_BY` (decision B), changes the copy triggers and
@@ -175,7 +177,7 @@ def reference(tmp_path: Path) -> dict[str, list[tuple[Any, ...]]]:
     return found
 
 
-# --- the operator step ------------------------------------------------------------------------------------------------
+# --- the former operator step (no longer needed, still harmless) ------------------------------------------------------
 
 
 def test_the_operator_step_names_the_drop_as_migrate_stores_it() -> None:
@@ -223,6 +225,82 @@ def test_the_operator_step_keeps_every_archive_row_of_the_schema_before_1133(
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 3}
     assert run_migrate(hub_db.migrate_env(), directory=release) == (f"unchanged {count}", 0)
+
+
+# --- the release to production without an operator step --------------------------------------------------------------
+
+
+def test_recorded_only_needs_the_merged_drop_and_the_restore(tmp_path: Path) -> None:
+    both = load_migrations()
+    assert migrate.recorded_only(both) == frozenset({20261214104832})
+    assert migrate.RECORDED_ONLY == ((DROP, DROP_CHECKSUM, ARCHIVES_RESTORED_BY),)
+    assert migrate.recorded_only(load_migrations(_directory(tmp_path / "dropped", drop=True, restore=False))) == set()
+    changed = _directory(tmp_path / "changed", drop=True, restore=True)
+    with (changed / f"{DROP}.sql").open("a", encoding="utf-8") as file:
+        file.write("-- other bytes\n")
+    assert migrate.recorded_only(load_migrations(changed)) == set()
+
+
+Production = tuple[tuple[str, ...], dict[str, int], dict[str, Any], dict[str, int]]
+
+
+def _production(db: HubDatabase, tmp_path: Path) -> Production:
+    """A database in the state of production before the release: the schema before #1133, a row in every archive and a
+    request nonce moved by its trigger; its archive counts, rows and table files."""
+    before = _directory(tmp_path / "before", drop=False, restore=False)
+    assert run_migrate(db.migrate_env(), directory=before) == (f"applied {_count(before)}", 0)
+    kept = tuple(f"{table}_removed" for table in (*ARCHIVED, *NOT_ARCHIVED))
+    assert set(ARCHIVES) <= set(kept)
+    with db.connect(db.owner_role, autocommit=True) as owner:
+        for table in kept:
+            owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+    _a_nonce_moves(db, "before-the-release")
+    with db.connect(db.owner_role, autocommit=True) as owner:
+        return kept, _counts(owner, kept), {table: _rows(owner, table) for table in kept}, _files(owner)
+
+
+def test_the_release_records_the_drop_and_keeps_every_archive_row(
+    hub_db: HubDatabase, reference: dict[str, list[tuple[Any, ...]]], tmp_path: Path
+) -> None:
+    kept, counts, rows, files = _production(hub_db, tmp_path)
+    assert counts["request_nonce_removed"] == 2
+    release = _directory(tmp_path / "release", drop=True, restore=True)
+    count = _count(release)
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"applied {count}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert _counts(owner, kept) == counts
+        for table in kept:
+            assert _rows(owner, table) == rows[table], table
+        assert {name: node for name, node in _files(owner).items() if name in files} == files  # nothing rewritten
+        assert catalog(owner, hub_db) == reference
+        applied = owner.execute(
+            "SELECT name, checksum FROM hub.schema_version WHERE version = 20261214104832"
+        ).fetchall()
+        assert applied == [("drop_unneeded_archives", DROP_CHECKSUM)]
+    _a_nonce_moves(hub_db, "after-the-release")
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert _counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 3}
+    assert run_migrate(hub_db.migrate_env(), directory=release) == (f"unchanged {count}", 0)
+
+
+def test_a_failed_release_leaves_no_row_of_the_drop_and_the_previous_code_accepts_the_database(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """The way back of a release (the previous image's `agent-hub migrate` before its hub starts) needs a database that
+    holds only versions the previous code knows: a red run rolls back the row of the drop with everything else."""
+    kept, counts, _rows_before, _files_before = _production(hub_db, tmp_path)
+    failing = _directory(tmp_path / "failing", drop=True, restore=True)
+    (failing / "29991231235959_fails.sql").write_text(
+        "-- 29991231235959_fails: a migration that fails after the drop and the restore\nSELECT 1 / 0;\n",
+        encoding="utf-8",
+    )
+    assert run_migrate(hub_db.migrate_env(), directory=failing) == ("failed migrate", 1)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        row = owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = 20261214104832").fetchone()
+        assert row == (0,)
+        assert _counts(owner, kept) == counts
+    before = tmp_path / "before"
+    assert run_migrate(hub_db.migrate_env(), directory=before) == (f"unchanged {_count(before)}", 0)
 
 
 # --- the plain path ---------------------------------------------------------------------------------------------------

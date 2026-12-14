@@ -2,9 +2,10 @@
 `20261214164822_narrow_archives`, `agent_hub.storage.history.NARROWED_BY`).
 
 - the probe of a production release: `develop`'s whole chain (the drop `20261214104832`, the restore `20261214151831`,
-  this migration) on a database of production's shape (archives, full-copy triggers, rows) - with the operator step of
-  the runbook hub-storage section 8 every archive row stays, without it the drop removes them and the restore creates
-  the archives empty; either way the triggers end narrowed. No live table is rewritten or scanned, and a second run
+  this migration) on a database of production's shape (archives, full-copy triggers, rows) - with or without the
+  former operator step every archive row stays (`agent-hub migrate` records the drop without running it,
+  `migrate.RECORDED_ONLY`); a database that ran the drop before (DEV, STG) gets empty archives; either way the
+  triggers end narrowed. No live table is rewritten or scanned, and a second run
   changes nothing and locks no live table;
 - the order: the files rule refuses this migration without the restore's file, `agent-hub migrate` itself does not
   check a `requires` line (it applies an older restore after this migration), so the migration refuses to run before
@@ -252,12 +253,26 @@ def test_a_production_release_with_the_operator_step_keeps_every_row_and_narrows
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
 
 
-def test_a_production_release_without_the_operator_step_loses_the_six_archives_rows(
+def test_a_production_release_without_the_operator_step_keeps_every_row_and_narrows(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
-    """The drop runs: its six archives come back empty (the two archives of the objects keep their rows), then this
-    migration narrows them. Only the operator step prevents this."""
+    """The run records the drop without running it (`migrate.RECORDED_ONLY`, #1224), the restore changes nothing, and
+    this migration narrows the triggers: no operator step is needed."""
     production(hub_db, tmp_path)
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert catalog(owner) == NARROWED
+        assert counts(owner) == dict.fromkeys(ARCHIVES, 1)
+        recorded = owner.execute("SELECT name FROM hub.schema_version WHERE version = 20261214104832").fetchall()
+    assert recorded == [("drop_unneeded_archives",)]
+
+
+def test_a_database_that_ran_the_drop_ends_narrowed_with_empty_archives(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """DEV and STG: the drop ran before the restore existed; the restore creates the archives empty, this migration
+    narrows them."""
+    production(hub_db, tmp_path)
+    dropped = directory(tmp_path / "dropped", leave_out={ARCHIVES_RESTORED_BY, NARROWED_BY})
+    assert run_migrate(hub_db.migrate_env(), directory=dropped)[1] == 0
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED

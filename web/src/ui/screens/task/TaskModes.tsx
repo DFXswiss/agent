@@ -27,6 +27,7 @@ import { useI18n } from '../../i18n';
 import { useModeCatalogue } from '../../modes/catalogue';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
+import { useLabeler } from '../../work/TaskName';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
 
@@ -53,6 +54,7 @@ export function TaskModes({
   const modes = taskModes(row);
   const { catalogue } = useModeCatalogue(modes.length > 0 || writer, true);
   const tasks = useStore((state) => state.tasks.tasks, app.store);
+  const labeler = useLabeler(row.org_id);
   const [choice, setChoice] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failure | null>(null);
@@ -63,7 +65,11 @@ export function TaskModes({
   const titles = (names: readonly string[]) => names.map(title).join(', ');
   const way = (item: TaskMode) => {
     if (item.way !== 'inherited') return t(`modes.way.${item.way}`);
-    const number = item.origin_task === null ? undefined : tasks[item.origin_task]?.number;
+    const origin = item.origin_task === null ? undefined : tasks[item.origin_task];
+    const number = origin?.number;
+    // work management on: the task it came from by its key where its topic has keys (ADR-906 section 2; WM-06)
+    const label = origin === undefined ? null : labeler(origin);
+    if (label !== null && label.kind === 'key') return t('modes.way.inherited.key', { key: label.text });
     return number === undefined ? t('modes.way.inherited.unknown') : t('modes.way.inherited', { number });
   };
   const chosen = (item: TaskMode) => ({

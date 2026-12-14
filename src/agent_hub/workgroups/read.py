@@ -1,7 +1,8 @@
 """Workgroup and device lists (03-api.md section 4.5).
 
-- `workgroup(wg)`: `{wg_id, org_id, is_default, epoch, devices, members, vm_per_task}` (the route adds the default
-  placement, `agent_hub.placement.service.view`); `epoch` is the current epoch of
+- `workgroup(wg)`: `{wg_id, org_id, is_default, epoch, devices, members, vm_per_task, session_vm_cpus}` (the route
+  adds the default placement, `agent_hub.placement.service.view`; `session_vm_cpus` the size of the workgroup's session
+  VM in packages, `agent_hub.workgroups.session_vm`); `epoch` is the current epoch of
   the workgroup key (`scope_epoch`), `devices` the active devices assigned to the workgroup (active org members with
   `device.state = active`; the list also names central executors, which the scheduler and the placement choice pass
   over), newest enrolment first, with presence, capacity,
@@ -96,7 +97,7 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
     """The workgroup (module docstring); the caller checked `wg:read`."""
     row = connection.execute(
         "SELECT w.org_id, w.is_default, (SELECT max(epoch) FROM hub.scope_epoch e WHERE e.scope = 'wg'"
-        " AND e.scope_id = w.id) FROM hub.wg w WHERE w.id = %s",
+        " AND e.scope_id = w.id), w.session_vm_cpus FROM hub.wg w WHERE w.id = %s",
         (wg_id,),
     ).fetchone()
     assert row is not None
@@ -151,6 +152,7 @@ def workgroup(connection: Connection, wg_id: UUID, now: datetime, online_seconds
         "devices": devices,
         "members": members,
         "vm_per_task": vm_per_task(connection, wg_id),
+        "session_vm_cpus": int(row[3]),
     }
 
 

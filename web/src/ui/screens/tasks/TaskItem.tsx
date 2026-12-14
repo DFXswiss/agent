@@ -48,6 +48,9 @@ import { knownPersonName } from '../../names/names';
 import { sameTitle, useOwner, useTitle } from './hooks';
 import { StatusBadge, UrgencyBadge } from './tickets';
 import { StatusMark } from './StatusMark';
+import { useWorkOn } from '../../work/hooks';
+import { TaskKey, useTaskLabel } from '../../work/TaskName';
+import { TicketParts } from '../../work/TicketParts';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
@@ -125,8 +128,17 @@ function RowFigures({ row, order }: { readonly row: TaskRow; readonly order: Fig
   );
 }
 
-/** The sealed title states shared by list rows and board cards. */
-function TaskTitle({ title, overview }: { readonly title: Title; readonly overview: boolean }) {
+/** The sealed title states shared by list rows and board cards; while work management is on the task's key (or handle)
+ *  stands before it (`TaskKey`, ADR-906 section 2; WM-06). */
+function TaskTitle({
+  title,
+  overview,
+  row,
+}: {
+  readonly title: Title;
+  readonly overview: boolean;
+  readonly row: TaskRow;
+}) {
   const { t } = useI18n();
   return (
     <span
@@ -134,6 +146,7 @@ function TaskTitle({ title, overview }: { readonly title: Title; readonly overvi
       data-testid="tasks.row.title"
       data-status={title.status}
     >
+      <TaskKey row={row} testId="tasks.row.key" />
       {title.status === 'verified' && title.text}
       {title.status === 'missing' && <span className="text-gray-500">{t('tasks.title.loading')}</span>}
       {title.status === 'unverifiable' && (
@@ -264,31 +277,47 @@ function Columns({
   const { t } = useI18n();
   const { row, title, owner, workgroup, assignee = null, topic = null } = item;
   const noPr = useNoPr(item);
+  // work management on: the key or handle of the task (null while off; `TaskKey` shows it before the title)
+  const label = useTaskLabel(row);
+  const topicChip = topic !== null && (
+    <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
+      {t('tickets.row.topic', { name: topic })}
+    </span>
+  );
   // The hub situation and its status mark from the task's attention record; loading while the hub has no record.
   const attention = item.attention;
   const titleFacts = (
     <span className="flex min-w-0 flex-col gap-1">
-      {!untitled && <TaskTitle title={title} overview={item.overview === true} />}
+      {!untitled && <TaskTitle title={title} overview={item.overview === true} row={row} />}
       {/* one wrapping line of what the task is besides its title: the agent's handle (its name only when a person
           gave it one), the working modes, the ticket fields and the badges */}
       <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <AgentName row={row} ids={agentIds} className="text-sm text-gray-700" titled />
+        <AgentName
+          row={row}
+          ids={agentIds}
+          className="text-sm text-gray-700"
+          titled
+          handle={label === null || label.kind !== 'handle'}
+        />
         <ModeChips row={row} testId="tasks.row.modes" />
         <MonitorChip row={row} testId="tasks.row.monitor" />
-        <span className="contents" data-testid="tasks.row.ticket">
-          {!card && <StatusBadge row={row} testId="tasks.row.status" />}
-          <UrgencyBadge row={row} testId="tasks.row.urgency" />
-          {assignee !== null && (
-            <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
-              {t('tickets.row.person', { name: assignee })}
-            </span>
-          )}
-          {topic !== null && (
-            <span className="text-xs text-gray-700" data-testid="tasks.row.topic" data-topic={row.topic_id}>
-              {t('tickets.row.topic', { name: topic })}
-            </span>
-          )}
-        </span>
+        {label !== null ? (
+          // work management (ADR-906 section 10; WM-06): the ticket parts beside the agent's status mark
+          <TicketParts row={row} person={assignee} status={!card} testId="tasks.row.ticket">
+            {topicChip}
+          </TicketParts>
+        ) : (
+          <span className="contents" data-testid="tasks.row.ticket">
+            {!card && <StatusBadge row={row} testId="tasks.row.status" />}
+            <UrgencyBadge row={row} testId="tasks.row.urgency" />
+            {assignee !== null && (
+              <span className="text-xs text-gray-700" data-testid="tasks.row.person" data-person={row.assignee_id}>
+                {t('tickets.row.person', { name: assignee })}
+              </span>
+            )}
+            {topicChip}
+          </span>
+        )}
         <AnalysisBadge row={row} testId="tasks.row.analysis" />
         {/* outside a link (the detail of a situation entry) the mark and what it means are plain text; a row that
             is one link shows them below the link (`NoPr`) */}
@@ -405,6 +434,17 @@ export function TaskItem({ item }: RowProps<TaskItemData>) {
   );
 }
 
+/** The ticket parts of a board card while work management is on (ADR-906 section 10; WM-06); nothing while off. */
+function CardTicket({ item }: { readonly item: TaskItemData }) {
+  const on = useWorkOn();
+  if (!on) return null;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <TicketParts row={item.row} person={item.assignee ?? null} testId="tasks.board.card.ticket" />
+    </span>
+  );
+}
+
 interface BoardCardProps {
   readonly item: TaskItemData;
   readonly position: number;
@@ -431,9 +471,10 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
         data-testid="tasks.board.card"
         data-task={item.row.task_id}
       >
-        <TaskTitle title={item.title} overview />
+        <TaskTitle title={item.title} overview row={item.row} />
         <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">{item.workgroup}</span>
         <StatusMark row={item.row} attention={item.attention} />
+        <CardTicket item={item} />
         <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">
           {item.owner ?? t('tasks.owner.unknown')}
         </span>
@@ -524,7 +565,7 @@ export function TaskEntry({
           to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}`}
           data-testid={openId ?? `${testId}.open`}
         >
-          <TaskTitle title={title} overview />
+          <TaskTitle title={title} overview row={row} />
         </Link>
         {summary}
         <Disclosure inline summary={detail ?? t('tasks.entry.details')} testId={`${testId}.detail`}>

@@ -20,11 +20,13 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions.summary import name_key
 from agent_runner.sync.http import MAX_RESPONSE_BYTES
@@ -297,34 +299,121 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
     clock = meter.hub.clock()
 
     def limit(key: str, kind: str, until: datetime | None) -> None:
-        meter.execute(
-            "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            new_id(),
-            key,
-            kind,
-            clock - timedelta(minutes=5),
-            until,
-            keys.org,
-            new_id(),
-            new_id(),
-            clock,
-        )
+        _limit(keys, key, kind, clock - timedelta(minutes=5), until)
 
     # limits of other kinds end: deferred for minutes, then used up for 3 hours - the pool's further record is not held
     limit(POOL, "deferred", clock + timedelta(minutes=5))
     assert preview()["held"] == []
     limit(POOL, "exhausted", clock + timedelta(hours=3))
     assert preview()["held"] == []
-    # refused: the pool's further record (not the primary one) by its own record ID
+    # refused: the pool's further record (not the primary one) by its own record ID, named by its key
     limit(POOL, "blocked", None)
-    assert preview()["held"] == [{"reason": "blocked", "count": 1}]
-    # and the writer's own subscription (the primary record) by the owner's key
+    assert preview()["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [POOL]}]
+    # and the writer's own subscription (the primary record) by the owner's key, in the order of the rows
     limit(f"own:{writer.id}", "blocked", None)
     found = preview()
-    assert found["held"] == [{"reason": "blocked", "count": 2}]
+    assert found["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
     # the others recover to 100 % within the week
     assert found["values"][-1] == 100.0
+
+
+def _limit(keys: Keys, key: str, kind: str, at: datetime, until: datetime | None = None, **columns: Any) -> None:
+    """A limit the hub keeps for an access (`hub.access_limit`) since `at` (`identity`: only while the record has
+    that version)."""
+    keys.bill.meter.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, identity, org_id, session_id, device_id,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        new_id(),
+        key,
+        kind,
+        at,
+        until,
+        columns.get("identity"),
+        keys.org,
+        new_id(),
+        new_id(),
+        keys.hub.clock(),
+    )
+
+
+def _needs(actor: Actor) -> dict[str, Any]:
+    """The `need` of every row of `GET /v1/me/subscriptions`, by record ID."""
+    response = actor.browser.get("/v1/me/subscriptions")
+    assert response.status_code == 200, response.text
+    return {item["id"]: item["need"] for item in response.json()["subscriptions"]}
+
+
+def _requests(actor: Actor) -> int:
+    """`subscription_requests` of `GET /v1/me/attention/summary` (the tile "Needs a decision")."""
+    response = actor.browser.get("/v1/me/attention/summary")
+    assert response.status_code == 200, response.text
+    return int(response.json()["subscription_requests"])
+
+
+def _held(actor: Actor, query: dict[str, str]) -> list[Json]:
+    """`held` of the workspace line in `preview` and `ahead` of both variants, which name the same subscriptions."""
+    response = _summary(actor, **query)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    found = [answer[name][part]["lines"][0] for name in ("general", "fable") for part in ("preview", "ahead")]
+    assert {line["category"] for line in found} == {"workspace"}
+    assert all(line["held"] == found[0]["held"] for line in found)
+    held: list[Json] = found[0]["held"]
+    return held
+
+
+def test_a_record_the_provider_refused_asks_its_owner_for_a_login(keys: Keys) -> None:
+    """A record the provider refused (a `blocked` limit of the hub, a `401`/`403`, ADR-818 section 6) is usable again
+    only after a new login. `GET /v1/me/subscriptions` names that need (cause `provider_refused`, blocker `manual`,
+    since the first block that holds) - a further record by its ID, the primary record by its owner's key - unless the
+    measuring device stored a need of its own; it is never stored and ends with the block. The tile "Needs a decision"
+    counts it, and the summary names the record behind `held`."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    query = _scene(keys)
+    clock = meter.hub.clock()
+    assert list(_needs(writer).values()) == [None] * 6
+    assert (_requests(writer), _held(writer, query)) == (0, [])
+    # two blocks of the pool's record made while it has version 1, and one of the primary record; a deferral and a
+    # block that ended name nothing
+    first, second, own = (clock - timedelta(minutes=minutes) for minutes in (10, 5, 3))
+    _limit(keys, POOL, "blocked", second, identity="1")
+    _limit(keys, POOL, "blocked", first, identity="1")
+    _limit(keys, f"own:{writer.id}", "blocked", own)
+    _limit(keys, VIEW, "deferred", first, clock + timedelta(minutes=5))
+    _limit(keys, NAMED, "blocked", first, identity="0")
+    refused = {"cause": "provider_refused", "blocker": "manual"}
+    needs = _needs(writer)
+    assert needs[POOL] == {**refused, "since": format_time(first)}
+    assert needs[PRIMARY] == {**refused, "since": format_time(own)}
+    assert [needs[record] for record in (NAMED, VIEW, FORGED, UNOPENED)] == [None] * 4
+    assert _requests(writer) == 2
+    assert _held(writer, query) == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
+    # a record that does not verify shows its need but is no decision of the tile
+    _limit(keys, FORGED, "blocked", first)
+    assert _needs(writer)[FORGED] == {**refused, "since": format_time(first)}
+    assert _requests(writer) == 2
+    # the measuring device's own need is the more specific word and wins while it is stored
+    check = {"cause": "token_refused", "blocker": "human_check"}
+    reported = meter.time(-2)
+    body = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": reported, "need": check}
+    assert meter.status("quota", body, meter.low) == ("ok", None)
+    assert _needs(writer)[POOL] == {**check, "since": reported}
+    # a reading without a need clears it; an unreadable reading of an older device asks for a login since the block
+    unread = meter.time(-1)
+    unreadable = {"owner_id": writer.id, "subscription_id": POOL, "unavailable": True, "fetched_at": unread}
+    assert meter.status("quota", unreadable, meter.low) == ("ok", None)
+    assert _needs(writer)[POOL] == {**refused, "since": format_time(first)}
+    # a new login is a new version of the record: the block ends, and only the unreadable reading still asks
+    meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", POOL)
+    assert _needs(writer)[POOL] == {"cause": "unreadable", "blocker": "manual", "since": unread}
+    assert _held(writer, query) == [{"reason": "blocked", "count": 1, "subscriptions": [PRIMARY]}]
+    # the primary record's block ends when its owner stores it again (`limits.renewed`); nothing was stored
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        limits.renewed(connection, UUID(writer.id), keys.hub.clock())
+    assert _needs(writer)[PRIMARY] is None
+    assert (_requests(writer), _held(writer, query)) == (1, [])
+    assert meter.rows("SELECT count(*) FROM hub.subscription_need") == [(0,)]
 
 
 def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: Keys) -> None:
@@ -346,18 +435,50 @@ def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: K
     assert requests() == 0
     _operator(keys, writer.id)
     assert requests() == 1
+    # the summary names it as the one subscription that asks (the figure "Action needed" and its list)
+    assert _owner_requests(writer) == {"count": 1, "subscriptions": ["operator:seat-c"]}
+    # one no device has read yet asks as well; one the provider refused that is still readable does not: the block of a
+    # token file ends with its next reading (`limits.read`), which no person brings (it counts in `held` only)
+    later, read = keys.bill.meter.time(), keys.bill.meter.time(-120)
+    resets = format_time(keys.hub.clock() + timedelta(hours=2))
+    files = [
+        *unreadable,
+        _subscription("seat-d", "usable", readable=False),
+        _subscription("seat-e", "usable", fetched_at=read, windows=[window("five_hour", 10, resets)]),
+    ]
+    assert keys.status("operator_quota", {"at": later, "subscriptions": files}) == ("ok", None)
+    # refused after its reading
+    _limit(keys, "operator:seat-e", "blocked", keys.hub.clock() - timedelta(minutes=1))
+    assert requests() == 2
+    assert _owner_requests(writer) == {"count": 2, "subscriptions": ["operator:seat-c", "operator:seat-d"]}
+    lines = _summary(writer).json()["general"]["preview"]["lines"]
+    assert [line["held"] for line in lines if line["category"] == "workspace"] == [
+        [{"reason": "blocked", "count": 1, "subscriptions": ["operator:seat-e"]}]
+    ]
+
+
+def _owner_requests(actor: Actor) -> Json:
+    """`owner_requests` of `GET /v1/me/subscriptions/summary`."""
+    response = _summary(actor)
+    assert response.status_code == 200, response.text
+    found: Json = response.json()["owner_requests"]
+    # an answer of one variant (SUB-VARIANT) names the same ones
+    for name in ("general", "fable"):
+        assert _summary(actor, variant=name).json()["owner_requests"] == found
+    return found
 
 
 def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys) -> None:
     """SUB-VARIANT: `variant` computes one variant of the switch "Fable", the same as in the answer with both; any other
-    value is refused."""
+    value is refused. `owner_requests` is in every answer, the same for both variants."""
     writer = keys.bill.meter.scene.writer
     query = _scene(keys)
     both = _summary(writer, **query).json()
     general = _summary(writer, **query, variant="general").json()
     fable = _summary(writer, **query, variant="fable").json()
-    assert general == {"at": both["at"], "general": both["general"], "fable": None}
-    assert fable == {"at": both["at"], "general": None, "fable": both["fable"]}
+    requests = both["owner_requests"]
+    assert general == {"at": both["at"], "owner_requests": requests, "general": both["general"], "fable": None}
+    assert fable == {"at": both["at"], "owner_requests": requests, "general": None, "fable": both["fable"]}
     refused = writer.browser.get(
         "/v1/me/subscriptions/summary", params={"variant": "both"}, extensions={"contract": False}
     )

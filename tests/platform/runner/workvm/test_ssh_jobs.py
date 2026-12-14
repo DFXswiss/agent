@@ -176,7 +176,7 @@ class Relays:
 
 
 async def exec_with(vms: WorkVms, **extra: Any) -> dict[str, Any]:
-    arguments = {"command": "git fetch", "sync": "none", "ssh_keys": [ITEM], **extra}
+    arguments = {"cpus": 4, "command": "git fetch", "sync": "none", "ssh_keys": [ITEM], **extra}
     return await vms.call(ENV, session(), "workvm_exec", arguments)
 
 
@@ -281,7 +281,7 @@ def test_a_confirmed_key_serves_only_a_vm_of_the_session_alone(world: World, mon
 
     async def own(vms: WorkVms) -> dict[str, Any]:
         relays.wire(vms)
-        await vms.request(session(), {"scope": "session"})
+        await vms.request(session(), {"cpus": 4, "scope": "session"})
         result = await exec_with(vms)
         relays.started[-1][2].end()
         await settle(vms)
@@ -342,7 +342,7 @@ def test_a_release_switched_to_confirm_during_a_job_ends_the_key_outside_a_vm_of
         relays.wire(vms)
         vms.ssh_agents.link.allowed = ssh.still_allowed  # the device's own re-check against the (patched) hub answer
         if own:
-            await vms.request(session(), {"scope": "session"})
+            await vms.request(session(), {"cpus": 4, "scope": "session"})
         await exec_with(vms, wait_seconds=0)
         [(_vm, _argv, relay)] = relays.started
         relay.feed(1, bytes([ssh.REQUEST_IDENTITIES]))
@@ -451,7 +451,7 @@ def test_a_job_that_does_not_start_ends_its_forwarding(world: World, keys: list[
     async def plain(vms: WorkVms) -> None:
         relays.wire(vms)
         with pytest.raises((CallFailed, WorkVmError)):
-            await vms.call(ENV, session(), "workvm_exec", {"command": "true", "sync": "none"})
+            await vms.call(ENV, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"})
 
     world.run(plain)
     assert (len(relays.started), relays.rows) == (1, [])
@@ -511,7 +511,9 @@ def test_a_dedicated_mac_takes_no_ssh_key() -> None:
 
     async def body() -> CallFailed:
         with pytest.raises(CallFailed) as failed:
-            await mac_manager.Macs.call(macs, ENV, session(), "workvm_exec", {"command": "true", "ssh_keys": [ITEM]})
+            await mac_manager.Macs.call(
+                macs, ENV, session(), "workvm_exec", {"cpus": 4, "command": "true", "ssh_keys": [ITEM]}
+            )
         return failed.value
 
     failed = asyncio.run(body())

@@ -159,7 +159,10 @@ ACCEPTED: list[tuple[str, Json]] = [
             "path": "shots/a b.png",
         },
     ),
-    ("workvm_browse", {"url": "https://example.com/", "action": "click", "selector": "#ok", "text": "", "wait_ms": 0}),
+    (
+        "workvm_browse",
+        {"url": "https://example.com/", "action": "click", "selector": "#ok", "text": "", "wait_ms": 0},
+    ),
     ("workvm_browse", {"url": "https://example.com/", "path": "a" * 4096}),
 ]
 
@@ -203,7 +206,10 @@ REFUSED_ARGUMENTS: list[tuple[str, Json]] = [
     ("workvm_exec", {"command": "x", "target": "macbook"}),
     ("workvm_status", {"target": None}),
     ("workvm_browse", {"url": "https://example.com/", "target": "mac"}),
-    ("workvm_exec", {}),
+    (
+        "workvm_exec",
+        {},
+    ),
     ("workvm_exec", {"command": ""}),
     ("workvm_exec", {"command": "a" * 65537}),
     ("workvm_exec", {"command": 5}),
@@ -257,7 +263,10 @@ REFUSED_ARGUMENTS: list[tuple[str, Json]] = [
     ("workvm_sync", {"direction": "to_vm", "path": "a\x01b"}),
     ("workvm_sync", {"direction": "to_vm", "path": "a" * 4097}),
     ("workvm_sync", {"direction": "to_vm", "path": 5}),
-    ("workvm_browse", {}),
+    (
+        "workvm_browse",
+        {},
+    ),
     ("workvm_browse", {"action": "read"}),
     ("workvm_browse", {"url": 5}),
     ("workvm_browse", {"url": "ftp://example.com/"}),
@@ -808,7 +817,18 @@ def test_handler_refuses_an_invalid_body(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(journal, "workvms_for", lambda context: None)
     target = FakeJournal(FakeEnv(), session())
     with pytest.raises(JournalRecordInvalid):
-        asyncio.run(journal.workvm_call(target, cast(Any, None), record(body("workvm_exec", {}))))
+        asyncio.run(
+            journal.workvm_call(
+                target,
+                cast(Any, None),
+                record(
+                    body(
+                        "workvm_exec",
+                        {},
+                    )
+                ),
+            )
+        )
 
 
 async def _not_moving(_conn: Any, _session_id: str) -> bool:

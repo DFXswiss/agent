@@ -40,12 +40,11 @@
 --
 -- Database states (`develop`'s chain: the drop `20261214104832`, the restore `20261214151831`, then this migration):
 --
--- - production with the operator step of the runbook hub-storage section 8 (the drop marked applied, never run): the
---   restore changes nothing, every archive row stays, and this migration narrows the triggers;
--- - production without that step: the drop removes the six archives with all their rows (about 49 GB on 2026-12-14),
---   the restore creates them again empty, and this migration narrows them - nothing in the code prevents this; only
---   the operator step does;
--- - DEV and STG (the drop ran before): the restore created the archives empty, this migration narrows them.
+-- - production (drop and restore pending): `agent-hub migrate` records the drop without running it
+--   (`agent_hub.db.migrate.RECORDED_ONLY`, #1224; the former operator step of the runbook hub-storage section 8 ends in
+--   the same state), the restore changes nothing, every archive row stays, and this migration narrows the triggers;
+-- - DEV and STG (the drop ran before the restore existed): the restore created the archives empty, this migration
+--   narrows them.
 --
 -- Idempotent: each step looks at the catalog first; a second run changes no trigger and takes no lock on a live table.
 --

@@ -60,7 +60,8 @@ function useAgentNames(agents: readonly MacAgent[]): (item: MacAgent) => string 
     seen.set(text, count);
     names.set(item.sessionId, count === 1 ? text : t('wg-settings.mac.agent.nth', { name: text, n: count }));
   }
-  return (item) => names.get(item.sessionId) ?? base(item);
+  // every caller names an agent of the same list (`view.agents` of this render), so each one has its text
+  return (item) => names.get(item.sessionId)!;
 }
 
 function Section({ wg, writer }: SectionProps) {

@@ -52,9 +52,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- what grows with time: removed by a rule (ADR-111) ---
         "event": (
             "retention",
-            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
-            " (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
-            " production by --phase browser on 2026-12-12);"
+            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
+            " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
+            " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
@@ -190,6 +190,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the computed costs per UTC hour, session, type, model and price (ADR-1010 section 4): an update only"
             " adds, kept by decision (E-66); grows with the hours sessions work, and every read is bounded by"
             " (org_id, hour) and a span of at most 92 days",
+        ),
+        "unheld_cost_hour": (
+            "record",
+            "the computed consumption per UTC hour, device, bearer, VM, resource and price of the VMs no session held"
+            " (ADR-1085 D15): an update only adds, kept by decision (E-66); grows with the hours such VMs run, and"
+            " every read is bounded by a span of hours, the first column of its key",
         ),
         "user_settings": ("latest", "one row per user"),
         "push_key": ("latest", "one row: the hub's push key (ADR-456)"),

@@ -159,8 +159,9 @@ Since E-46 (#357) the guest records nothing, the runner forwards nothing and the
 (`kind_not_allowed`), so nothing new arrives.
 An earlier draft of this part kept a window while the session lived; E-46
 replaces it, and no job keeps deleting: the operator removes **every** stored `session.terminal` event, of live and
-ended sessions alike, with one run of `agent-hub storage-cleanup --phase terminal` after the deployment
+ended sessions alike, with one run of `agent-hub storage-cleanup --apply --class terminal` after the deployment
 (`agent_hub.storage.terminal`: session by session, then whatever has no session the hub knows).
+Note of 2026-12-14 (#1127): `--phase terminal` is the former name of that run; without `--apply` it now only counts.
 The run removes them through `hub.prune_terminal` (hub migration 0051), the only way out of the append-only event
 table: a `SECURITY DEFINER` function that deletes only `session.terminal` rows and adds count, XOR of the `scope_seq`
 and bytes of what it removed to `hub.event_pruned`.
@@ -183,10 +184,11 @@ the action (ADR-085).
 Since the owner's decision of that day (ADR-085 amendment: the hub stores no pictures) the
 runner writes the entry as text only, so no new picture arrives.
 `hub.prune_browser` (migration 0051) removes such
-events the same way and into the same account, and `agent-hub storage-cleanup --phase browser` runs it; no default run
-includes that phase and no job calls it.
+events the same way and into the same account, and `agent-hub storage-cleanup --apply --class browser-pictures` runs
+it; no default run includes that class and no job calls it.
+Note of 2026-12-14 (#1127): `--phase browser` is the former name of that run; without `--apply` it now only counts.
 The hub cannot tell a sealed entry with a picture from one without, so the
-phase removes every stored entry, the text record included.
+class removes every stored entry, the text record included.
 Done on production: on 2026-12-12 the phase removed all
 19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded.
 Still
@@ -258,7 +260,7 @@ changed.
 Its growth is one row per distinct read in five minutes, not per request.
 
 ### 6. Measured (part 2)
-Measured before E-66: since section 7 `test_measured_sizes` runs only the phase `terminal` and asserts that the
+Measured before E-66: since section 7 `test_measured_sizes` applies only the class `terminal` (formerly the phase `terminal`) and asserts that the
 checkpoints, receipts and samples stay as they are; the figures below are those of part 2.
 `test_measured_sizes` at 1/100 of the production hub of 1 December, sizes after `VACUUM FULL` before and after the
 cleanup of that time (closed days 1): `context_chunk` 102.6 → 13.8 MB, `event` 74.4 → 18.2 MB, `outbox_receipt` 6.3 → 0.08 MB,
@@ -785,8 +787,8 @@ The owner's words, verbatim: „der hub speichert alles was der hub bekommt, nic
 The drop is not retired: migration `20261214104832_drop_unneeded_archives` is on develop and stays as merged, since a merged migration never changes.
 It drops the six archives with their rows wherever it runs; DEV and STG ran it and lost the archive rows of before.
 Migration `20261214151831_restore_archives` creates the six archives again with their AFTER DELETE triggers wherever they are missing, and changes nothing where they exist; from then on the retention of the six live tables moves its rows into them as before (section 7, E-66).
-The owner decided that production never runs the full drop (R2): the release that carries #1133 to production must not run without the required operator step, which marks the drop as applied without running it ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8).
-Without the step that release would run the full drop, and about 49 GB of archive rows would be lost.
+The owner decided that production never runs the full drop (R2): `agent-hub migrate` records the drop without running it wherever the restore migration is loaded as well (`agent_hub.db.migrate.RECORDED_ONLY`, #1224), so the release needs no step by hand ([runbooks/hub-storage.md](../runbooks/hub-storage.md) §8).
+A release from a commit with #1133 but without #1224 would run the full drop, and about 49 GB of archive rows would be lost.
 An export file written while the drop stood has no archive rows and restores as it is.
 The narrower cleanup follows in its own pull request.
 The rest of this addendum describes the change as #1133 made it and the measurement it was based on; its code beyond the migration is reverted.
@@ -891,11 +893,9 @@ This migration deletes no stored row; the rows of the four classes already in th
 
 **Database states.**
 `develop` runs the drop `20261214104832_drop_unneeded_archives`, the restore `20261214151831_restore_archives` and this migration, in that order.
-Production keeps its archive rows only through the operator step of the runbook hub-storage section 8, which marks the drop as applied before the release migrates; nothing in the code enforces that step.
-With the step the drop never runs, the restore changes nothing, every archive row stays, and this migration narrows the triggers.
-Without it the drop removes the six archives with all their rows (about 49 GB on 2026-12-14), the restore creates them again empty, and this migration narrows them.
-On DEV and STG, where the drop ran before, the restore created the archives again, empty, and this migration narrows them.
-A test applies the whole chain to a database of production's shape (archives, full-copy triggers, rows), with and without the step, and shows exactly this.
+On production both the drop and the restore are pending: `agent-hub migrate` records the drop without running it (`agent_hub.db.migrate.RECORDED_ONLY`, DFXswiss/agent#1224), the restore changes nothing, every archive row stays, and this migration narrows the triggers; the former operator step of the runbook hub-storage section 8 ends in the same state.
+On DEV and STG, where the drop ran before the restore existed, the restore created the archives again, empty, and this migration narrows them.
+A test applies the whole chain to a database of production's shape (archives, full-copy triggers, rows), with and without the former step, and to one that ran the drop before, and shows exactly this.
 
 **Order.**
 `agent-hub migrate` checks a `requires` line only against the files and applies an older pending ID after a newer applied one (ADR-504 section 3), so a restore applied after this migration would bring the full-copy triggers back.
@@ -910,4 +910,4 @@ Two indexes on `context_object_removed` (`id`, and `session_id, id` of complete 
 The growth of the archives falls from about 8.8 GB a day to what still moves: the chunks of the last checkpoint of each session, of logs, uploads and objects without a session, and of chunks deleted on their own; every attachment chunk and rollup; and the samples no rollup took in.
 Receipts and nonces add nothing.
 How much that is stays unmeasured until `agent-hub storage-cleanup --measure` (#1127) reports the share of archived checkpoints that are the last of their session; one session of 14 commits in 5 hours archived 421 MB before and archives one checkpoint now.
-This migration removes no row; whether the release keeps the production archive rows depends on the operator step (**Database states**).
+This migration removes no row, and the release keeps the production archive rows (**Database states**).

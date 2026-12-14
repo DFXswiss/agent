@@ -201,7 +201,7 @@ def test_a_person_sees_only_the_workgroups_they_read(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path, github: GitHub
 ) -> None:
     bob_tool, bob, org, research = reader(tool, hub, tmp_path)
-    hidden = str(tool.run("wg", "create", "--org", org, "--name", "Board")[1]["wg_id"])
+    hidden = str(tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Board")[1]["wg_id"])
     seen, secret = new_task(tool, research, "Research it"), new_task(tool, hidden, "Board matter")
     device_involvement(hub, account, seen, PULL, "pushed", session=uuid7(), at=at(1))
     device_link(hub, account, secret, *PULL, session=uuid7())
@@ -289,7 +289,7 @@ def test_many_tags_are_read_in_several_reads(
 ) -> None:
     _org, wg, _device = assign_device(tool, hub, account)
     made(tool, hub, account, wg)
-    tool.run("wg", "create", "--org", _org, "--name", "Second")
+    tool.run("wg", "create", "--session-vm-cpus", "4", "--org", _org, "--name", "Second")
     monkeypatch.setattr(involvement, "PLACES_MAX", 1)
     found = tool.run("pr", "who", REF)[1]
     assert found["made_on_platform"] is True
