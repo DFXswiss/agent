@@ -1152,7 +1152,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("settings_sealed", J),
     ],
     # the working mode monitor (ADR-940, migration 20261211141501_monitor): plaintext figures, digests and the sealed
-    # check versions and run results the hub never opens
+    # check versions and run results the hub never opens; `asked_at` and `monitor_notice`: 20261211195311_monitor_notice
     "monitor": [
         ("task_id", U),
         ("org_id", U),
@@ -1175,6 +1175,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("state_at", TS),
         ("created_at", TS),
         ("updated_at", TS),
+        ("asked_at", TS),
+        ("asked_event", U),  # 20261212065926_monitor_turn_end
+        ("asked_session", U),
+        ("asked_ended_at", TS),
+        ("asked_end_reason", T),
     ],
     "monitor_check": [
         ("task_id", U),
@@ -1234,6 +1239,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("delivered_at", TS),
         ("delivered_by", U),
         ("cancelled_at", TS),
+        ("turn_session", U),  # 20261212065926_monitor_turn_end
+        ("turn_ended_at", TS),
+        ("turn_end_reason", T),
     ],
     "monitor_tell": [
         ("wake_id", U),
@@ -1242,6 +1250,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("before_at", TS),
         ("before_wake", U),
         ("told_at", TS),
+    ],
+    "monitor_notice": [
+        ("id", U),
+        ("task_id", U),
+        ("owner_id", U),
+        ("event", T),
+        ("ordered_at", TS),
+        ("delivered_at", TS),
+        ("delivered_by", U),
     ],
     "device_request": [
         ("id", U),
@@ -2614,6 +2631,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "monitor_notice",
             "cost_hour",
             "task_combination",
             "wg_agent_default",
@@ -2633,8 +2651,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link), the computed costs per hour, which an update only adds
-            # to (ADR-1010 section 4), the combination of a task (its trigger refuses a change), the default of a
+            # change (ADR-695; a link's rows go with the link), the notices of monitors to their owner's hosted
+            # orchestrator, delivered once (ADR-940 section 7, E-66), the computed costs per hour, which an update only
+            # adds to (ADR-1010 section 4), the combination of a task (its trigger refuses a change), the default of a
             # workgroup, overwritten by an admin (ADR-1027), the laptop bridge's switch, releases and requests (ADR-904
             # stage S4a), and the GitHub budgets and webhook words the executors report, replaced by the next report
             # or only added up (ADR-1051, 20261212160512_github_budgets): never removed

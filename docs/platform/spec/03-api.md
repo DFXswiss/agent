@@ -3440,6 +3440,37 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` **(ADR-940)**
   - Right: device:wg
   - Request → Response: `{}` → `{}`: the device that serves the task's main session delivered the wake (listed in the section `monitor` until then); a repeat changes nothing; audit `monitor.delivered`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/turns/{ref}` **(ADR-940 P3)**
+  - Right: device:wg
+  - Request → Response: `{}` → `{}`: the device that serves the task's main session reports that the turn a delivered wake's prompt (`ref` the wake) or the newest prompt of the owner's hosted orchestrator (`ref` that prompt's event) started ended - the end of exactly that turn, as the device saw it (ADR-940 §7).
+    The section `monitor` of the device state lists these watched turns until then (`turns: [{task_id, kind wake|asked, ref}]`).
+    A watch belongs to the main session its prompt went to (`turn_session`, `asked_session`) and is listed only to that session's device while it is live;
+    when that session has ended (`stopped` or `failed`) without the report, the monitor's sweep moves the watch of the orchestrator's prompt to the session that took the task over (`moved_from`, `failover_of`) or else closes the watch (reason `session_ended`) and still orders the notice.
+    The first report sets `monitor_wake.turn_ended_at` or `monitor.asked_ended_at` (reason `reported`) and orders the notice `turn_end` while the owner has a hosted orchestrator (its device is told); a repeat changes nothing; a device other than the one of the watch's session, a `ref` that is neither a delivered wake of the task nor its newest asked prompt, or a task whose mode is off `404`;
+    audit `monitor.turn {kind, ref, reason, notice_id}`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/check` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: `{operation_id, sealed, sha256, size, first}` → `{version}`: the outcome of an open `monitor.set_check` of this task that the calling device registered (else `404`): the check sealed under the workgroup key (04-crypto.md §4.11d) stored as the next version (`sha256` of the sealed bytes checked, `size` of the script);
+    `first` (a newly drawn key salt) while a version exists `409 conflict` reason `check_exists`, a version without `first` while none exists `400`; the mode off or the task closed `409 conflict` reason `monitor_off`; audit `monitor.check_set {version, size, sha256}`
+- Endpoint: `GET /v1/device/tasks/{task}/monitor/check/{version}` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: → `{version, sealed, sha256, size}`: a stored check version (`404` for none); read resource `device.monitor.check`
+- Endpoint: `GET /v1/device/tasks/{task}/monitor/runs/{run}/sealed` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: → `{run_id, state, error_code, check_version, result_sealed, state_sealed}`: a run of the task with its sealed parts as reported (`404` for a run of another task); read resource `device.monitor.run`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: `{operation_id, hours?, ack}` → `{acked, muted_until}`: the outcome of an open `monitor.mute`: the open hit of the digest, else its newest row, acknowledged and/or muted for `hours` or until it clears (`muted_until` 9999-12-31, which the clear sets back to null); `ack` without `hours` only acknowledges; a digest never reported `404`; `409 monitor_off`;
+    audit `monitor.mute {digest, hours, ack}`
+- Endpoint: `PUT /v1/device/tasks/{task}/monitor/interval` **(ADR-940 P2)**
+  - Right: device:wg
+  - Request → Response: `{operation_id, interval_s}` → `{interval_s}`: the outcome of an open `monitor.configure`; `409 monitor_off`; audit `monitor.update {interval_s}` by the device when it changed
+- Endpoint: `PUT /v1/device/monitor/notices/{notice}` **(ADR-940 P3)**
+  - Right: device:any
+  - Request → Response: `{notices: [uuid, 1-100]}` → `{}`: the device of the owner's hosted orchestrator's live main session delivered the listed notices of the owner's monitors (a brake, stale, recovered or the end of a turn after a wake or the owner's own orchestrator's prompt;
+    ordered only while the owner has a hosted orchestrator) as **one** prompt of the platform (cause `monitor`, no content but each task's number and its latest event); `{notice}` is the newest of them and is among `notices`.
+    The section `monitor` of the device state lists, for the owners whose orchestrator session is live on that device, the newest undelivered notice of each task until then (`notices: [{notice_id, task_id, task_number, event, session_id}]`); each listed notice is delivered with the older undelivered notices of its task it superseded.
+    Another device, an unknown notice, notices of several owners or a path outside `notices` `404`; a repeat changes nothing; audit `monitor.notice {notice_id, event, delivery_id, superseded}` per listed notice
 - Endpoint: `PUT /v1/device/tasks/{task}/modes/{mode}/driver` **(KOR-75)**
   - Right: device:wg
   - Request → Response: `{driver: {step, counters, next_at, at}}` → `{on}`: the driver state as metadata while the mode is on (an older report changes nothing; a new step name is audited `task.mode_driver`); the device state section `task_modes {api, tasks}` carries the modes and the last reported state of the tasks of the device's live sessions
@@ -3866,6 +3897,12 @@ JSON bodies except tar streams.
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`
 - Endpoint: `POST /v1/sessions/{id}/pings`
   - Request → Response: `{ping_id,kind:"whiteboard.entry"|"subagent.finished"|"operation.finished",level?,ref}` → `{}`
+- Endpoint: `POST /v1/sessions/{id}/monitor/check` **(ADR-940 P2)**
+  - Request → Response: `{path}` → `{script, size}`: the file of a monitor's check in the session's workspace (a regular file reached without a link, b64u, at most 256 KiB; `path_invalid`, `not_found`, `size_exceeded`) for `monitor.set_check`
+- Endpoint: `POST /v1/sessions/{id}/monitor/run` **(ADR-940 P2)**
+  - Request → Response: `{run_id, task_id, interpreter, script, salt, last_ok_at, state, timeout_s}` → `{outcome, error_code, started_at, ended_at, hits, state, note, operations}`: one run of a monitor's check in a transient unit as a dynamic user of its own per run (`DynamicUser`, `ProtectProc=invisible`;
+    no network, no workspace, its own run directory read-only and no other run's, its private `/tmp`, the session's cgroup bounds, `RuntimeMaxSec` the time limit) with its door `AGENT_MONITOR_SOCKET` to the session's `dfx.debug` and `loki.query` (any other type `rights_denied`);
+    the output checked against `contracts/monitor/run.json` (`exit_nonzero`, `output_invalid`, `bounds`, `start_failed`, `timeout`); for `ok` each hit with its `digest` and `fingerprint` under the salt (04-crypto.md §4.11d)
 - Endpoint: `GET /v1/journal`
   - Request → Response: `?after=<seq>&limit=<n>&wait=<s ≤ 25>` → `{records:[{seq,ts,session_id,kind,body}],head}` (long poll); the `body` of a record of a kind with content (all but states, errors, usage, `session.tools_ready`, `session.pr_missing`, `ping.delivered`, `metrics`) of a session that got `fs_key` is `{sealed}` under the session's journal key (`agent_guest.journalseal`,
     ADR-776 section 4), opened only by the runner (`agent_runner.sessions.sealed`)
@@ -4609,6 +4646,30 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{result_type, entries, series, rows_total, truncated}` – run by the hub with its own login (`POST /v1/device/loki/query`), read only (one `GET` of `/loki/api/v1/query_range`); refusals as `rights_denied`, `limit_exceeded`, `params_invalid`, `upstream_error`, `timeout`; `hub_unreachable` while the device cannot reach the hub
+- Type: `monitor.set_check` (ADR-940 §2, P2)
+  - Params: `{path, interpreter?}`
+  - Formal checks (runner): `path` a relative path of the session's workspace (no empty, `.` or `..` segment, at most 1024 characters), a regular file of 1 byte to 256 KiB; `interpreter` `python3` (default), `node` or `bash`; class `write`
+  - Dedupe fields: – (idempotency key only)
+  - Window: –
+  - Result: `{version, size, sha256}` – the guest reads the file (`POST /v1/sessions/{id}/monitor/check`), the device seals it with the key salt of version 1 (a new one for the first) under the workgroup key (04-crypto.md §4.11d) and stores it (`PUT /v1/device/tasks/{task}/monitor/check`; `409 check_exists` retried); `409 monitor_off` ⇒ `not_found`
+- Type: `monitor.result` (ADR-940 §8, P2)
+  - Params: `{run_id}`
+  - Formal checks (runner): a run of the session's own task; class `read`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{run_id, outcome, error_code, hits, note}` – `GET .../monitor/runs/{run}/sealed`, the result opened on the device (`404` ⇒ `not_found`)
+- Type: `monitor.mute` (ADR-940 §4, P2)
+  - Params: `{key, hours?, ack?}`
+  - Formal checks (runner): `key` 1–200 characters, `hours` 1–8760 (absent: until the hit clears), `ack` acknowledges (with no `hours`: only that); class `write`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{acked, muted_until}` – the key's digest under the check's salt (`PUT .../monitor/mutes/{digest}`; no check yet or a digest never reported ⇒ `not_found`)
+- Type: `monitor.configure` (ADR-940 §3, P2)
+  - Params: `{interval_s}`
+  - Formal checks (runner): 60–86400; class `write`
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{interval_s}` – `PUT .../monitor/interval`; never a brake
 - Type: `web.request` (ADR-904 S1b, ADR-101 decision 2)
   - Params: `{item, url, method?, place?, headers?, body?, timeout_seconds?}`
   - Formal checks (runner): `item` the ID of an agent vault item (kind `api_key` or `login`) whose policy names the session's workgroup, task and the tool `web_request`; `url` `https`, a host name or IPv4 address, no user part or fragment, at most 2048 characters, on the origin the item's `url` field names; `method` `GET` (default), `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`;

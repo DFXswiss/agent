@@ -4605,6 +4605,8 @@ covers that.
   - Items: AG-03
 - Module: `src/agent_guest/control_routes/metrics.py`
   - Items: none - reports metrics
+- Module: `src/agent_guest/control_routes/monitor.py`
+  - Items: none - carries out the hub's run (ADR-940)
 - Module: `src/agent_guest/control_routes/notice.py`
   - Items: none - hands out notice
 - Module: `src/agent_guest/control_routes/orchestrator.py`
@@ -4757,6 +4759,12 @@ covers that.
   - Items: none - own process memory
 - Module: `src/agent_guest/metrics.py`
   - Items: none - measures and reports
+- Module: `src/agent_guest/monitor.py`
+  - Items: none - carries out the hub's run; bounds of a contract (ADR-940, ADR-820 section 3)
+- Module: `src/agent_guest/monitorkit/__init__.py`
+  - Items: none - package docstring only
+- Module: `src/agent_guest/monitorkit/agent_monitor.py`
+  - Items: none - helper of a check, runs inside its run
 - Module: `src/agent_guest/ogg.py`
   - Items: none - format: an Ogg page parser that reads the audio's length; `MAX_CRC_CANDIDATES` only bounds its CPU
 - Module: `src/agent_guest/orchestrator.py`
@@ -5563,6 +5571,26 @@ covers that.
   - Items: none - formats hub's modes
 - Module: `src/agent_runner/modes/state.py`
   - Items: MI-29
+- Module: `src/agent_runner/monitor/__init__.py`
+  - Items: none - package docstring only
+- Module: `src/agent_runner/monitor/executors.py`
+  - Items: none - carries out the operation (ADR-940)
+- Module: `src/agent_runner/monitor/notices.py`
+  - Items: none - delivers the hub's notices
+- Module: `src/agent_runner/monitor/parts.py`
+  - Items: none - reads and opens sealed parts
+- Module: `src/agent_runner/monitor/reconcile.py`
+  - Items: none - starts what the hub ordered
+- Module: `src/agent_runner/monitor/runs.py`
+  - Items: none - carries out the hub's runs and reports them
+- Module: `src/agent_runner/monitor/seal.py`
+  - Items: none - sealing and digests
+- Module: `src/agent_runner/monitor/session_state.py`
+  - Items: none - marks the end of the turn each accepted prompt started
+- Module: `src/agent_runner/monitor/turns.py`
+  - Items: none - reports the end of the turns the hub watches
+- Module: `src/agent_runner/monitor/wakes.py`
+  - Items: none - delivers the hub's wakes
 - Module: `src/agent_runner/operations/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/operations/checks.py`

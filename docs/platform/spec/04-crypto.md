@@ -261,6 +261,8 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b)
 - Name: `k_notice` **(new, ADR-608)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b)
+- Name: `k_monitor` **(new, ADR-940 P2)**
+  - Definition: `HKDF(ikm=WK_e, info=P‖"monitor")`: the AES-256-GCM key of a monitor's sealed check versions, run results and states (§4.11d)
 - Name: `k_head` **(new, ADR-695)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-automerge-head")`: the HMAC key of the auto-merge head key of a linked pull request (§4.11b)
 - Name: `k_facts` **(new, ADR-695)**
@@ -955,6 +957,28 @@ Every key derives from the workgroup key `WK_e` of the watched entry's workgroup
 - `k_rf = HKDF(WK_e, info=P‖"repo-pull-fp")`: `fp = b64u(HMAC-SHA256(k_rf, body))` over the unpadded body.
 
 A text of another form is `header_invalid`, one that does not open `decrypt_failed`.
+
+### 4.11d Sealed parts and hit digests of a monitor **(new, ADR-940 P2)**
+
+The hub stores a monitor's check versions, the result and the state of each run and never opens them
+(`agent_runner.monitor.seal`).
+The device that executes the operation or the run seals them under the newest epoch of
+the task's workgroup key it holds and opens them with the key of the epoch they name:
+
+- `k_monitor = HKDF(WK_e, info=P‖"monitor")`;
+- `sealed = "mon1"‖epoch (4 bytes, big endian)‖nonce12‖AES-256-GCM(k_monitor, canonical JSON, AAD)` with
+  `AAD = P‖"monitor\0"‖kind‖"\0"‖wg_id‖"\0"‖task_id‖"\0"‖epoch‖"\0"‖ref` (epoch in decimal; `kind` `check` with an
+  empty `ref`, `result` or `state` with the run ID as `ref`), so a part opens only for its kind, workgroup, task and
+  run; the plaintexts `{"interpreter", "salt", "script"}` (salt and script b64u), `{"hits", "note"}` and `{"state"}`;
+- the **key salt**: 32 random bytes drawn with the first check version and carried into every later one; it exists
+  only inside the sealed check;
+- `digest = b64u(HMAC-SHA-256(salt, "monitor-key\0"‖key))` and
+  `fingerprint = b64u(HMAC-SHA-256(salt, "monitor-hit\0"‖key‖"\0"‖severity‖"\0"‖text))` (UTF-8), computed by the guest
+  for a run's hits and by the device for `monitor.mute`: a reader of the hub cannot test a guessed key.
+
+Refused: bytes without the prefix or shorter than its header, or a key the device does not hold (`sealed_invalid`,
+`key_missing`).
+Like the conflict key the format is runner-only and has no reference in `agent_hub/crypto`.
 
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
@@ -1970,9 +1994,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`)
   - Purpose: the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access
 - Data: Monitors (ADR-940; `hub.monitor`, `hub.monitor_run`, `hub.monitor_hit`, `hub.monitor_wake`, `hub.monitor_tell`): a monitor's state and reason, interval and the bounds of its brakes, the version of its check, the times of its runs, successes, hits and wakes, the error codes and the number of hits and operations of each run,
-  the hits by their digests and fingerprints (HMAC-SHA-256 under a salt that exists only inside the sealed check, so a guessed key cannot be tested) with their severity, acknowledgement and mute, the cost figures of the UTC day.
+  the hits by their digests and fingerprints (HMAC-SHA-256 under a salt that exists only inside the sealed check, so a guessed key cannot be tested) with their severity, acknowledgement and mute, the cost figures of the UTC day; the notices to the owner's hosted orchestrator (`hub.monitor_notice`: task, owner, event, times) and when the orchestrator last prompted the task (`hub.monitor.asked_at`).
   The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
-  - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`)
+  - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered
 - Data: Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata
   - Purpose: rights, notifications, the organization's audit
 - Data: Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext
