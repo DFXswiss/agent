@@ -117,7 +117,7 @@ Otherwise it is **held**, with one entry per cause (`holds`, at most 16, session
   - Who holds: a paused session whose newest checkpoint left (part of) the workspace out (`session_id`); since the ADR-072 addendum of 2026-12-12: whose newest checkpoint is `git_unsaved` - work git does not hold, or not counted
   - Ends when: a later complete checkpoint (`git`: everything committed and pushed) or the session's end;
     a workspace that could not be counted (too many entries, a walk the kernel broke off, no trees sent to the guest, or an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`, `omitted_too_large` - every cause in 05-runner.md section 3.6) only at the session's end - a person ends the session in its task to release the VM;
-    a commit's tree the runner could not learn also ends with a later complete checkpoint once the next commit on that commit (the branch head) records a whole tree and is pushed, or at once after a checkout of the directory, which records a pushed whole tree.
+    a commit's tree the runner could not learn also ends with a later complete checkpoint once the next commit on that commit (the branch head) records a whole tree and is pushed, or after a checkout of the directory, which records a pushed whole tree and needs no push; in both cases the hold ends only when a later checkpoint is counted and complete.
     A switch by hand (section 5) does not override this hold: only `checkpoint_impossible` is forceable (addendum HOT-24 point 4)
 - `reason`: `capacity`
   - Who holds: the device has no free slot for the new VM without stopping another workgroup's VM
@@ -261,8 +261,9 @@ The hub learns no content (only IDs, reasons and times).
   workspace out above `CONTEXT_WORKSPACE_MIB`, `omitted_too_large`) keeps it until the session ends; the one
   exception is a repository whose commit's tree the runner could not learn, whose hold also ends when the next
   `github.commit` on that commit (the branch head after its push) records a whole tree and, after that commit's push,
-  the next checkpoint is counted and finds everything held by git (`git`), or at once after a `github.checkout` of the
-  directory, which records a pushed whole tree.
+  the next checkpoint is counted and finds everything held by git (`git`), or, after a `github.checkout` of the
+  directory, which records a pushed whole tree, when the next checkpoint is counted and finds everything held by git
+  (`git`).
 - E2E-69 (T1): a VM on an old golden with two paused sessions is switched; until 2026-12-12 both continued on the new
   VM with their files, since the ADR-072 addendum both continue with their conversation and check their branches out
   from git again (the task line "… git held all of the work …").
