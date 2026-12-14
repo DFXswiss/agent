@@ -113,10 +113,10 @@ The archive classes follow the owner's decision of 2026-12-14, which replaces th
 Delete: checkpoint chunks superseded within the same session, outbox receipts including `dfx_key_state`, request
 nonces, metric samples that have a rollup.
 Keep: the last checkpoint of each session, attachments, rollups, metric samples without a rollup for 90 days.
-Pull request #1154 (task 01a2739a) reverts the drop and writes the migration for the rows the hub archives from now on;
-the classes here clean the rows that already sit in the archives, by hand, after the owner's dry-run decision.
+Pull request #1182 (task 01a2739a) is to retire the drop and to write the migration for the rows the hub archives from
+now on; the classes here clean the rows that already sit in the archives, by hand, after the owner's dry-run decision.
 An archive class works on whichever schema the hub has: where a table it reads does not exist (the drop of section 8
-before #1154), it reports 0 rows and its line names the missing table (`"blocked"`).
+before #1182), it reports 0 rows and its line names the missing table (`"blocked"`).
 No class deletes attachments, rollups, live checkpoints or `context_object_removed`.
 
 The classes (`agent_hub.storage.classes`, in the order an apply takes them):
@@ -275,7 +275,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   `context_chunk_removed` since 2026-12-10 - no longer applies: that archive is dropped.
   No daily figure of `event`, `audit` and `row_history` is measured yet; 2 GiB a day is about 3 % of the database a
   day, far above what these tables took at their sizes of 2026-12-14, and a day above it means a table lost its bound.
-  When pull request #1154 brings the archives back, its narrower rule decides what they take from then on: measure
+  When pull request #1182 brings the archives back, its narrower rule decides what they take from then on: measure
   again after that release (the `growth` line names each archive that exists).
   Replace it by the measurement within the first two weeks after the release: the line `growth` of
   `storage-cleanup --measure` gives the rows and bytes each keep table took per day of the last 14 days, and

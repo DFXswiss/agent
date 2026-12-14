@@ -7,7 +7,7 @@ its lock.
 The archive classes follow the owner's decision of 2026-12-14 (delete superseded checkpoint chunks of the same session,
 receipts, nonces, samples with a rollup; keep the last checkpoint of each session, attachments, rollups, samples without
 a rollup for 90 days). The test hub is migrated from develop, where `20261214104832_drop_unneeded_archives` dropped the
-archives; `with_archives` creates them again from `20261210092541_removed_archives`, as the revert of pull request #1154
+archives; `with_archives` creates them again from `20261210092541_removed_archives`, as the revert of pull request #1182
 (task 01a2739a) brings them back. Without them every archive class finds nothing and says why."""
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ missing on the hub is left out)."""
 
 def with_archives(owner: psycopg.Connection[Any], writer_role: str, tables: tuple[str, ...] = ARCHIVES) -> None:
     """The archives as `20261210092541_removed_archives` created them (table, refuse-change trigger, the writer's
-    SELECT), each only where it is missing - as after the revert of the drop (pull request #1154)."""
+    SELECT), each only where it is missing - as after the revert of the drop (pull request #1182)."""
     for table in tables:
         if classes.exists(owner, table):
             continue
@@ -571,7 +571,7 @@ def test_without_the_archives_the_archive_classes_find_nothing_and_say_why(
         for name in ARCHIVE_CLASSES:
             item = classes.BY_NAME[name]
             assert f"hub.{item.table} does not exist" in lines[name]["blocked"]
-            assert "#1154" in lines[name]["blocked"]
+            assert "#1182" in lines[name]["blocked"]
         assert "blocked" not in lines["terminal"]
         out = io.StringIO()
         done, skipped = cleanup.apply(run_of(owner_pool, store, out), (*ARCHIVE_CLASSES, "terminal"))
