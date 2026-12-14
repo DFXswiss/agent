@@ -29,6 +29,10 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_budget_held_longest_seconds` | gauge | `identity`, `resource`, `lane` |
 | `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
+| `agent_hub_pulls_read_seconds` | histogram | `route` (a read of the core pull requests, ADR-1137 section 7) |
+
+The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
+for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
 minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
@@ -70,6 +74,7 @@ import psycopg
 
 from agent_hub.github_budgets import store as budget_store
 from agent_hub.github_budgets import view
+from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.handoff import HANDLERS
 from agent_hub.scheduler import health
 from agent_hub.storage.sizes import Sizes, measure
@@ -251,6 +256,7 @@ def render(
     budgets: Sequence[view.View] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
     owners: Sequence[tuple[str, int, int]] = (),
+    pulls_reads: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device and GitHub budgets at Unix time `wall`."""
@@ -275,6 +281,7 @@ def render(
         *_start_failures(start_failures or {}),
         *_budgets(budgets),
         *_webhook_alarms(apps, owners),
+        *pulls_reads,
     ]
     return "\n".join(lines) + "\n"
 
@@ -313,5 +320,6 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             budgets=budget_store.views(connection, now),
             apps=budget_store.apps(connection, now),
             owners=budget_store.owners(connection, now),
+            pulls_reads=pull_metrics.READ_SECONDS.lines(),
         ),
     )

@@ -176,6 +176,7 @@ BOOKING_KEYS = frozenset(
         "ended_by",
         "minimum_charged",
         "holders",
+        "holders_truncated",
     }
 )
 
@@ -187,7 +188,10 @@ MIN_HOURS, MAX_HOURS = 24, 168
 
 def _checked_booking(booking: object) -> None:
     if booking is not None and (
-        not isinstance(booking, dict) or set(booking) != BOOKING_KEYS or not isinstance(booking["holders"], list)
+        not isinstance(booking, dict)
+        or set(booking) != BOOKING_KEYS
+        or not isinstance(booking["holders"], list)
+        or not isinstance(booking["holders_truncated"], bool)
     ):
         raise unverified("response_invalid")
 

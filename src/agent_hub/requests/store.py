@@ -91,6 +91,7 @@ from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import TELEGRAM, outdated_devices
 from agent_hub.errors import ERROR_STATUSES, HubError
+from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -99,12 +100,21 @@ ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
 TELEGRAM_LINK = "telegram.link"
 MODEL_CHECK, MODEL_LOGIN = "model.check", "model.login"
+PROGRAM_LOGIN = "program.login"
+"""The subscription login of the second agent program (`openai_subscription`; the owner decision of 2026-12-14, which
+handles the second program's credentials exactly like the first program's): a request kind of its own, so the hub sees
+in the signed header which login it routes - the plaintext of a request is sealed to the device. It is routed like
+`claude.login`: to the device the client chose for a subscription login
+(`agent_hub.requests.purposes.SUBSCRIPTION_LOGIN`: the central executor where one exists, else a runner device), and
+the device stores its result as the owner's `openai_subscription` record under `CK`
+(`PUT /v1/device/credentials/{owner}/openai_subscription` with the request, `CREDENTIAL_KINDS`)."""
 CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
-"""The kinds the hub offers only to a valid central executor (ADR-1027, ADR-538 section 2: "The hub offers these
-device requests only to a central executor"): the check and the subscription login of the model-access records that
-never go through a runner device (`agent_hub.model_credentials.store`). Until the owner decides ADR-1027 section 12 b
-and c, a `model.login` is refused at once with `409 combination_unavailable` and the reason `owner_decision_open`
-(`create_request`): its only purpose is a subscription login of a relayed family."""
+"""The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
+these device requests only to a central executor"): the check and the subscription login of the model-access records
+that never go through a runner device (`agent_hub.model_credentials.store`). Since the second program's login is
+`PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at its
+creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
+section 12 b and c (`_central_only`), whatever kind its sealed body names - nothing is stored, nothing is sent."""
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
 ADR-544); a Telegram link lives the existing window of a one-time code a person carries to another place, the pairing
@@ -127,8 +137,20 @@ REQUEST_KINDS = frozenset(
         TELEGRAM_LINK,
         MODEL_CHECK,
         MODEL_LOGIN,
+        PROGRAM_LOGIN,
     }
 )
+KIND_FEATURES = {PROGRAM_LOGIN: MULTI_AGENT}
+"""The request kinds that belong to a feature (`agent_hub.features`): while it is off in the hub's environment the kind
+is answered like an unknown one (`400 header_invalid`, `request_kinds`) - the second program's login is part of
+`multi_agent` (condition 3 of the owner decision of 2026-12-14)."""
+
+
+def request_kinds(switches: Switches) -> frozenset[str]:
+    """The request kinds a hub with `switches` takes (`KIND_FEATURES`)."""
+    return REQUEST_KINDS - {kind for kind, feature in KIND_FEATURES.items() if not switches.enabled(feature)}
+
+
 MAX_ENVELOPE_CT_CHARS = 349526
 """The `ct` limit of `contracts/common.json` `device_request_envelope`/`device_response_envelope` (256 KiB)."""
 MAX_RESPONSES = 100
@@ -141,9 +163,14 @@ CREDENTIAL_KINDS = {
     "github.connect": frozenset({"github"}),
     "claude.login": frozenset({"claude_subscription"}),
     TELEGRAM_LINK: frozenset({"telegram_bot"}),
-    MODEL_LOGIN: frozenset({"openai_subscription", "google_subscription"}),
+    MODEL_LOGIN: frozenset({"google_subscription"}),
+    PROGRAM_LOGIN: frozenset({"openai_subscription"}),
 }
-"""The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1)."""
+"""The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1). For
+`program.login`: the second program's `openai_subscription` under `CK` (`PUT /v1/device/credentials`). For
+`model.login`: the third program's `google_subscription`, only in the central store, written only by a central
+executor and refused there until the owner decides (`agent_hub.model_credentials.store`) - no such request is taken
+before that (`CENTRAL_ONLY`)."""
 
 _COLUMNS = "id, user_id, device_id, kind, state, envelope, created_at, expires_at"
 
@@ -371,10 +398,16 @@ def request_org(connection: Connection, request_id: UUID) -> UUID | None:
 
 
 def _checked_header(
-    connection: Connection, user_id: UUID, envelope: dict[str, Any], org_id: UUID | None, sender: UUID
+    connection: Connection,
+    user_id: UUID,
+    envelope: dict[str, Any],
+    org_id: UUID | None,
+    sender: UUID,
+    *,
+    kinds: frozenset[str] = REQUEST_KINDS,
 ) -> dict[str, object]:
     """The request's verified header: the sender's signature (the user or the user's own-identity agent), a known
-    kind, the size, the sender and the organization."""
+    kind (of `kinds`, `request_kinds`), the size, the sender and the organization."""
     user_sig = identity_key(connection, user_id) if sender == user_id else agent_author_key(connection, user_id, sender)
     if user_sig is None:
         raise HubError("forbidden")
@@ -382,7 +415,7 @@ def _checked_header(
         header = request_format.verify_request(envelope, user_sig)
     except CryptoError as error:
         raise _crypto_refusal(error) from None
-    if header["kind"] not in REQUEST_KINDS:
+    if header["kind"] not in kinds:
         raise HubError("header_invalid")
     if envelope_too_large(envelope):
         raise HubError("size_exceeded")
@@ -425,9 +458,9 @@ def require_central(connection: Connection, device_id: UUID, root_key: bytes) ->
 
 
 def _central_only(connection: Connection, header: dict[str, object], root_key: bytes) -> None:
-    """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription logins of the
-    relayed families, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a
-    `model.check` goes to a valid central executor only (`require_central`)."""
+    """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription login of the held
+    family, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a `model.check`
+    goes to a valid central executor only (`require_central`)."""
     if header["kind"] == MODEL_LOGIN:
         raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
     require_central(connection, UUID(cast(str, header["device"])), root_key)
@@ -443,12 +476,13 @@ def create_request(
     sender: UUID | None = None,
     slot: UUID | None = None,
     root_key: bytes = b"",
+    kinds: frozenset[str] = REQUEST_KINDS,
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
     a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
-    certificates of a kind of `CENTRAL_ONLY`."""
-    header = _checked_header(connection, user_id, envelope, org_id, sender or user_id)
+    certificates of a kind of `CENTRAL_ONLY`; `kinds` the kinds the hub takes now (`request_kinds`)."""
+    header = _checked_header(connection, user_id, envelope, org_id, sender or user_id, kinds=kinds)
     if header["kind"] in CENTRAL_ONLY:
         _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")

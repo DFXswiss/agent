@@ -72,6 +72,13 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/repo-watches": "capped:50",
     "/v1/orgs/{org}/repo-overview": "capped:1000",
     "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
+    # ADR-1137 section 7: the listed core repositories of `core_repos.json` (a closed list of the document), at most
+    # 1000 pull requests or changes per page (`agent_hub.pulls.read.PULLS_MAX`, `CHANGES_MAX`, `more`, `next`), one
+    # pull request with the checks of one head and its review comments
+    "/v1/orgs/{org}/pulls/summary": "structural: the listed core repositories of docs/a38.md (a closed list)",
+    "/v1/orgs/{org}/pulls": "capped:1000",
+    "/v1/orgs/{org}/pulls/changes": "capped:1000",
+    "/v1/orgs/{org}/pulls/{owner}/{name}/{number}": ONE,
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -188,6 +195,7 @@ BOUNDS: dict[str, str] = {
     "/v1/monitoring/job": "capped:4320",  # JOB-TIMELINE: the points of one job's timeline (folded by the helper)
     "/v1/monitors": "capped:100",  # agent_hub.monitor.routes.LIST_MAX, the answer says `truncated` (ADR-940)
     "/v1/tasks/{task}/monitor": ONE,  # the one monitor of a task (ADR-940)
+    "/v1/tasks/{task}/glance": "capped:100",  # the task at a glance: at most 100 pull requests (TASK-GLANCE)
     "/v1/notifications": "paged",
     "/v1/operations/{id}": "capped:100",
     "/v1/orgs/{org}": "structural: the membership and the workgroups, complete by design (ADR-086 section 2)",
@@ -266,11 +274,9 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
     # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
     "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
-    # ADR-1106: the workgroup's one live booking with its holders (each an explicit move by a member or an agent's
-    # `mac.request`, within at most 168 hours) and at most 200 agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
-    "/v1/workgroups/{wg}/mac-booking": (
-        "structural: the workgroup's one booking with the holders of its at most 168 hours and at most 200 agents"
-    ),
+    # ADR-1106: the one live booking (`hub.mac_booking_live`) with its newest HOLDERS_MAX (100) holders and at most 200
+    # agents (`agent_hub.macbooking.store.agents`, LIMIT 200)
+    "/v1/workgroups/{wg}/mac-booking": "capped:200",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag

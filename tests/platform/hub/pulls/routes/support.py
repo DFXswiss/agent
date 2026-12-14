@@ -1,0 +1,123 @@
+"""Rows of the core pull requests for the read tests (ADR-1137 section 4), written as the reader of part 3 will write
+them; IDs are UUIDv7 (the contracts accept only those)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from agent_hub.crypto.ids import uuid7
+
+SHA_A, SHA_B, SHA_C = "a" * 40, "b" * 40, "c" * 64
+
+
+def new_id(at: datetime) -> str:
+    return uuid7(int(at.timestamp() * 1000))
+
+
+class Seed:
+    """Writes rows into the hub's tables with one pooled connection per call."""
+
+    def __init__(self, pool: Any, org: str, now: datetime) -> None:
+        self.pool, self.org, self.now = pool, org, now
+        self._made = 0
+
+    def id(self) -> str:
+        """A UUIDv7 one millisecond after the previous one: rows sort in the order the test writes them."""
+        self._made += 1
+        return new_id(self.now + timedelta(milliseconds=self._made))
+
+    def run(self, query: str, params: dict[str, Any]) -> None:
+        with self.pool.connection() as connection, connection.transaction():
+            connection.execute(query, params)
+
+    def repo(self, full_name: str | None, *, alias: str | None = None, org: str | None = None, **values: Any) -> str:
+        row = {
+            "id": self.id(),
+            "org_id": org or self.org,
+            "full_name": full_name,
+            "alias": alias,
+            "listed_at": self.now,
+            "read_error": None if full_name is not None else "alias_unmapped",
+            **values,
+        }
+        self.insert("core_repo", row)
+        return str(row["id"])
+
+    def branch(self, repo: str, name: str, **values: Any) -> None:
+        self.insert(
+            "core_branch",
+            {"id": self.id(), "org_id": self.org, "repo_id": repo, "name": name, "listed_at": self.now, **values},
+        )
+
+    def pull(self, repo: str, number: int, **values: Any) -> str:
+        row: dict[str, Any] = {
+            "id": self.id(),
+            "org_id": self.org,
+            "repo_id": repo,
+            "number": number,
+            "title": f"Pull {number}",
+            "author": "someone",
+            "draft": False,
+            "state": "open",
+            "base": "develop",
+            "head": f"feature-{number}",
+            "head_sha": SHA_A,
+            "created_at": self.now - timedelta(days=1),
+            "updated_at": self.now,
+            "class": "waiting",
+            "counted": True,
+            "merge_ready": False,
+            "release": False,
+            "read_at": self.now,
+            "written_by": "reconcile",
+            **values,
+        }
+        self.insert("core_pull", row)
+        return str(row["id"])
+
+    def insert(self, table: str, row: dict[str, Any]) -> None:
+        columns = ", ".join(row)
+        values = ", ".join(f"%({name})s" for name in row)
+        self.run(f"INSERT INTO hub.{table} ({columns}) VALUES ({values})", row)
+
+    def child(self, task: str, wg: str, owner: str, state: str) -> None:
+        """A subagent session of `task` below its main session, newer than it."""
+        self.run(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
+            " created_at) SELECT %(id)s, %(task)s, %(org)s, %(wg)s, %(owner)s, s.id, 1, %(state)s, %(at)s"
+            " FROM hub.session s WHERE s.task_id = %(task)s AND s.depth = 0",
+            {
+                "id": self.id(),
+                "task": task,
+                "org": self.org,
+                "wg": wg,
+                "owner": owner,
+                "state": state,
+                "at": self.now + timedelta(minutes=1),
+            },
+        )
+
+    def task(self, wg: str, owner: str, state: str = "working", session: str | None = "working") -> str:
+        task = self.id()
+        self.run(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
+            " closed_at) VALUES (%(id)s, %(org)s, %(wg)s, %(owner)s, %(state)s, %(now)s, %(now)s, %(now)s,"
+            " CASE WHEN %(state)s = 'closed' THEN %(now)s::timestamptz END)",
+            {"id": task, "org": self.org, "wg": wg, "owner": owner, "state": state, "now": self.now},
+        )
+        if session is not None:
+            self.run(
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+                " VALUES (%(id)s, %(task)s, %(org)s, %(wg)s, %(owner)s, 0, %(state)s, %(now)s)",
+                {
+                    "id": self.id(),
+                    "task": task,
+                    "org": self.org,
+                    "wg": wg,
+                    "owner": owner,
+                    "state": session,
+                    "now": self.now,
+                },
+            )
+        return task

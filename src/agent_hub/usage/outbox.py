@@ -71,7 +71,7 @@ from agent_hub.subscriptions import accounts, history, need
 from agent_hub.subscriptions.store import store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
-from agent_hub.usage.polling import polls_for
+from agent_hub.usage.polling import polls_for, subscription_kinds
 
 COUNTERS = (
     "requests",
@@ -172,7 +172,10 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     central = measuring(item.connection, binding.root_key())
-    if not polls_for(item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central):
+    kinds = subscription_kinds(binding.features())
+    if not polls_for(
+        item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
+    ):
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)

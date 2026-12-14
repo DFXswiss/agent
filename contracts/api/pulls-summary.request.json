@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-summary.request.json",
+  "title": "GET /v1/orgs/{org}/pulls/summary request",
+  "description": "query parameters of GET /v1/orgs/{org}/pulls/summary (03-api.md section 4.20, ADR-1137 section 7): per listed core repository of the organization and in total the counts of its open pull requests, its listed branches with their CI, blocked (a red develop or staging) and its reader state",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}
