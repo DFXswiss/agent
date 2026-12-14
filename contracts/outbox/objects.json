@@ -1194,10 +1194,33 @@
     },
     "body_runtime": {
       "type": "object",
-      "description": "VM runtime of a platform device attributed to one session (12-billing.md section 4): 0 < runtime_ms <= to - from, at most one hour per item (to - from <= 1 h; a longer interval is refused request_invalid, ADR-1010 section 4)",
+      "description": "VM runtime of a device attributed to its bearer (12-billing.md section 4): 0 < runtime_ms <= to - from, at most one hour per item (to - from <= 1 h; a longer interval is refused request_invalid, ADR-1010 section 4). bearer_kind names who bore the VM, and the item names exactly the id field of that kind and no other: session (session_id; the default when bearer_kind is absent, an older runner), workgroup (wg_id: a workgroup VM no session held, e.g. idle before its stop), device (device_id, the pushing device: a VM no workgroup held, e.g. the warm pool; vm_kind session, work or ci) or mac (mac_id, equal to vm_id, vm_kind mac: a dedicated Mac no session held). triggered_by only with session. The hub records the consumption with its USD equivalent for every bearer kind; only a session bearer is charged (real cost). The hub refuses a mismatch request_invalid.",
       "properties": {
+        "bearer_kind": {
+          "type": "string",
+          "enum": [
+            "session",
+            "workgroup",
+            "device",
+            "mac"
+          ]
+        },
         "session_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "device_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "mac_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,62}$"
+        },
+        "vm_class": {
+          "$ref": "../common.json#/$defs/vm_class",
+          "description": "the class of the device as the runner knows it from its device state (M6 or M5); the hub prices and charges by its own record (hub.device.vm_class, E-76: a device decides nothing), so a report taken before a change of the class books nothing differently"
         },
         "vm_id": {
           "type": "string",
@@ -1259,7 +1282,6 @@
         }
       },
       "required": [
-        "session_id",
         "vm_id",
         "vm_kind",
         "from",

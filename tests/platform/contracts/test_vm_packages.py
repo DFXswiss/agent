@@ -21,7 +21,7 @@ def test_the_catalogue_names_the_bounds_and_the_two_classes() -> None:
     assert (document["cores_min"], document["cores_max"]) == (1, 12)
     assert document["classes"] == {
         "M6": {"memory_mib_per_core": 2048, "disk_gib_per_core": 15, "sold": True},
-        "M5": {"memory_mib_per_core": 6144, "disk_gib_per_core": 25, "sold": False},
+        "M5": {"memory_mib_per_core": 6144, "disk_gib_per_core": 24, "sold": False},
     }
     # only M6 is sold; the fixed sentence names its RAM (2 GiB per core)
     assert [name for name, item in document["classes"].items() if item["sold"]] == [vm_size.SOLD]
@@ -50,9 +50,9 @@ def test_the_hub_keeps_the_same_catalogue_and_sentence() -> None:
         ("M6", 1, 2048, 15),
         ("M6", 4, 8192, 60),
         ("M6", 12, 24576, 180),
-        ("M5", 1, 6144, 25),
-        ("M5", 4, 24576, 100),
-        ("M5", 12, 73728, 300),
+        ("M5", 1, 6144, 24),
+        ("M5", 4, 24576, 96),
+        ("M5", 12, 73728, 288),
     ],
 )
 def test_ram_and_disk_follow_the_cores_per_class(vm_class: str, cpus: int, memory: int, disk: int) -> None:

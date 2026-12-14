@@ -10,7 +10,7 @@
     },
     "M5": {
       "memory_mib_per_core": 6144,
-      "disk_gib_per_core": 25,
+      "disk_gib_per_core": 24,
       "sold": false
     }
   },

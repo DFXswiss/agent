@@ -2523,7 +2523,7 @@ Follow-up requests
 - Endpoint: `PUT /v1/platform/devices/{device}/vm-class`
   - Right: platform:operator
   - Request → Response: `{vm_class}` (`M6` or `M5`) → `{device_id,changed,vm_class}`: the class of the device (owner decision of 2026-12-14, `contracts/vm/packages.json`; `agent_hub.platform.vm_class`).
-    M6 is the class sold to every organization (2 GiB RAM and 15 GiB disk per core); M5 marks the operator's own workspace devices (6 GiB RAM and 25 GiB disk per core), never sold and never charged.
+    M6 is the class sold to every organization (2 GiB RAM and 15 GiB disk per core); M5 marks the operator's own workspace devices (6 GiB RAM and 24 GiB disk per core), never sold and never charged.
     Every device that existed before has M6, and so has a new device until an operator sets another class.
     Idempotent: the same class again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` and re-runs the scheduler for the device's workgroups.
     The class reaches the runner in the device state (§6.1, `vm_class`), and an M5 device takes work only of the workgroups of the organization that owns it: the scheduler passes it over for any other workgroup and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device marked M5 takes none.

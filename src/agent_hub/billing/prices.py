@@ -10,8 +10,8 @@ A price list is configuration (a JSON document the operator adds as a new versio
   package is 1 core, 2 GiB RAM and 15 GiB disk) times `p` per hour, and a dedicated Mac, a whole Mac mini, costs `m`
   packages per hour - its price is derived from `p`, never a second number; the optional `mac_minimum_hours` (0 when
   absent) names the hours a Mac costs at least, whose charge is derived the same way. The size form of the lists
-  stored before (`{"per_hour": {<size>: price, ..., "default": price}}`) stays valid and is charged as before, by the size name. A
-  list with both forms (a key of the one next to `per_hour`) or with neither is invalid.
+  stored before (`{"per_hour": {<size>: price, ..., "default": price}}`) stays valid and is charged as before, by the
+  size name. A list with both forms (a key of the one next to `per_hour`) or with neither is invalid.
 - `in_force(connection, at)` is the version with the greatest `valid_from` at or before `at` (ties: the highest
   version), None before the first version: then nothing is charged and nothing is blocked.
 - `token_charge` and `runtime_charge` price one booking in micro-USD, rounded once, half-even, with exact decimals:

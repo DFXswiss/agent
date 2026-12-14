@@ -18,7 +18,8 @@ device (an org device is own hardware: it has an equivalent all the same), what 
 Not charged never means not computed (owner decision of 2026-12-14): every valid item of every device - a platform
 device or a device of an organization, class M6 or M5, charged or not (`agent_hub.billing.outbox`) - records its
 consumption here with its USD equivalent at the market prices; the charge against the credit is the separate real
-cost.
+cost. An item whose bearer is no session (`bearer_kind` workgroup, device or mac: a VM no session held) records the
+same rows by its bearer in `hub.unheld_cost_hour` (`agent_hub.consumption.unheld`) instead of a session's counters.
 
 Each quantity goes to the price in force over the interval (`agent_hub.consumption.prices.in_force`; an interval that
 a new price starts inside is split by length), so consumption keeps the price of its time. Waiting for a VM is no item
@@ -35,7 +36,7 @@ from datetime import datetime
 from typing import cast
 
 from agent_hub import vm_size
-from agent_hub.consumption import prices
+from agent_hub.consumption import prices, unheld
 from agent_hub.costs import record
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.outbox.base import Handler, ItemContext
@@ -85,19 +86,38 @@ def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
     the interval in `hub.cost_hour` (ADR-1010 section 4, `agent_hub.costs.record.reserved`): each quantity over the
     part of `[from, to)` its price was in force."""
     start, end = parse_time(body.from_), parse_time(body.to)
+    vm_class = device_class(item)
     rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
-    for resource, amount in capacity(body, device_class(item)).items():
+    for resource, amount in capacity(body, vm_class).items():
         periods = prices.in_force(item.connection, resource, start, end)
         # one share per period, also for a part shorter than a millisecond (a price starts at any microsecond)
         for (price_id, share), (_id, begin, until) in zip(
             prices.shares(body.runtime_ms, periods), periods, strict=True
         ):
             rows.append((resource, price_id, amount * share, begin, until))
+    if body.bearer_kind != "session":
+        # a VM no session held: its consumption by bearer (`agent_hub.consumption.unheld`), never a session's
+        for resource, price_id, quantity, begin, until in rows:
+            unheld.record(
+                item.connection,
+                device=str(item.device),
+                kind=body.bearer_kind,
+                bearer=body.bearer_id,
+                wg=None if body.wg_id is None else str(body.wg_id),
+                vm=(body.vm_id, body.vm_kind, vm_class),
+                source=resource,
+                price_id=price_id,
+                quantity=quantity,
+                start=begin,
+                end=until,
+            )
+        return
+    session = body.bearer_id
     for resource, price_id, quantity, begin, until in rows:
         if quantity > 0:
-            item.connection.execute(UPSERT, (body.session_id, body.vm_id, body.vm_kind, resource, price_id, quantity))
+            item.connection.execute(UPSERT, (session, body.vm_id, body.vm_kind, resource, price_id, quantity))
             record.reserved(
-                item.connection, body.session_id, resource, price_id=price_id, quantity=quantity, start=begin, end=until
+                item.connection, session, resource, price_id=price_id, quantity=quantity, start=begin, end=until
             )
 
 

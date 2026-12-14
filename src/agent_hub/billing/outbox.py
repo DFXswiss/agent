@@ -17,6 +17,9 @@
   recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. Neither is a Lima VM of a device
   of class M5 charged (`hub.device.vm_class`, owner decision of 2026-12-14: the operator's own workspace devices are
   never sold); the price per package and hour is the price of class M6, and a dedicated Mac is charged as before.
+  An item whose bearer is no session (`bearer_kind` workgroup, device or mac: a VM no session held) is checked - the
+  workgroup belongs to an org the device serves, the device is the pushing one - and books no charge: only a session
+  bearer is charged; its consumption is computed all the same.
   `runtime_ms` may not exceed the interval `to - from`, the interval may not be longer than one hour
   (`MAX_INTERVAL`), and `to` may not lie after the receive time by more than the clock skew allowance; an item that
   breaks one of them is refused (`request_invalid`) before the extension records anything.
@@ -224,13 +227,30 @@ def book_tokens(item: ItemContext, body: UsageBody) -> None:
     )
 
 
+def served_bearer(item: ItemContext, body: RuntimeBody) -> tuple[UUID, UUID, UUID, UUID] | None:
+    """The session of a session bearer (`served_session`), else None after the bearer is checked: a workgroup of an org
+    the device serves (`403`), the pushing device itself, or a Mac the item names as its VM (the body checks that; the
+    hub keeps no record of a device's Macs, so a Mac is the pushing device's)."""
+    if body.bearer_kind == "session":
+        return served_session(item, str(body.session_id))
+    if body.bearer_kind == "workgroup" and str(body.wg_id) not in {wg for _org, wg in item.view().assigned()}:
+        raise HubError("forbidden")
+    if body.bearer_kind == "device" and str(body.device_id) != str(item.device):
+        raise HubError("forbidden")
+    return None
+
+
 def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     """The runtime charge of one `runtime` item (module docstring)."""
-    ids = served_session(item, body.session_id)
+    ids = served_bearer(item, body)
     start, end = parse_time(body.from_), parse_time(body.to)
     too_long = end - start > MAX_INTERVAL
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or too_long or end > item.now + SKEW:
         raise HubError("request_invalid")
+    if ids is None:
+        # a VM no session held (a workgroup's idle VM, the warm pool, a Mac between tasks): no charge applies, its
+        # consumption is computed all the same by the extension `agent_hub.consumption.outbox`
+        return
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return
