@@ -13,6 +13,7 @@
   "way.sentence": "from the instruction",
   "way.inherited": "passed on from task #{number}",
   "way.inherited.unknown": "passed on from another task",
+  "way.inherited.key": "passed on from task {key}",
   "off": "Switch off",
   "off.label": "Switch off {title}",
   "on.label": "Switch on a working mode",
