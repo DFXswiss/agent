@@ -189,16 +189,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (ADR-1085 D15): an update only adds, kept by decision (E-66); grows with the hours such VMs run, and"
             " every read is bounded by a span of hours, the first column of its key",
         ),
-        "mac_booking": (
-            "record",
-            "one row per booking of a whole Mac mini by a workgroup (ADR-1106), each of at least 24 hours and kept with"
-            " its end (E-66); grows with the bookings, at most one live per workgroup, read by workgroup or holder",
-        ),
-        "mac_booking_holder": (
-            "record",
-            "one row per agent that held a booked Mac (ADR-1106: a booking or a move of a member or an agent's"
-            " mac.request), kept with its end (E-66); read by its booking, at most one open per booking",
-        ),
         "user_settings": ("latest", "one row per user"),
         "push_key": ("latest", "one row: the hub's push key (ADR-456)"),
         "push_subscription": (
