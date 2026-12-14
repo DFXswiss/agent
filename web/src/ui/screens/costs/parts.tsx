@@ -4,6 +4,7 @@
 // and the hub's rates –, the split by cost type with the share of each type as a bar and the split by model, the
 // course per bucket stacked by type, and the names of people and tasks. Every figure, share, count and order is the
 // hub's answer as it is; money is shown in US dollars from the hub's micro-dollars.
+import '../../../core/i18n/lazy/costs';
 import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd } from '../../../core/billing/billing';

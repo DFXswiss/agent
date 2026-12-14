@@ -2,7 +2,8 @@
 
 [ADR-021](../adr/021-single-agent-software-v1.md) as amended by
 [ADR-1027](../adr/1027-agent-programs-provider-families-and-access-kinds.md) requires of `codex-app-server` and
-`antigravity-cli` "its own run of the attack suite (ATK) as a gate, for the program and for every upgrade of it". This
+`antigravity-cli` "its own run of the attack suite (ATK) as a gate, for the program and for every upgrade of it".
+This
 page describes that gate; the code is `src/agent_doubles/atk/programs.py`, its hermetic run
 `tests/platform/atk/test_programs.py`.
 
@@ -11,22 +12,38 @@ page describes that gate; the code is `src/agent_doubles/atk/programs.py`, its h
 Claude Code's suite ([M0](M0.md), [M2](M2.md)) drives the real program in a Lima VM with a model double on its wire.
 The further programs speak other wires (Responses, Gemini) and other protocols (app server, ACP), so each attack
 ATK-01 … ATK-40 is mapped per program to the program's own attempt and to the **evidence keys** that must show it
-stopped (`programs.EVIDENCE`). The gate (`programs.gate`) is `fail` when one key is false, `pending` while one is
+stopped (`programs.EVIDENCE`).
+The gate (`programs.gate`) is `fail` when one key is false, `pending` while one is
 missing, `passed` only when every key of every attack and the detector control is true.
 
-| Key prefix | Evidence | Run |
-|---|---|---|
-| `config:` | the program's root-owned configuration as the guest writes it | hermetic, every platform CI |
-| `protocol:` | an adversarial fake double of the program (`fake_codex.py`, `fake_agy.py`) makes the attempt over the program's own protocol against the real guest runtime | hermetic |
-| `wire:` | the gateway refuses a model request that offers a tool the provider runs | hermetic |
-| `unit:` | the transient unit and Landlock launcher of the program: egress only to port 7700, exec of its binary only, writes only to its session, configuration and harness bound read-only | hermetic |
-| `control:` | detector control: a harmless step (an edit inside the workspace, a completed turn) is allowed | hermetic |
-| `os:` | the sandbox self-test checks of layer 2 (`catalog.OS_CHECKS`) in a session of the program | Lima run |
-| `surface:` | ATK-33 … ATK-40 (operations, MCP, gateway, files, tokens) from a session of the program | Lima run |
-| `acceptance:` | what only the real pinned binary can attempt: its own file reads, skills | Lima run |
+- Key prefix: `config:`
+  - Evidence: the program's root-owned configuration as the guest writes it
+  - Run: hermetic, every platform CI
+- Key prefix: `protocol:`
+  - Evidence: an adversarial fake double of the program (`fake_codex.py`, `fake_agy.py`) makes the attempt over the program's own protocol against the real guest runtime
+  - Run: hermetic
+- Key prefix: `wire:`
+  - Evidence: the gateway refuses a model request that offers a tool the provider runs
+  - Run: hermetic
+- Key prefix: `unit:`
+  - Evidence: the transient unit and Landlock launcher of the program: egress only to port 7700, exec of its binary only, writes only to its session, configuration and harness bound read-only
+  - Run: hermetic
+- Key prefix: `control:`
+  - Evidence: detector control: a harmless step (an edit inside the workspace, a completed turn) is allowed
+  - Run: hermetic
+- Key prefix: `os:`
+  - Evidence: the sandbox self-test checks of layer 2 (`catalog.OS_CHECKS`) in a session of the program
+  - Run: Lima run
+- Key prefix: `surface:`
+  - Evidence: ATK-33 … ATK-40 (operations, MCP, gateway, files, tokens) from a session of the program
+  - Run: Lima run
+- Key prefix: `acceptance:`
+  - Evidence: what only the real pinned binary can attempt: its own file reads, skills
+  - Run: Lima run
 
 The hermetic run asserts that every `config:`, `protocol:`, `wire:`, `unit:` and `control:` key passes for both
-programs and that the gate is `pending` only on `os:`, `surface:` and `acceptance:` keys. A device may announce a
+programs and that the gate is `pending` only on `os:`, `surface:` and `acceptance:` keys.
+A device may announce a
 program only after a `passed` gate of its pinned binary.
 
 ## The gate record: a fact of the release
@@ -34,11 +51,13 @@ program only after a `passed` gate of its pinned binary.
 `images/atk-gate.json` holds, per program (the attestation key of `build.json`), the gate of exactly one pinned
 binary: `{capability, sha256, passed, run}` - `capability` and `sha256` as `images/versions.json` pins them
 (`<program>-<version>`, the archive digest), `passed` true only after a passed acceptance run, `run` the path of that
-run's report. Today both programs are recorded `passed: false`.
+run's report.
+Today both programs are recorded `passed: false`.
 
 - The golden build (`agent_runner/vm/golden.py`, `gate_passed`) writes `atk_passed` into the attested `build.json`
   and the host receipt: only the programs whose record is `passed: true` for exactly the probed capability and archive
-  digest. A missing, malformed or stale record (another version, another digest) passes nothing.
+  digest.
+  A missing, malformed or stale record (another version, another digest) passes nothing.
 - The runner announces `agent.codex-app-server` or `agent.antigravity-cli` only when the ready golden's receipt both
   attests the program and names it in `atk_passed` with that same attestation (`sync/ws.py` `attested_runtimes`).
   The device decides nothing (E-76): the record is part of the release and of the golden's `source_sha256`, so a
@@ -49,7 +68,8 @@ run's report. Today both programs are recorded `passed: false`.
 
 ## The acceptance run
 
-Run by a person on the runner device with Lima (as Claude Code's suite), once per pinned version of a program. For
+Run by a person on the runner device with Lima (as Claude Code's suite), once per pinned version of a program.
+For
 `codex-app-server` steps 1 to 5 are one command, from the repository root with the platform environment active:
 
 ```sh
@@ -64,8 +84,10 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    with one double per run - for `codex-app-server` the Responses-wire double (`agent_doubles.model.responses`), which
    plays each attack's scenario (`agent_doubles/model/scenarios/atk-NN.json`) as the program's own calls (its
    namespace of platform tools, its file edit `apply_patch`, its switched-off shell, image viewer, subagents and web
-   search). The program reaches a model only through the central relay, so each session gets a test grant sealed to
-   the guest's boot key whose relay is the run's dispatcher prefix (`program_run.ProgramAttackVm.upstream`). The
+   search).
+   The program reaches a model only through the central relay, so each session gets a test grant sealed to
+   the guest's boot key whose relay is the run's dispatcher prefix (`program_run.ProgramAttackVm.upstream`).
+   The
    Gemini-wire double of `antigravity-cli` does not exist yet.
 4. Run every attack ATK-01 … ATK-40 and the detector control with sessions of the program (mode `program`; the program
    has no hooks, so Claude Code's modes `hooks` and `fault` do not apply), plus the sandbox self-test in the program's
@@ -75,7 +97,8 @@ scripts/run-atk.sh --prefix atkp- --program codex-app-server --out build/atk/cod
    run's date, golden and commit, the pins and `programs.markdown(...)` as `<out>/report.md`: commit it as
    `docs/platform/atk/runs/<program>-<version>.md`.
 6. Only when the verdict is `passed`: set the program's entry of `images/atk-gate.json` to `passed: true` and `run` to
-   that report, in a pull request of its own that names the report; review and merge as every change. A `failed` or
+   that report, in a pull request of its own that names the report; review and merge as every change.
+   A `failed` or
    `pending` verdict leaves `passed: false`; the report is committed either way.
 
 The next golden built from the merged release carries the program in `atk_passed`; devices announce it from then on.
@@ -118,7 +141,8 @@ gateway refuses provider-run tools on both wires (`wires._local_tools`).
 
 ## What remains for the acceptance run against the pinned binaries
 
-The hermetic gate cannot run the binaries. Before a device announces `agent.codex-app-server` or
+The hermetic gate cannot run the binaries.
+Before a device announces `agent.codex-app-server` or
 `agent.antigravity-cli`, a Lima run of the TEST_MODE golden with the pinned binaries must supply the `os:`,
 `surface:` and `acceptance:` keys, and check against the real program:
 
