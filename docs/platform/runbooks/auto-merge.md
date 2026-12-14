@@ -1,20 +1,22 @@
-# Auto-merge: switching it on for a workgroup
+# Auto-merge: the hub merges every finished pull request
 
 [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (KONZEPT E-60, accepted by the owner on 2026-12-11).
 The platform merges a pull request with auto-merge into an allowed base once every condition of ADR-695 §3 holds on
 exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
 merge out with the organization's separate merge account (§10, decision D4).
-Nothing is on by default, and every step
-below fails closed: until all of them are done, nothing merges and the pull request shows why
-("Auto-merge: waiting - <reason>").
+Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode.
+Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
+Every step below fails closed: the pull request shows why it waits ("Auto-merge: waiting - <reason>").
 
 ## What the owner does once
 
 1. **Create the merge account (D4).**
    A GitHub identity of the organization that is used for nothing else, so that
    author, reviewer and merger stay apart: a second GitHub App of the GitHub organization (preferred, ADR-681) with the
-   repository permissions `Contents: write` and `Pull requests: write`, read access to `Checks`, `Commit statuses`,
-   `Issues` and `Actions` (the facts it reads: check runs, statuses, review comments, workflow runs), and nothing else
+   repository permissions `Contents: write`, `Pull requests: write` and `Actions: write` (the start of the CI gate
+   `ci-after-review-1.yml` for a finished head without light checks), read access to `Checks`, `Commit statuses` and
+   `Issues` (the facts it reads: check runs, statuses, review comments, workflow runs; the rules of a branch and the
+   merge settings read with `Metadata`), and nothing else
    (no `Workflows`: a pull request
    that changes a workflow is a protected path and stays with a person), installed on the repositories that may be
    auto-merged - or a dedicated machine user with write access to them.
@@ -28,6 +30,7 @@ below fails closed: until all of them are done, nothing merges and the pull requ
    into `develop` under the rules that already gate it (the required check `agent/approval` of ADR-871 once section 8 step 4 adds it, the A38 guard's
    status; a repository in `a38.guard_removed` of the approval policy runs no guard, and auto-merge takes the gate's
    `agent/approval` from the App `check_app_id` there, ADR-871 second addendum of 2026-12-11).
+   The merge method follows the rulesets: the device reads the methods a base allows and the hub orders a merge commit when allowed, else a squash (DFXswiss/agent: a squash).
    Keep `staging` and `main` merged by people: the merge account must not be able to bypass their rules.
    A
    rule that requires a person's approving review on `develop` makes every automatic merge fail with "refused"
@@ -42,7 +45,7 @@ below fails closed: until all of them are done, nothing merges and the pull requ
    Without the key the base is `develop`.
    `staging`, `main`, the default branch when it is a release branch, every base
    of a release rule and every base in `a38.exclude` are never a base, whatever the file says.
-5. **Switch the workgroup on** (an admin of the organization): in the web, the workgroup's settings, "Auto-merge" (the
+5. **Name the merge account for the workgroup** (an admin of the organization; the switch is on by default and is the emergency stop): in the web, the workgroup's settings, "Auto-merge" (the
    switch and the merge account), or
 
    ```sh
@@ -54,6 +57,8 @@ below fails closed: until all of them are done, nothing merges and the pull requ
    once; the settings of tasks and pull requests stay.
 
 ## Per task and per pull request (a person)
+
+Every pull request is a candidate by default; these settings matter only for the opt-out (`off`) and the extra conditions.
 
 - With the task: `agent-platform task create ... --auto-merge` (the same as `--mode auto_merge`), or the mode
   "Auto-merge" in the web's task form.
@@ -67,10 +72,8 @@ below fails closed: until all of them are done, nothing merges and the pull requ
 
 ## Markdown-only and tests-only pull requests (per repository)
 
-ADR-695, addendum of 2026-12-14: a pull request whose every changed file is Markdown, or whose every changed file is a
-test file, is a candidate without a setting or a mode, once its repository names the class in the trusted
-`.github/auto-merge.json` on its default branch and the steps above are done for the repository (merge account
-installed, allowed to merge into `develop`, workgroup switch on).
+ADR-695, addendum of 2026-12-14: the classes of the trusted `.github/auto-merge.json` named a pull request whose every changed file is Markdown, or whose every changed file is a test file.
+Since the owner decision of the same day ("merge by default") every pull request is a candidate, and the class is only recorded in the audit (`change_class`) and named in the merge comment.
 The conditions of ADR-695 §3 stay the same.
 
 ```json
@@ -98,21 +101,31 @@ The conditions of ADR-695 §3 stay the same.
   document that sets rules (contribution and review rules, decisions, policies, specifications).
 - The file is a protected path: a person merges every change of it.
   A key the file does not know makes the whole file no classes (fail closed).
-- The pull request's link on the task shows no auto-merge state while its head is in no class; in a class it shows the
-  first missing condition as any candidate does.
-  After the merge the merge account comments on the pull request with the class and the head, and the task's audit
-  row `pr.auto_merge` (`merged`) carries `change_class`.
-- A pull request set `off` is never merged by its class.
+- The pull request's link on the task shows the first missing condition, in a class or not.
+  After the merge of a head in a class the merge account comments on the pull request with the class and the head, and the task's audit row `pr.auto_merge` (`merged`) carries `change_class`.
+- A pull request set `off` is never merged.
+
+## What the task is told
+
+The hub's answer tells the device what to tell the task's live session, and the device writes the notice (the hub never sees it):
+
+- `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
+- `refused` with GitHub's code, and `stopped` after three refusals of one head;
+- the reason that holds a head whose Review 1 and Review 2 are clean: a red check, the gate's red `agent/approval`, the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
+
+Each is told once per head and reason, like its audit row `pr.auto_merge`; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
+
+## Missing light checks
+
+A finished head with a clean Review 1 whose light checks never ran (no run of a workflow the trusted `lifecycle` requires, `platform-pr-check`) gets them started once: the hub orders the device to start `ci-after-review-1.yml` with `pr=<n>` with the merge account (audit event `dispatched`), and merges once they are green.
+A red check never starts it; an order whose answer was lost is not repeated for the same head (post the Review 1 comment again, or start the gate by hand).
 
 ## Not built yet
 
-ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
-refusals (read the state on the task's pull request: `merged`, `stopped`); the release pull request does not yet list
-the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).
-Why a pull request waits is recorded on its task while it is a candidate: every new head or new first missing condition is an audit row
-`pr.auto_merge` with the event `waiting`, the condition as `reason` and the facts, and facts that could not be read are
-one such row with `unread` and no facts until a report reads them again (the task's audit, also for its sessions).
-`workgroup_off` and `no_merge_account` are only shown on the pull request, not recorded on the task.
+- The release pull request does not yet list the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).
+- `workgroup_off` and `no_merge_account` are only shown on the pull request, not told to the task: without the merge account no device reads the facts of the head.
+
+Why a pull request waits is recorded on its task: every new head or new first missing condition is an audit row `pr.auto_merge` with the event `waiting`, the condition as `reason` and the facts, and facts that could not be read are one such row with `unread` and no facts until a report reads them again.
 
 ## What a person still merges
 
@@ -120,7 +133,7 @@ Every release pull request (`develop` -> `staging`, `staging` -> `main`), every 
 request that changes a protected path of ADR-695 §4 (workflows, `.github/pr-guard.json`, `.github/auto-merge.json`,
 `.github/a38.json`,
 `.agent/ci.json`, the guard, the auto-merge code and its contracts, ADR-695, `docs/pull-request-lifecycle.md`), and
-every pull request without auto-merge.
+every pull request a person set `off`.
 
 ## Faults
 
@@ -136,13 +149,24 @@ every pull request without auto-merge.
 - Shown: `release_base`, `protected_path`, `fork`
   - Meaning: never automatic
   - Remedy: a person merges
-- Shown: `guard` with the fact `guard` `missing` for a pull request of a repository in `a38.guard_removed` (audit `pr.auto_merge` `waiting`)
-  - Meaning: no gate has posted `agent/approval` on the head, because the phase-3 addendum of ADR-871 is not done yet: the rest of section 8 step 2 (follow-up 7: the App's active webhook and its permission Variables read), a DEV platform device that runs as the central executor and reads the webhook feed (ADR-538 P2, #1028) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device).
-  - Remedy: an operator finishes the steps of the ADR-871 phase-3 addendum named above.
-    Until then a person merges after checking the review comments and light checks of the head.
-- Shown: `guard`, `review2`, `checks`, `migrations`, `draft_hold`, …
+- Shown: `guard` for a pull request of a repository in `a38.guard_removed`
+  - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
+  - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red
+- Shown: `review1`
+  - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect
+  - Remedy: the task's session posts Review 1 for exactly this head
+- Shown: `migrations`
+  - Meaning: `agent/migrations` is red or pending, or missing on a head that changes a migration file
+  - Remedy: the CI controller posts the status; fix the finding it names
+- Shown: `pr_text`
+  - Meaning: the title or text breaks CONTRIBUTING.md "Pull request text"
+  - Remedy: the task's session fixes it with `github.update_pull_request`
+- Shown: `merge_method`
+  - Meaning: GitHub allows neither a merge commit nor a squash on the base, or the methods could not be read
+  - Remedy: allow a squash or a merge commit in the base's ruleset
+- Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
-  - Remedy: the task's session goes on as usual; nothing to do
+  - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")
 - Shown: `refused`
   - Meaning: GitHub refused the merge (`405`: rules; `409`: the head moved)
   - Remedy: check the rulesets (step 3)

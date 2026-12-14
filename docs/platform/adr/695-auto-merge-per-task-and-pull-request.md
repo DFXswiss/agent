@@ -7,6 +7,7 @@ Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, b
 - Summary: A person switches auto-merge on for a task (working mode `auto_merge`) or for one pull request (on, off or as the task; the pull request wins).
   A platform driver, not a model, then merges such a pull request with `github.merge` at exactly its current head once every condition of §3 holds on that head, and only into an allowed base such as `develop`.
   It never merges into a release branch (`staging`, `main`) and never a change of the merge gate itself: people watch the releases and merge the release pull requests by hand.
+  Since the owner decision of 2026-12-14 ("Owner decision of 2026-12-14: merge by default" below) no person switches it on: the hub merges every finished pull request into `develop` by itself, and a link set `off` is the opt-out.
 
 The owner, 2026-12-05: "ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können
 dass er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die
@@ -65,6 +66,7 @@ What exists and what this concept builds on:
   the task opened or linked is a candidate.
   Like every mode it is never on by default and only a person switches it on
   (web, agent tool, or the verified words of an instruction through `task.mode`); a session may switch it off.
+  Since the owner decision of 2026-12-14 the mode adds nothing: every link is a candidate without it (addendum below).
 - **Per pull request:** a setting on the platform's pull request link: `on`, `off` or `inherit` (the default).
   It wins
   over the task.
@@ -346,6 +348,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    request shows `merged` or `stopped`, and the task is booked as before); the list of auto-merged pull requests in the
    body of the release pull request (§6, §8 point 5: a change of `.github/workflows/auto-release-pr.yaml`, a protected
    path that a person reviews and merges; until then the release pull request lists its commits as today).
+   The notice to the task's session after a merge and after a refusal or a stop is built since the owner decision of 2026-12-14 (below, `tell`).
    The
    sentence "A human merges; claim completion only after that merge is verified." of `AGENTS.md` was removed by the
    owner's decision of 2026-12-11; `CONTRIBUTING.md` carries the merge rule.
@@ -389,6 +392,72 @@ The conditions are exactly those of §3: the classes add no gate and remove none
    Every `pr.auto_merge` row of such a link carries `change_class`, so the task's audit names the class of the merge;
    after the merge the device posts one comment on the pull request with the merge account that names the class and
    the head.
+
+## Owner decision of 2026-12-14: merge by default
+
+The owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
+Finished pull requests (#1181, #1196) stayed open, and a person merged them with `gh pr merge --squash --match-head-commit`.
+That was a bug, not a missing feature: the hub merges every finished pull request into `develop` by itself, by default, without a switch.
+This addendum replaces the opt-in of §1, §8 and §9 decision D2 and the class gate of the addendum above; everything else of this ADR stays.
+
+### Three causes of the bug
+
+1. A link was a candidate only with the working mode `auto_merge`, a link setting `on` or a head in a class of `.github/auto-merge.json`.
+2. In a repository whose guard is removed (`a38.guard_removed`, DFXswiss/agent) the condition `guard` waited for the check run `agent/approval`, which the gate did not post; the status `agent/migrations` was missing as well.
+3. The device merged with the method `merge`, and the ruleset of DFXswiss/agent allows only a squash, so GitHub refused the call (405).
+
+### The rule
+
+A pull request of a watched link into an allowed base (`develop`) is finished when, at exactly its current head:
+
+- a Review 1 comment the A38 guard counts names that head (or an older one with only Markdown changes after it) and reports no defect (`review1` clean);
+- a Review 2 comment the guard counts names that head and reports no defect (`review2` clean; waived only for an opener in `one_review_authors`, until [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) removes that waiver);
+- every check of the head and of GitHub's merge commit is green as Ready reads it, the light checks of the trusted `lifecycle` included (`platform-pr-check`);
+- GitHub reports it mergeable and clean, it is no draft, no person holds it as a draft, and no `CHANGES_REQUESTED` is current;
+- its title and text keep CONTRIBUTING.md "Pull request text" (`wording`, the reason `pr_text`);
+- GitHub allows a merge commit or a squash on the base (`merge_methods`, the reason `merge_method`);
+- every other condition of §3 holds (merge criteria, the extra conditions of the link).
+
+Then the hub orders the merge at once, with the head and the method in the attempt, through the workgroup's merge account (D4).
+
+### What changes
+
+1. **Every link is a candidate.**
+   A link whose setting is `inherit` is a candidate on every head, with or without the task's mode; its head's class is still reported, for the audit only.
+   The setting `off` that a person sets is the explicit opt-out.
+2. **The workgroup switch is an emergency stop.**
+   Without a row the switch is on; the merge account stays required, so a workgroup without one shows `no_merge_account` on its links and merges nothing (fail closed).
+3. **The gate's verdict.**
+   A present `agent/approval` that is not `success` holds the merge.
+   A missing one holds nothing in a repository whose guard is removed (`guard_source` `approval`), because the hub checks Review 1 and Review 2 itself.
+   A missing commit status of a guard workflow still holds the merge.
+4. **The migration status.**
+   The CI controller posts `agent/migrations` on the open pull requests of a base that declares `.agent/migrations.json` (`agent_runner.ci.controller`, step 5).
+   A missing status passes only when the head changes no `.sql` file of a declared series (`migration_files` false); the attempt runs the migration check against the base's tip right before the call anyway (ADR-855).
+5. **The merge method.**
+   The device measures the methods GitHub allows on the base: the repository's `allow_*` settings and the `allowed_merge_methods` of every `pull_request` rule active on the base.
+   The hub chooses a merge commit when allowed, else a squash, never a rebase, and sends the method in the attempt; with neither the hub orders nothing.
+   For DFXswiss/agent that is a squash.
+6. **Missing light checks.**
+   When a head with a clean Review 1 has no run of a workflow the lifecycle requires (`light_missing`) and no check is red, the hub orders the device once per head to start the CI gate of ADR-902 (`ci-after-review-1.yml` with the input `pr`, by `workflow_dispatch` with the merge account).
+   It records the head (`dispatched`) and merges once the checks are green; a red check never starts it.
+7. **Told and shown.**
+   The link shows `merged` after the hub's merge, and every reason it waits for.
+   The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
+   The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
+
+### What still stays with a person
+
+- the release pull requests and every base of a release rule, `staging`, `main` and a default branch that is no allowed base (§2);
+- pull requests from a fork (D3);
+- every pull request that changes a protected path of §4, this addendum's own files included;
+- a link a person set `off`, and every link while the workgroup's switch is off or no merge account is named;
+- a pull request whose merge GitHub refused three times on one head (`stopped`), until a person sets its auto-merge again.
+
+### Not built
+
+- A workgroup without a merge account is shown `no_merge_account` on its links, but no task is told: without the merge account no device reads the facts that would show a pull request finished.
+- An answer that orders the start of the light checks and is lost is not repeated for the same head; a new head, or a person who posts the Review 1 comment again, starts the gate.
 
 ## Consequences
 

@@ -1029,6 +1029,8 @@ and change nothing.
 ## Working mode: auto_merge
 
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
+Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode, so the mode adds nothing more ("merge by default"; a pull request a person set `off` stays out).
+The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say.

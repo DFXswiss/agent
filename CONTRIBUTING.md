@@ -83,7 +83,7 @@ The review does not change files.
   A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
 - As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)).
   Stay draft until **Ready for review** (below).
-  A human merges; only then is the pull request completed.
+  The merge completes the pull request: the hub's merge of a finished pull request (**Auto-merge** below), or a person's for what stays with a person.
 - Sign commits with the GitHub identity that owns the commits.
 - Public repository: English for commits and comments.
   The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
@@ -200,13 +200,17 @@ The review does not change files.
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
   The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
   the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
-- **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
-  where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
-  only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).
-  It merges the same way, without a setting or a mode, a pull request whose every changed file falls in a class of the trusted `.github/auto-merge.json` (Markdown-only or tests-only, ADR-695 addendum of 2026-12-14).
+- **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
+  the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
+  Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
+  Finished means, on exactly the current head: a Review 1 and a Review 2 comment without any defect (stricter than **Merge** above), every check green with the light checks included, no conflict, no draft and no draft hold, no current change request, a pull request text that keeps "Pull request text" below, and every other condition of ADR-695 §3.
+  The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head has no run of its light checks it has the CI gate of ADR-902 started once for that head.
+  It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged.
+  A finished pull request that a person has to merge by hand is a bug of the hub.
+  The class of a pull request (`.github/auto-merge.json`, Markdown-only or tests-only) is only recorded in the audit now.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
-  An agent never merges and never switches auto-merge on; it may switch it off.
+  A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never merges and never switches auto-merge on, and it may switch it off.
 - **A test or a review you started yourself runs to the end.**
   This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head.
   Only the agent that started it, or a person, may decide to stop it.
@@ -455,7 +459,7 @@ Ready for review requires all of:
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.
    Do not mark ready if it denies.
    Ready for review is still not merge and not completion.
-8. A human merges, only with every check of the head green and a Review 2 without blocking defects (**Merge** above); while auto-merge is on, the platform merges instead (**Auto-merge** above).
+8. A human merges, only with every check of the head green and a Review 2 without blocking defects (**Merge** above), only what stays with a person; every finished pull request into `develop` is merged by the hub (**Auto-merge** above).
    Claim pull-request completion only after that merge is verified.
    When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.
 

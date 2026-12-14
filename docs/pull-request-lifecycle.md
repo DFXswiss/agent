@@ -18,7 +18,7 @@ Do not call an earlier stage finished, done, or completed.
   - Meaning: Leave-draft transition (`gh pr ready` / `isDraft=false`) after the required checks on the exact clean signed final head and a review that is still valid for that head.
     Still not merged and still not completed.
 - Term: **Merged / completed**
-  - Meaning: Only after a **verified human merge**, or a verified merge by the platform under auto-merge ([Merge / completion](#merge--completion), ADR-695).
+  - Meaning: Only after a **verified merge**: the hub's merge of a finished pull request, or a person's merge of what stays with a person ([Merge / completion](#merge--completion), ADR-695).
     Ledger `task-done`, checklist closes, spine states, and Ready for review are **not** proof of pull-request completion.
 
 A draft plus local tests is still **not** Ready for review and **not** completed.
@@ -91,7 +91,7 @@ The public-repository waiver does the same: the repository's GitHub checks are t
 A bytes change of `.github/workflows/a38-guard.yml` in an independently confirmed guard-docs change set, like any other workflow path, still needs maintainer policy approval on the current head.
 Independently required GitHub checks and repository review gates also remain required unless a separately granted deviation says otherwise.
 Do not encode a one-off session waiver as the standing rule.
-Completion still requires human merge, or the platform's merge while auto-merge is on ([Merge / completion](#merge--completion)).
+Completion still requires the merge: the hub's merge of a finished pull request, or a person's merge of what stays with a person ([Merge / completion](#merge--completion)).
 
 ## CI while the draft is open
 
@@ -264,16 +264,15 @@ Leaving draft is **Ready for review**, not pull-request completion.
 
 ## Merge / completion
 
-A human merges.
 The client never merges.
-Report the pull request as completed only after that merge is verified.
+Report the pull request as completed only after the merge is verified.
 
-Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)): while a person switched auto-merge on
-for a task (working mode `auto_merge`) or for one pull request, the platform - not a session and not a model - merges
-that pull request into an allowed base (`develop` by default) once every condition of ADR-695 §3 holds on exactly its
-current head, with the organization's separate merge account.
-It is never on by default for a task or a pull request.
-A repository may switch on the classes of the ADR-695 addendum of 2026-12-14 in its trusted `.github/auto-merge.json`: then a pull request whose every changed file is Markdown, or whose every changed file is a test file, is merged the same way without a setting or a mode, on the same conditions.
+Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"): the hub - not a session and not a model - merges every finished pull request into an allowed base (`develop`) by itself, by default, with the organization's separate merge account.
+Finished means, on exactly its current head: Review 1 and Review 2 without a defect, every check green (the light checks included), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
+The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when GitHub refused it, and why a finished head cannot be merged.
+When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
+A person who sets a pull request's auto-merge to `off` keeps it out; the workgroup's switch stops all of it.
+A person merging a finished pull request by hand is a bug of the hub, not the process.
 A person still merges every
 release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork and every pull
 request that changes a protected path of ADR-695 §4, this document included.

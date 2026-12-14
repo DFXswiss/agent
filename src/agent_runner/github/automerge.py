@@ -1794,7 +1794,7 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     "stopped": (
         "The hub stopped merging pull request {repo}#{number} at head {head} after three refused merges ({code}). A"
-        " person decides now: a new head starts it again, or a person merges it."
+        " person decides now: once the cause is fixed, a person sets the pull request's auto-merge again or merges it."
     ),
     "waiting": (
         "Pull request {repo}#{number} is finished at head {head} (Review 1 and Review 2 clean), but the hub cannot"
