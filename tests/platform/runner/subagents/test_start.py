@@ -311,7 +311,7 @@ def test_a_denied_request_starts_nothing(rig: Rig) -> None:
         }
         assert creates(found) == []
         assert await found.env.rows("SELECT id FROM runner.session WHERE depth > 0") == []
-        # with the settings the sentence names the current limits; another denial keeps the hub's code only
+        # with the settings the sentence names the current limits; another denial keeps the hub's code with its reason
         limited(found, depth=5, running=50, total=0)
         again = await found.subagent(parent, decision={"state": "denied", "error_code": "limit_exceeded"})
         assert again.answer is not None
@@ -321,7 +321,10 @@ def test_a_denied_request_starts_nothing(rig: Rig) -> None:
         )
         budget = await found.subagent(parent, decision={"state": "denied", "error_code": "budget_exceeded"})
         assert budget.answer is not None
-        assert budget.answer["error"] == {"code": "budget_exceeded"}
+        # every refusal the hub decides names its reason (`failures.hub_reason`): the code exactly, and a sentence that
+        # names the budget
+        assert budget.answer["error"]["code"] == "budget_exceeded"
+        assert "budget" in budget.answer["error"]["message"]
 
     run(rig, body)
 
