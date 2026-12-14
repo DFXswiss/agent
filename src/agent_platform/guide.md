@@ -955,8 +955,8 @@ A hit is shown by its digest only: the platform never sees what the check
 found.
 Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
 can.
-A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off takes no pause
-(`monitor_off`).
+A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off or whose task is
+closed takes no pause (`monitor_off`): switch the mode on again, or reopen the task.
 
 **Hosted orchestrator: questions about a monitor (ADR-940 §7).**
 A text of your user (also over Telegram) that is about
