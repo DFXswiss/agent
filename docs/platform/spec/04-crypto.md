@@ -2025,7 +2025,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   Retired by ADR-1137 (2026-12-14): these rows stay (E-66) and are no longer written
   - Purpose: counts, totals, filters and the change feed of the overview without opening anything; the task of a pull request
 - Data: Pull requests of the core repositories (ADR-1137 section 4, every column; rule E-83), only for the repositories `docs/a38.md` lists as core repositories: per repository its name (also of a private one), alias, GitHub's ID, whether it is private, its default branch, when it was listed and unlisted, the count of open issues, the time, error and reader state of its newest read;
-  per listed branch its name, head SHA, CI state and counts;
+  per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
   its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;
   per check suite, check run or commit status of such a head its head SHA, kind, name, workflow, status, conclusion, GitHub's ID, times and whether it is a heavy suite;
