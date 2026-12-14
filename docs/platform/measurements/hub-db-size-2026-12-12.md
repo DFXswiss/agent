@@ -132,7 +132,7 @@ Root cause of the archive, with evidence:
    So the first export round after a pause took a periodic checkpoint seconds into the next turn, and the end of that turn took a second full copy.
    Fix: #1135 (merged 2026-12-14) starts the clock at the start of the turn (`store.working_since`); it is a bug fix and needs no owner decision.
    Its follow-up #1144 (merged as `3ce63af79`) keeps a prompt typed into an open turn from moving the clock.
-   A further follow-up for a checkpoint request that arrives during an export is planned, no pull request yet.
+   A further follow-up for a checkpoint request that arrives during an export is #1172 (open): each checkpoint request gets a number (`due_seq`), and a take or drop clears only the request it read.
 
 Root cause of the live table, with evidence:
 
@@ -308,7 +308,7 @@ Update of 2026-12-14: a, b and c were overtaken by the decision of k, which drop
   - #1135 (the 600 s checkpoint timer counts only working time; merged 2026-12-14)
   - #1144 (its follow-up: a prompt typed into an open turn no longer moves the clock; `3ce63af79`)
   - #1133 (the decision of 2026-12-14 and the migration that drops the six archives; `5f0a51b0a`)
-- Planned, no pull request yet: a follow-up for a checkpoint request that arrives during an export.
+- #1172 (open): a follow-up for a checkpoint request that arrives during an export.
 - Closed as superseded: #1129 (decision a), by #1133, which drops the archive (merged 2026-12-14).
 - The cleanup tool: #1127 (branch `feat/hub-storage-cleanup-dry-run`).
 - Another task, merged: #1046 (no workspace copies and no logs at the hub; `c3d31e64a`).
