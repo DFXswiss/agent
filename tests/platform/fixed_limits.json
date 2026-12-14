@@ -1957,7 +1957,8 @@
    "MAX_COMMITS": "external",
    "MAX_APPROVALS": "external",
    "NAME_MAX": "size",
-   "MAX_FILES": "external"
+   "MAX_FILES": "external",
+   "MAX_CLASS_PATTERNS": "size"
   },
   "src/agent_runner/logrepeat.py": {
    "MAX_KEYS": "answer"

@@ -6,8 +6,7 @@
         "docs/platform/acceptance/**/*.md",
         "docs/platform/measurements/**/*.md",
         "docs/platform/manual-checks/**/*.md",
-        "docs/platform/performance/**/*.md",
-        "docs/platform/runner-logic-inventory.md"
+        "docs/platform/performance/**/*.md"
       ],
       "except": ["**/SKILL.md"]
     },
@@ -24,7 +23,10 @@
         "**/*.ini",
         "**/*.config.*",
         "**/tsconfig*.json",
-        "tests/platform/runner/crypto/copy_tool.py"
+        "tests/platform/runner/crypto/copy_tool.py",
+        "tests/platform/runner_decisions/**",
+        "tests/platform/*.py",
+        "tests/platform/*.json"
       ]
     }
   }
