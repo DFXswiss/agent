@@ -97,11 +97,11 @@ rows of `hub.access_observation`, the placements of `hub.session_access`): the h
   version was ended - by a reading or by an answered request - is confirmed when the refused session ran on an order
   the hub made since that end (its order in effect at the block's `at`, `hub.access_decision`): neither a reading nor
   an answered request ends it, only a new version (a new login or a renewal). Only a session placed on the record
-  after the end can confirm a block - on probation the one session the decision placed there, after the probation
-  every session placed since the end: it was provisioned with the token of the current version. A session on an older
-  order may still hold a token a renewal revoked (the race after a renewal, also when its gateway was provisioned anew
-  in place without a new order), so its refusal makes an ordinary block that the next reading ends. 24 hours is
-  longer than one version of a record lives between two automatic renewals (measured up to 7.5 hours).
+  after the end can confirm a block - every session the decision placed there since the end, on probation one at a
+  time (`PROBATION_SPACING` apart) and after it: it was provisioned with the token of the current version. A session
+  on an older order may still hold a token a renewal revoked (the race after a renewal, also when its gateway was
+  provisioned anew in place without a new order), so its refusal makes an ordinary block that the next reading ends.
+  24 hours is longer than one version of a record lives between two automatic renewals (measured up to 7.5 hours).
 
 So a version whose model requests the provider really refuses costs, per 24 hours: the sessions on it that were
 refused before its first block moved them; after a reading or an answered request ended that block, the one session on

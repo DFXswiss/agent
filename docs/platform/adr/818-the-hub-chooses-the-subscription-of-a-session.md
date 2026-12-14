@@ -335,7 +335,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   A session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the next reading ends.
   So a version whose model requests the provider really refuses costs, per 24 hours, the sessions refused before its first block moved them, the one session on probation (one more for each further 600 s in which it made no request), and, only when an answered request after the end ends the probation, the sessions placed at once after it.
   The next block of that version by a session placed since the end is confirmed.
-  A healthy record pays for this with the wait of its sessions for the one session on probation after a block was ended, and when a session placed on it since that end is refused for another reason of the same version within 24 hours of the end, also after the probation ended, the record is blocked until its next version, as before this rule.
+  A healthy record pays for this with the wait of its sessions for the sessions on probation, placed one at a time 600 s apart after a block was ended, and when a session placed on it since that end is refused for another reason of the same version within 24 hours of the end, also after the probation ended, the record is blocked until its next version, as before this rule.
   The untrusted guest can forge an answered request only for a record its session's order named at that time and cannot end a confirmed block, so forged answers cost at most that bound.
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
