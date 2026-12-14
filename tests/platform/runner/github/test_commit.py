@@ -21,6 +21,7 @@ import httpx
 import pytest
 
 from agent_guest.schema import SchemaSet
+from agent_runner.contexts import gittree
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import commit, gitobj, snapshot
 from agent_runner.github.client import GitHubError, GitHubOptions
@@ -153,6 +154,134 @@ def test_commit_on_an_existing_branch_takes_its_head_as_parent(
         assert repo(github).refs["refs/heads/topic"] == topic
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def workspace_tree(root: Path) -> dict[str, str]:
+    """`{path: blob}` of the regular files of a checked-out directory (what a checkpoint counts against)."""
+    return {
+        path.relative_to(root).as_posix(): gitobj.blob_sha(path.read_bytes())
+        for path in root.rglob("*")
+        if path.is_file() and not path.is_symlink()
+    }
+
+
+async def tip_of(r: R10, sid: str) -> gittree.Tip:
+    """The one repository directory of the session as a checkpoint reads it - decoded and packed alike."""
+    async with r.ok.env.pool.connection() as conn:
+        [found] = await gittree.tips(conn, sid)
+        [packed] = await gittree.tips(conn, sid, decoded=False)
+    assert packed.known == found.known
+    assert packed.packed == (gittree.encode(found.tree) if found.known else gittree.UNKNOWN)
+    return found
+
+
+def head_of(tip: gittree.Tip) -> tuple[str, str | None] | None:
+    return None if tip.head is None else (tip.head.commit, tip.head.branch)
+
+
+async def committed(r: R10, sid: str, branch: str, parent: str) -> str:
+    """A `github.commit` on `branch` whose parent is `parent`: the new commit."""
+    op = await r.run(sid, "github.commit", {"repo": REPO, "branch": branch, "message": "On a branch."})
+    assert op.result is not None, op.answer
+    assert op.result["parent_sha"] == parent
+    made: str = op.result["commit_sha"]
+    return made
+
+
+async def pushed(r: R10, sid: str, branch: str, sha: str) -> None:
+    op = await r.run(sid, "github.push", {"repo": REPO, "branch": branch, "commit_sha": sha})
+    assert op.state == "succeeded", op.answer
+
+
+def test_a_commit_whose_parent_the_runner_has_no_tree_of_records_its_full_tree(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of #1042 at b3ccd0dc: the parent of a commit is the branch head at GitHub, which the runner need not
+    have recorded (here `topic`, while the session checked out `main`). The commit's tree is recorded all the same -
+    the parent's listing at GitHub with the commit's changes, without links -, so the push makes it the base with the
+    session's branch and the tree a checkpoint counts against is the workspace's."""
+    github = start_github(world=world())
+    topic = repo(github).refs["refs/heads/topic"]
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        (root / README).write_text("on topic\n")
+        start = len(r.journal())
+        made = await committed(r, sid, "topic", topic)
+        tree = repo(github).objects.commit(topic).tree
+        # the parent's listing read again after the commit is the client's kept answer of the pre-check: no request
+        assert r.journal()[start:] == [
+            f"GET /repos/{REPO}/git/ref/heads/topic",
+            f"GET /repos/{REPO}/git/commits/{topic}",
+            f"GET /repos/{REPO}/git/trees/{tree}",
+            f"POST /repos/{REPO}/git/trees",
+            f"POST /repos/{REPO}/git/commits",
+        ]
+        found = await tip_of(r, sid)
+        assert head_of(found) == (made, "topic")
+        assert dict(found.tree) == workspace_tree(root)  # no link, the commit's changes applied
+        assert "link" not in found.tree
+        assert found.tree[README] == gitobj.blob_sha(b"on topic\n")
+        await pushed(r, sid, "topic", made)
+        found = await tip_of(r, sid)
+        assert (found.base.commit, found.base.branch, found.head, found.known) == (made, "topic", None, True)
+        assert dict(found.tree) == workspace_tree(root)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_commit_whose_parent_github_does_not_list_is_recorded_with_an_unknown_tree(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1042 at b3ccd0dc: when GitHub does not list the parent at the commit, the commit is recorded with
+    an unknown tree - the directory's reference all the same, which the push makes the base with the session's branch
+    (a checkpoint naming it is uncounted, never every file reported lost); the next commit on it is whole again."""
+    github = start_github(world=world())
+    feature = repo(github).refs["refs/heads/feature"]
+    real, calls = commit._parent_files, []
+
+    async def parent_files(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args[2])
+        if len(calls) == 2:  # the executor's read, after the pre-check's
+            raise GitHubError("server_error", status=503, retryable=True)
+        return await real(*args, **kwargs)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        root = await checked_out(r, sid)
+        monkeypatch.setattr(commit, "_parent_files", parent_files)
+        made = await committed(r, sid, "feature", feature)
+        assert calls == [feature, feature]
+        found = await tip_of(r, sid)
+        assert head_of(found) == (made, "feature")
+        assert (found.known, dict(found.tree)) == (False, {})
+        assert any("commit_tree_unknown operation_id=" in line and "error=GitHubError" in line for line in r.ok.lines)
+        await pushed(r, sid, "feature", made)
+        found = await tip_of(r, sid)
+        assert (found.base.commit, found.base.branch, found.head, found.known) == (made, "feature", None, False)
+        # the next commit's parent has an unknown tree: GitHub lists it now, the tree is whole again
+        monkeypatch.setattr(commit, "_parent_files", real)
+        (root / README).write_text("on feature\n")
+        later = await committed(r, sid, "feature", made)
+        found = await tip_of(r, sid)
+        assert (head_of(found), found.known) == ((later, "feature"), True)
+        assert dict(found.tree) == workspace_tree(root)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_checked_out_keeps_the_regular_files_a_checkout_writes() -> None:
+    blob, link, sub = "a" * 40, "b" * 40, "c" * 40
+    listing = {
+        "a.py": (gitobj.FILE_MODE, blob),
+        "run.sh": (gitobj.EXEC_MODE, blob),
+        "link": (gitobj.LINK_MODE, link),
+        "vendor/sub": ("160000", sub),
+        "CLAUDE.md": (gitobj.FILE_MODE, blob),
+        "docs/.claude/settings.json": (gitobj.FILE_MODE, blob),
+    }
+    assert gittree.checked_out(listing) == {"a.py": blob, "run.sh": blob}
 
 
 def test_dedupe_fields_follow_the_snapshot(store_dsn: str, start_github: Any, tmp_path: Path) -> None:

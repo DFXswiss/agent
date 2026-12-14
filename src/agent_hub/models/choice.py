@@ -124,10 +124,17 @@ def set_task_model(
     current = cast(
         tuple[Any, ...], connection.execute("SELECT model_id FROM hub.task WHERE id = %s", (task.id,)).fetchone()
     )
-    if current[0] == model_id:
+    # the person's choice: the model is no longer the role model the hub stored, a preference (ADR-1012 section 4) -
+    # also when it names the same model, which from now on is required and filters the placement
+    cleared = connection.execute(
+        "UPDATE hub.task SET model_by_role = false WHERE id = %s AND model_by_role RETURNING id", (task.id,)
+    ).fetchone()
+    if current[0] == model_id and cleared is None:
         unchanged()
         return effects
-    connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
+    if current[0] != model_id:
+        connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
+    # also a role model the person keeps as their own is a change of the task: audited like a new choice
     audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
     if model_id is not None:
         replace_outdated(connection, task, now, effects=effects)

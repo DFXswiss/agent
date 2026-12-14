@@ -299,6 +299,8 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
+MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
+MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
@@ -408,6 +410,11 @@ SPEC_EVENT_MATRIX = [
     ("topic.key", "org", "user", "org_admin"),
     # ADR-906 section 3 (contracts/changes/WM-05.md)
     ("board.profile", "org", "user", "org_admin"),
+    # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
+    ("milestone.profile", "org", "user", "org_member"),
+    ("milestone.profile", "wg", "user", "wg_write"),
+    ("milestone.item", "org", "user", "org_member"),
+    ("milestone.item", "wg", "user", "wg_write"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -470,6 +477,7 @@ SPEC_EVENT_KINDS = (
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
     " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
     " board.profile"  # ADR-906 section 3 (contracts/changes/WM-05.md)
+    " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
 )
 
 
@@ -535,10 +543,21 @@ def test_outbox_audit_actions() -> None:
 
 DEVICE_RETIRE_AUDIT = "device.retire"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
+DIRECT_MESSAGES_AUDIT = "direct_message.send"
+"""ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): a direct message between two members was stored."""
+MILESTONES_AUDIT = (
+    "milestone.create milestone.edit milestone.cancel milestone.pr_link milestone.pr_unlink milestone.task_link"
+    " milestone.task_unlink milestone.item_add milestone.item_remove milestone.item_done milestone.item_undone"
+    " milestone.state"
+)
+"""ADR-1049 section 6 (contracts/changes/MILESTONES.md): every change of a milestone and every transition the hub
+recorded; the reads come from INDEX.json."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 # ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
 ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+ADR1012_AUDIT = "task.handling org.task_handling"
+"""ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
 REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
 """ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
@@ -729,6 +748,7 @@ def test_enum_files_are_described() -> None:
         "auto-merge-reasons.json",
         "error-codes.json",
         "event-kinds.json",
+        "milestone-reasons.json",
         "operation-error-codes.json",
         "outbox-audit-actions.json",
         "outbox-item-kinds.json",
@@ -747,6 +767,16 @@ SPEC_AUTO_MERGE_REASONS = (
     " refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
+
+
+def test_milestone_reasons(contracts: Contracts) -> None:
+    """ADR-1049 section 3: the reason codes in their order, the enum of the API and the codes of the audit detail."""
+    document = enum_file("milestone-reasons.json")
+    assert set(document) == {"description", "reasons"}
+    assert document["reasons"] == ["due_soon", "pr_closed", "pr_missing", "empty", "prs_open", "items_open"]
+    assert common_enum(contracts, "milestone_reason") == document["reasons"]
+    pattern = contracts.schemas["audit/milestone.state.json"]["properties"]["reasons"]["pattern"]
+    assert all(reason in pattern for reason in document["reasons"])
 
 
 def test_auto_merge_reasons(contracts: Contracts) -> None:

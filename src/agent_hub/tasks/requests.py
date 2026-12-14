@@ -34,6 +34,7 @@ from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.boards.ranks import lock_ranks
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
+from agent_hub.handling.settings import TODO
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import IDLE
@@ -103,7 +104,8 @@ def create(
     # `agent_hub.workitems.store.LOCK_ORDER`, `agent_hub.operations.register.register`)
     connection.execute(
         "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
-        " urgency, assignee_id, request_operation_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        " urgency, assignee_id, request_operation_id, handling)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             task_id,
             task.org_id,
@@ -117,6 +119,7 @@ def create(
             request.urgency or "normal",
             UUID(request.assignee_id),
             operation,
+            TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
         ),
     )
     connection.execute(

@@ -20,6 +20,7 @@ import * as context from '../../../src/core/crypto/context';
 import * as runlog from '../../../src/core/crypto/runlog';
 import * as credential from '../../../src/core/crypto/credential';
 import * as dedupe from '../../../src/core/crypto/dedupe';
+import * as direct from '../../../src/core/crypto/direct';
 import * as enroll from '../../../src/core/crypto/enroll';
 import { CryptoError, fail } from '../../../src/core/crypto/errors';
 import * as event from '../../../src/core/crypto/event';
@@ -80,6 +81,7 @@ export const CONSUMED = [
   'context',
   'credential',
   'dedupe',
+  'direct-message',
   'encoding',
   'enroll',
   'event',
@@ -209,6 +211,9 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
   verify_credential: async (a) => credential.verifyCredential(a.record, b(a.author_sig_pk)),
   open_credential: async (a) => credential.openCredential(Secret.of(b(a.cred_key)), a.record, b(a.author_sig_pk)),
   verify_vault_item: async (a) => vault.verifyItem(a.record, b(a.author_sig_pk)),
+  verify_direct_message: async (a) => direct.verifyMessage(a.message, b(a.author_sig_pk)),
+  open_direct_message: async (a) =>
+    direct.openMessage(a.message, b(a.author_sig_pk), a.reader, await kem(a.reader_kem_sk)),
   open_vault_item: async (a) => vault.openItem(Secret.of(b(a.scope_key)), a.record, b(a.author_sig_pk)),
   verify_request: async (a) => request.verifyRequest(a.envelope, b(a.user_sig_pk)),
   open_request: async (a) => request.openRequest(await kem(a.device_kem_sk), a.envelope, b(a.user_sig_pk)),
@@ -652,6 +657,56 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     }
     // one limit for every kind (KONZEPT E-46: no terminal limit any more)
     same(data.limits, { ct_max: event.MAX_CT_BYTES }, 'E8');
+  },
+  // ADR-1050: resealed byte for byte with the vector's message key, the ephemeral key of every wrap, salt and nonce;
+  // every reader opens the message key and the body
+  'direct-message': async (data) => {
+    for (const item of data.messages) {
+      const sealed = item.message;
+      const header = sealed.header;
+      const key = Secret.of(b(item.message_key));
+      same(header.org, data.org, 'direct message org');
+      await sameAesKey(await direct.messageKey(key, b(header.salt)), item.k_dm, 'k_dm');
+      const signer = await keys.ed25519KeyPair(b(item.author_sig_sk));
+      same(signer.publicKey, item.author_sig_pk, 'direct message author key');
+      const body = parseJson(utf8(item.body_json)) as { text: string };
+      same(fromUtf8(direct.bodyBytes(body.text)), item.body_json, 'direct message body');
+      const input = {
+        id: header.id,
+        org: header.org,
+        author: header.author,
+        to: header.to,
+        reply_to: header.reply_to,
+        ts: header.ts,
+      };
+      const readers: Any[] = item.readers;
+      const mine = await direct.sealMessage(
+        input,
+        readers.map((reader) => ({ id: reader.id, kem: reader.kem_pk })),
+        body.text,
+        signer.privateKey,
+        { key, ephemeral: readers.map((reader) => b(reader.ephemeral_sk)), saltNonce: saltNonce(header) },
+      );
+      same(mine, sealed, `sealed direct message ${item.label}`);
+      same(await direct.verifyMessage(sealed, b(item.author_sig_pk)), header, 'verified direct message header');
+      same(Object.keys(header.keys).sort(), readers.map((reader) => reader.id).sort(), 'direct message readers');
+      for (const reader of readers) {
+        const pair = await kem(reader.kem_sk);
+        same(pair.publicKey, reader.kem_pk, 'reader key');
+        const opened = await direct.unwrapMessageKey(pair, header.id, header.org, reader.id, header.keys[reader.id]);
+        same(
+          opened.reveal((raw) => raw),
+          item.message_key,
+          `message key of ${reader.id}`,
+        );
+        same(await direct.openMessage(sealed, b(item.author_sig_pk), reader.id, pair), body, `opened by ${reader.id}`);
+      }
+    }
+    same(
+      data.limits,
+      { ct_max: direct.MAX_CT_BYTES, readers_max: direct.MAX_READERS, readers_min: direct.MIN_READERS },
+      'direct message limits',
+    );
   },
   credential: async (data) => {
     const alice = await identity('alice');

@@ -56,6 +56,10 @@ BOUNDS: dict[str, str] = {
         " the operator's account; administrative set, complete by design: the device needs every one of them)"
     ),
     "/v1/device/github-identities/{id}": ONE,
+    # ADR-1050: the direct messages of one organization, `before` and `limit` of the contract
+    "/v1/direct-messages": "paged",
+    "/v1/direct-messages/conversations": "paged",
+    "/v1/direct-messages/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
@@ -76,6 +80,10 @@ BOUNDS: dict[str, str] = {
     "/v1/device/sessions/{session}/orchestrator": "structural: one session's owner, request and newest pairing",
     "/v1/device/state": "structural: the device's assignments, sessions and VMs, bounded by its capacity",
     "/v1/device/tasks/{task}": "capped:100",
+    # ADR-940 section 8 (P2): one sealed check version (at most agent_guest.monitor.SCRIPT_MAX, 256 KiB, before
+    # sealing) and one run's sealed result and state (agent_hub.monitor.routes.REPORT_BODY_MAX bounds what was stored)
+    "/v1/device/tasks/{task}/monitor/check/{version}": ONE,
+    "/v1/device/tasks/{task}/monitor/runs/{run}/sealed": ONE,
     "/v1/device/workgroups/{wg}/tasks": "paged",
     # KOR-53 (ADR-097 section 4): the analysis reads of one workgroup; `group_by` answers at most 200 groups
     "/v1/device/workgroups/{wg}/usage": "paged",
@@ -195,6 +203,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/boards/{board}/view": "capped:100",  # LIVE_COLUMNS columns of CARDS cards (the window's LIMIT)
     "/v1/orgs/{org}/boards/{board}/columns/{column}/cards": "paged",
     "/v1/orgs/{org}/boards/{board}/lanes": "paged",
+    # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
+    "/v1/orgs/{org}/milestones": "paged",
+    # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
+    "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",

@@ -1,6 +1,7 @@
 // Small parts of the monitoring screen: a labelled value, the freshness note (stale values greyed with their age,
 // 08-monitoring.md section 6) counted by the shared second clock, and the toggle buttons of the drill-down and the
 // charts.
+import '../../../core/i18n/lazy/monitoring';
 import { memo, type ReactNode } from 'react';
 import { type Freshness, freshness, type Sampled } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';

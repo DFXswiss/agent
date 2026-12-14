@@ -15,8 +15,10 @@ Additive contract changes:
 - `enums/audit-actions.json` and `audit/`: `log.admit`, `platform.user_certify`, `platform.user_decertify`,
   `read.user.identity`, `read.user.lookup`, `read.me.invitees`, `read.platform.user`.
 - `vectors/log.json`: log `admit` with `admit_valid` (heads, projections) and the `admit_*` negatives; the platform log
-  of the vectors has 17 entries (user anchors); member projections carry `consented`. `vectors/platform-log.json`:
-  `users` projection and the user-certification negatives. `vectors/identity.json` (new): identity proof, invited
+  of the vectors has 17 entries (user anchors); member projections carry `consented`.
+  `vectors/platform-log.json`:
+  `users` projection and the user-certification negatives.
+  `vectors/identity.json` (new): identity proof, invited
   user ID, account code and its parser.
 - Live channel `GET /v1/device/ws`: the runner announces capabilities in the header `Agent-Features` (no query
   parameter, so an older hub keeps accepting the upgrade); `log.admit` is the first.

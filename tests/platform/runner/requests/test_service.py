@@ -17,7 +17,7 @@ from agent_runner.reconcile.wire import ResponseInvalid
 from agent_runner.requests import service as service_module
 from agent_runner.requests.hints import HANDLERS as HINTS
 from agent_runner.requests.reconcile import STEPS
-from agent_runner.requests.service import Flow, RequestService, service_for
+from agent_runner.requests.service import Flow, RequestService, ResponseFormat, service_for
 from agent_runner.requests.tasks import TASKS
 
 from ..credentials.kit import WALL, Env, Stored, kit_env, pid, seal_request
@@ -86,6 +86,66 @@ def test_a_verified_request_is_handled_and_answered_with_gapless_signed_encrypte
         await service.process(request_id)
         assert len(seen) == 1
         assert await env.audits() == []
+
+    run(store_dsn, body)
+
+
+PICTURE = {"frame": 2, "image": {"width": 1, "height": 1, "data": "/9j/"}}
+
+
+def test_a_picture_goes_to_the_relay_and_never_into_a_stored_response(store_dsn: str) -> None:
+    """ADR-100 amendment of 2026-12-12 (the hub stores no pictures): the picture of a check for humans is sealed like a
+    response (`seq` = its frame, never final) and posted to `.../picture`; it counts no response number. A response body
+    the contract `claude.login.response.json` does not allow - a picture in a `verify` - is refused before anything is
+    sealed or sent (`ResponseFormat`, reason `format`)."""
+    refused: list[str] = []
+
+    async def handler(flow: Flow) -> None:
+        await flow.picture(PICTURE, frame=2)
+        await flow.respond({"step": "verify", "frame": 2})
+        try:
+            await flow.respond({"step": "verify", "frame": 3, "image": PICTURE["image"]})
+        except ResponseFormat as error:
+            refused.append(f"{error.reason}|{error}")
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler})
+        request_id = env.hub.add_request(seal_request("claude.login", {"mode": "automatic"}))
+        await service.process(request_id)
+        await settle(service)
+        [(header, relayed)] = env.hub.pictures(request_id)
+        assert (header["seq"], header["final"], header["in_reply_to"], header["kind"]) == (
+            2,
+            False,
+            request_id,
+            "claude.login",
+        )
+        assert relayed == PICTURE
+        assert env.hub.bodies(request_id) == [{"step": "verify", "frame": 2}, {"step": "done"}]
+        assert refused == ["format|format: a claude.login response that breaks its contract"]
+        assert await state(env, request_id) == ("answered", 2)
+
+    run(store_dsn, body)
+
+
+def test_a_picture_the_hub_refuses_closes_like_a_response(store_dsn: str) -> None:
+    closed: list[str] = []
+
+    async def handler(flow: Flow) -> None:
+        try:
+            await flow.picture(PICTURE, frame=2)  # the hub relays pictures of a `claude.login` only
+        except service_module.RequestClosed as error:
+            closed.append(error.code)
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"github.connect": handler})
+        request_id = env.hub.add_request(seal_request("github.connect", {}))
+        await service.process(request_id)
+        await settle(service)
+        assert closed == ["forbidden"]
+        assert env.hub.stored_requests[request_id].pictures == []
 
     run(store_dsn, body)
 
@@ -209,7 +269,7 @@ def test_follow_ups_reach_the_running_flow_of_their_root_and_others_are_refused(
     started = asyncio.Event()
 
     async def handler(flow: Flow) -> None:
-        await flow.respond({"step": "authorize"})
+        await flow.respond({"step": "authorize", "url": "https://claude.ai/oauth/authorize"})
         started.set()
         follow = await flow.wait_follow_up(5)
         assert follow is not None
@@ -231,7 +291,7 @@ def test_follow_ups_reach_the_running_flow_of_their_root_and_others_are_refused(
         await service.process(follow)  # routed already: not handed over twice
         await settle(service)
         assert got == [{"code": "abc"}]
-        assert env.hub.bodies(root) == [{"step": "authorize"}]
+        assert env.hub.bodies(root) == [{"step": "authorize", "url": "https://claude.ai/oauth/authorize"}]
         assert env.hub.bodies(follow) == [{"step": "done"}]
         assert env.hub.stored_requests[root].closed
         assert await state(env, root) == ("answered", 1)

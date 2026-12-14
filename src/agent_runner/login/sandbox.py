@@ -36,7 +36,15 @@ from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_runner.vnc.screen import VmScreen
-from agent_runner.workvm.browser_helper import ANSWER_LIMIT, Answer, call_argv, parse_answer
+from agent_runner.workvm.browser_helper import (
+    ANSWER_LIMIT,
+    Answer,
+    Image,
+    call_argv,
+    parse_answer,
+    parse_picture,
+    picture_request,
+)
 from agent_runner.workvm.browser_live import spawn_process
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 
@@ -98,22 +106,30 @@ class HelperSandbox:
         """The VM's screen (`agent_runner.vnc.screen.VmScreen`), offered to the owner by a check for humans."""
         self.last: Answer | None = None
 
-    async def _call(self, tool: str, arguments: dict[str, Any]) -> Answer:
-        payload = json.dumps({"tool": tool, "arguments": {**arguments, "snapshot": False}}).encode()
+    async def _call(
+        self, tool: str, arguments: dict[str, Any], *, picture: bool = False
+    ) -> tuple[Answer, Image | None]:
+        """One helper call; with `picture` the answer carries the viewport JPEG (`browser_helper.picture_request`)."""
+        request = {**arguments, "snapshot": False}
+        payload = (
+            picture_request(tool, request) if picture else json.dumps({"tool": tool, "arguments": request}).encode()
+        )
         try:
-            answer = parse_answer(await self.run(payload))
+            result = await self.run(payload)
+            answer = parse_answer(result)
+            image = parse_picture(result) if picture else None
         except WorkVmError:
             raise SandboxError("helper_invalid") from None
         self.last = answer
         if not answer.ok:
             raise SandboxError("action_failed")
-        return answer
+        return answer, image
 
     async def goto(self, url: str) -> None:
         await self._call("browser_navigate", {"url": url})
 
     async def evaluate(self, script: str) -> str:
-        return (await self._call("browser_evaluate", {"expression": script})).result or "null"
+        return (await self._call("browser_evaluate", {"expression": script}))[0].result or "null"
 
     async def type(self, target: str, text: str) -> None:
         await self._call("browser_type", {"target": target, "text": text})
@@ -125,10 +141,10 @@ class HelperSandbox:
         await self._call("browser_click", {"x": x, "y": y})
 
     async def picture(self) -> Picture | None:
-        answer = await self._call("browser_evaluate", {"expression": "0"})
-        if answer.image is None:
-            return None
-        return Picture(answer.image.width, answer.image.height, answer.image.jpeg)
+        """The viewport for a check for humans; only this call asks the helper for a picture, and it goes to the hub's
+        relay only, never into a stored response or event (ADR-100 amendment of 2026-12-12)."""
+        image = (await self._call("browser_evaluate", {"expression": "0"}, picture=True))[1]
+        return None if image is None else Picture(image.width, image.height, image.jpeg)
 
     async def close(self) -> None:
         await self.release()

@@ -15,8 +15,9 @@ by every export as well.
 
 Values are written by their column type (`encode`/`decode`): `uuid` and text as JSON strings, integers and booleans as
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
-`YYYY-MM-DD`, `bytea` as b64u, `jsonb` as its JSON value, `real` as a JSON number, `text[]` as a JSON array of strings.
-A column of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
+`YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
+`jsonb` as its JSON value, `real` as a JSON number, `text[]` as a JSON array of strings. A column of any other type
+stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any, cast
 from uuid import UUID
 
@@ -53,6 +54,8 @@ GITHUB_APP_ROWS = "identity_id IN (SELECT id FROM hub.credential WHERE owner_id 
 # Rule E-66: an archived chunk belongs to an archived object of the org (the hub removes chunks only with their object)
 REMOVED_CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object_removed WHERE org_id = %(org)s)"
 REMOVED_ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object_removed WHERE org_id = %(org)s)"
+MILESTONE_ROWS = "milestone_id IN (SELECT id FROM hub.milestone WHERE org_id = %(org)s)"
+"""The recorded states of the org's milestones (ADR-1049 section 4), selected by their milestone."""
 OWNED_DEVICE_ROWS = "device_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s)"
 """The devices the org owns: a VM start queue names the tasks a device waits for, of every org on a platform device,
 so only the owner's export carries it (and only the entries of its own tasks, `QUEUE_ENTRIES`)."""
@@ -69,6 +72,7 @@ OWN_ORG_ROWS = frozenset(
         REMOVED_CONTEXT_CHUNK_ROWS,
         REMOVED_ATTACHMENT_CHUNK_ROWS,
         OWNED_DEVICE_ROWS,
+        MILESTONE_ROWS,
     }
 )
 """Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,
@@ -275,6 +279,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_hit", TASK_ROWS),
     TableRule("monitor_wake", TASK_ROWS),
     TableRule("monitor_tell", TASK_ROWS, append_only=True),
+    # the notices of the org's monitors to their owner's hosted orchestrator (ADR-940 section 7, migration
+    # 20261211195311_monitor_notice)
+    TableRule("monitor_notice", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
@@ -287,6 +294,16 @@ RULES: tuple[TableRule, ...] = (
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
+    # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
+    # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
+    # links and removed items are rows too (E-66).
+    TableRule("milestone", ORG_ROWS),
+    TableRule("milestone_pr", WG_ROWS),
+    TableRule("milestone_task", TASK_ROWS),
+    TableRule("milestone_item", ORG_ROWS),
+    TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
+    # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
+    TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -314,6 +331,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
+    # the sealed direct messages between members of the org (ADR-1050)
+    TableRule("direct_message", ORG_ROWS),
     TableRule("session_ping", SESSION_ROWS),
     # the org's notifications and the account notifications of its users (`agent.account_change`, no org; ADR-056)
     TableRule("notification", "org_id = %(org)s OR (org_id IS NULL AND recipient_id = ANY(%(users)s))"),
@@ -336,6 +355,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
+    # the org's role models and preselected task handling (ADR-1012 section 4)
+    TableRule("org_task_handling", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
@@ -468,6 +489,10 @@ EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
+    "request_picture": (
+        "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
+        " pictures (ADR-100 amendment of 2026-12-12)"
+    ),
     "push_key": (
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"
@@ -502,6 +527,7 @@ RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
 _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z")
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_CLOCK_RE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MAX_BIGINT = 2**63 - 1
 
@@ -601,6 +627,11 @@ _ENCODERS: Mapping[str, Encoder] = {
         lambda value: isinstance(value, date) and not isinstance(value, datetime),
         lambda value: value.isoformat(),
     ),
+    # the local target time of a milestone, `time(0)` (ADR-1049 section 1): `HH:MM:SS`, fractions only where stored
+    "time without time zone": (
+        lambda value: isinstance(value, time) and value.tzinfo is None,
+        lambda value: value.isoformat(),
+    ),
     "bytea": (lambda value: isinstance(value, bytes | memoryview), lambda value: b64u_encode(bytes(value))),
     "jsonb": (lambda _value: True, _same),
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
@@ -649,6 +680,10 @@ def _date(value: object) -> date:
     return date.fromisoformat(_matching(_DATE_RE, value))
 
 
+def _clock(value: object) -> time:
+    return time.fromisoformat(_matching(_CLOCK_RE, value))
+
+
 def _bytea(value: object) -> bytes:
     text = _text(value)
     if not is_b64u(text):
@@ -689,6 +724,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "boolean": _boolean,
     "timestamp with time zone": _timestamp,
     "date": _date,
+    "time without time zone": _clock,
     "bytea": _bytea,
     "jsonb": Jsonb,
     "real": _real,
