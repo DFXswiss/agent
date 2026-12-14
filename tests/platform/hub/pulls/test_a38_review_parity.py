@@ -17,7 +17,7 @@ from agent_hub.pulls import a38_reviews as hub
 from agent_hub.pulls.a38_reviews import Review
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "a38_review_comments"
-BODIES = sorted(FIXTURES.glob("*.md"))
+BODIES = sorted(FIXTURES.glob("*.txt"))
 
 
 def guard_reasons(body: str) -> list[str]:

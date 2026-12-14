@@ -1,8 +1,9 @@
 """Writes the shared fixture set of A38 review comments (ADR-1137 section 5) next to this file.
 
-`python tests/platform/fixtures/a38_review_comments/generate.py` writes one `<name>.md` per comment body: review
-records of both runs (schemas v1 and v2) with and without defects, `n_a` runs, wrong and stale heads, malformed
-blocks, broken visible texts and human records, and comments that only look like a review. The parity test
+`python tests/platform/fixtures/a38_review_comments/generate.py` writes one `<name>.txt` per comment body: plain
+text, not Markdown, because the bodies are byte-exact comments that the Markdown rules of ADR-1040 do not apply to.
+They are review records of both runs (schemas v1 and v2) with and without defects, `n_a` runs, wrong and stale heads,
+malformed blocks, broken visible texts and human records, and comments that only look like a review. The parity test
 `tests/platform/hub/pulls/test_a38_review_parity.py` runs every file through the hub's parser and the A38 guard's and
 requires equal answers; a new case is a new entry of `cases()` and a new run of this script. No secret and no person's
 data: the heads are invented, the reviewer is a review session's ID.
@@ -463,10 +464,11 @@ def cases() -> Iterator[tuple[str, str]]:  # noqa: PLR0915 - one list of cases
 
 
 def main() -> None:
-    for old in HERE.glob("*.md"):
-        old.unlink()
+    for pattern in ("*.txt", "*.md"):
+        for old in HERE.glob(pattern):
+            old.unlink()
     for name, body in cases():
-        (HERE / f"{name}.md").write_text(body, encoding="utf-8")
+        (HERE / f"{name}.txt").write_text(body, encoding="utf-8")
 
 
 if __name__ == "__main__":
