@@ -148,8 +148,6 @@ class Decision:
     child_model: ChildModel | None = None
     """The model the hub decided the child's access for and whether it is required (`child_model` of the answer,
     next to `child_access`); None when the answer names none."""
-    handed_to: str | None = None
-    """`test.run` with `workspace_copy` (ADR-631 section 8): the device the hub handed the run to."""
     child_elsewhere: bool = False
     """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
     milestone: dict[str, Any] | None = None
@@ -373,7 +371,6 @@ DECISION_FIELDS = frozenset(
         "child_access",
         "child_model",
         "request_task_id",
-        "handed_to",
         "child_elsewhere",
         "milestone",
         MAC_BOOKING,
@@ -438,7 +435,6 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_access=None if ordered is None else parse_order(ordered),
             child_access_named="child_access" in data,
             child_model=parse_model(data["child_model"]) if "child_model" in data else None,
-            handed_to=None if data.get("handed_to") is None else _uuid(data.get("handed_to")),
             child_elsewhere=elsewhere is not None,
             milestone=None if milestone is None else dict(milestone),
             mac_booking=booked,

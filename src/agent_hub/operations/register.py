@@ -101,11 +101,9 @@ registration runs in one transaction:
    `model_not_allowed`, no child is created, and a child placed elsewhere goes only to a device that announced it
    (`agent_hub.operations.children.child_device`, ADR-1032 section 6).
 
-5a. A `test.run` registered with `workspace_copy` (ADR-631 section 8, `agent_hub.handover.runs`): the copy is checked
-   with the session (`400 request_invalid` at `/workspace_copy`) only for a new operation - a repeated registration
-   answers the stored decision although the copy was released -, the devices with room are computed before the audit
-   lock, and an accepted run is booked on one of them under it and answered with `handed_to`; otherwise the copy is
-   released (kept, never deleted: KONZEPT E-66) and the run starts on the session's device.
+5a. A `test.run` runs on the session's device: the hub hands no run to another device and takes no copy of a
+   workspace (ADR-631, addendum of 2026-12-12); a registration that names `workspace_copy` (a runner before it) is
+   refused `400 request_invalid` like any unknown field.
 
 5c. A `mac.request` or `mac.release` while the switch `mac_booking` is on and the device announced `mac.booking`
    (ADR-1106, `agent_hub.macbooking.registration`): an accepted `mac.request` of a workgroup whose booked box is in
@@ -144,7 +142,6 @@ from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
-from agent_hub.handover import runs
 from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
 from agent_hub.milestones import operations as milestone_ops
@@ -198,14 +195,6 @@ class DedupeRequest(Strict):
     tag: B64u32
 
 
-class WorkspaceCopy(Strict):
-    """The sealed copy of the workspace a `test.run` of a device short of room is handed over with (ADR-631 section
-    8): the object of kind `workspace` and the RAM of the run's VM."""
-
-    object_id: Uuid7
-    memory_mib: Annotated[int, Field(ge=1, le=runs.MEMORY_MAX_MIB)]
-
-
 class RegistrationRequest(Strict):
     """Body of `POST /v1/device/operations` (`contracts/api/device-operations.request.json`)."""
 
@@ -230,23 +219,21 @@ class RegistrationRequest(Strict):
     """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
     milestone_link: milestone_ops.MilestoneLink | None = None
     """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
-    workspace_copy: WorkspaceCopy | None = None
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
     mac_booking: mac_registration.MacFacts | None = None
     """For a `mac.request` that passed the local checks: its duration in plaintext (ADR-1106, step 5c)."""
 
     def check_form(self) -> None:
-        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); a workspace copy
-        only with a `test.run` that passed (`agent_hub.handover.runs`); `label_ci` only with `local_check: "passed"`
-        (the contract's `oneOf`); `mac_booking` only with a `mac.request` that passed."""
+        """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` only with
+        `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
+        `mac.request` that passed."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
             raise HubError("request_invalid", detail={"pointers": ["/label_ci"]})
         if self.mac_booking is not None and (self.local_check != "passed" or self.type != mac_registration.REQUEST):
             raise HubError("request_invalid", detail={"pointers": ["/mac_booking"]})
-        runs.check_form(self.type, self.local_check, self.workspace_copy is not None)
 
 
 @dataclass
@@ -476,9 +463,6 @@ def _replay(
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
-    handed = runs.handed_to(connection, operation)
-    if handed is not None:
-        body["handed_to"] = str(handed)
     if decision[0] == "accepted" and request.type in mac_registration.TYPES:
         kept = mac_registration.replayed(connection, request.type, operation)
         if kept is not None:
@@ -905,36 +889,20 @@ def register(
     subagent_limits: SubagentLimits = DEFAULT_SUBAGENT_LIMITS,
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     capacity_move: bool = False,
-    handover: runs.Gate = runs.OFF,
     switches: Switches = OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); `capacity_move` is the gate
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
-    start on another device (`agent_hub.operations.children`); `handover` is the same gate with the scheduler's
-    presence window, under which a `test.run` with `workspace_copy` may be handed to a device with room
-    (`agent_hub.handover.runs`). `switches` are the hub's features: the types of a feature that is off are unknown (H3),
-    and with `work_management` on, the task an accepted `person.request` captures gets its watchers
+    start on another device (`agent_hub.operations.children`). `switches` are the hub's features: the types
+    of a feature that is off are unknown (H3), and with `work_management` on, the task an accepted
+    `person.request` captures gets its watchers
     (`agent_hub.tasks.requests.create`)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
         raise _invalid("/requested_at")
     session = _session(connection, UUID(request.session_id), device)
-    copy = request.workspace_copy
-    # ADR-631 section 1: the room is computed before the audit lock; only the bookings are read again under it
-    found = (
-        None
-        if copy is None
-        else runs.plan(
-            connection,
-            handover,
-            runs.task_row(connection, session.task_id),
-            device,
-            memory_mib=copy.memory_mib,
-            now=now,
-        )
-    )
     events = [request.params_event]
     created: dict[str, str] = {}
     if request.type == PERSON_REQUEST and request.person_request is not None and request.local_check == "passed":
@@ -967,10 +935,6 @@ def register(
     ).fetchone()
     if inserted is None:
         return _replay(connection, request, stored.id, session, now)
-    if copy is not None:
-        # only a new operation checks its copy: a repeated registration finds it released once the run was decided
-        # (`runs.hand`) or ended, and answers with the stored decision; a refusal here rolls the insert back
-        runs.check_copy(connection, device, UUID(request.session_id), copy.object_id)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
@@ -1068,12 +1032,6 @@ def register(
         tools=announced(connection, device, PROFILE_TOOLS),
     )
     _announce_executor(outcome, executor)
-    if copy is not None:
-        handed = runs.hand(
-            connection, operation, state, found, object_id=copy.object_id, memory_mib=copy.memory_mib, now=now
-        )
-        if handed is not None:
-            outcome.body["handed_to"] = str(handed)
     _answer_work(
         connection,
         outcome,

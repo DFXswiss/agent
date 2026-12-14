@@ -3,7 +3,7 @@
 // was ready, the command, the size the run got and why (`resources`, ADR-390), the summary ("Tests: 3 failed, 12 passed"), the reason of an error or cancellation (a run
 // whose operation the hub ended with `device_failed` while its own event still says running is shown cancelled because
 // the device failed, `shownRun`, ADR-087 section 5), the
-// output tail in a collapsed block, "Open log" for the complete encrypted output (`ui/logs`) and, for an ended run,
+// output tail in a collapsed block, its log reference (`ui/logs`) and, for an ended run,
 // "Memory timeline" read on demand (`ui/screens/monitoring/JobMemory.tsx`; on the chat card only, not in the work VM
 // panel's list of the same runs). The timeline keeps
 // only the latest event of a run (`core/chat/workvm.ts` `latestRuns`). A body that does not follow the contract is a

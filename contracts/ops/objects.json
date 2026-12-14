@@ -1607,6 +1607,26 @@
         {
           "type": "object",
           "properties": {
+            "bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "kept": {
+              "type": "string",
+              "enum": [
+                "machine",
+                "nowhere"
+              ]
+            }
+          },
+          "required": [
+            "bytes",
+            "kept"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "object_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
@@ -1632,7 +1652,7 @@
           "type": "null"
         }
       ],
-      "description": "the complete output as an encrypted log object (GET /v1/tasks/{task}/logs/{object}); truncated: only the last stored_bytes of bytes are kept"
+      "description": "the log of a run or job (ADR-080, addendum of 2026-12-12): the hub stores no full log - bytes is the full length of the output and kept where the complete output stays: machine (on the job's work VM or dedicated Mac while it lives, read with workvm_output and an offset) or nowhere (a test run or CI check: its VM goes with it; the result keeps its tail and counts). The form {object_id, bytes, stored_bytes, truncated} names a log the hub stored before 2026-12-12 (GET /v1/tasks/{task}/logs/{object}; truncated: only the last stored_bytes of bytes are kept); no runner writes it any more"
     },
     "params_test_run": {
       "type": "object",

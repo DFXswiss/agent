@@ -1219,13 +1219,9 @@ def test_request_refusals(world: World) -> None:
 
 
 def runs_for(vms: WorkVms) -> Runs:
-    async def captured(*_args: Any) -> dict[str, Any] | None:
-        return None
-
     return Runs(
         workvms=vms,
         store=Store(db=vms.deps.db, emit=vms.deps.emit, now=vms.deps.now, log=vms.deps.log),
-        capture=captured,
         poll_seconds=0.0,
     )
 

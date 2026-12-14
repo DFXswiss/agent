@@ -295,7 +295,7 @@ CPU and disk.
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
 - Name: `LOG_MAX_MIB`
   - Default: 256
-  - Notes: KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3)
+  - Notes: KOR-43: the bound of the host mirror of one test run's output, its last part (1–1000000; 13-work-vm.md §12.3); nothing of it is uploaded since the ADR-080 addendum of 2026-12-12
 - Name: `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS`
   - Default: 600 / 86400
   - Notes: work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md
@@ -2577,8 +2577,9 @@ Deltas of different subscriptions are not merged.
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
-  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
-  handed test run or CI check, ADR-631 §8, is uploaded with the hub's object kind `workspace`, 13-work-vm.md §12.2a), `runner.test_run` (one row
+  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
+  addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
+  `runner.test_run` (one row
   per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
@@ -4763,7 +4764,11 @@ Pipeline for every `request_operation`:
     an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused;
     a pull request text with a review block, a review record's title or review results is refused with `review_unmarked`, one with a local CI report marker with `local_ci_report_invalid` (`text_rules.pull_shape`, KONZEPT E-80) before its visible rule, and a given `title` of `github.create_pull_request` or `github.update_pull_request` is judged by `pull_shape` as well (pointer `/params/title`);
     after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702:
-    `section_unknown`, `section_repeated`, `section_too_long`).
+    `section_unknown`, `section_repeated`, `section_too_long`);
+    where the repository's `CONTRIBUTING.md` requires them (its `Title:` and `Required sections:` lines, ADR-702 amendment of 2026-12-14, `pull_text`) a title the operation sets needs the prefix `<8 hex> - ` (`title_prefix`, pointer `/params/title`)
+    and a text it sets both sections with text, or `Production impact: none — docs only` for a Markdown-only pull request (`section_missing`, `docs_only_impact`),
+    Markdown-only read from `GET /repos/{r}/compare/{base}...{head}` (new) or `GET /repos/{r}/pulls/{n}/files` (existing; 500 or more changed files are not Markdown-only);
+    a release pull request of the release automation is exempt; the same check runs in `github.merge` (`rights_denied`), in auto-merge (`criteria` false, attempt `refused`) and in the central watch (`text` of the report).
     Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error`
 - Type: `github.comment`
   - Steps: `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`:
