@@ -1,5 +1,5 @@
 {
-  "ceiling": 30,
+  "ceiling": 28,
   "names": {},
   "settings": {
     "APPROVAL_GATE": "EB-02",
@@ -21,14 +21,12 @@
     "MODEL_CATALOG": "MI-09",
     "SESSION_IDLE_SECONDS": "MI-03",
     "TEST_POOL_EMPTY": "MI-05",
-    "VM_CPUS": "MI-01",
-    "VM_DISK_GIB": "MI-01",
     "VM_IDLE_SECONDS": "MI-03",
-    "VM_MEMORY_MIB": "MI-01",
+    "VM_POOL_CPUS": "MI-01",
     "WORKVM_DISK_QUOTA_GIB": "MI-06",
     "WORKVM_IDLE_SECONDS": "MI-03",
     "WORKVM_KEEP_STOPPED_SECONDS": "MI-03",
-    "WORKVM_MAX_SIZE": "MI-06",
+    "WORKVM_MAX_CPUS": "MI-06",
     "WORKVM_POOL_SIZE": "MI-05",
     "WORKVM_QUEUE_SECONDS": "MI-04",
     "WORKVM_TEMPLATE": "MI-14"

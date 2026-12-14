@@ -49,6 +49,7 @@ import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { AutoMergeBlock } from './AutoMerge';
 import { usePull, useTaskTitle } from './hooks';
+import { useKeyedText } from '../work/TaskName';
 import { Involved } from './Involved';
 import { MergeObligation } from './Obligation';
 import { AgeLine, PersonChange, PersonLine } from './Person';
@@ -79,6 +80,8 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
       : title.status === 'missing'
         ? t('pulls.task.loading')
         : t('pulls.task.unverifiable', { code: title.code });
+  // work management on: the task's key before its title (ADR-906 section 2; WM-06)
+  const named = useKeyedText(task, text);
   return (
     <Link
       // one line: a long title is cut, the whole stands on the task's page
@@ -86,7 +89,7 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
-      <span className="min-w-0 truncate">{t('pulls.task', { title: text })}</span>
+      <span className="min-w-0 truncate">{t('pulls.task', { title: named })}</span>
     </Link>
   );
 }

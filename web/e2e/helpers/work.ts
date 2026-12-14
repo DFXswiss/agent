@@ -1,0 +1,167 @@
+// The data of work management for the end-to-end tests of its web parts (ADR-906; WM-06), created through the hub's
+// routes as the signed-in admin of the page (`PageUser`): a topic with its sealed key prefix and started keys, an own
+// issue type with its sealed name, a workflow with an own status, its sealed names and a condition, and captured tasks
+// with a type, a parent, a status, an urgency and a person - the fields route of the hub (WM-02, WM-03).
+import { bodyJson } from '../../src/core/encoding/json';
+import { uuid7 } from '../../src/core/encoding/ids';
+import { formatTime } from '../../src/core/encoding/time';
+import { newHeader, sealEvent } from '../../src/core/crypto/event';
+import { epochKey, ORG, WG } from '../../src/core/log/state';
+import type { PageUser } from './user.ts';
+
+/** A sealed event of the organization's scope (`ref` the object) or of a task in a workgroup. */
+async function seal(
+  user: PageUser,
+  org: string,
+  target: { readonly ref: string } | { readonly wg: string; readonly task: string },
+  kind: string,
+  body: unknown,
+): Promise<unknown> {
+  const log = await user.log(org);
+  const keys = await user.keys(org, log);
+  const inWg = 'wg' in target;
+  const scope = inWg ? WG : ORG;
+  const scopeId = inWg ? target.wg : org;
+  const epoch = log.state.epoch(scope, scopeId);
+  const header = newHeader({
+    id: uuid7(),
+    org,
+    scope,
+    scope_id: scopeId,
+    epoch,
+    author: user.userId,
+    kind,
+    ts: formatTime(Date.now()),
+    lh: log.head.seq,
+    ...(inWg ? { wg: target.wg, task: target.task } : { ref: target.ref }),
+  });
+  return sealEvent(keys.get(epochKey(scope, scopeId, epoch))!, header, bodyJson(body), user.identity.sig.privateKey);
+}
+
+/** Writes a sealed event of the organization (`topic.profile`, `topic.key`, `type.profile`, `workflow.profile`). */
+export async function writeOrgEvent(user: PageUser, org: string, kind: string, ref: string, body: unknown) {
+  const event = await seal(user, org, { ref }, kind, body);
+  await user.request('POST', '/v1/events', { events: [{ event }] });
+}
+
+/** Captures a task with its sealed title and description (no agent starts) and the hub fields of the capture. */
+export async function captureTask(
+  user: PageUser,
+  org: string,
+  wg: string,
+  meta: { readonly title: string; readonly description?: string },
+  fields: Record<string, unknown> = {},
+): Promise<string> {
+  const task = uuid7();
+  const event = await seal(user, org, { wg, task }, 'task.meta', meta);
+  await user.request('POST', '/v1/tasks', { task_id: task, wg_id: wg, events: [event], ...fields });
+  return task;
+}
+
+/** Changes the hub fields of a task (`PUT /v1/tasks/{task}/fields`). */
+export function putFields(user: PageUser, task: string, fields: Record<string, unknown>): Promise<unknown> {
+  return user.request('PUT', `/v1/tasks/${task}/fields`, fields);
+}
+
+/**
+ * The bug's description: the story's key (a link), a key of the topic that names no task (a link that says so) and the
+ * story's key inside an address (no link).
+ */
+export const BUG_DESCRIPTION = (prefix: string): string =>
+  `Started after ${prefix}-2 was deployed; see the review. Not ${prefix}-999. Log: https://logs.example/?id=${prefix}-2`;
+
+/** What `seedWork` created. */
+export interface WorkSeed {
+  readonly org: string;
+  readonly wg: string;
+  readonly topic: string;
+  readonly prefix: string;
+  readonly epic: string;
+  readonly story: string;
+  readonly done: string;
+  readonly open: string;
+  readonly bug: string;
+  readonly research: string;
+  readonly plain: string;
+  /** The own status "In review" of the topic's workflow. */
+  readonly review: string;
+}
+
+/**
+ * The data set of the web parts: the topic "Payments" with the key prefix PAY and its keys started, an own type
+ * "Research spike" (icon research, purple), the workflow "Review flow" with the own status "In review" and a move into
+ * "completed" that needs a person, and seven tasks - an epic with a story and two sub-tasks (one completed), a bug
+ * whose description names the story's key, a task of the own type and a task without a topic.
+ */
+export async function seedWork(user: PageUser, org: string): Promise<WorkSeed> {
+  const log = await user.log(org);
+  const wg = log.state.defaultWg;
+  const topic = uuid7();
+  const prefix = 'PAY';
+  await writeOrgEvent(user, org, 'topic.profile', topic, { name: 'Payments' });
+  await writeOrgEvent(user, org, 'topic.key', topic, { key: prefix, former_keys: [] });
+  await user.request('POST', `/v1/orgs/${org}/topics/${topic}/keys/start`, {});
+
+  const type = uuid7();
+  await user.request('PUT', `/v1/orgs/${org}/issue-types/${type}`, {
+    level: 'standard',
+    icon: 'research',
+    color: 'purple',
+  });
+  await writeOrgEvent(user, org, 'type.profile', type, { name: 'Research spike' });
+
+  const workflow = uuid7();
+  const [todo, begun, done, review] = [uuid7(), uuid7(), uuid7(), uuid7()];
+  await user.request('PUT', `/v1/orgs/${org}/workflows/${workflow}`, {
+    expected_version: 0,
+    statuses: [
+      { status_id: todo, category: 'todo', category_default: true },
+      { status_id: begun, category: 'inProgress', category_default: true },
+      { status_id: review, category: 'inProgress' },
+      { status_id: done, category: 'completed', category_default: true },
+    ],
+    transitions: [
+      { transition_id: uuid7(), from_status_id: null, to_status_id: todo },
+      { transition_id: uuid7(), from_status_id: null, to_status_id: begun },
+      { transition_id: uuid7(), from_status_id: null, to_status_id: review },
+      { transition_id: uuid7(), from_status_id: null, to_status_id: done, conditions: ['assignee_required'] },
+    ],
+  });
+  await writeOrgEvent(user, org, 'workflow.profile', workflow, {
+    name: 'Review flow',
+    statuses: { [todo]: 'Open', [begun]: 'Working', [review]: 'In review', [done]: 'Done' },
+  });
+  await user.request('PUT', `/v1/orgs/${org}/topics/${topic}/workflow`, { workflow_id: workflow });
+
+  const inTopic = { topic_id: topic };
+  const epic = await captureTask(user, org, wg, { title: 'Payments revamp' }, inTopic);
+  await putFields(user, epic, { issue_type: 'epic', color: 'green' });
+  const story = await captureTask(user, org, wg, { title: 'Checkout page' }, { ...inTopic, urgency: 'high' });
+  await putFields(user, story, {
+    issue_type: 'story',
+    parent_id: epic,
+    status_id: review,
+    assignee_id: user.userId,
+  });
+  const doneTask = await captureTask(user, org, wg, { title: 'Card form' }, inTopic);
+  await putFields(user, doneTask, {
+    issue_type: 'subtask',
+    parent_id: story,
+    assignee_id: user.userId,
+    status: 'completed',
+  });
+  const open = await captureTask(user, org, wg, { title: 'Address form' }, inTopic);
+  await putFields(user, open, { issue_type: 'subtask', parent_id: story });
+  const bug = await captureTask(
+    user,
+    org,
+    wg,
+    { title: 'Login fails on Safari', description: BUG_DESCRIPTION(prefix) },
+    { ...inTopic, urgency: 'urgent' },
+  );
+  await putFields(user, bug, { issue_type: 'bug' });
+  const research = await captureTask(user, org, wg, { title: 'Card fees research' }, { ...inTopic, urgency: 'low' });
+  await putFields(user, research, { issue_type: 'custom', type_id: type });
+  const plain = await captureTask(user, org, wg, { title: 'Update the README' });
+  return { org, wg, topic, prefix, epic, story, done: doneTask, open, bug, research, plain, review };
+}

@@ -63,8 +63,10 @@ def relayed(short_dir: Path) -> Iterator[Any]:
 def setup(real: RealHub) -> tuple[Person, str, str, str]:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     task = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Plan the sprint")["task_id"])
     return ada, org, wg, task
 

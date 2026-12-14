@@ -72,9 +72,8 @@ def test_parallel_appends_one_wins_the_other_gets_seq_conflict(world: World) -> 
         wg = new_id()
         entry = draft.add("wg_create", admin, wg=wg, epoch=1)
         draft.entries.pop()
-        bodies.append(
-            {"expected_seq": 1, "entries": [entry], "wraps": draft.wraps(admin, "wg", wg, 1, [admin]), "events": []}
-        )
+        wraps = draft.wraps(admin, "wg", wg, 1, [admin])
+        bodies.append({"expected_seq": 1, "entries": [entry], "wraps": wraps, "events": [], "session_vm_cpus": 4})
     barrier = threading.Barrier(2)
     statuses: list[int] = []
 

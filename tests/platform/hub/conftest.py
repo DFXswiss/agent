@@ -83,7 +83,7 @@ def admin_params() -> dict[str, Any]:
     if not value:
         pytest.fail(
             f"{TEST_POSTGRES} is not set: the hub tests need the connection string of a superuser on a "
-            "throwaway local PostgreSQL 16 or later (tools/wp/testpg.sh)",
+            "throwaway local PostgreSQL 16 or later (docs/platform/runbooks/local-development-and-tests.md)",
             pytrace=False,
         )
     params = conninfo_to_dict(value)
@@ -579,8 +579,9 @@ class KeyRing:
             )
             connection.execute(
                 "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
-                " arch, capacity, updated_at, features)"
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s, %s)",
+                " arch, capacity, updated_at, features, name_hint, vm_class)"
+                # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15)
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6')",
                 (
                     device,
                     kind,

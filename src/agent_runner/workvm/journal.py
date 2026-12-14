@@ -35,6 +35,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import describe
 from agent_runner.guestlink.client import JournalRecord
@@ -129,6 +130,13 @@ def _machine(value: object) -> bool:
     return value in ("vm", "mac")
 
 
+def _cores(value: object) -> bool:
+    """`cpus` of a call that may obtain a VM (`common.json#/$defs/vm_cpus`, `agent_runner.vm_size`): an integer within
+    the outer bound of every class's sizes (1 to 16); whether it is a size of the device class's table (1, 2, 4, 8, 12
+    on M6; 1, 2, 4, 8, 16 on M5) the start decides."""
+    return _integer(value, vm_size.MIN_CPUS, vm_size.MAX_CPUS)
+
+
 RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]]] = {
     "workvm_exec": (
         {
@@ -142,6 +150,7 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
             "sync": lambda v: v in ("to_vm", "none"),
             "vault": _vault,
             "ssh_keys": _ssh_keys,
+            "cpus": _cores,
         },
         frozenset({"command"}),
     ),
@@ -180,6 +189,7 @@ RULES: Mapping[str, tuple[Mapping[str, Callable[[object], bool]], frozenset[str]
             "text": lambda v: _text(v, 0, 65536),
             "wait_ms": lambda v: _integer(v, 0, 30000),
             "path": _rel_path,
+            "cpus": _cores,
         },
         frozenset({"url"}),
     ),

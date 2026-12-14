@@ -47,7 +47,8 @@ is usable again; subscriptions of one rank and the order by name are the client'
 **Preview** (`preview`, ADR-091 section 3d): per line (category and provider) its value from now to 7 days later if
 nothing more is used (`outlook`: a value changes only at the latest resets of the counted windows and the releases,
 `changes`), when it reaches 50, 75 and 100 % (`milestones`) and the subscriptions that do not recover without an
-action (`held`: refused by the provider, or not usable without any known end), which leave the line just after now
+action (`held`: refused by the provider, or not usable without any known end; per reason their number and their keys),
+which leave the line just after now
 (2026-12-12: the line stayed at about 92 % because they counted 0 % for ever). With `ahead` (seconds, only with a
 span) the same preview as long as the chart's range comes as `ahead` (2026-12-04: "Wenn ich 24 Stunden auswähle, will
 ich 24 Stunden links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the
@@ -61,8 +62,14 @@ where its sample or one of its `thresholds` changes), null for a step in which n
 in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
 transaction (`read`) and computes afterwards (`compute`).
 
+**Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
+subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
+its list "Waiting for your login or check"; the tile "Needs a decision" counts by the same rule (`owner_requests`),
+without the keys of the sealed names, so there a token file is never taken for the record of its name.
+
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
-left for Fable counts). Times are those of the hub's clock (`at`).
+left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is computed and the other one is null: the
+page shows one at a time (06-web.md section 12.2a). Times are those of the hub's clock (`at`).
 """
 
 from __future__ import annotations
@@ -150,6 +157,9 @@ class Query:
     span: history.Query | None
     ahead: int | None = None
     """The length of the chart's preview in ms (`ahead`, only with a span), None: none."""
+    variants: tuple[bool, ...] = (False, True)
+    """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
+    the other one is null in the answer."""
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -184,7 +194,19 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(names, span, _ahead(params.get("ahead"), span))
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")))
+
+
+VARIANTS = {"general": (False,), "fable": (True,)}
+"""`variant`: the one variant of the switch "Fable" a page shows (module docstring, "Every figure comes twice")."""
+
+
+def _variants(value: str | None) -> tuple[bool, ...]:
+    if value is None:
+        return (False, True)
+    if value not in VARIANTS:
+        raise HubError("request_invalid", detail={"pointers": ["/variant"]})
+    return VARIANTS[value]
 
 
 # --- one subscription ---
@@ -238,6 +260,12 @@ class Row:
     deferred_until: int | None = None
     """The end of the hub's deferral of a token file in the state `deferred` (its `until`), also on a record that takes
     the file's reading: the preview counts it from then on (`outlook`); None otherwise."""
+    asks: bool = False
+    """It asks the caller to act (`owner_keys`): an own record the hub verifies whose need names a blocker
+    (`store.need_of`: a login or the provider's check for humans, also the login a record the provider refuses needs;
+    one the platform logs in itself has none), or a token file that cannot be read (its operator logs it in on the
+    device). A record that takes a token file's reading keeps its own; a subscription of another owner never asks
+    the caller."""
 
 
 def _order(window: Window) -> tuple[int, str]:
@@ -306,6 +334,7 @@ def file_row(entry: dict[str, Any]) -> Row:
         by_file=True,
         blocked=state == limits.BLOCKED,
         deferred_until=until if state == limits.DEFERRED else None,
+        asks=not entry["readable"],
     )
 
 
@@ -725,13 +754,14 @@ def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int
 
 
 def held_of(rows: Sequence[Row], outlooks: Sequence[Outlook | None], category: str) -> list[dict[str, Any]]:
-    """The subscriptions of a category that do not recover without further use (`Outlook.held`), counted per reason in
-    the order of `HELD_REASONS`; a reason without one is left out."""
-    counts = dict.fromkeys(HELD_REASONS, 0)
+    """The subscriptions of a category that do not recover without further use (`Outlook.held`), per reason in the
+    order of `HELD_REASONS`: their number and their keys (`Row.key`, as `subscriptions[].key` names them) in the order
+    of the rows; a reason without one is left out."""
+    keys: dict[str, list[str]] = {reason: [] for reason in HELD_REASONS}
     for row, found in zip(rows, outlooks, strict=True):
         if row.category == category and found is not None and found.held is not None:
-            counts[found.held] += 1
-    return [{"reason": reason, "count": count} for reason, count in counts.items() if count]
+            keys[found.held].append(row.key)
+    return [{"reason": reason, "count": len(held), "subscriptions": held} for reason, held in keys.items() if held]
 
 
 class _Lines:
@@ -982,8 +1012,9 @@ class _Figures:
     once per row and stretch between two `thresholds` of its sample, for both variants at once: the course of 400
     steps needs a figure again only where a window reset, a release passed or a token file's entry changed."""
 
-    def __init__(self, rows: Sequence[Row]) -> None:
+    def __init__(self, rows: Sequence[Row], variants: tuple[bool, ...] = (False, True)) -> None:
         self.rows = rows
+        self.variants = variants
         self.kept: dict[tuple[int, bool], tuple[int, int, float | None]] = {}
         self.marks: dict[int, list[int]] = {}
 
@@ -998,28 +1029,35 @@ class _Figures:
         if kept is not None and kept[0] == id(sample) and kept[1] == passed:
             return kept[2]
         # the row as the sample measured it is the same for both variants of the switch "Fable": built once, both
-        # figures kept (the course asks for both at every step)
+        # figures kept (the course asks for both at every step), or only the one the answer computes (`variants`)
         made = measured(self.rows[index], sample, at)
-        for variant in (False, True):
+        for variant in self.variants:
             self.kept[(index, variant)] = (id(sample), passed, variant_free(made, at, variant))
         return self.kept[(index, fable)][2]
 
 
 def course_charts(
-    course: Course, rows: Sequence[Row], lines: Sequence[tuple[str, str]], span: history.Query, now: int
+    course: Course,
+    rows: Sequence[Row],
+    lines: Sequence[tuple[str, str]],
+    span: history.Query,
+    now: int,
+    *,
+    variants: tuple[bool, ...] = (False, True),
 ) -> dict[bool, dict[str, Any]]:
     """Per line and step the total at the step's end (module docstring), with the switch "Fable" off (`False`) and on
-    (`True`); `rows` without the ones that do not verify. Every row's measurement of a step is looked up once (by
-    bisection) and serves both; a line's total is the mean of its rows' figures in the order of the rows, as `totals`
-    sums it (`_Figures`). A step that starts after now has no value."""
+    (`True`), or only the `variants` the answer computes (SUB-VARIANT); `rows` without the ones that do not verify.
+    Every row's measurement of a step is looked up once (by bisection) and serves both; a line's total is the mean of
+    its rows' figures in the order of the rows, as `totals` sums it (`_Figures`). A step that starts after now has no
+    value."""
     found = sources(course, rows)
-    figures = _Figures(rows)
+    figures = _Figures(rows, variants)
     members: dict[str, list[int]] = {}
     for index, row in enumerate(rows):
         members.setdefault(row.category, []).append(index)
     until, step = ms_of(span.until), span.step * 1000
     x: list[str | None] = []
-    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in (False, True)}
+    values: dict[bool, list[list[float | None]]] = {fable: [[] for _ in lines] for fable in variants}
     start = ms_of(span.since)
     while start < until:
         at = min(start + step, now)
@@ -1145,6 +1183,7 @@ def _records(
                 name=query.names.get(record) if known else None,
                 entry=None,
                 blocked=_blocked(held.get(own if item["primary"] else record)),
+                asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
             )
         )
     return rows
@@ -1364,22 +1403,25 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     return Inputs(rows, records, files)
 
 
+def owner_keys(rows: Sequence[Row]) -> list[str]:
+    """The keys of the subscriptions that ask the caller to act (`Row.asks`), in the order of the rows: the one rule
+    behind the figure "Action needed" and the list "Waiting for your login or check" of the page (`owner_requests` of
+    `GET /v1/me/subscriptions/summary`) and behind the tile "Needs a decision" (`owner_requests`). The rows of the page
+    fold a token file named like one of the caller's records into that record (`subscription_rows` with the keys of the
+    sealed names); the tile's rows have no names, so there such a file is a row of its own and the numbers can
+    differ."""
+    return [row.key for row in rows if row.asks]
+
+
 def owner_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
     """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
-    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): every own record
-    the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans; one the
-    platform logs in itself has none), and for the holder of the role `operator` every token file of a granted
-    organization that cannot be read (its operator logs it in)."""
-    stored = owner_records(connection, user)
-    verdicts = verdict_rule.verdicts(connection, user, stored, platform)
-    # the need as `GET /v1/me/subscriptions` names it (`store.need_of`), so the tile and the list agree
-    records = sum(
-        1
-        for row in rows_for(connection, user, now, stored)
-        if verdicts.get(UUID(row["id"])) == VERIFIED and row["need"] is not None and row["need"]["blocker"] is not None
-    )
-    files = sum(1 for entry in _files(connection, _granted(connection, user, platform), now) if not entry["readable"])
-    return records + files
+    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): `owner_keys`
+    of the caller's records and, for the holder of the role `operator`, the token files of the granted organizations.
+    Without the keys of the sealed names no token file is matched to a record - an unreadable token file named like
+    one of the caller's records counts on its own here, while the page folds it into that record (`owner_keys`) - and
+    the subscriptions of other owners are not read: they never ask the caller."""
+    records = _records(connection, user, Query({}, None), now, platform)
+    return len(owner_keys(subscription_rows(records, _files(connection, _granted(connection, user, platform), now))))
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:
@@ -1397,9 +1439,15 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     course = None if query.span is None else course_of(inputs, query.span)
     if course is not None and query.span is not None:
         countable = [row for row in rows if not unverifiable(row)]
-        charts = {**course_charts(course, countable, lines_of(rows, at), query.span, at)}
+        charts = {
+            **charts,
+            **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
+        }
+    # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
+    asking = owner_keys(rows)
     return {
         "at": when(at),
-        "general": variant(rows, False, at, charts[False], query.ahead),
-        "fable": variant(rows, True, at, charts[True], query.ahead),
+        "owner_requests": {"count": len(asking), "subscriptions": asking},
+        "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
+        "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
     }

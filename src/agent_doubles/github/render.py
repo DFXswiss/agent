@@ -569,7 +569,7 @@ def pull(
     mergeable, mergeable_state = mergeability(repo, item, known, base_sha)
     web = f"{urls.web}/{repo.full_name}"
     number = item.number
-    head, base, changes, commits = pull_changes(repo, item)
+    head, _base, changes, commits = pull_changes(repo, item)
     stamp = iso(item.created)
     owner = simple_user(urls, repo.owner, repo.owner_id, repo.owner_type)
     source = item.source or repo
@@ -614,7 +614,7 @@ def pull(
         "base": {
             "label": f"{repo.owner}:{item.base}",
             "ref": item.base,
-            "sha": base,
+            "sha": repo.recorded_base(item),  # as GitHub keeps it, not the base branch's current tip
             "user": owner,
             "repo": repository(urls, repo, form="pull"),
         },

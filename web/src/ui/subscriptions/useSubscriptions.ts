@@ -20,7 +20,7 @@ import {
   type SubscriptionList,
   type SubscriptionRow,
 } from '../../core/subscriptions/subscriptions';
-import { historyRange, loadSummary, type Summary } from '../../core/subscriptions/summary';
+import { historyRange, loadSummary, type Summary, type VariantName } from '../../core/subscriptions/summary';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
 
@@ -98,14 +98,32 @@ export interface SummaryState {
   readonly reload: () => void;
 }
 
+/** The other variant of one read cycle added to its shown one (SUB-VARIANT): both from the same cycle, never older;
+ *  the subscriptions that ask their owner (`asking`, the same in both variants) are the shown read's. */
+const merged = (shown: Summary, other: Summary): Summary => ({
+  at: shown.at,
+  asking: shown.asking,
+  general: shown.general ?? other.general,
+  fable: shown.fable ?? other.fable,
+});
+
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the
  *  home page's "Needs a decision"). Read at once, side by side with the list: only the holder of the role `operator`
  *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
  *  opened `rows` (null or still `opening`: nothing is read yet) and are read again with every new list. An answer that
  *  arrives after the rows, the range or the view changed is dropped. */
-export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: string | null): SummaryState {
+export function useSummary(
+  rows: readonly SubscriptionRow[] | null,
+  rangeId: string | null,
+  only: VariantName | null = null,
+): SummaryState {
   const { app } = useAppEnv();
-  const [found, setFound] = useState<{ readonly summary: Summary; readonly range: string | null } | null>(null);
+  // `cycle`: the read whose answers `summary` holds (the shown variant, then the other one of the same read)
+  const [found, setFound] = useState<{
+    readonly summary: Summary;
+    readonly range: string | null;
+    readonly cycle: object;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => {
@@ -121,13 +139,26 @@ export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: str
   useEffect(() => {
     if (basis === undefined) return;
     let live = true;
+    const range = rangeId === null ? null : historyRange(rangeId);
+    // every read (SUB-VARIANT) is one cycle: the shown variant alone first, then the other one of the same cycle added
+    // behind it, so the switch shows it at once and both are of one read; a failed or late other read leaves it out
+    // (the switch then reads it), never an answer of an earlier cycle
     const read = () => {
-      const range = rangeId === null ? null : historyRange(rangeId);
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now()).then(
+      const cycle = {};
+      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only).then(
         (summary) => {
           if (!live) return;
-          setFound({ summary, range: rangeId });
+          setFound({ summary, range: rangeId, cycle });
           setError(null);
+          if (only === null) return;
+          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only === 'fable' ? 'general' : 'fable').then(
+            (other) =>
+              live &&
+              setFound((known) =>
+                known !== null && known.cycle === cycle ? { ...known, summary: merged(known.summary, other) } : known,
+              ),
+            () => undefined,
+          );
         },
         (failure: unknown) => live && setError(requestErrorCode(failure)),
       );
@@ -138,6 +169,6 @@ export function useSummary(rows: readonly SubscriptionRow[] | null, rangeId: str
       live = false;
       if (timer !== null) clearInterval(timer);
     };
-  }, [app, basis, rangeId, round, trigger]);
+  }, [app, basis, rangeId, round, trigger, only]);
   return { summary: found?.summary ?? null, range: found?.range ?? null, error, reload };
 }

@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_platform import work
+from agent_platform import weblinks, work
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -268,7 +268,7 @@ def save(account: Account, org: str | None, pairs: list[str]) -> dict[str, Any]:
 def _task_handling(account: Account, args: Any, context: Context) -> dict[str, Any]:
     task = uuid_argument(args.task)  # the value is one of `VALUES` (the parser's choices)
     require(account)
-    return change(account, task, args.handling)
+    return weblinks.first(account, task, lambda: change(account, task, args.handling))
 
 
 def _org_task_handling(account: Account, args: Any, context: Context) -> dict[str, Any]:

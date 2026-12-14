@@ -401,7 +401,9 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     on_file, order = _placed(keys, device)
     assert order == Order("subscription", FILE, "operator:max-01")
     _wait(keys, 60)
+    # a token file has no record whose write the hub knows: a refusal blocks it, however recently it was read
     assert _observe(keys, on_file, "401") == ("ok", None)
+    assert _effects(keys, on_file) == ["blocked"]
     assert _held(keys, "operator:max-01") == [("blocked", None, None)]
     assert _current(keys, on_file)[:4] == (2, "subscription", FILE, "operator:max-02")
     assert _candidates(keys, on_file)["operator:max-01"]["reason"] == "blocked"
@@ -429,6 +431,65 @@ def test_a_blocked_subscription_until_a_new_login_and_a_blocked_file_until_a_rea
     stale = {"at": format_time(_now(keys) - timedelta(hours=1)), "subscriptions": [_file("max-01", 100)]}
     assert keys.status("operator_quota", stale, device) == ("ok", None)
     assert len(_log(keys, on_file)) == 2
+
+
+def test_a_refusal_right_after_a_renewal_does_not_block_a_record_of_the_organization(keys: Keys) -> None:
+    """A renewal revokes the former token at once and makes no new order, so a request that still carried the former
+    token is refused under the session's unchanged order, after the grace of that order. A `401`/`403` of a record of
+    the organization written within 60 s before the refusal or after it is no fact about the record of now (as for an
+    own subscription): it blocks nothing, is kept as an observation and is no act of the session. A `429` counts as
+    before, and a refusal of a record written long before it, or of a removed record, blocks it."""
+    writer = keys.bill.scene.writer.id
+    record, other = _further(keys, writer, 20), _further(keys, writer, 25)
+
+    def renew(version: int) -> None:
+        keys.execute(
+            "UPDATE hub.credential SET version = %s, updated_at = %s WHERE id = %s", version, _now(keys), record
+        )
+
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    # renewed 30 s before the refusals: they may still have carried the token the renewal revoked
+    _wait(keys, 120)
+    renew(2)
+    _wait(keys, 30)
+    assert _observe(keys, session, "401") == ("ok", None)
+    assert _observe(keys, session, "403") == ("ok", None)
+    assert _effects(keys, session) == ["none", "none"]
+    assert _held(keys, record) == []
+    assert _state(keys, record) is None
+    assert _current(keys, session)[:4] == (1, "subscription", SHARED, record)
+    # they were no act of the session, and a `429` stays as it is: it defers the record, also within that minute
+    assert _observe(keys, session, "429") == ("ok", None)
+    assert _effects(keys, session)[-1] == "deferred"
+    deferred = _now(keys) + timedelta(seconds=300)
+    assert _held(keys, record) == [("deferred", deferred, None)]
+    # renewed after the refusal: the refusal reaches the hub after the write
+    _wait(keys, 620)
+    refused = _now(keys)
+    _wait(keys, 20)
+    renew(3)
+    assert _observe(keys, session, "401", at=format_time(refused)) == ("ok", None)
+    assert _effects(keys, session)[-1] == "none"
+    assert _held(keys, record) == [("deferred", deferred, None)]
+    # written long before the refusal: it blocks the record until its next version, as before
+    _wait(keys, 61)
+    assert _observe(keys, session, "401") == ("ok", None)
+    assert _effects(keys, session) == ["none", "none", "deferred", "none", "blocked"]
+    assert _held(keys, record) == [("deferred", deferred, None), ("blocked", None, None)]
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE kind = 'blocked' AND access_key = %s", record) == [
+        ("3",)
+    ]
+    assert _current(keys, session)[:4] == (2, "subscription", SHARED, other)
+    # a removed record has no write: a refusal of it blocks it as before
+    third, order = _placed(keys, keys.issuer)
+    assert order == Order("subscription", SHARED, other)
+    _wait(keys, 90)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", other)
+    _wait(keys, 30)
+    assert _observe(keys, third, "403", device=keys.issuer) == ("ok", None)
+    assert _effects(keys, third) == ["blocked"]
+    assert keys.rows("SELECT kind, identity FROM hub.access_limit WHERE access_key = %s", other) == [("blocked", None)]
 
 
 def test_a_refused_model_excludes_the_access_for_that_model_for_six_hours(keys: Keys) -> None:

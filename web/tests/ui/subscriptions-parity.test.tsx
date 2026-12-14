@@ -7,7 +7,7 @@
 // the same keys, and reads the rendered page.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -193,6 +193,11 @@ describe('the page shows the figures of the hub as they are', () => {
     const general = rendered();
     expect(general).toEqual(expected(SHOWN.general));
     expect(general.accounts).toHaveLength(SHOWN.general.accounts.length);
+    // the other variant is read behind the shown one (SUB-VARIANT): the switch shows it at once once it is there
+    await waitFor(() => expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=fable'))).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     const fable = rendered();
     expect(fable).toEqual(expected(SHOWN.fable));
