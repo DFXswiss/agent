@@ -3156,6 +3156,8 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
   - Answer: `{repos:[{…watch, private, branches:{develop, staging, main}, blocked, counts:{open, draft, conflict, red, ready, superseded, open_issues}, pulls?}], totals, blocked}` of the workgroups the caller reads;
     `watch` one entry, `pulls=1` its current pull requests `{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, changed_at, task}` (`release=1`: the release pull requests instead); `since=<time>` `{changes:[{id, watch_id, at, kind, from, to, branch | tag, epoch, sealed}], more}` (at most 1000, oldest by time and ID first;
     `more` true: the next page with `since` and `after` the time and ID of the last change, `after` only with `since`) (read resource `org.repo_overview`)
+  - `task`: the pull request's responsible task `{id, number, state, living, last_activity_at, via}` or null (ADR-1035 section 6, `agent_hub.contexts.responsible`).
+    It is the task of its link while that task is not closed (`via` `link_task`), else the newest task that is not closed and pushed or rebased it (`pr_involvement`, `via` `last_pusher`), else the closed task of its link (`living` false).
 
 ## 5. Browser live channel
 

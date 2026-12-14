@@ -43,7 +43,9 @@
             "id": "44444444-4444-7444-8444-444444444444",
             "number": 12,
             "state": "working",
-            "living": true
+            "living": true,
+            "last_activity_at": "2026-12-12T11:58:00.000Z",
+            "via": "last_pusher"
           }
         }
       ]

@@ -1083,6 +1083,7 @@ ask GitHub per repository.
 Open pull requests are those from a feature branch into `develop` (the default branch where
 there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
 A red CI on `develop` or `staging` (`blocked`) blocks every merge there.
+Each pull request names its responsible task (`task`): the task that created it, else the newest open task that pushed to it (`via` `link_task` or `last_pusher`), with its state (`task_state`) and last activity (`task_last_activity_at`).
 While the hub has the switch off, every `repo`
 command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
 

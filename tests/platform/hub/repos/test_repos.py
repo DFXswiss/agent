@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.contexts.responsible import responsible_many
 from agent_hub.repos import store
 from agent_hub.stream import publish
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
@@ -350,7 +351,14 @@ def test_the_overview_counts_and_lists(desk: Desk) -> None:
     tasks = {item["tag"]: item["task"] for item in one}
     assert tasks[tag(1)]["id"] == living
     assert tasks[tag(1)]["living"] is True
-    assert tasks[tag(2)] == {"id": closed, "number": tasks[tag(2)]["number"], "state": "closed", "living": False}
+    assert tasks[tag(2)] == {
+        "id": closed,
+        "number": tasks[tag(2)]["number"],
+        "state": "closed",
+        "living": False,
+        "last_activity_at": tasks[tag(2)]["last_activity_at"],
+        "via": "link_task",
+    }
     assert tasks[tag(3)] is None
     release = overview(desk, watch=watch, pulls="1", release="1").json()["repos"][0]["pulls"]
     assert [item["tag"] for item in release] == [tag(6)]
@@ -359,6 +367,87 @@ def test_the_overview_counts_and_lists(desk: Desk) -> None:
     assert changes["more"] is False
     assert {item["kind"] for item in changes["changes"]} == {"opened"}
     assert all(item["sealed"] == BODY for item in changes["changes"])
+
+
+ACTIVE = "2026-12-13T08:00:00.000Z"
+
+
+def pusher(desk: Desk, index: int, *, role: str = "pushed", closed: bool = False, minutes: int = 0) -> str:
+    """A task whose session took part in the pull request of link tag `50 + index` in `role`, `minutes` after now (a
+    `pr_involvement` row as the device registers it), with its last activity at `ACTIVE`."""
+    task, session = desk.scene.start_session()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+            " VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                new_id(),
+                desk.scene.wg,
+                tag(50 + index),
+                task,
+                session,
+                role,
+                "A" * 378 + "Q",
+                desk.hub.clock() + timedelta(minutes=minutes),
+                desk.hub.clock(),
+            ),
+        )
+        connection.execute("UPDATE hub.task SET last_activity_at = %s WHERE id = %s", (ACTIVE, task))
+        if closed:
+            connection.execute(
+                "UPDATE hub.task SET state = 'closed', closed_at = %s, status = 'completed' WHERE id = %s",
+                (desk.hub.clock(), task),
+            )
+    return task
+
+
+def test_the_responsible_task_is_the_open_link_task_else_the_newest_open_pusher(desk: Desk) -> None:
+    """ADR-1035 section 6: the link's task while it is open; else the newest open task that pushed or rebased; else
+    the closed link's task; else none - each with its state, last activity and `via`."""
+    watch, device = added(desk), reader(desk)
+    # 1: the open link's task wins over a newer pusher
+    owner = linked(desk, 1)
+    pusher(desk, 1, minutes=5)
+    # 2: the link's task is closed: the newest open pusher (a rebase), not an older one, a closed one or a commenter
+    linked(desk, 2, closed=True)
+    pusher(desk, 2, minutes=1)
+    rebased = pusher(desk, 2, role="rebased", minutes=2)
+    pusher(desk, 2, closed=True, minutes=3)
+    pusher(desk, 2, role="commented", minutes=4)
+    # 3: the link's task is closed and only a closed task pushed: the link's task, not living
+    ended = linked(desk, 3, closed=True)
+    pusher(desk, 3, closed=True)
+    # 4: no link, an open pusher without a number; 5: nothing at all
+    unlinked = pusher(desk, 4)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET number = NULL WHERE id = %s", (unlinked,))
+    pulls = [pull(index, links=[{"epoch": 1, "tag": tag(50 + index)}]) for index in range(1, 6)]
+    assert report(desk, device, watch, snapshot=SNAPSHOT, pulls=pulls).status_code == 200
+    found = overview(desk, watch=watch, pulls="1").json()["repos"][0]["pulls"]
+    tasks = {item["tag"]: item["task"] for item in found}
+    assert (tasks[tag(1)]["id"], tasks[tag(1)]["via"], tasks[tag(1)]["living"]) == (owner, "link_task", True)
+    assert tasks[tag(2)] == {
+        "id": rebased,
+        "number": tasks[tag(2)]["number"],
+        "state": "working",
+        "living": True,
+        "last_activity_at": ACTIVE,
+        "via": "last_pusher",
+    }
+    assert (tasks[tag(3)]["id"], tasks[tag(3)]["via"], tasks[tag(3)]["state"], tasks[tag(3)]["living"]) == (
+        ended,
+        "link_task",
+        "closed",
+        False,
+    )
+    assert (tasks[tag(4)]["id"], tasks[tag(4)]["via"], tasks[tag(4)]["number"]) == (unlinked, "last_pusher", None)
+    assert tasks[tag(5)] is None
+    # the shared function directly: one answer per pull request in its order, every tag of a pull request looked at
+    with desk.hub.pool.connection() as connection:
+        answers = responsible_many(
+            connection, UUID(desk.scene.wg), [[(1, tag(99)), (1, tag(51))], [], [(1, tag(55))], [(2, tag(54))]]
+        )
+    assert [None if item is None else item["id"] for item in answers] == [owner, None, None, None]
 
 
 def hidden_workgroup(desk: Desk) -> str:
@@ -448,7 +537,8 @@ def test_store_helpers_without_entries(desk: Desk) -> None:
         assert store._counts(connection, []) == {}
         assert store._snapshots(connection, []) == {}
         assert store._open_pulls(connection, []) == {}
-        assert store._tasks(connection, UUID(desk.scene.wg), []) == {}
+        assert responsible_many(connection, UUID(desk.scene.wg), []) == []
+        assert responsible_many(connection, UUID(desk.scene.wg), [[], []]) == [None, None]
         org = UUID(desk.scene.org)
         assert store.changes(connection, org, UUID(desk.scene.reader.id), desk.hub.clock()) == {
             "changes": [],

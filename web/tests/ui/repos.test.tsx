@@ -199,6 +199,37 @@ describe('the repository overview', () => {
     expect(tasks[0]).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
   });
 
+  it("names the responsible task's state and last activity, and a task found by its last push", async () => {
+    const t = await taskWorld();
+    const row = { ...(await watchRow(t)), private: false, blocked: false, counts: COUNTS };
+    const active = new Date(Date.now() - 300_000).toISOString();
+    const pulls = [
+      await pullItem(t, 1, {
+        task: { id: TASK, number: 4, state: 'idle', living: true, last_activity_at: active, via: 'last_pusher' },
+      }),
+      await pullItem(t, 2, {
+        task: { id: TASK, number: 5, state: 'paused_new', living: false, last_activity_at: active, via: 'link_task' },
+      }),
+      await pullItem(t, 3, { task: { id: TASK, number: 6, state: 'working', living: true } }),
+    ];
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({
+      repos: [{ ...row, branches: { develop: null, staging: null, main: null }, pulls }],
+      totals: COUNTS,
+      blocked: 0,
+    }));
+    mount(t, `/o/${t.org}/repos/${WATCH}`);
+    const tasks = await screen.findAllByTestId('repos.pull.task');
+    expect(tasks.map((item) => item.textContent)).toEqual(['Task #4 (pushed last)', 'Task #5 (ended)', 'Task #6']);
+    const states = screen.getAllByTestId('repos.pull.task.state');
+    // a known state in words, one the page does not know yet as the hub sent it
+    expect(states.map((item) => item.textContent)).toEqual(['idle', 'paused_new', 'working']);
+    // the last activity relative to now, only where the hub sent it
+    const activity = screen.getAllByTestId('repos.pull.task.activity');
+    expect(activity).toHaveLength(2);
+    expect(activity[0]).toHaveTextContent('last active');
+    expect(activity[0]).toHaveTextContent('5 min');
+  });
+
   it('names the branch of each CI state and formats the counts outside the table', async () => {
     const t = await taskWorld();
     const large = { ...COUNTS, open: 1234, conflict: 2048, red: 4096, open_issues: 5678 };

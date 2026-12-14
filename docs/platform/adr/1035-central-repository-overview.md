@@ -186,6 +186,9 @@ its number and state, and `living` - the task is not closed and its newest main 
 `stopped`).
 The clients filter by it - "without living task" on the page, `--no-task` in the CLI - from the hub's
 answer; the route has no such parameter.
+Amendment of 2026-12-14: the task of a pull request is its responsible task, decided by one batched query (`agent_hub.contexts.responsible.responsible_many`).
+It is the link's task while that task is not closed, else the newest task that is not closed and pushed or rebased the pull request (`hub.pr_involvement`), else the closed link's task.
+The answer adds the task's `last_activity_at` and `via` (`link_task` or `last_pusher`), and the page and the CLI show its state and last activity.
 
 ### 7. The page
 

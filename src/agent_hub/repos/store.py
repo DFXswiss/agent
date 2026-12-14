@@ -12,7 +12,8 @@
   Every change the hub sees on the way is appended to `hub.repo_change` (`opened`, `merged`, `closed`, `class`,
   `branch`). The time, device and error of the newest report are kept on the entry (`read_*`, metadata).
 - **Read** (`overview`, `changes`): the counts per repository and in total over the workgroups the reader reads, the
-  current pull requests of one repository with their task, and the changes after a time. The hub counts; the client
+  current pull requests of one repository with their responsible task (`agent_hub.contexts.responsible`), and the
+  changes after a time. The hub counts; the client
   computes no figure (KONZEPT E-58).
 """
 
@@ -29,11 +30,11 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
+from agent_hub.contexts.responsible import responsible_many
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.sessions.derive import ENDING
 
 Connection = psycopg.Connection[Any]
 
@@ -499,42 +500,12 @@ PULLS = (
     " p.at, p.links FROM hub.repo_item p WHERE p.watch_id = %s AND p.superseded_at IS NULL AND p.state = 'open'"
     " AND p.release = %s ORDER BY p.at DESC, p.tag"
 )
-TASKS = (
-    "SELECT l.epoch, l.tag, t.id, t.number, t.state, (SELECT s.state FROM hub.session s WHERE s.task_id = t.id"
-    " AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1) FROM hub.pr_link l JOIN hub.task t"
-    " ON t.id = l.task_id WHERE l.wg_id = %s AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%s::int[], %s::text[]))"
-    " ORDER BY l.created_at DESC"
-)
-
-
-def _tasks(connection: Connection, wg_id: UUID, links: Iterable[tuple[int, str]]) -> dict[tuple[int, str], Any]:
-    wanted = sorted(set(links))
-    if not wanted:
-        return {}
-    rows = connection.execute(
-        TASKS, (wg_id, [epoch for epoch, _tag in wanted], [tag for _epoch, tag in wanted])
-    ).fetchall()
-    found: dict[tuple[int, str], Any] = {}
-    for epoch, tag, task_id, number, state, session_state in rows:
-        found.setdefault(
-            (int(epoch), str(tag)),
-            {
-                "id": str(task_id),
-                "number": None if number is None else int(number),
-                "state": str(state),
-                "living": state != "closed" and session_state is not None and session_state not in ENDING,
-            },
-        )
-    return found
-
-
 def _pulls(connection: Connection, watch_id: UUID, wg_id: UUID, release: bool) -> list[dict[str, Any]]:
     rows = connection.execute(PULLS, (watch_id, release)).fetchall()
-    links = [(int(epoch), str(tag)) for row in rows for epoch, tag in row[12]]
-    tasks = _tasks(connection, wg_id, links)
+    # each pull request's responsible task in one query (ADR-1035 section 6): its link's task, else its newest open pusher
+    tasks = responsible_many(connection, wg_id, [[(int(e), str(t)) for e, t in row[12]] for row in rows])
     found = []
-    for row in rows:
-        task = next((tasks[(int(e), str(t))] for e, t in row[12] if (int(e), str(t)) in tasks), None)
+    for row, task in zip(rows, tasks, strict=True):
         found.append(
             {
                 "tag": row[0],

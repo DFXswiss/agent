@@ -1,8 +1,9 @@
 // One watched repository's pull requests (ADR-1035 section 7): `/o/:org/repos/:watch` - the hub's figures of the
 // repository, its CI of develop / staging / main, and every open pull request with number, title, author, draft, head
-// and base branch, mergeable, CI, review, the time of its last change and its task; filters by class (ready, draft,
-// conflict, red CI, superseded), author and "without living task"; the release pull requests only on request
-// (`?release=1`). Every pull request links to GitHub and every task to its page. Live without a reload (`useOverview`).
+// and base branch, mergeable, CI, review, the time of its last change and its responsible task with that task's state
+// and last activity (ADR-1035 section 6: the task that created it, else its newest open pusher); filters by class
+// (ready, draft, conflict, red CI, superseded), author and "without living task"; the release pull requests only on
+// request (`?release=1`). Every pull request links to GitHub and every task to its page. Live without a reload (`useOverview`).
 import '../../../core/i18n/lazy/repos';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -20,6 +21,9 @@ import { useOverview } from './hooks';
 import { BlockedNote, Branches, CiLabel, repoPath, Status } from './parts';
 
 type Item = RepoPull & { readonly org: string };
+
+/** The task states the page names in words; another state the hub may send later is shown as it is. */
+const TASK_STATES = new Set(['scheduling', 'starting', 'working', 'idle', 'failed', 'closed']);
 
 function PullLine({ item }: RowProps<Item>) {
   const { t } = useI18n();
@@ -55,7 +59,19 @@ function PullLine({ item }: RowProps<Item>) {
               ? t('repos.pull.task.unnumbered')
               : t('repos.pull.task', { number: String(task.number) })}
             {!task.living && ` ${t('repos.pull.task.ended')}`}
+            {task.via === 'last_pusher' && ` ${t('repos.pull.task.via.last_pusher')}`}
           </Link>
+        )}
+        {task !== null && (
+          <span data-testid="repos.pull.task.state" data-state={task.state}>
+            {TASK_STATES.has(task.state) ? t(`repos.pull.task.state.${task.state}`) : task.state}
+          </span>
+        )}
+        {task?.lastActivityAt != null && (
+          <span className="inline-flex flex-wrap items-center gap-x-1" data-testid="repos.pull.task.activity">
+            {t('repos.pull.task.active')}
+            <TimeLabel at={Date.parse(task.lastActivityAt)} testId="repos.pull.task.active" />
+          </span>
         )}
       </div>
     </div>

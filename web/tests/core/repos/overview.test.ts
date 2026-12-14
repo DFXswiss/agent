@@ -77,7 +77,7 @@ const route = (t: TaskWorld) => `GET /v1/orgs/${t.org}/repo-overview`;
 describe('loadOverview', () => {
   it('reads the figures and opens names and pull requests', async () => {
     const t = await taskWorld();
-    const living = { id: TASK, number: 4, state: 'working', living: true };
+    const living = { id: TASK, number: 4, state: 'working', living: true, last_activity_at: AT, via: 'last_pusher' };
     const repo = {
       ...(await watchRow(t)),
       private: false,
@@ -126,9 +126,11 @@ describe('loadOverview', () => {
       head: 'feature/1',
       base: 'develop',
       url: 'https://github.com/Example-Org/Backend/pull/1',
-      task: living,
+      task: { id: TASK, number: 4, state: 'working', living: true, lastActivityAt: AT, via: 'last_pusher' },
     });
     expect(first!.pulls![1]!.task!.number).toBeNull();
+    // a hub that sends no last activity and no `via`: both null
+    expect(first!.pulls![1]!.task).toMatchObject({ lastActivityAt: null, via: null });
     expect(second).toMatchObject({ repo: null, pulls: [], readAt: null, readError: 'github_not_connected' });
     // without a repository: the counts only
     await loadOverview(t.context, t.org);
@@ -156,6 +158,18 @@ describe('loadOverview', () => {
       { repos: [{ ...good, branches: { develop: 'purple', staging: null, main: null } }], totals: ZERO, blocked: 0 },
       { repos: [{ ...good, pulls: ['x'] }], totals: ZERO, blocked: 0 },
       { repos: [{ ...good, pulls: [{ ...(await pullItem(t, 1)), task: { id: 'x' } }] }], totals: ZERO, blocked: 0 },
+      ...(await Promise.all(
+        [{ last_activity_at: 5 }, { last_activity_at: 'yesterday' }, { via: 'creator' }].map(async (extra) => ({
+          repos: [
+            {
+              ...good,
+              pulls: [{ ...(await pullItem(t, 1)), task: { id: TASK, number: 1, state: 'idle', living: true, ...extra } }],
+            },
+          ],
+          totals: ZERO,
+          blocked: 0,
+        })),
+      )),
     ];
     for (const answer of cases) {
       t.client.on(route(t), () => answer);

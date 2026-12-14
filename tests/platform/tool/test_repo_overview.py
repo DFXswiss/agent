@@ -126,7 +126,14 @@ def test_the_overview_prints_every_repository_from_one_read(tool: Tool, hub: Hub
     org, _wg, keys = place(hub, account)
     ids = watched(tool, org, "Example-Org/Backend", "Example-Org/App")
     backend, app = ids["Example-Org/Backend"], ids["Example-Org/App"]
-    living = {"id": uuid7(), "number": 4, "state": "working", "living": True}
+    living = {
+        "id": uuid7(),
+        "number": 4,
+        "state": "working",
+        "living": True,
+        "last_activity_at": NOW,
+        "via": "last_pusher",
+    }
     counts = dict.fromkeys(COUNTS, 1)
     repos(hub).state[backend] = {
         "private": False,
@@ -166,7 +173,15 @@ def test_the_overview_prints_every_repository_from_one_read(tool: Tool, hub: Hub
         "updated_at": NOW,
         "url": "https://github.com/Example-Org/Backend/pull/1",
         "task": living,
+        "task_state": "working",
+        "task_last_activity_at": NOW,
     }
+    # the responsible task's state and last activity as fields of their own, null without a task
+    code, shown = tool.run("repo", "overview", "--org", org, "--fields", "number,task_state,task_last_activity_at")
+    assert shown["repos"][0]["pulls"] == [
+        {"number": 1, "task_state": "working", "task_last_activity_at": NOW},
+        {"number": 2, "task_state": None, "task_last_activity_at": None},
+    ]
     # filters of what the hub sent, the asked fields, one repository, a summary, the release pull requests
     code, shown = tool.run("repo", "overview", "--org", org, "--class", "draft", "--fields", "number,author")
     assert shown["repos"][0]["pulls"] == [{"number": 2, "author": "other"}]

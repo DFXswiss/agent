@@ -7,7 +7,9 @@
   `--repo <owner/name>` (repeatable) only those repositories; `--summary` one object per repository without its pull
   requests; `--fields a,b,...` only these fields of each pull request (`PULL_FIELDS`); `--class` (repeatable) only pull
   requests of these classes, `--author` only those of an author, `--no-task` only those without a living task (each
-  filters what the hub sent, the figures stay the hub's); `--release` the release pull requests instead (head branch
+  filters what the hub sent, the figures stay the hub's). Each pull request's `task` is its responsible task as the
+  hub decides it (ADR-1035 section 6: the task that created it, else the newest open task that pushed to it, `via`),
+  with `task_state` and `task_last_activity_at` beside it; `--release` the release pull requests instead (head branch
   `develop` or `staging`, never counted); `--since <time>` what changed after that time instead
   (`GET ...?since=`: `opened`, `merged`, `closed`, `class` with `from` and `to`, `branch` for the CI of `develop`,
   `staging` or `main`), oldest first; the tool follows the hub's pages (`after`, at most `CHANGE_PAGES`) and says
@@ -56,6 +58,8 @@ PULL_FIELDS = (
     "updated_at",
     "url",
     "task",
+    "task_state",
+    "task_last_activity_at",
 )
 CLASSES = ("ready", "draft", "conflict", "red", "superseded", "waiting", "release")
 CHANGE_PAGES = 20
@@ -124,7 +128,10 @@ def open_body(watch: str, keys: dict[str, bytes] | None, item: dict[str, Any]) -
 
 
 def pull_of(body: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
-    """One pull request as the tool prints it."""
+    """One pull request as the tool prints it; `task` is the hub's responsible task as sent, `task_state` and
+    `task_last_activity_at` its state and last activity (null without a task or from a hub that sends none)."""
+    task = item.get("task")
+    held = task if isinstance(task, dict) else {}
     return {
         "number": body["number"],
         "title": body["title"],
@@ -138,7 +145,9 @@ def pull_of(body: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
         "review": item.get("review"),
         "updated_at": body["updated_at"],
         "url": f"https://github.com/{body['repo']}/pull/{body['number']}",
-        "task": item.get("task"),
+        "task": task,
+        "task_state": held.get("state"),
+        "task_last_activity_at": held.get("last_activity_at"),
     }
 
 

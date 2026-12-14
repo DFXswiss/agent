@@ -270,6 +270,16 @@
                             },
                             "living": {
                               "type": "boolean"
+                            },
+                            "last_activity_at": {
+                              "$ref": "../common.json#/$defs/time"
+                            },
+                            "via": {
+                              "type": "string",
+                              "enum": [
+                                "link_task",
+                                "last_pusher"
+                              ]
                             }
                           },
                           "required": [

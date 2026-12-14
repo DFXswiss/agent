@@ -27,11 +27,19 @@ export const CLASSES = ['ready', 'draft', 'conflict', 'red', 'superseded', 'wait
 export type PullClass = (typeof CLASSES)[number];
 export type CiState = 'success' | 'failure' | 'pending' | 'none';
 
+/** How the hub found a pull request's responsible task (ADR-1035 section 6). */
+export type TaskVia = 'link_task' | 'last_pusher';
+const VIAS = new Set<unknown>(['link_task', 'last_pusher']);
+
+/** A pull request's responsible task: the task that created it, else the newest open task that pushed to it. */
 export interface RepoTask {
   readonly id: string;
   readonly number: number | null;
   readonly state: string;
   readonly living: boolean;
+  /** The task's last activity (the hub's time), null from a hub that sends none. */
+  readonly lastActivityAt: string | null;
+  readonly via: TaskVia | null;
 }
 
 export interface RepoPull {
@@ -138,11 +146,16 @@ function task(value: unknown): RepoTask | null {
   if (!isRecord(value) || !isUuid7(value.id) || typeof value.state !== 'string' || typeof value.living !== 'boolean') {
     invalid();
   }
+  const active = value.last_activity_at;
+  if (active !== undefined && (typeof active !== 'string' || Number.isNaN(Date.parse(active)))) invalid();
+  if (value.via !== undefined && !VIAS.has(value.via)) invalid();
   return {
     id: value.id as string,
     number: typeof value.number === 'number' ? value.number : null,
     state: value.state,
     living: value.living,
+    lastActivityAt: active ?? null,
+    via: (value.via as TaskVia | undefined) ?? null,
   };
 }
 
