@@ -13,7 +13,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
       session); neither carries `wait_until` - the `until` of a held order is the hub's next look, no time the task
       continues. The hold comes before the quota wait of b: the hub writes the wait of a held order into the session
       (`wait_until`) and the runner suspends it with `model_quota_exhausted`, and a wait of the session's own ends the
-      hold (cause `quota_wait`), so a quota wait that is shown is never the hold's;
+      hold (cause `quota_wait`), so a quota wait that is shown is never the hold's. An open question (rule 3a) comes
+      before `blocked/urgency_hold` as before a quota wait, while `credit_empty` of a held session stays before it;
    b. otherwise it waits for model quota - a wait time set (a `suspended` transition with `model_quota_exhausted` or
       the item `session_wait`, any live state including the start chain) or `suspended` with that reason →
       `needs_decision/quota_choice` (ref: the session) when DFX access would be available (`dfx_choice`), the task has

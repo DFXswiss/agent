@@ -126,6 +126,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    This is rule 2a a of `agent_hub.attention.derive`, for a live main session with an open hold, and it comes before the quota wait of rule 2a b.
    The session of a held order carries the hub's `wait_until` and the runner's `model_quota_exhausted`, and a wait of its own ends the hold (`quota_wait`), so a quota wait that is shown is never the hold's.
    The hold is read for the record only while the switch is on.
+   An open question of the task (ADR-076 rule 3a) is shown above `blocked/urgency_hold` as above a quota wait, while `needs_decision/credit_empty` of a held task stays above the question (`derive.BEFORE_ANSWER`).
    A change to the record is an occasion of ADR-076 §5 like every `blocked` record.
    By the owner's decision that existing notification of the attention record stays, and the rule has no notification of its own.
 2. **Task page**: `GET /v1/tasks/{task}` names the open hold of a live session of the task (`urgency_hold`: the session, the task's current urgency and its threshold, the variant, since when, and the organization's figure now in that variant `{free_percent, measured_at}`, null without one).

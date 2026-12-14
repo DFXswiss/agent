@@ -62,6 +62,7 @@ Note (2026-12-02): the words a card shows for its state are those of 06-web.md s
 
 ### 2. Derivation (deterministic, first rule that applies)
 Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) (2026-12-14): a task whose main session the urgency rule holds is `blocked/urgency_hold` (state word and situation `paused`, next action `urgency`, no `wait_until`), and `needs_decision/credit_empty` while its organization's credit is used up.
+An open question of the task (rule 3a) comes before `blocked/urgency_hold`, and `needs_decision/credit_empty` before the question (section 10).
 
 Inputs: the task row, its main session (newest of depth 0) with the end of its previous turn (its last `idle` before
 its newest `working`; the guest may request an operation a moment before it reports `working`, so the start of the
@@ -239,8 +240,8 @@ The rule (`agent_hub.attention.derive` rule 3a, `agent_hub.attention.store`):
 - The record shows the newest open question of any main session of the task, also of an earlier main session that failed or stopped, until a person answered.
 - While the main session works in the turn in which it asked, the record shows `working` as before; once that turn ended the question shows and stays through every later turn of the platform, so the record does not change on such a turn and nobody is notified again (section 5: one notice per question).
 - A second question asked in a later turn shows once that turn ended, as a new occasion with its own notice.
-- An open question comes before the record of every other rule except rule 1 (`done/closed`): before every `blocked` record (a failed task, a quota wait, a refused operation, a conflict), before a scheduling task that waits quietly, before `needs_decision/connection_missing` of a refused operation and before `needs_decision/merge` and `assigned`.
-- The `needs_decision` reasons that need another decision of a person before the answer can run come before the question, whichever rule gives them (`derive.BEFORE_ANSWER`): `credit_empty` (rules 2, 3b, 4 and 6), `device_missing` (rules 2 and 4) and `quota_choice` (rule 2a).
+- An open question comes before the record of every other rule except rule 1 (`done/closed`): before every `blocked` record (a failed task, a quota wait, a hold by the urgency rule, a refused operation, a conflict), before a scheduling task that waits quietly, before `needs_decision/connection_missing` of a refused operation and before `needs_decision/merge` and `assigned`.
+- The `needs_decision` reasons that need another decision of a person before the answer can run come before the question, whichever rule gives them (`derive.BEFORE_ANSWER`): `credit_empty` (rules 2, 2a, 3b, 4 and 6; in rule 2a for a main session held by the urgency rule, ADR-1148 section 7), `device_missing` (rules 2 and 4) and `quota_choice` (rule 2a).
 - A report of the task as done (`task.complete`) does not end the question: the task is not booked while it waits for an answer (`agent_hub.tasks.completion`), and a closed task is `done/closed` as before.
 - The record and the booking of a report read one definition of a person's input (`agent_hub.attention.store.person_input`): the newer of the task's newest prompt and the newest turn typed into the pane of one of its main sessions; so after a typed answer the record is `done/idle` and a later `task.complete` books the task.
 - A failed task whose record shows an open question gets `task.failed` as well (section 5): the question was notified as `task.attention` when it opened, and the owner must still learn that the session failed.
