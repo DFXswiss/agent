@@ -2,11 +2,12 @@
 // level of the presentation whose three levels are on the full list (`SectionList`, `/subscriptions/all`). One line:
 // its name (another owner's subscription by its owner or a sentence, its ID behind the copy control: ADR-073,
 // ADR-703, ADR-754), whether it can be used in one word, the share that is left as a bar with "net x % free" in the
-// locale's format, and the time to its reset (usable) or until it is usable again. A subscription that needs something
-// says what in its word (its status); with a need it says why in place of the time (the cause of the hub's `need`, or
-// of the one the browser builds for a token file that a device read and found not readable), without one nothing
-// stands there. A record that asks its owner to act has that one action as a button ("log in now", "check now"); its
-// windows, facts and formulas are on the full list.
+// locale's format, and the time to its reset (usable) or until it is usable again. A row in the state `needs`
+// (`rowState`) says what in its word (its status); with a need it says why in place of the time (the cause of the
+// hub's `need`, or of the one the browser builds for a token file that a device read and found not readable), without
+// one nothing stands there. A record that asks its owner to act has that one action as a button ("log in now", "check
+// now"), a further record that holds no token its login (`rowAction`); its windows, facts and formulas are on the full
+// list.
 // Every figure is the hub's (`core/subscriptions/summary.ts`).
 import { formatPercent } from '../../core/monitoring/units';
 import { type RowState, rowAction, rowState } from '../../core/subscriptions/overview-view';
@@ -90,7 +91,7 @@ export function OverviewRow({ item }: RowProps<OverviewEntry>) {
         </span>
       )}
       <span className="min-w-0 text-sm text-gray-700" data-testid="subscriptions.row.when">
-        {/* one that needs something says why when it has a need (its cause), not when it resets */}
+        {/* a row in the state `needs` says why when it has a need (its cause), not when it resets */}
         {state === 'needs' && row.need !== null && t(`subscriptions.cause.${row.need.cause}`)}
         {state !== 'needs' && figure !== null && figure.at !== null && (
           <>

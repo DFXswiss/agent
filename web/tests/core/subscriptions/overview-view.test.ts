@@ -129,7 +129,7 @@ describe('the rows of the overview', () => {
     expect(state('asking')).toBe('needs');
     // one that asks its owner says what it needs, also with a usable figure of the hub
     expect(state('checked')).toBe('needs');
-    // and with the figure 0 % of one the provider refused: what it needs, not "not usable"
+    // and with the figure 0 % of this further one the provider refused: what it needs, not "not usable"
     expect(state('refused')).toBe('needs');
     expect(state('renewing')).toBe('needs');
     // the platform at work with a figure: what is left is what it says
