@@ -1,11 +1,13 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
-// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - its short name with the
-// ID on request, its tier, when its record was created, its active days and cost, and why it is counted. The admin
-// chooses the tier of each; the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads
-// the hub's answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin only: every
-// other member is told so and finds the sums per tier on the assumptions page. The client cannot read a subscription's
-// plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
+// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
+// the organization's member list, as the operator's pool or as a record without an owner in the organization, with its
+// short name and the ID on request - its stored tier, when its record was created, its active days and cost, and why
+// it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
+// admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
+// stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin
+// only: every other member is told so, asks for no settings and finds the sums per tier on the assumptions page. The
+// client cannot read a subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
 import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -21,13 +23,22 @@ import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
 import { PeriodBar, Truncated, useMoney } from '../parts';
 import { useCostPeriod } from '../useCosts';
-import { NotCharged, QUIET, subscriptionName, tierName, ValueReadState, ValueStaleFailure } from './parts';
+import {
+  NotCharged,
+  QUIET,
+  SettingsState,
+  tierName,
+  useSubscriptionLabel,
+  ValueReadState,
+  ValueStaleFailure,
+} from './parts';
 import { useOrgAdmin } from './ValueAssumptionsScreen';
-import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
+import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
-/** What a row needs beside its subscription: whether the viewer may choose the tier, and the save of a choice. */
+/** What a row needs beside its subscription: its name, the stored tiers (null while not read), and the save. */
 interface Editing {
-  readonly admin: boolean;
+  readonly label: (row: ValueSubscription) => string;
+  readonly tiers: Readonly<Record<string, Tier | null>> | null;
   readonly busy: boolean;
   readonly choose: (subscription: string, tier: Tier | null) => void;
   readonly timeZone: string;
@@ -39,13 +50,15 @@ const EditingContext = createContext<Editing | null>(null);
 /** The value of the select for "no tier". */
 const NONE = '';
 
-/** One subscription: its name, the tier (a select for an admin), the record's creation, the active days, the cost and
- *  why it is counted. */
+/** One subscription: its name, the stored tier (a select; it waits while the stored settings are read), the record's
+ *  creation, the active days, the cost and why it is counted. */
 function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   const { t, locale } = useI18n();
   const money = useMoney();
   const editing = useContext(EditingContext)!;
-  const name = subscriptionName(item);
+  const name = editing.label(item);
+  // a subscription without a stored row has no tier
+  const tier = editing.tiers === null ? null : (editing.tiers[item.subscriptionId] ?? null);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="value.subscription.row">
       <NameWithId name={name} id={item.subscriptionId} testId="value.subscription.name" />
@@ -53,17 +66,17 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
         <span className={QUIET}>{t('value.col.tier')}</span>
         <select
           className="min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2"
-          value={item.tier ?? NONE}
-          disabled={!editing.admin || editing.busy}
+          value={tier ?? NONE}
+          disabled={editing.tiers === null || editing.busy}
           onChange={(event) =>
             editing.choose(item.subscriptionId, event.target.value === NONE ? null : (event.target.value as Tier))
           }
           data-testid="value.subscription.tier"
         >
           <option value={NONE}>{tierName(t, null)}</option>
-          {TIERS.map((tier) => (
-            <option key={tier} value={tier}>
-              {tierName(t, tier)}
+          {TIERS.map((value) => (
+            <option key={value} value={value}>
+              {tierName(t, value)}
             </option>
           ))}
         </select>
@@ -93,6 +106,8 @@ export function ValueSubscriptionsScreen() {
   const { view } = useValueView();
   const read = useValueRead(org, period.query, view);
   const admin = useOrgAdmin(org);
+  const stored = useStoredSettings(org, admin);
+  const label = useSubscriptionLabel(org);
   const answer = read.answer;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -105,7 +120,8 @@ export function ValueSubscriptionsScreen() {
       .then(
         () => {
           setSaved(true);
-          // the figures are the hub's: read them again
+          // the settings and the figures are the hub's: read them again
+          stored.reload();
           read.reload();
         },
         (error: unknown) => setFailed(requestErrorCode(error)),
@@ -113,8 +129,9 @@ export function ValueSubscriptionsScreen() {
       .finally(() => setBusy(false));
   };
   const back = `${valuePath(org)}/assumptions${viewSearch(period.search, view)}`;
+  const tiers = stored.answer?.tiers ?? null;
   return (
-    <EditingContext.Provider value={{ admin, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
+    <EditingContext.Provider value={{ label, tiers, busy, choose, timeZone: answer?.timeZone ?? 'UTC' }}>
       <FullListPage<ValueSubscription>
         title={t('value.subscriptions.title')}
         back={{ to: back, label: t('value.assumptions.title') }}
@@ -122,8 +139,8 @@ export function ValueSubscriptionsScreen() {
         items={answer?.subscriptions ?? []}
         getKey={(row) => row.subscriptionId}
         Row={SubscriptionRow}
-        rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-tier': row.tier ?? '' })}
-        text={subscriptionName}
+        rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
+        text={label}
         searchLabel={t('value.subscriptions.search')}
         ready={answer !== null}
         page={50}
@@ -133,6 +150,7 @@ export function ValueSubscriptionsScreen() {
             <p className="text-sm text-gray-700">{t('value.subscriptions.intro')}</p>
             <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
             <ValueStaleFailure read={read} />
+            {admin && stored.answer === null && <SettingsState stored={stored} />}
             {answer?.subscriptionsTruncated === true && (
               <Truncated cap={answer.limits.subscriptions} testId="value.subscriptions.truncated" />
             )}

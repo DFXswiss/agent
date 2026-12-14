@@ -44,6 +44,7 @@ export const ASSUMPTIONS = [
   'subscriptions_without_tier',
   'tier_assigned_by_admin',
   'tiers_without_price',
+  'view_only_not_counted',
 ] as const;
 export type Assumption = (typeof ASSUMPTIONS)[number];
 
@@ -59,6 +60,7 @@ export const METHOD_ASSUMPTIONS: readonly Assumption[] = [
   'shared_subscription_full_cost',
   'pool_token_files_not_counted',
   'rounding_per_part',
+  'view_only_not_counted',
 ];
 
 /** How a subscription is counted: its use names the organization, it served one of its sessions, or both. */
@@ -115,6 +117,11 @@ export interface ValueSubscription {
   readonly activeDays: number;
   readonly costMicroUsd: number;
   readonly countedBy: CountedBy;
+  /** The record's owner while an active member of the organization; null for the operator's pool, a former member or
+   *  a removed record. */
+  readonly ownerId: string | null;
+  /** The record's use puts it into the operator's pool. */
+  readonly pool: boolean;
 }
 
 export interface ValueAnswer {
@@ -294,6 +301,8 @@ function subscriptionRow(value: unknown): ValueSubscription {
     activeDays: days(row.active_days),
     costMicroUsd: count(row.cost_micro_usd),
     countedBy: oneOf(COUNTED_BY)(row.counted_by),
+    ownerId: orNull(row.owner_id, text),
+    pool: flag(row.pool),
   };
 }
 
@@ -446,6 +455,34 @@ export async function saveValueSettings(context: Reader, org: string, change: Va
   const answer = record(await context.client.request('PUT', `${valuePath(org)}/settings`, { body }));
   const written = record(answer.written);
   return { prices: count(written.prices), assignments: count(written.assignments) };
+}
+
+/** The stored settings (`GET /v1/orgs/{org}/costs/value/settings`, an organization admin only): the newest price of
+ *  every tier that has a price row, and the newest tier of every subscription that has an assignment row. */
+export interface StoredSettings {
+  /** The newest monthly price per tier (null: "no price" was stored); a tier without a row is absent. */
+  readonly prices: Readonly<Partial<Record<Tier, number | null>>>;
+  /** The newest tier per subscription ID (null: "no tier" was stored); a subscription without a row is absent. */
+  readonly tiers: Readonly<Record<string, Tier | null>>;
+}
+
+/** The checked answer of the stored settings; a malformed row is left out. */
+export function parseStoredSettings(body: unknown): StoredSettings {
+  const raw = record(body);
+  const prices = list(raw.prices, (item) => {
+    const row = record(item);
+    return [tier(row.tier), orNull(row.monthly_price_micro_usd, count)] as const;
+  });
+  const tiers = list(raw.assignments, (item) => {
+    const row = record(item);
+    return [text(row.subscription_id), orNull(row.tier, tier)] as const;
+  });
+  return { prices: Object.fromEntries(prices), tiers: Object.fromEntries(tiers) };
+}
+
+/** `GET /v1/orgs/{org}/costs/value/settings` (an organization admin; a member is refused and never asks). */
+export async function readStoredSettings(context: Reader, org: string): Promise<StoredSettings> {
+  return parseStoredSettings(await context.client.request('GET', `${valuePath(org)}/settings`));
 }
 
 const PRICE_RE = /^(\d{1,9})(?:[.,](\d{1,6}))?$/;

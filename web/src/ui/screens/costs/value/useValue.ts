@@ -7,7 +7,9 @@
 import { useState } from 'react';
 import type { CostQuery } from '../../../../core/costs/period';
 import {
+  readStoredSettings,
   readValue,
+  type StoredSettings,
   VALUE_VIEWS,
   type ValueAnswer,
   type ValueScope,
@@ -64,6 +66,21 @@ export function useValueRead(
     answer: state.value,
     error: failure?.code ?? null,
     refused: failure?.refused ?? null,
+    reload: () => setRound((old) => old + 1),
+  };
+}
+
+/** The stored settings of `org` (the prices per tier and the tier of each subscription), read only for an admin
+ *  (`admin`; a member is refused by the hub and never asks), on every visit and again after every save (`reload`,
+ *  which keeps the settings shown until the new ones are read). */
+export function useStoredSettings(org: string, admin: boolean): CostRead<StoredSettings> {
+  const { app } = useAppEnv();
+  const [round, setRound] = useState(0);
+  const { state } = useReads(app.tasks, admin ? org : null, round, true, readStoredSettings);
+  return {
+    answer: state.value,
+    error: state.error?.code ?? null,
+    refused: null,
     reload: () => setRound((old) => old + 1),
   };
 }

@@ -4321,16 +4321,22 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers` in a `ResponsiveTable`: tier, subscriptions, active days, the monthly price in force at the end of the period ("No price" while null, with "{n} other prices in the period" while `price_changes` is above 0), the cost and the hub's share as a `UsageBar`.
   One line names the counted subscriptions without a tier (`unassigned`) while there are some.
   The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
-  "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the ten codes of the method.
-  Every one of the 17 codes has a sentence in German and English.
+  "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
+  Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at is not counted).
+- **Stored settings.**
+  For an organization admin (the organization's log) the assumptions page and the subscriptions page read the stored settings (`GET /v1/orgs/{org}/costs/value/settings`): the newest price of every tier and the newest tier of every subscription.
+  They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".
+  A member who is no admin never asks for them (the hub refuses them with `403 forbidden`).
 - **Prices per tier.**
-  An organization admin (the organization's log) gets one field per tier in US dollars, prefilled with the price in force at the end of the period (an empty field: no price).
-  "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the answer again; the page shows no figure computed from the change.
+  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price).
+  "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the stored settings and the answer again; the page shows no figure computed from the change.
   A field that holds no price is marked and stops the save; a refused save names its reason.
   Every other member reads the prices in the table of the tiers and one line says that an admin sets them.
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
-  The hub's `subscriptions` (an admin's answer only), each with its short name (`shared-` and the last eight characters of its ID, the ID on request), its tier, when its record was created, its active days, its cost and why it is counted.
-  An admin chooses the tier in a select; the choice is saved at once (`assignments`) and the page reads the answer again.
+  The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "Former member or removed record" while it has neither.
+  The short name (`shared-` and the last eight characters of its ID) stands beside the name and tells two records of one owner apart; the ID is given on request.
+  Each row also shows its stored tier, when its record was created, its active days, its cost and why it is counted.
+  An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
   The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
   A member is told that only an admin sees the single subscriptions.
 - **Who sees it.**

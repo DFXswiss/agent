@@ -9,8 +9,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ASSUMPTIONS,
   METHOD_ASSUMPTIONS,
+  parseStoredSettings,
   parseValue,
   priceOf,
+  readStoredSettings,
   priceText,
   readValue,
   saveValueSettings,
@@ -106,7 +108,8 @@ describe('the shared fixtures of the contract', () => {
       share: 1,
     });
     expect(found.tiers[1]).toMatchObject({ tier: 'team_premium', monthlyPriceMicroUsd: null, priceValidFrom: null });
-    expect(found.subscriptions![1]).toMatchObject({ tier: null, countedBy: 'served' });
+    expect(found.subscriptions![0]).toMatchObject({ ownerId: '01930000-0000-7000-8000-000000000005', pool: false });
+    expect(found.subscriptions![1]).toMatchObject({ tier: null, countedBy: 'served', ownerId: null, pool: true });
     expect(found.tasks[1]).toMatchObject({ number: 43, readable: false, subscriptionMicroUsd: 20_000_000 });
     expect(found.models[1]).toMatchObject({ modelId: null, apiShare: 0.1111111111111111 });
     expect(found.series.subscription).toEqual([0, 0, 0, 0, 10_000_000, 10_000_000, 20_000_000, 20_000_000]);
@@ -190,7 +193,9 @@ describe('the lists of the contract', () => {
     >;
     expect([...ASSUMPTIONS]).toEqual(properties.assumptions!.items.enum);
     // the method's codes are the ones every answer carries (ADR-1164 section 5): ten, each a code of the list
-    expect(METHOD_ASSUMPTIONS).toHaveLength(10);
+    expect(METHOD_ASSUMPTIONS).toHaveLength(11);
+    // every answer carries them: the admin fixture names each
+    expect(admin().assumptions).toEqual(expect.arrayContaining([...METHOD_ASSUMPTIONS]));
     for (const code of METHOD_ASSUMPTIONS) expect(ASSUMPTIONS).toContain(code);
     expect(VALUE_VIEWS).toEqual(['subscription', 'api']);
   });
@@ -271,6 +276,41 @@ describe('the requests of the client', () => {
     const found = await readValue({ client: { request } } as never, 'target');
     expect(request).toHaveBeenCalledWith('GET', 'target');
     expect(found.factor).toBe(1.5);
+  });
+});
+
+describe('the stored settings', () => {
+  it.each(fixtures('org-costs-value-settings.response/valid'))('reads the stored settings %s', (_name, body) => {
+    const found = parseStoredSettings(body);
+    expect(Object.keys(found.prices)).toHaveLength((body.prices as unknown[]).length);
+    expect(Object.keys(found.tiers)).toHaveLength((body.assignments as unknown[]).length);
+  });
+
+  it('names the newest price per tier and the newest tier per subscription, a malformed row left out', () => {
+    const body = json('fixtures/api/org-costs-value-settings.response/valid/basic.json');
+    const found = parseStoredSettings({
+      ...body,
+      prices: [...(body.prices as unknown[]), { tier: 'gold', monthly_price_micro_usd: 1 }],
+      assignments: [...(body.assignments as unknown[]), { subscription_id: 'b', tier: null }, { tier: 'pro' }],
+    });
+    expect(found).toEqual({
+      prices: { max_20x: 200_000_000, team_premium: null },
+      tiers: { '01a26000-0000-7000-8000-00000000000a': 'max_20x', b: null },
+    });
+  });
+
+  it('is unavailable without its lists', () => {
+    expect(() => parseStoredSettings({ prices: [] })).toThrow(HubError);
+    expect(() => parseStoredSettings(null)).toThrow(HubError);
+  });
+
+  it('is read from the route the contract names, with no parameter', async () => {
+    const check = schema('api/org-costs-value-settings.request.json');
+    expect(check({})).toBe(true);
+    const request = vi.fn(async () => json('fixtures/api/org-costs-value-settings.response/valid/empty.json'));
+    const found = await readStoredSettings({ client: { request } } as never, ORG);
+    expect(request).toHaveBeenCalledWith('GET', `/v1/orgs/${ORG}/costs/value/settings`);
+    expect(found).toEqual({ prices: {}, tiers: {} });
   });
 });
 

@@ -48,12 +48,26 @@ export const writtenOf = (prices: number, assignments: number): Record<string, u
 /** The hub's answer to a request: a body, or a thrown refusal. */
 export type Answer = (target: string, method: string, body: unknown) => unknown;
 
-/** The value requests' answers by method, every other request refused. */
+/** The stored settings of the contract (`valid/basic.json`), changed by `patch`. */
+export const settingsOf = (patch: Record<string, unknown> = {}): Record<string, unknown> => ({
+  ...fixture('org-costs-value-settings.response/valid/basic.json'),
+  ...patch,
+});
+
+const SETTINGS = `/v1/orgs/${ORG}/costs/value/settings`;
+
+/** The value requests' answers: the answer of a period (`get`), the save (`put`) and the stored settings (`stored`);
+ *  every other request refused. */
 export const hub =
-  (get: (target: string) => unknown, put: (body: unknown) => unknown = () => writtenOf(1, 0)): Answer =>
+  (
+    get: (target: string) => unknown,
+    put: (body: unknown) => unknown = () => writtenOf(1, 0),
+    stored: () => unknown = () => settingsOf(),
+  ): Answer =>
   (target, method, body) => {
     if (!target.startsWith(`/v1/orgs/${ORG}/costs/value`)) throw new HubError('not_found', 404);
-    return method === 'PUT' ? put(body) : get(target);
+    if (method === 'PUT') return put(body);
+    return target === SETTINGS ? stored() : get(target);
   };
 
 export const PAGES = [
@@ -96,7 +110,7 @@ export function open(path: string, answer: Answer, options: Options = {}) {
   const role = options.role ?? 'member';
   if (role !== 'member') {
     // the organization's log names the signed-in person as its admin (`useOrgView`)
-    const state = { isAdmin: (id: string) => id === ADA };
+    const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
     store.update('orgs', (orgs) => ({
       ...orgs,
       byId: { ...orgs.byId, [ORG]: { ...orgEntry(orgs, ORG), log: { state } as never } },
@@ -120,9 +134,12 @@ export function open(path: string, answer: Answer, options: Options = {}) {
     request.mock.calls
       .filter((call) => call[1].startsWith(`/v1/orgs/${ORG}/costs/value`))
       .map((call) => ({ method: call[0], target: call[1], body: call[2]?.body }));
-  const gets = () => calls().filter((call) => call.method === 'GET');
+  /** The reads of a period (not of the stored settings). */
+  const gets = () => calls().filter((call) => call.method === 'GET' && call.target !== SETTINGS);
+  /** The reads of the stored settings. */
+  const settingsGets = () => calls().filter((call) => call.method === 'GET' && call.target === SETTINGS);
   const address = () => `${router.state.location.pathname}${router.state.location.search}`;
-  return { router, request, calls, gets, address, view, store };
+  return { router, request, calls, gets, settingsGets, address, view, store };
 }
 
 /** The parameters of a recorded request target. */

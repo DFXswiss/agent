@@ -35,7 +35,7 @@ import { useTaskTitle } from '../../../pulls/hooks';
 import { useReason } from '../../../settings/sections/github/reason';
 import { useUnits } from '../../monitoring/units';
 import { COMPUTED_PALETTE } from '../palette';
-import { consumptionPath, LINK, useMoney } from '../parts';
+import { consumptionPath, LINK, useMoney, usePersonName } from '../parts';
 import type { CostRead } from '../useCosts';
 
 export const QUIET = 'text-sm text-gray-600';
@@ -357,6 +357,45 @@ export const tierName = (t: (key: string) => string, tier: Tier | null): string 
 
 /** A subscription by its short name (`shared-` and the last eight characters of its ID, ADR-703), its ID on request. */
 export const subscriptionName = (row: ValueSubscription): string => `shared-${row.subscriptionId.slice(-8)}`;
+
+/** A subscription for an admin: its owner by the organization's member list, the operator's pool, or the plain
+ *  wording of a record without an owner in the organization (a former member or a removed record), each with its
+ *  short name as the part that tells two of one owner apart. */
+export function useSubscriptionLabel(org: string): (row: ValueSubscription) => string {
+  const { t } = useI18n();
+  const person = usePersonName(org);
+  return (row) => {
+    const short = subscriptionName(row);
+    if (row.pool) return t('value.subscription.pool', { short });
+    if (row.ownerId === null) return t('value.subscription.former', { short });
+    return t('value.subscription.owner', { name: person(row.ownerId), short });
+  };
+}
+
+/** While the stored settings of an admin are not read: a failure with its reason and "Reload", else "Loading". */
+export function SettingsState({ stored }: { readonly stored: CostRead<unknown> }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  if (stored.error !== null)
+    return (
+      <p role="alert" className="text-sm text-red-800" data-testid="value.settings.failed" data-code={stored.error}>
+        {t('value.settings.failed', { reason: reason(stored.error) })}{' '}
+        <button
+          type="button"
+          className="min-h-11 underline"
+          onClick={stored.reload}
+          data-testid="value.settings.reload"
+        >
+          {t('value.reload')}
+        </button>
+      </p>
+    );
+  return (
+    <p role="status" className={QUIET} data-testid="value.settings.loading">
+      {t('value.settings.loading')}
+    </p>
+  );
+}
 
 /** A time in days as the hub computed it. */
 function useDays(): (days: number) => string {

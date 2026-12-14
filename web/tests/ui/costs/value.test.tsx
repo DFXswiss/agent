@@ -8,7 +8,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { answerOf, fixtureOf, hub, open, ORG, paramsOf, writtenOf } from './value-world';
+import { ADA, answerOf, fixtureOf, hub, open, ORG, paramsOf, settingsOf, writtenOf } from './value-world';
 import { showPage } from './world';
 
 // the canvas chart is drawn in the browser specs; here it names its series and its value axis
@@ -425,10 +425,20 @@ describe('the full lists', () => {
 describe('the assumptions and the prices per tier', () => {
   const PAGE = `${VALUE}/assumptions`;
 
+  /** The stored settings with the price of `tier` set to `micro`. */
+  const priced = (tier: string, micro: number | null) => {
+    const base = settingsOf();
+    const prices = (base.prices as Record<string, unknown>[]).filter((row) => row.tier !== tier);
+    const row = { tier, monthly_price_micro_usd: micro, valid_from: '2026-12-14T12:00:00.000Z', set_by: ADA };
+    return { ...base, prices: [...prices, row] };
+  };
+
   it('lets an admin save a price: only the changed tier is sent, then the page reads the hub again', async () => {
     let answer = answerOf();
+    // the stored price differs from the price the period's answer names: the editor shows the stored one
+    let stored = priced('max_20x', 250_000_000);
     let release: (() => void) | null = null;
-    const { calls, gets } = open(
+    const { calls, gets, settingsGets } = open(
       PAGE,
       hub(
         () => answer,
@@ -436,13 +446,16 @@ describe('the assumptions and the prices per tier', () => {
           new Promise((resolve) => {
             release = () => resolve(writtenOf(1, 0));
           }),
+        () => stored,
       ),
       { role: 'admin' },
     );
     await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
     expect(text('value.assumptions.title')).toBe('Assumptions and prices');
     expect(screen.getByTestId('value.subscriptions.link')).toHaveAttribute('href', `${VALUE}/subscriptions`);
-    expect(screen.getByTestId('value.prices.max_20x')).toHaveValue('200');
+    expect(screen.getByTestId('value.prices.max_20x')).toHaveValue('250');
+    expect(screen.getByTestId('value.prices.team_premium')).toHaveValue('');
+    expect(settingsGets()).toHaveLength(1);
     expect(screen.getByTestId('value.prices.pro')).toHaveValue('');
     // nothing changed: nothing to save
     expect(screen.getByTestId('value.prices.save')).toBeDisabled();
@@ -458,11 +471,48 @@ describe('the assumptions and the prices per tier', () => {
     const before = gets().length;
     const tiers = [...(answer.tiers as object[]), { tier: 'pro', subscriptions: 0, active_days: 0, monthly_price_micro_usd: 19_990_000, price_valid_from: '2026-12-14T12:00:00.000Z', price_changes: 0, cost_micro_usd: 0, share: 0 }]; // prettier-ignore
     answer = answerOf({ tiers });
+    stored = priced('pro', 19_990_000);
     act(() => release!());
     await waitFor(() => expect(text('value.prices.saved')).toBe('Saved. The figures are read again.'));
     await waitFor(() => expect(gets()).toHaveLength(before + 1));
-    // the field shows the hub's price as read again
+    expect(settingsGets()).toHaveLength(2);
+    // the field shows the hub's stored price as read again
     await waitFor(() => expect(screen.getByTestId('value.prices.pro')).toHaveValue('19.99'));
+    expect(screen.getByTestId('value.prices.max_20x')).toHaveValue('200');
+  });
+
+  it("says while the admin's stored settings are read, and a failed read with its reason and Reload", async () => {
+    let stored: () => unknown = pending;
+    open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        undefined,
+        () => stored(),
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.settings.loading')).toBeInTheDocument());
+    cleanup();
+    let fail = true;
+    stored = () => {
+      if (fail) throw new HubError('forbidden', 403);
+      return settingsOf();
+    };
+    open(
+      PAGE,
+      hub(
+        () => answerOf(),
+        undefined,
+        () => stored(),
+      ),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.settings.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(text('value.settings.failed')).toMatch(/^The stored prices and tiers could not be read: /);
+    fail = false;
+    fireEvent.click(screen.getByTestId('value.settings.reload'));
+    await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
   });
 
   it('says a save that changed nothing, refuses a price that is none and names a refused save', async () => {
@@ -494,17 +544,22 @@ describe('the assumptions and the prices per tier', () => {
     expect(text('value.prices.failed')).toMatch(/^Could not be saved: /);
   });
 
-  it('shows a member the prices read-only, without the single subscriptions', async () => {
-    open(
+  it('shows a member the prices read-only, without the single subscriptions and without the stored settings', async () => {
+    const { settingsGets } = open(
       `${PAGE}?method=1`,
       hub(() => fixtureOf('member-without-subscriptions.json')),
     );
     await waitFor(() => expect(screen.getByTestId('value.prices.readonly')).toBeInTheDocument());
     expect(screen.queryByTestId('value.prices.form')).toBeNull();
     expect(screen.queryByTestId('value.subscriptions.link')).toBeNull();
-    // the method's assumptions, opened by the address
+    expect(settingsGets()).toEqual([]);
+    // the method's assumptions, opened by the address: every one of the eleven
     const method = screen.getByTestId('value.assumptions.method');
-    expect(within(method).getAllByTestId('value.assumption').length).toBeGreaterThan(0);
+    const codes = within(method)
+      .getAllByTestId('value.assumption')
+      .map((item) => item.dataset.code);
+    expect(codes).toHaveLength(11);
+    expect(within(method).getByText(/is only shared to look at/)).toHaveAttribute('data-code', 'view_only_not_counted');
     expect(screen.getByTestId('value.assumptions.back')).toHaveAttribute('href', VALUE);
   });
 
@@ -548,7 +603,8 @@ describe('the counted subscriptions and their tiers', () => {
 
   it('lets an admin choose the tier of each subscription, saved at once and read again', async () => {
     let fail = false;
-    const { calls, gets } = open(
+    let stored = settingsOf();
+    const { calls, gets, settingsGets } = open(
       PAGE,
       hub(
         () => answerOf(),
@@ -556,17 +612,29 @@ describe('the counted subscriptions and their tiers', () => {
           if (fail) throw new HubError('request_invalid', 400);
           return writtenOf(0, 1);
         },
+        () => stored,
       ),
       { role: 'admin' },
     );
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
     expect(text('value.subscriptions.page.title')).toBe('Counted subscriptions');
+    // by the owner from the member list, the operator's pool, each with its short name
     expect(screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent)).toEqual([
-      'shared-0000000a',
-      'shared-0000000b',
+      'Ada Lovelace (shared-0000000a)',
+      'Operator pool (shared-0000000b)',
     ]);
+    // the tier of each is the stored one
+    await waitFor(() =>
+      expect((screen.getAllByTestId('value.subscription.tier') as HTMLSelectElement[])[0]).toBeEnabled(),
+    );
     const selects = screen.getAllByTestId('value.subscription.tier') as HTMLSelectElement[];
     expect(selects.map((select) => select.value)).toEqual(['max_20x', '']);
+    stored = settingsOf({
+      assignments: [
+        ...(settingsOf().assignments as object[]),
+        { subscription_id: '01a26000-0000-7000-8000-00000000000b', tier: 'pro', set_at: '2026-12-14T12:00:00.000Z', set_by: ADA, owner_id: null }, // prettier-ignore
+      ],
+    });
     expect(screen.getAllByTestId('value.subscription.counted').map((item) => item.textContent)).toEqual([
       'Assigned and served its sessions',
       'Served its sessions',
@@ -581,6 +649,10 @@ describe('the counted subscriptions and their tiers', () => {
       assignments: [{ subscription_id: '01a26000-0000-7000-8000-00000000000b', tier: 'pro' }],
     });
     await waitFor(() => expect(gets()).toHaveLength(before + 1));
+    expect(settingsGets()).toHaveLength(2);
+    await waitFor(() =>
+      expect((screen.getAllByTestId('value.subscription.tier') as HTMLSelectElement[])[1]).toHaveValue('pro'),
+    );
     fail = true;
     fireEvent.change(screen.getAllByTestId('value.subscription.tier')[0]!, { target: { value: '' } });
     await waitFor(() =>
@@ -590,8 +662,8 @@ describe('the counted subscriptions and their tiers', () => {
       assignments: [{ subscription_id: '01a26000-0000-7000-8000-00000000000a', tier: null }],
     });
     expect(screen.queryByTestId('value.subscriptions.saved')).toBeNull();
-    // the search by the short name
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '0b' } });
+    // the search by the name and the short name
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pool' } });
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(1));
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
   });
@@ -628,5 +700,27 @@ describe('the counted subscriptions and their tiers', () => {
   it('says while it reads', () => {
     open(PAGE, hub(pending));
     expect(screen.getByTestId('value.loading')).toBeInTheDocument();
+  });
+
+  it('names a record without an owner in the organization plainly, and waits for the stored tiers', async () => {
+    const subscriptions = (answerOf().subscriptions as Record<string, unknown>[]).map((row) => ({
+      ...row,
+      owner_id: null,
+      pool: false,
+    }));
+    open(
+      PAGE,
+      hub(() => answerOf({ subscriptions }), undefined, pending),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.name.text')[0]).toHaveTextContent(
+      'Former member or removed record (shared-0000000a)',
+    );
+    expect(screen.getByTestId('value.settings.loading')).toBeInTheDocument();
+    for (const select of screen.getAllByTestId('value.subscription.tier')) {
+      expect(select).toBeDisabled();
+      expect(select).toHaveValue('');
+    }
   });
 });

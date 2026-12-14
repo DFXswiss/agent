@@ -13,6 +13,7 @@ import {
   priceOf,
   priceText,
   saveValueSettings,
+  type StoredSettings,
   type Tier,
   TIERS,
   type ValueAnswer,
@@ -35,9 +36,10 @@ import {
   QUIET,
   tierName,
   Tiers,
+  SettingsState,
   ValueReadState,
 } from './parts';
-import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
+import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
 const BUTTON = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 const FIELD = 'min-h-11 w-32 min-w-0 rounded border bg-white px-2 text-right';
@@ -48,31 +50,30 @@ export function useOrgAdmin(org: string): boolean {
   return state !== null && userId !== null && state.isAdmin(userId);
 }
 
-/** The price of each tier as the answer names it (in force at the end of the period; '' without one). */
-const pricesOf = (answer: ValueAnswer): Record<Tier, string> =>
-  Object.fromEntries(
-    TIERS.map((tier) => [tier, priceText(answer.tiers.find((row) => row.tier === tier)?.monthlyPriceMicroUsd ?? null)]),
-  ) as Record<Tier, string>;
+/** The stored price of each tier as a field's value ('' without one). */
+const pricesOf = (stored: StoredSettings): Record<Tier, string> =>
+  Object.fromEntries(TIERS.map((tier) => [tier, priceText(stored.prices[tier] ?? null)])) as Record<Tier, string>;
 
 /** The outcome of the last save: what the hub wrote, or the reason it refused. */
 type Outcome = { readonly written: Written } | { readonly code: string } | null;
 
-/** The editor of the monthly price per tier (an admin): a field in US dollars per tier, prefilled with the price in
- *  force at the end of the period; "Save" sends the tiers whose field changed and reads the answer again. */
+/** The editor of the monthly price per tier (an admin): a field in US dollars per tier, prefilled with the stored price
+ *  (`GET /v1/orgs/{org}/costs/value/settings`); "Save" sends the tiers whose field changed, then reads the stored
+ *  settings and the answer again. */
 function PriceEditor({
   org,
-  answer,
+  stored,
   read,
 }: {
   readonly org: string;
-  readonly answer: ValueAnswer;
+  readonly stored: CostRead<StoredSettings>;
   readonly read: CostRead<ValueAnswer>;
 }) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const reason = useReason();
   const id = useId();
-  const shown = pricesOf(answer);
+  const shown = pricesOf(stored.answer!);
   // the fields the admin edits; null: the prices as read
   const [form, setForm] = useState<Record<Tier, string> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,8 @@ function PriceEditor({
       const written = await saveValueSettings(app.tasks, org, { prices });
       setForm(null);
       setOutcome({ written });
-      // the figures are the hub's: read them again
+      // the settings and the figures are the hub's: read them again
+      stored.reload();
       read.reload();
     } catch (error) {
       setOutcome({ code: requestErrorCode(error) });
@@ -169,6 +171,7 @@ export function ValueAssumptionsScreen() {
   const { view } = useValueView();
   const read = useValueRead(org, period.query, view);
   const admin = useOrgAdmin(org);
+  const stored = useStoredSettings(org, admin);
   const answer = read.answer;
   const search = viewSearch(period.search, view);
   return (
@@ -203,7 +206,11 @@ export function ValueAssumptionsScreen() {
           <section className="flex min-w-0 flex-col gap-2" data-testid="value.prices">
             <h2 className="font-semibold">{t('value.prices.title')}</h2>
             {admin ? (
-              <PriceEditor org={org} answer={answer} read={read} />
+              stored.answer === null ? (
+                <SettingsState stored={stored} />
+              ) : (
+                <PriceEditor org={org} stored={stored} read={read} />
+              )
             ) : (
               <p className={QUIET} data-testid="value.prices.readonly">
                 {t('value.prices.readonly')}
