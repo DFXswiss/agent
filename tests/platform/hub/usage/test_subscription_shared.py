@@ -458,12 +458,28 @@ def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Mete
     assert states == {usable: ("shared", "usable"), refused: ("shared", "exhausted")}
     [line] = general["preview"]["lines"]
     assert line["category"] == "workspace"
-    assert line["held"] == [{"reason": "blocked", "count": 1}]
+    assert line["held"] == [{"reason": "blocked", "count": 1, "subscriptions": [refused]}]
     # at now the page's figure (70 % and 0 %), after it the usable one alone: 70 %, 100 % after its 5 hours reset -
     # the refused one never comes back, also not at the reset of its week in two days
     assert line["values"][0] == 35.0
     assert line["values"][1:] == [70.0, 100.0, 100.0]
     assert [mark["at"] is not None for mark in line["milestones"]] == [True, True, True]
+    # only its owner can log it in: the owner's own list asks for that login, and the owner's tile counts it; the
+    # caller, who may only use it, is asked nothing (the rows of `shared` carry no need)
+    for actor, requests in ((reader, 1), (writer, 0)):
+        listed = actor.browser.get("/v1/me/subscriptions")
+        assert listed.status_code == 200, listed.text
+        needs = {item["id"]: item["need"] for item in listed.json()["subscriptions"]}
+        attention = actor.browser.get("/v1/me/attention/summary")
+        assert attention.status_code == 200, attention.text
+        assert attention.json()["subscription_requests"] == requests
+        if actor is writer:
+            assert refused not in needs
+            assert all("need" not in item for item in listed.json()["shared"])
+            continue
+        since = format_time(clock - timedelta(minutes=5))
+        assert needs[refused] == {"cause": "provider_refused", "blocker": "manual", "since": since}
+        assert needs[usable] is None
 
 
 def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:

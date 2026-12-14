@@ -47,7 +47,8 @@ is usable again; subscriptions of one rank and the order by name are the client'
 **Preview** (`preview`, ADR-091 section 3d): per line (category and provider) its value from now to 7 days later if
 nothing more is used (`outlook`: a value changes only at the latest resets of the counted windows and the releases,
 `changes`), when it reaches 50, 75 and 100 % (`milestones`) and the subscriptions that do not recover without an
-action (`held`: refused by the provider, or not usable without any known end), which leave the line just after now
+action (`held`: refused by the provider, or not usable without any known end; per reason their number and their keys),
+which leave the line just after now
 (2026-12-12: the line stayed at about 92 % because they counted 0 % for ever). With `ahead` (seconds, only with a
 span) the same preview as long as the chart's range comes as `ahead` (2026-12-04: "Wenn ich 24 Stunden auswähle, will
 ich 24 Stunden links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the
@@ -725,13 +726,14 @@ def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int
 
 
 def held_of(rows: Sequence[Row], outlooks: Sequence[Outlook | None], category: str) -> list[dict[str, Any]]:
-    """The subscriptions of a category that do not recover without further use (`Outlook.held`), counted per reason in
-    the order of `HELD_REASONS`; a reason without one is left out."""
-    counts = dict.fromkeys(HELD_REASONS, 0)
+    """The subscriptions of a category that do not recover without further use (`Outlook.held`), per reason in the
+    order of `HELD_REASONS`: their number and their keys (`Row.key`, as `subscriptions[].key` names them) in the order
+    of the rows; a reason without one is left out."""
+    keys: dict[str, list[str]] = {reason: [] for reason in HELD_REASONS}
     for row, found in zip(rows, outlooks, strict=True):
         if row.category == category and found is not None and found.held is not None:
-            counts[found.held] += 1
-    return [{"reason": reason, "count": count} for reason, count in counts.items() if count]
+            keys[found.held].append(row.key)
+    return [{"reason": reason, "count": len(held), "subscriptions": held} for reason, held in keys.items() if held]
 
 
 class _Lines:
@@ -1367,9 +1369,10 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
 def owner_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
     """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
     /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): every own record
-    the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans; one the
-    platform logs in itself has none), and for the holder of the role `operator` every token file of a granted
-    organization that cannot be read (its operator logs it in)."""
+    the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans, also the
+    login a record the provider refuses needs, `store.need_of`; one the platform logs in itself has none), and for the
+    holder of the role `operator` every token file of a granted organization that cannot be read (its operator logs it
+    in)."""
     stored = owner_records(connection, user)
     verdicts = verdict_rule.verdicts(connection, user, stored, platform)
     # the need as `GET /v1/me/subscriptions` names it (`store.need_of`), so the tile and the list agree
