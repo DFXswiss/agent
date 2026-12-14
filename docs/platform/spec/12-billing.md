@@ -55,19 +55,20 @@ field says USD.
 
 ## 3. Data (hub, migration 0014)
 - Table: `hub.price_list` [AO]
-  - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `body` jsonb, `created_at`
+  - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `document` jsonb, `created_at`
   - Notes: append-only
 - Table: `hub.credit_account`
   - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now()
   - Notes: balance may be negative
 - Table: `hub.credit_entry` [AO]
-  - Columns: `id` bigserial PK, `org_id`, `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`; the last two: section 11), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
+  - Columns: PK (`org_id` uuid, `n` integer ≥ 1, numbered per org), `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
   - Notes: history of credits
+  - Kinds `purchase` and `referral`: section 11
 - Table: `hub.charge` [AO]
-  - Columns: `id` bigserial PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + size + vm_id)
+  - Columns: `id` uuid PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + size + vm_id)
   - Notes: UNIQUE (`device_id`, `origin_seq`); indexes (`org_id`,`at`), (`task_id`), (`session_id`)
 - Table: `hub.charge_pending`
-  - Columns: `charge_id` bigint PK, `org_id`, `amount_micro_usd`
+  - Columns: `charge_id` uuid PK, `org_id`, `amount_micro_usd`
   - Notes: charges not yet settled into the balance
 - Table: `hub.charge_daily`
   - Columns: PK (`org_id`,`day`,`wg_id`,`device_id`,`kind`), `amount_micro_usd`, `quantity` bigint (tokens or runtime ms)
@@ -163,10 +164,11 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
 ## 6. Hub API
 - `GET /v1/orgs/{org}/billing` (browser, `org:member`; read log `read.org.billing`):
   `{currency, balance_micro_usd, exhausted, billing_active, price_list: {version, valid_from, body, customer} | null,
-  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor, referral?: {invite_ids}}] (newest 100; `referral` only on an entry of kind `referral`, section 11), days: [{day,
+  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor, referral?: {invite_ids}}] (newest 100), days: [{day,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 UTC days), workgroups: [{wg_id,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 days), credits_truncated?:
   true}` (`credits_truncated` when older credit entries exist, ADR-086 section 2).
+  `referral` is present only on a credit entry of kind `referral` (section 11).
   `customer` is computed by the hub
   from the list in force: `{tokens: [{model, input_usd_per_million, output_usd_per_million}], hourly: [{size,
   usd_per_hour}]}` - per model of the list, in the order of its document, the purchase price times the factor
@@ -209,7 +211,8 @@ sessions on own access there are never touched.
 ## 8. Operator
 - `agent-hub billing price-list add --file F [--valid-from ISO] [--confirm]` (valid_from ≥ now; default now; names
   the orgs that would be exhausted and refuses without `--confirm` while there are any) and `price-list show`.
-- `agent-hub billing credit (--org ID | --all-orgs) (--add USD | --set USD | --purchase USD) --reason TEXT` (audit `credit.changed`); `--purchase` records credit one organization paid for (section 11).
+- `agent-hub billing credit (--org ID | --all-orgs) (--add USD | --set USD | --purchase USD) --reason TEXT` (audit `credit.changed`).
+  `--purchase` records credit one organization paid for (section 11).
 - `agent-hub billing show [--org ID]` (balances, exhausted, price version).
 - Setting `AGENT_HUB_BILLING_START_CREDIT_USD` (decimal ≥ 0, default 0): balance of a new account.
 - Direct database path: see ADR-062 §5 and the runbook `docs/platform/runbooks/credit.md`.
