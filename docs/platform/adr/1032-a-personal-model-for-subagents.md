@@ -72,13 +72,13 @@ and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, 
    source.
 
    With the role models of [ADR-1012](1012-task-handling-to-do-session-or-orchestrator.md) §4 (switch `task_handling`), merged while
-   this decision was built: for a subagent of an orchestrator task whose request names no model the hub stores the
-   organization's executor model as the child's `requested_model` (`requested_by_role`, a preference).
-   That is step 1 for the resolution, so such a child does not take the personal setting; the setting applies wherever
-   the hub chose no executor model.
-   A role model on the task (`task.model_by_role`) is step 3, after the setting.
-   Whether the personal setting should come before the organization's executor model is a decision of the owner that
-   is open; this decision changes nothing of ADR-1012.
+   this decision was built: on a task handled by `orchestrator` the models of the subagents are those of ADR-1012 §4
+   (the organization's executor model as a preference, else the binding of the parent or a person's model of the task).
+   The hub does not read the personal setting for a child of such a task (`children.setting_model`), so nothing of
+   ADR-1012 changes; the resolution above holds for every other task.
+   There a role model on the task (`task.model_by_role`) is step 3, after the setting.
+   Whether the personal setting should also apply on an orchestrator task, before the organization's executor model,
+   is a decision of the owner that is open.
 3. **Required, never replaced.**
    A model of step 2 is a required model exactly like a task's model (ADR-641 §2):
    only access kinds whose catalog allows it, never another model.

@@ -3521,6 +3521,8 @@ German addresses the person as "du" and says "Session".
   runs it; choosing "Like the main agent" clears it.
   One helper line below it: "Applies to every subagent for which the
   main agent names no model of its own at the start."
+  (The hub does not use it on a task handled by an orchestrator session, ADR-1032 §2; the line does not say so while
+  that owner decision is open.)
   Saved with the same button and the same message; the request
   names `subagent_model_id` only when the person changed it (`null` for "Like the main agent"), so a hub of an older
   release keeps taking every other save.

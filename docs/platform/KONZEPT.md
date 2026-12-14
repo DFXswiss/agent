@@ -2499,6 +2499,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Die Wahl gilt je Task für seine Hauptsession und jeden Subagenten, der kein eigenes Modell nennt“ gilt für
   Subagenten deshalb nur, solange die Einstellung leer ist.
   Wer sie nie setzt, sieht keine Änderung.
+  Offen (Entscheidung des Inhabers): ob die Einstellung auch in einem Task gilt, den eine Orchestrator-Session
+  bearbeitet; bis dahin gilt sie dort nicht, und die Modelle seiner Subagenten bleiben die von ADR-1012.
   Umsetzung: [ADR-1032](adr/1032-a-personal-model-for-subagents.md).
 
 <a id="e-66"></a>

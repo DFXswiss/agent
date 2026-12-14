@@ -270,6 +270,22 @@ def test_the_setting_is_read_for_the_owner_of_the_task(keys: Keys) -> None:
         assert children.setting_model(connection, UUID(new_id()), None) is None
 
 
+def test_a_task_handled_by_an_orchestrator_takes_nothing_from_the_setting(keys: Keys) -> None:
+    """ADR-1032 section 2 with ADR-1012 section 4: the subagents of an orchestrator task keep the models of
+    ADR-1012 - the setting is not read for them, so nothing is kept with the child and no device is refused."""
+    parent = _parent(keys)
+    _subagents(keys, SONNET)
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", parent)
+    with keys.hub.pool.connection() as connection:
+        assert children.setting_model(connection, keys.bill.scene.writer.id, None, task) == SONNET
+    keys.execute("UPDATE hub.task SET handling = 'orchestrator' WHERE id = %s", task)
+    with keys.hub.pool.connection() as connection:
+        assert children.setting_model(connection, keys.bill.scene.writer.id, None, task) is None
+    answer = _request(keys, parent)
+    assert "source" not in answer["child_model"]
+    assert _kept(keys, answer["child_session_id"])[1] is None
+
+
 # --- a runner that would not start the child on the model the hub names ---
 
 

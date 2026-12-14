@@ -20,7 +20,8 @@ and the log line `access.chosen`) on the device the child is placed on, for the 
 registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the model of
 the task owner's setting for subagents (`settings.subagent_model_id`, ADR-1032 section 2: read once here and kept as
 `session.subagent_setting_model`, a required model before the task's; a later change of the setting changes no
-existing child), else for the task's or the owner's model. The caller holds the task row (lock order of
+existing child; not on a task handled by `orchestrator`, whose subagents keep the models of ADR-1012 section 4),
+else for the task's or the owner's model. The caller holds the task row (lock order of
 `agent_hub.sessions.taskstate`).
 
 A child that takes the subagent setting needs a runner that starts it on the model the hub names: only one that
@@ -89,14 +90,21 @@ def child_of(connection: Connection, operation_id: UUID) -> UUID | None:
     return None if row is None else UUID(str(row[0]))
 
 
-def setting_model(connection: Connection, owner: UUID, requested_model: str | None) -> str | None:
-    """The model a new child of a task of `owner` takes from the owner's setting for subagents
+def setting_model(
+    connection: Connection, owner: UUID, requested_model: str | None, task: UUID | None = None
+) -> str | None:
+    """The model a new child of the task `task` of `owner` takes from the owner's setting for subagents
     (`hub.user_settings.subagent_model_id`, ADR-1032 section 2): None for a child whose request named a model or for
-    which the hub chose the executor model (`requested_model`, ADR-1012 section 4) - that one comes first -, and while
-    the setting is null ("like the main agent") or the owner has no settings row."""
+    which the hub chose the executor model (`requested_model`, ADR-1012 section 4) - that one comes first -, for every
+    child of a task handled by `orchestrator` (the models of its subagents are ADR-1012 section 4's, unchanged), and
+    while the setting is null ("like the main agent") or the owner has no settings row."""
     if requested_model is not None:
         return None
-    row = connection.execute("SELECT subagent_model_id FROM hub.user_settings WHERE user_id = %s", (owner,)).fetchone()
+    row = connection.execute(
+        "SELECT u.subagent_model_id FROM hub.user_settings u WHERE u.user_id = %s AND NOT EXISTS"
+        " (SELECT 1 FROM hub.task t WHERE t.id = %s AND t.handling = 'orchestrator')",
+        (owner, task),
+    ).fetchone()
     return None if row is None else row[0]
 
 
@@ -144,7 +152,7 @@ def create_child(
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     elsewhere = device != parent.device_id
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
-    from_setting = setting_model(connection, task.owner_id, requested_model)
+    from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
     if from_setting is not None:
         require_order(connection, parent.device_id, device)
     connection.execute(

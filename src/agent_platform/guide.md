@@ -463,6 +463,8 @@ agent-platform status                                     # settings.subagent_mo
 
 A subagent then runs that model before the task's model and your default; a `model_id` the main agent names in its
 `subagent.request` still comes first.
+On a task handled by an orchestrator session the setting is not used: its subagents keep the organization's
+`executor_model` and the rules below (ADR-1012).
 It is never replaced by another model: when no access of yours serves it, the subagent fails at its start and the
 request says that the model came from this setting.
 Every session is bound to

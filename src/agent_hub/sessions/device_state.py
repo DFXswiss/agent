@@ -137,8 +137,8 @@ BINDING_OF = (
 )
 """The `CASE` branches of the family of `binding` of a session `s` (module docstring): its own, else that of the
 session it continues (`f`, `failover_of`), else - for a child placed on another device than its parent for which
-neither its request named a model nor a person chose the task's (a role model blocks nothing, ADR-1012 section 4;
-`ps`) - its parent's own, else that of the session its parent
+neither its request nor its owner's setting for subagents (ADR-1032) named a model nor a person chose the task's (a
+role model blocks nothing, ADR-1012 section 4; `ps`) - its parent's own, else that of the session its parent
 continues (`pf`); NULL while none is bound."""
 BINDING_MODEL_OF = (
     "WHEN s.bound_family IS NOT NULL THEN s.bound_model_id WHEN f.bound_family IS NOT NULL THEN f.bound_model_id"

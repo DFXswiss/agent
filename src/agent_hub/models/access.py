@@ -818,8 +818,8 @@ claim, `agent_hub.loki.claims.READ`); the record is never deleted, so the mark o
 SETTING_MODEL = "s.subagent_setting_model"
 """SQL over a session `s`: the model of the task owner's setting for subagents the hub kept with a child session when
 it created it (`settings.subagent_model_id`, ADR-1032; `agent_hub.operations.children.create_child`). NULL for a main
-session, for a child whose request named a model, for a child the hub chose the executor model for
-(`requested_model` with `requested_by_role`, ADR-1012 section 4) and while the setting was null."""
+session, for a child whose request named a model, for every child of a task handled by `orchestrator` (the hub does
+not read the setting there, ADR-1012 section 4) and while the setting was null."""
 CHOSEN_MODEL = (
     "s.requested_model IS NOT NULL OR " + SETTING_MODEL + " IS NOT NULL"
     " OR (t.model_id IS NOT NULL AND NOT t.model_by_role)"

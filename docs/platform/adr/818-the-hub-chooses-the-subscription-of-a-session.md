@@ -253,7 +253,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   *Amended 2026-12-11 by [ADR-1032](1032-a-personal-model-for-subagents.md) sections 2, 3 and 6: the model the hub
   decides the child's access for is the request's, else the model of the task owner's setting for subagents
   (`settings.subagent_model_id`, read once when the child is created and kept as
-  `hub.session.subagent_setting_model`), else the task's - all three required -, else the owner's default.
+  `hub.session.subagent_setting_model`; not on a task handled by `orchestrator`, ADR-1012 §4), else the task's - the
+  request's and the task's required when a person chose them, the setting's always -, else the owner's default.
   For a
   model of the setting `child_model` also carries `source: "subagent_setting"`, so the runner can tell the parent
   where the model came from when no access serves it.

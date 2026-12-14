@@ -262,6 +262,7 @@ The hub is operated as exactly one process
     The PUT takes it optionally (`work_notifications?:{<key>:bool}`, at least one key): the named keys are set, the others stay, and a request without the field keeps every preference;
     a key the hub does not know and an empty object are `400 request_invalid` at `/work_notifications`, and while the feature is off the field is refused exactly like a field the PUT does not take (the same status, body and pointers); the audit row `settings.put` names each preference the request changed (`notify_<key>`).
     `subagent_model_id` ([ADR-1032](../adr/1032-a-personal-model-for-subagents.md)) is the model of the person's subagents - a child session of `subagent.request` of a task the person owns that names no model itself runs it, as a required model, before the task's model and the person's default (§8.3); `model_id` stays the model of the main agent.
+    It is not read for a task handled by `orchestrator`, whose subagents keep the models of ADR-1012 §4.
     A model sets it - checked exactly like `model_id` of the same request, else `400 params_invalid` with the pointer `/subagent_model_id` -, `null` clears it (like the main agent, the default), and without the field the stored value stays.
     `settings` (also in `GET /v1/me`) carries it only while one is set, the answer of this request and the audit row `settings.put` also whenever the request named it (`null` for a cleared one); it changes no existing session
 - Endpoint: `GET /v1/me/devices`
@@ -4167,7 +4168,9 @@ the hub made no decision), because the child starts before the next device state
 `child_model:{model_id,required}`: the model the child runs, read after the order was recorded
 (`agent_hub.models.access.model_of`).
 The hub decides the access for the registration's `child_model`, else the
-model of the task owner's setting for subagents, else the task's (all three required models, ADR-641 §2 as amended by
+model of the task owner's setting for subagents, else the task's (the request's and the task's required when a person
+chose them, a preference when the hub chose them as an executor or role model, ADR-1012 §4; the setting's always
+required; ADR-641 §2 as amended by
 ADR-1032: a child that names no model runs the setting's model, else the task's), else - for a child nobody chose a
 model for - the model of the binding it takes over from its parent (ADR-791 §2, ADR-818 §11: the parent's family and
 model), else the owner's default.
@@ -4178,7 +4181,8 @@ binding -, else the default of the ordered kind: the platform default with `requ
 `model_id: null` with `required: false` for a subscription or an API key (the agent's own default runs there; also
 for a parent's binding to its family's default).
 While the order bound nothing (it names no access): the
-registration's `child_model`, else the subagent setting's, else the task's, all with `required: true`, else the owner's default with
+registration's `child_model`, else the subagent setting's, else the task's, with `required: true` unless the hub chose
+it as an executor or role model (ADR-1012 §4), else the owner's default with
 `required: false`; `model_id` `null` when none of them names one.
 The runner starts the
 child on that model, as a required one where the hub says so.
@@ -4191,6 +4195,8 @@ The model of the subagents ([ADR-1032](../adr/1032-a-personal-model-for-subagent
 default.
 The hub reads the setting once, in the transaction that creates the child, and keeps it with the child
 (`session.subagent_setting_model`; a later change of the setting changes no existing child).
+For a child of a task handled by `orchestrator` the hub does not read the setting: its subagents keep the models of
+ADR-1012 §4 (§4.1, `executor_model`).
 It is a required model
 like the request's and the task's (only access kinds whose catalog allows it, never another model), a child on it
 takes no binding of its parent and is bound by its own first order to the family of that model, and `child_model`
