@@ -53,6 +53,10 @@
       "minimum": 0,
       "description": "mac_minimum_hours x mac_per_hour_usd (derived)"
     },
+    "mac_booking": {
+      "type": "boolean",
+      "description": "whether the hub switch mac_booking is on (rule E-86, ADR-1106): only then a Mac is booked by the workgroup for at least mac_minimum_hours and moves between its agents; while false a Mac is held by a task or session without a minimum (ADR-325)"
+    },
     "offers": {
       "type": "array",
       "items": {
@@ -170,6 +174,7 @@
     "mac_per_hour_usd",
     "mac_minimum_hours",
     "mac_minimum_charge_usd",
+    "mac_booking",
     "offers"
   ],
   "additionalProperties": false

@@ -99,6 +99,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/milestones/:milestone/items',
     '/monitors',
     '/monitors/all',
+    // the public page of the offers and prices (KONZEPT E-84 point 8)
+    '/offers',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

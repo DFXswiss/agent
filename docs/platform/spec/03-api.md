@@ -194,12 +194,13 @@ The hub is operated as exactly one process
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**
   - Right: anon
-  - Request → Response: `?agent_ram_gib=&agents=` (both or none) → `{vm_class:"M6",currency:"USD",per_package_hour_usd,vm_billing_granularity:"millisecond",charged,price_list_valid_from,mac_per_hour_usd,mac_minimum_hours,mac_minimum_charge_usd,offers,estimate?}` (`agent_hub.offers.routes`).
+  - Request → Response: `?agent_ram_gib=&agents=` (both or none) → `{vm_class:"M6",currency:"USD",per_package_hour_usd,vm_billing_granularity:"millisecond",charged,price_list_valid_from,mac_per_hour_usd,mac_minimum_hours,mac_minimum_charge_usd,mac_booking,offers,estimate?}` (`agent_hub.offers.routes`).
     `offers` are `[{cores,memory_gib,disk_gib,price_per_hour_usd}]`; `estimate` is `{packages_per_agent,cores,memory_gib,disk_gib,packages_total,cost_per_hour_usd,cost_per_day_usd,cost_per_month_usd,hours_per_month:730}`.
     The five offers of class M6, the only class sold (owner decision of 2026-12-14): the offered sizes 1, 2, 4, 8 and 12 cores (`sizes` of `contracts/vm/packages.json`); class M5 never appears.
     Every offer states 2 GiB RAM per core, the offer of 12 cores 24 GiB: all the VM memory of the device for 12 cores (owner decision of 2026-12-14) is not built yet and comes to the route with that follow-up (ADR-1085 "What stays open"); its price stays 12 packages and its disk 180 GiB.
     The figures are those of the price list in force when it names `per_package_hour` (`charged` true, `price_list_valid_from` its start), else those of the price list of 2026-12-14 (`12-billing.md` §2; `charged` false and `price_list_valid_from` null while billing is off).
     The Mac hour is `mac_packages` × `per_package_hour` and its minimum charge `mac_minimum_hours` × that hour, both derived; a VM is charged by its held milliseconds (`vm_billing_granularity`).
+    `mac_booking` is whether the hub switch `mac_booking` is on (rule E-86, ADR-1106): only then a Mac is booked by the workgroup for at least `mac_minimum_hours`; while it is off a Mac is held by a task or session without a minimum (ADR-325), and the public page shows no minimum.
     The estimate of the calculator, not a request, puts each agent in a VM of its own: `requested_packages` is the smallest N with 2N GiB ≥ `agent_ram_gib` (1 to 24), `packages_per_agent` the next offered size of at least N (`rounded_up` when larger).
     It names that VM's cores, RAM and disk and counts `agents` (1 to 1000) of them per hour, day (24 h) and month (730 h).
     One parameter without the other or a value outside its range is `400 request_invalid` with the pointer of the parameter.

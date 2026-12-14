@@ -16,7 +16,7 @@ import pytest
 from agent_hub.billing import prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.offers import routes as offers
-from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.conftest import HubHarness, switched_off
 from tests.platform.hub.device.support import CAPACITY, Fleet
 from tests.platform.hub.orgs.support import World
 
@@ -94,12 +94,23 @@ def test_the_offers_are_the_five_offered_sizes_of_class_m6_only(hub: HubHarness)
     # class M5 never appears
     assert "M5" not in json.dumps(body)
     assert (body["mac_per_hour_usd"], body["mac_minimum_hours"], body["mac_minimum_charge_usd"]) == (0.864, 24, 20.736)
+    # the test hub has every switch on, `mac_booking` included (rule E-86)
+    assert body["mac_booking"] is True
     assert (body["vm_billing_granularity"], body["charged"], body["price_list_valid_from"]) == (
         "millisecond",
         False,
         None,
     )
     assert "estimate" not in body
+
+
+@switched_off
+def test_mac_booking_follows_the_hub_switch(hub: HubHarness) -> None:
+    """Rule E-86 lives behind the hub switch `mac_booking` (off in stg and prd): while it is off the route says so, and
+    the page shows no 24-hour minimum; the figures of the Mac stay those of the price list."""
+    body = _get(hub, agent_ram_gib="8", agents="1").json()
+    assert body["mac_booking"] is False
+    assert (body["mac_per_hour_usd"], body["mac_minimum_hours"]) == (0.864, 24)
 
 
 def test_the_prices_are_those_of_the_list_of_2026_12_14() -> None:

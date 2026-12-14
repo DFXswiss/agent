@@ -12,7 +12,9 @@ none (rule E-58):
   the device's whole VM memory before a VM gets it; that comes with the follow-up. Its price stays 12 packages and its
   disk 180 GiB;
 - the package price, the hour of a dedicated Mac (`mac_packages` packages, derived), its minimum hours and the
-  minimum charge (derived);
+  minimum charge (derived), and `mac_booking`: whether the hub switch `mac_booking` is on (`agent_hub.features`,
+  rule E-86, ADR-1106) - only then a Mac is booked by the workgroup for at least the minimum hours; while it is off a
+  Mac is held by a task or session without a minimum (ADR-325), and the page says so;
 - `charged`: whether a price list that names `per_package_hour` is in force now, with its `valid_from`; while none is
   (billing is off) the figures are those of the price list `docs/platform/billing/price-list-2026-12-14.json`
   (ADR-1085 D11), kept here as `PER_PACKAGE_HOUR`, `MAC_PACKAGES` and `MAC_MINIMUM_HOURS` (the docs directory is not
@@ -38,6 +40,7 @@ from agent_hub import vm_size
 from agent_hub.billing import prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.features import MAC_BOOKING
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 
@@ -123,8 +126,8 @@ def estimate(terms_: Terms, agent_ram_gib: int, agents: int) -> dict[str, Any]:
     }
 
 
-def offers(terms_: Terms, memory: int | None, agents: int | None) -> dict[str, Any]:
-    """The body of the route (module docstring)."""
+def offers(terms_: Terms, memory: int | None, agents: int | None, *, mac_booking: bool = False) -> dict[str, Any]:
+    """The body of the route (module docstring); `mac_booking` is whether the hub switch `mac_booking` is on."""
     if (memory is None) != (agents is None):
         missing = "agents" if agents is None else "agent_ram_gib"
         raise HubError("request_invalid", detail={"pointers": [f"/{missing}"]})
@@ -140,6 +143,7 @@ def offers(terms_: Terms, memory: int | None, agents: int | None) -> dict[str, A
         "mac_per_hour_usd": _usd(mac),
         "mac_minimum_hours": terms_.mac_minimum_hours,
         "mac_minimum_charge_usd": _usd(terms_.mac_minimum_hours * mac),
+        "mac_booking": mac_booking,
         "offers": [
             {
                 "cores": cpus,
@@ -156,8 +160,9 @@ def offers(terms_: Terms, memory: int | None, agents: int | None) -> dict[str, A
 
 
 def _answer(context: HubContext, memory: int | None, agents: int | None) -> dict[str, Any]:
+    booking = context.config.features.enabled(MAC_BOOKING)
     with context.pool.connection() as connection:
-        return offers(terms(prices.in_force(connection, context.clock())), memory, agents)
+        return offers(terms(prices.in_force(connection, context.clock())), memory, agents, mac_booking=booking)
 
 
 @router.get("/v1/public/vm-offers", auth="anon", right="anon")

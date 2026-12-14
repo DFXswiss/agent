@@ -12,6 +12,7 @@ const ANONYMOUS: [string, string][] = [
   ['/invite#not-a-code', 'invite.page'],
   ['/recover', 'recover.page'],
   ['/security', 'security.screen'],
+  ['/offers', 'offers.screen'],
   ['/no/such/page', 'notfound.page'],
 ];
 

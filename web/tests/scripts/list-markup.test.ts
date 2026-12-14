@@ -79,17 +79,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
   // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
   'src/ui/screens/landing/LandingScreen.tsx': {
-    count: 7,
-    reason:
-      'the static anchors, the cards of parallelism and of the environments, steps, feature cards and points of the ' +
-      'landing page',
+    count: 5,
+    reason: 'static anchors, steps, feature cards and points of the landing page',
   },
-  'src/ui/screens/landing/Offers.tsx': {
-    count: 4,
-    reason:
-      'the sizes of a VM the public route offers (ADR-1085 D14; today five) in tables of at most ten rows, the seven ' +
-      'RAM presets of the calculator and its six figures',
-  },
+  // the public page of the offers and prices (06-web.md section 2.4b): fixed texts and the fixed presets, nothing of a
+  // user; the sizes of the route stand in the calm `ResponsiveTable`, the figures in the calm `Overview`
+  'src/ui/screens/offers/OffersScreen.tsx': { count: 1, reason: 'the three environments an agent gets' },
+  'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven RAM presets of the calculator' },
   'src/ui/screens/landing/LandingFooter.tsx': { count: 1, reason: 'the fixed entries of the DFX footer' },
   'src/ui/screens/landing/art.tsx': { count: 1, reason: 'the three subagents of the hero picture' },
   'src/ui/screens/errors/Unsupported.tsx': { count: 1, reason: 'the list of supported browsers (static)' },

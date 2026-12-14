@@ -29,6 +29,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/invite': 'the link of an invitation',
   '/connect': 'the link of a pairing',
   '/security': 'the security page, linked in the footer and in "More"',
+  '/offers': 'the public page of the offers and prices, linked from the hero and the header of the landing page',
   '*': 'the not-found page',
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
@@ -59,9 +60,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   TelegramLink: 'src/ui/settings/sections/telegram/TelegramView.tsx',
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
-  // the offers of the public page (KONZEPT E-84 point 8, ADR-1085 D14): the sizes with their price and the calculator,
-  // what the public hub route answers, on the landing page only
-  VmOffers: 'src/ui/screens/landing/LandingScreen.tsx',
+  // the offers of the public page (KONZEPT E-84 point 8, ADR-1085 D14): the sizes with their price, the Mac and the
+  // calculator, what the public hub route answers, on the page `/offers` only
+  VmOffers: 'src/ui/screens/offers/OffersScreen.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
