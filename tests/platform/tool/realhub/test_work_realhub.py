@@ -124,7 +124,7 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
 
 def test_off_a_command_ends_with_the_sentence_before_its_work(real_off: RealHub, relayed: Any) -> None:
     ada, _org, wg, task = setup(real_off)
-    assert real_off.harness.config.features == features.Switches("stg")
+    assert real_off.harness.config.features == features.Switches("stg", frozenset({features.WORKSPACE_USAGE}))
     ran: list[str] = []
 
     def never(found: Account, args: Any, context: Any) -> dict[str, Any]:
