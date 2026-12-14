@@ -1008,6 +1008,22 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/task (the chips of the active modes with who chose them and how, ADR-098 §3)
   - Command: `task show --task`
   - State: done
+- Action: monitor-create
+  - Screen: – (the task form's "Arbeitsweisen" with the mode `monitor`; the interval of the web's monitor block follows with package P4 of ADR-940: the shorthand of the mode plus its interval, ADR-940 §1)
+  - Command: `task create --monitor`
+  - State: done
+- Action: monitors-list
+  - Screen: – (the page "Monitors" and the chip in the task list follow with package P4 of ADR-940: every monitor the user reads with its state, ADR-940 §8)
+  - Command: `monitor list`
+  - State: done
+- Action: monitor-view
+  - Screen: – (the monitor block of the task page follows with package P4 of ADR-940: state, reason, interval, last run, open hits, ADR-940 §8)
+  - Command: `monitor show --task`
+  - State: done
+- Action: monitor-pause
+  - Screen: – (pause and resume in the monitor block of the task page follow with package P4 of ADR-940, ADR-940 §6)
+  - Command: `task pause --task`, `task resume --task`
+  - State: done
 - Action: task-capture
   - Screen: screens/tasks (capture a task like a ticket without an agent: title, description, person, topic, GitHub organisation, repository, urgency; ADR-107)
   - Command: `task capture --wg --title --description --assignee --topic|--new-topic --github-org --repo --urgency`
@@ -1598,6 +1614,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-mode-on
 - Route: `DELETE /v1/tasks/{task}/modes/{mode}`
   - Actions: task-mode-off
+- Route: `GET /v1/monitors`
+  - Actions: monitors-list
+- Route: `GET /v1/tasks/{task}/monitor`
+  - Actions: monitor-view
+- Route: `PUT /v1/tasks/{task}/monitor`
+  - Actions: monitor-create, monitor-pause
 
 ## The hosted orchestrator
 
@@ -1626,6 +1648,15 @@ capturing a task and managing other sessions it does as its person does in the w
 - Actions: task-mode-on
   - Hosted orchestrator: allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction`
   - Reason: ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49)
+- Actions: monitors-list, monitor-view
+  - Hosted orchestrator: allowed (`monitor list`, `monitor show`)
+  - Reason: reads; ADR-940 §7: a status question needs no wake
+- Actions: monitor-pause
+  - Hosted orchestrator: allowed (`task pause`, `task resume`); only `paused`, the interval and the bounds `403 forbidden` `paused_only`
+  - Reason: ADR-940 §7: an orchestration write like stopping a session (`PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`); §6: the interval and the bounds are a setting of persons
+- Actions: monitor-create
+  - Hosted orchestrator: allowed (`task create --monitor`) as task-modes-choose: the mode `monitor` only where its own task passes it on, any other `403 mode_needs_instruction`; an INTERVAL is refused (`403 forbidden` `paused_only`)
+  - Reason: as task-mode-on above
 - Actions: org-list, workgroups-list
   - Hosted orchestrator: allowed (`org list`, `wg list --org`)
   - Reason: reads (`GET`): where a task belongs; the ADR-320 §3 amendment of 2026-12-12 (the owner's requirement: it acts across the organizations its user may act in)

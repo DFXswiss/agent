@@ -2950,7 +2950,8 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
   - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing; `404` for a task that never had the mode (read resource `task.monitor`)
 - Method and path: `PUT /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `wg:write` (`task:write`)
-  - Answer: `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off; audit `monitor.update` (the changed fields) and `monitor.state`; the task's devices get `reconcile {}`
+  - Answer: `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off;
+    the hosted orchestrator's agent sends only `paused` (`403 forbidden` reason `paused_only` for any other field, ADR-940 §7); audit `monitor.update` (the changed fields) and `monitor.state`; the task's devices get `reconcile {}`
 - Method and path: `GET /v1/monitors` **(ADR-940)**
   - Auth, right: browser, `user`
   - Answer: `{monitors: [monitor], truncated}`: the monitors of the tasks the user reads, the newest change first, at most 100; `truncated` says the list was cut (read resource `monitors`)
