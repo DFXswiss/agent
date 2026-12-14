@@ -6178,6 +6178,85 @@
       "owner": "ADR-1035"
     },
     {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/summary",
+      "name": "pulls-summary",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-summary.request.json",
+      "response": "api/pulls-summary.response.json",
+      "read_resource": "org.pulls_summary",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls",
+      "name": "pulls",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls.request.json",
+      "response": "api/pulls.response.json",
+      "read_resource": "org.pulls",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/changes",
+      "name": "pulls-changes",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-changes.request.json",
+      "response": "api/pulls-changes.response.json",
+      "read_resource": "org.pull_changes",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}",
+      "name": "pull",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "owner": "github_owner",
+        "name": "github_repo_name",
+        "number": "pull_number"
+      },
+      "request_kind": "query",
+      "request": "api/pull.request.json",
+      "response": "api/pull.response.json",
+      "read_resource": "org.pull",
+      "streaming": false,
+      "owner": "ADR-1137"
+    },
+    {
       "method": "POST",
       "path": "/v1/device/host/request",
       "name": "device-host-request",
