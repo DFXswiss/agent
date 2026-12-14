@@ -57,10 +57,23 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/core/i18n/lazy/pulls.ts`)).toBe(true);
   });
 
+  it('gives the VM sizes a chunk of their own, so the landing page that lists them loads no screens', () => {
+    const web = '/src/agent/web';
+    const groups = chunkGroups(web);
+    const sizes = groups.find((group) => group.name === 'sizes')!;
+    const screens = groups.find((group) => group.name === 'screens')!;
+    expect(sizes.test(`${web}/src/core/vmsize.ts`)).toBe(true);
+    expect(sizes.test(`${web}/src/core/vmsizes.ts`)).toBe(false);
+    expect(sizes.test(`${web}/src/core/chat/workvm.ts`)).toBe(false);
+    // the screens group matches the module as well: the higher priority gives it to the sizes
+    expect(sizes.priority).toBeGreaterThan(screens.priority);
+  });
+
   it('only the start group is limited to the first load', () => {
     expect(chunkGroups('/w').map(({ name, tags, priority }) => ({ name, tags, priority }))).toEqual([
       { name: 'framework', tags: undefined, priority: 30 },
       { name: 'start', tags: ['$initial'], priority: 20 },
+      { name: 'sizes', tags: undefined, priority: 15 },
       { name: 'screens', tags: undefined, priority: 10 },
     ]);
   });
@@ -78,7 +91,7 @@ describe('build configuration', () => {
     const resolved = (config as (env: object) => UserConfig)({ command: 'build', mode: 'production' });
     const output = resolved.build?.rolldownOptions?.output as { codeSplitting: { groups: ChunkGroup[] } };
     const groups = output.codeSplitting.groups;
-    expect(groups.map((group) => group.name)).toEqual(['framework', 'start', 'screens']);
+    expect(groups.map((group) => group.name)).toEqual(['framework', 'start', 'sizes', 'screens']);
     expect(groupOf(groups, `${web}node_modules/react/index.js`)).toBe('framework');
     expect(groupOf(groups, '/src/elsewhere/node_modules/react/index.js')).toBeUndefined();
   });

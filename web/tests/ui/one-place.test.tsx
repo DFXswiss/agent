@@ -57,6 +57,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   TelegramLink: 'src/ui/settings/sections/telegram/TelegramView.tsx',
   // who started whom (ADR-715): the start tree of the organization (one task's is its tab "Sessions")
   StartsScreen: 'src/ui/screens/starts/routes.tsx',
+  // the VM sizes a customer can order (KONZEPT E-83, contracts/vm/packages.json): the public landing page only
+  VmSizes: 'src/ui/screens/landing/LandingScreen.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
