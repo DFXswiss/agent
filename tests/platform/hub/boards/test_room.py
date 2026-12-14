@@ -93,6 +93,9 @@ def test_place_steps_over_a_head_and_never_takes_one() -> None:
     assert rank.place(rank.text(head - 1), rank.text(head + 2), 1) == [rank.text(head + 1)]
     assert rank.place(rank.text(head - 2), rank.text(head + 1), 1) == [rank.text(head - 1)]
     assert rank.place(rank.text(head - 1), rank.text(head + 1), 1) is None
+    # two ranks between one below a head and three above it: the first part holds only the head, so the two ranks
+    # are the first two above the lower end that are no head
+    assert rank.place(rank.text(head - 1), rank.text(head + 3), 2) == [rank.text(head + 1), rank.text(head + 2)]
     assert rank.room(rank.text(head - 1), rank.text(head + 1)) == 0
     # where a shorter candidate of a part is a head, a longer one is taken
     found = rank._shortest(head, head + rank.BASE**5)

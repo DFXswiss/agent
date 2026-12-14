@@ -223,6 +223,30 @@ def _ahead_of_the_clock_counts_nothing(desk: Desk) -> None:
     assert values[0] > FUTURE + 1
 
 
+def test_two_creates_in_one_microsecond_take_two_heads(desk: Desk, owner: psycopg.Connection[Any]) -> None:
+    """The clock stands still for one transaction (a function `clock_timestamp` first on its search path): the first
+    insert takes the head of that moment, the second one one above it - never the same head."""
+    template = capture(desk)
+    owner.execute("CREATE SCHEMA frozen")
+    owner.execute(
+        "CREATE FUNCTION frozen.clock_timestamp() RETURNS timestamptz LANGUAGE sql"
+        " AS $$ SELECT timestamptz '2027-01-01 00:00:00+00' $$"
+    )
+    owner.execute("GRANT USAGE ON SCHEMA frozen TO PUBLIC")
+    moment = 1_798_761_600_000_000  # 2027-01-01 in microseconds since 1970
+    tasks = [new_id(), new_id()]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL search_path = frozen, pg_catalog, hub, public")
+        for task in tasks:
+            connection.execute(
+                "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+                " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
+                " WHERE id = %s",
+                (task, template),
+            )
+    assert [rank_of(desk, task) for task in tasks] == [rank.head(moment), rank.head(moment + 1)]
+
+
 def test_heads_ahead_of_the_clock_follow_the_clock_and_count_nothing(desk: Desk) -> None:
     _ahead_of_the_clock_counts_nothing(desk)
 
