@@ -348,6 +348,9 @@ def test_the_hub_reads_every_word_of_its_review_state() -> None:
     assert obligations.core_facts((1, "no_defect", True, 1, "invalid", True)) == obligations.Facts("ok", "unread")
     assert obligations.core_facts((1, None, True, 1, "no_defect", False)) == obligations.Facts("unread", "stale")
     assert obligations.core_facts((1, "no_defect", False, 0, None, False)) == obligations.Facts("stale", "missing")
+    # a Review 1 with defects at the head is no Review 1 that counts: `unread`, never `ok`
+    assert obligations.core_facts((1, "defects", True, 1, "no_defect", True)) == obligations.Facts("unread", "clean")
+    assert obligations.core_facts((1, "defects", False, 1, "defects", True)) == obligations.Facts("unread", "defects")
     at = datetime(2026, 12, 14, tzinfo=UTC)
     some = UUID(int=1)
     owed = obligations.Obligation(some, some, some, some, None, (some, 7), at, None, None, True, 10, False, True, 3)
@@ -672,6 +675,23 @@ def test_a_review_2_defect_at_a_merged_core_head_needs_a_merged_core_fix(checkpo
     assert (found.state, found.fix) == ("met", 10)
     assert [row[0] for row in kinds(checkpoints)] == ["facts", "facts", "fixed", "met"]
     assert kinds(checkpoints)[2][5] == 10
+
+
+def test_a_review_1_with_defects_keeps_the_obligation_open_after_a_merged_fix(checkpoints: Checkpoints) -> None:
+    """The hub's facts of a merged core head with a Review 1 that found defects and a Review 2 defect: Review 1 does not
+    count (`unread`), so a merged fix pull request of the task does not reach `met` - the reviews are still owed."""
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    core_pull(checkpoints, repo, 7, review1=FOUND, review2=FOUND)
+    core_task(checkpoints, repo, 7, task)
+    assert sweep(checkpoints) == 1
+    assert kinds(checkpoints) == [("facts", "hub", "unread", "defects", None, None)]
+    core_pull(checkpoints, repo, 10)  # the fix pull request of the task merged
+    core_task(checkpoints, repo, 10, task)
+    assert sweep(checkpoints) == 1
+    [found] = owed_of(checkpoints, task)
+    assert found.state == "review"
+    assert [row[0] for row in kinds(checkpoints)] == ["facts"]
 
 
 @pytest.mark.parametrize(

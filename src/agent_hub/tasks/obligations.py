@@ -470,12 +470,19 @@ def main_session(connection: Connection, task_id: UUID, device: UUID) -> UUID | 
 def core_facts(row: Sequence[Any]) -> Facts:
     """The hub's facts of a core pull request from its review state (ADR-1137 section 5): `(review1_count,
     review1_result, review1_on_head, review2_count, review2_result, review2_on_head)` of `hub.core_pull`, at its
-    current head - for a merged pull request the merged head."""
+    current head - for a merged pull request the merged head. Review 1 is `ok` only with `no_defect` (as
+    `agent_hub.pulls.derive` reads it); a Review 1 with defects, or a result the hub could not parse, is `unread`,
+    never a review that counts. Review 2 is `clean` only with `no_defect` and `defects` only with `defects`."""
     count1, result1, on_head1, count2, result2, on_head2 = row
-    review1 = "missing" if count1 == 0 else "unread" if result1 in (None, "invalid") else "ok" if on_head1 else "stale"
+    if count1 == 0:
+        review1 = "missing"
+    elif result1 != "no_defect":
+        review1 = "unread"
+    else:
+        review1 = "ok" if on_head1 else "stale"
     if count2 == 0:
         review2 = "missing"
-    elif result2 in (None, "invalid"):
+    elif result2 not in ("no_defect", "defects"):
         review2 = "unread"
     elif not on_head2:
         review2 = "stale"

@@ -1663,6 +1663,8 @@ FABLE_LANES = [
     {"id": "logic-b", "result": "pass", "model_number": "claude-fable-5-2"},
 ]
 """The pass lanes of a second run with the model the shipped policy names for `develop` (ADR-1153)."""
+V2 = {"schema": "a38-review/v2"}
+"""The schema of a parsed review block whose pass lanes name their model number (`review_rule.model_named`)."""
 
 
 def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
@@ -1690,7 +1692,7 @@ def guard_world(monkeypatch: pytest.MonkeyPatch, **answers: Any) -> list[Any]:
     monkeypatch.setattr(a38_review, "select_review_comment", answer("select", (first, [])))
     monkeypatch.setattr(a38_review, "_second_run_selection", answer("second", ("clear", second)))
     monkeypatch.setattr(a38_review, "_declared_sha", lambda body: HEAD)
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": FABLE_LANES})
+    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "lanes": FABLE_LANES})
     monkeypatch.setattr(a38_guard, "load_draft_hold", answer("hold", ("ok", HOLD)))
     return seen
 
@@ -1714,12 +1716,12 @@ def test_a_review_2_of_another_model_than_the_policy_names_is_missing(monkeypatc
     model does not count - `missing`, also for a one-review opener. A base it names none for takes any."""
     guard_world(monkeypatch)
     other = [{**lane, "model_number": "claude-opus-5-5"} for lane in FABLE_LANES]
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": other})
+    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "lanes": other})
     api: Any = StubApi()
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "missing"
     assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review2 == "missing"
     guard_world(monkeypatch, fetch_pull=replace(SNAP, base_ref="feature-base"))
-    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {"defects": 0, "lanes": other})
+    monkeypatch.setattr(a38_review, "parse_review_block", lambda body: {**V2, "defects": 0, "lanes": other})
     assert GUARD_SYNC(api, REPO, 5, HEAD, {}).review2 == "clean"
 
 

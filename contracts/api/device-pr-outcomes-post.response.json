@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-pr-outcomes-post.response.json",
   "title": "POST /v1/device/pr-outcomes response",
-  "description": "Body of a successful response to POST /v1/device/pr-outcomes (03-api.md section 6.1, HOT-53): per item in the order asked whether the hub found a link of the session for it and, when found, its task after the rule of the system's completion: completed (booked by this request), closed (already closed) or open with the step that did not hold (pulls_open, obligation, agent, reopened); and the obligation of the link, when it has one (ADR-1153).",
+  "description": "Body of a successful response to POST /v1/device/pr-outcomes (03-api.md section 6.1, HOT-53): per item in the order asked whether the hub found a link of the session for it and, when found, its task after the rule of the system's completion: completed (booked by this request), closed (already closed) or open with the step that did not hold (pulls_open, obligation, reviews, agent, reopened); and the obligation of the link, when it has one (ADR-1153).",
   "type": "object",
   "properties": {
     "items": {
