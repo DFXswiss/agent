@@ -230,6 +230,9 @@ class Actions:
         self.comments: list[Any] = [review_comment()]
         self.events: list[Any] = []
         self.gate_runs: list[Any] | None = []
+        """The gate's runs of the comment event (`event=issue_comment`)."""
+        self.dispatch_runs: list[Any] = []
+        """The gate's dispatched runs (`event=workflow_dispatch`), in the same repository as `gate_runs`."""
         self.light: dict[str, int | None] = {"platform-pr-check.yml": 0, "platform-static.yml": 0}
         self.asked: list[str] = []
         self.failing: dict[str, int] = {}
@@ -237,10 +240,14 @@ class Actions:
         self.dispatched: list[Any] = []
         """The bodies of the gate's dispatches (`POST .../dispatches`, answered `204`)."""
 
-    def answers(self, page: int = 1, per_page: int = 100) -> dict[str, Any]:
-        """Path -> JSON answer (`None`: `404`); the gate's runs one page of them, newest first as GitHub lists them."""
-        listed = None if self.gate_runs is None else self.gate_runs[(page - 1) * per_page : page * per_page]
-        runs = None if listed is None else {"total_count": len(self.gate_runs or []), "workflow_runs": listed}
+    def answers(self, page: int = 1, per_page: int = 100, event: str = "issue_comment") -> dict[str, Any]:
+        """Path -> JSON answer (`None`: `404`); the gate's runs of `event` one page of them, newest first as GitHub
+        lists them."""
+        every = self.dispatch_runs if event == "workflow_dispatch" else self.gate_runs
+        if self.gate_runs is None:
+            every = None  # a repository without the gate answers `404` for every event
+        listed = None if every is None else every[(page - 1) * per_page : page * per_page]
+        runs = None if listed is None else {"total_count": len(every or []), "workflow_runs": listed}
         found: dict[str, Any] = {
             f"/repos/{REPO}/issues/9/comments": self.comments,
             f"/repos/{REPO}/pulls/9": {"user": {"id": AUTHOR}},
@@ -264,7 +271,9 @@ class Actions:
             self.dispatched.append(json.loads(request.content))
             return httpx.Response(204)
         query = request.url.params
-        found = self.answers(int(query.get("page", "1")), int(query.get("per_page", "100"))).get(path)
+        found = self.answers(
+            int(query.get("page", "1")), int(query.get("per_page", "100")), query.get("event", "issue_comment")
+        ).get(path)
         return httpx.Response(404, json={"message": "Not Found"}) if found is None else httpx.Response(200, json=found)
 
 
@@ -289,7 +298,10 @@ def test_a_label_added_after_the_comment_makes_the_gate_due() -> None:
     actions = Actions()
     actions.events = [labeled("2026-12-14T11:00:00Z"), labeled("2026-12-14T12:05:00Z", "CI")]
     assert due(actions) is True
-    assert not any("ci-after-review-1.yml" in asked for asked in actions.asked)  # the label decides, no run read
+    gate = [asked for asked in actions.asked if "ci-after-review-1.yml" in asked]
+    assert len(gate) == 1  # only the dispatched runs since the label are read, never the comment's run
+    assert "event=workflow_dispatch" in gate[0]
+    assert "created=%3E%3D2026-12-14T12%3A05%3A00Z" in gate[0]
 
 
 OWN = "gate pr 9 comment 1"
@@ -302,6 +314,50 @@ def run(name: str, status: str = "completed") -> dict[str, Any]:
 
 OTHERS = [run(f"gate pr {number} comment {number * 10}") for number in range(20, 23)]
 """Completed runs of comments of other pull requests: every comment of the repository starts a gate run."""
+
+DISPATCH = "gate pr 9 dispatch"
+"""The name the gate gives its dispatched run for pull request 9 (`run-name`, `ci_github.dispatch_name`)."""
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress", "waiting"])
+def test_the_platform_s_own_dispatch_in_flight_after_the_label_is_no_due_start(status: str) -> None:
+    """Review 1 of #1145 at fce60ec3: `github.update_pull_request` added `ci` after the Review 1 comment and dispatched
+    the gate (`pull_update.start_gate`); while that run is queued or running it has not dispatched the light checks
+    yet, so the controller starts no second gate - also when other pull requests' dispatches have ended."""
+    actions = Actions()
+    actions.events = [labeled("2026-12-14T12:05:00Z")]
+    actions.dispatch_runs = [run("gate pr 90 dispatch"), run(DISPATCH, status), run("gate pr 8 dispatch", status)]
+    assert due(actions) is False
+
+
+def test_the_platform_s_own_dispatch_ended_without_light_runs_makes_the_gate_due() -> None:
+    """Once the dispatched run has ended and the light workflows still have no run on the head (the caller asked
+    `gate_started` first), the gate is due; a later dispatch still in flight holds it again."""
+    actions = Actions()
+    actions.events = [labeled("2026-12-14T12:05:00Z")]
+    actions.dispatch_runs = [run(DISPATCH), run("gate pr 90 dispatch", "in_progress")]
+    assert due(actions) is True
+    actions.dispatch_runs = [run(DISPATCH, "queued"), run(DISPATCH)]  # the label was set again and started a new one
+    assert due(actions) is False
+
+
+def test_dispatched_runs_are_paged_until_a_page_is_not_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(ci_github, "RUNS_PAGE", 3)
+    actions = Actions()
+    actions.events = [labeled("2026-12-14T12:05:00Z")]
+    actions.dispatch_runs = [run(DISPATCH), *(run(f"gate pr {number} dispatch") for number in range(30, 34))]
+    actions.dispatch_runs.append(run(DISPATCH, "in_progress"))  # on the second page, behind an ended one
+    assert due(actions) is False
+    pages = [asked for asked in actions.asked if "ci-after-review-1.yml" in asked]
+    assert len(pages) == 3  # two full pages, then an empty one
+    assert all("event=workflow_dispatch" in page for page in pages)
+
+
+def test_a_repository_without_the_gate_is_due_after_the_label() -> None:
+    actions = Actions()
+    actions.events = [labeled("2026-12-14T12:05:00Z")]
+    actions.gate_runs = None
+    assert due(actions) is True
 
 
 @pytest.mark.parametrize("draft", [True, False])
@@ -369,6 +425,7 @@ def test_the_gate_names_its_run_after_the_pull_request_and_the_comment() -> None
     assert "format('gate pr {0} comment {1}', github.event.issue.number, github.event.comment.id)" in text
     assert "format('gate pr {0} dispatch', inputs.pr)" in text
     assert ci_github.run_name(9, 1) == OWN
+    assert ci_github.dispatch_name(9) == DISPATCH
 
 
 def started(actions: Actions) -> bool:

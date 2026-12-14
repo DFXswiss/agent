@@ -15,11 +15,13 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    after the comment, which no workflow trigger sees, and for a comment whose spaced JSON the gate's job condition
    skipped. It is not started when a light workflow has a run on the head already (`AppGitHub.gate_started`: the
    gate dispatched them), and only when the comment's own gate cannot have started them (`AppGitHub.gate_due`: the
-   label `ci` came after the Review 1 comment, or the gate's own run of that comment, named `gate pr <n> comment
-   <id>`, has ended without a dispatch; not listed yet: not due),
+   label `ci` came after the Review 1 comment and no dispatched run of the gate since it, named `gate pr <n>
+   dispatch`, is still queued or running, or the gate's own run of that comment, named `gate pr <n> comment <id>`, has
+   ended without a dispatch; not listed yet: not due),
    so never in the window between the comment and the dispatch of its gate - also not for the platform's own Review 1,
-   whose label comes right before the comment. A repository without the gate answers `404` (`absent`); every outcome
-   is logged (`ci.gate`).
+   whose label comes right before the comment, nor while the platform's own start of the gate after it added the
+   label (`pull_update.start_gate`) has not dispatched yet. A repository without the gate answers `404` (`absent`);
+   every outcome is logged (`ci.gate`).
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited when it is refused (`ci.job` `refused` under the repository's fixed task,
@@ -1328,8 +1330,9 @@ class Controller:
         current head has the defect-free Review 1 comment the A38 guard counts (`first_review`), once per pull request
         and head (`gated`, kept in the ledger). It is not started when a light workflow has a run on the head already
         (`gate_started`: the gate dispatched them), and only when the comment's own gate cannot have started them
-        (`gate_due`: the label `ci` came after the Review 1 comment, or the gate's own run of that comment ended
-        without a dispatch) - never in the window between the comment and the dispatch of its gate. For a head the
+        (`gate_due`: the label `ci` came after the Review 1 comment and no dispatched run of the gate since it is
+        still queued or running, or the gate's own run of that comment ended without a dispatch) - never in the window
+        between the comment, or the platform's own start after the label, and the dispatch of its gate. For a head the
         controller follows, its own finding of the Review 1 comment counts (`Head.reviewed`); GitHub is read at most
         once per `poll_seconds` per head while the gate is not due."""
         key = (repository.key, pull.number, pull.head_sha)
