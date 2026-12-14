@@ -15,8 +15,9 @@ Additive contract change (ADR-027 section 3); the web client comes with the hub.
   not carry them).
   - `assignee_id`: the responsible person a member set for the link by hand, or null; null means the responsible person
     of its task.
-  - `stale`: whether the link is older than 24 hours by the hub's clock (`created_at`, the time the link was made: for
-    a pull request a session opened, the time it was opened).
+  - `stale`: whether the link is still open (no outcome and no kept watch state `merged` or `closed`, as the open list)
+    and older than 24 hours by the hub's clock (`created_at`, the time the link was made: for a pull request a session
+    opened, the time it was opened); an ended pull request is never flagged.
     The hub decides the age, so the client's filter, sort and counter draw no line of their own (rule E-58).
 - The first page of a workgroup's open list (`state=open`, no `task`, no `cursor`) adds `counts` over every link the
   hub keeps as open, not only the page's: `open`, `conflict` (kept watch state `conflict`), `untold` (past the bound of

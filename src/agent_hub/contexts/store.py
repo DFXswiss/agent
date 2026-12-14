@@ -893,7 +893,7 @@ def list_links(
                 "untold": untold.get((row[0], row[1])),
                 "auto_merge": merges[(row[0], row[1])],
                 "assignee_id": None if row[9] is None else str(row[9]),
-                "stale": row[6] <= now - STALE_AFTER,
+                "stale": _stale(row, found.get((row[0], row[1])), now),
                 **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
             }
             for row in rows[:limit]
@@ -904,6 +904,13 @@ def list_links(
     if counting:
         answer["counts"] = open_counts(every, found, untold, merges, now=now)
     return answer
+
+
+def _stale(row: Any, kept: dict[str, Any] | None, now: datetime) -> bool:
+    """Whether a link is older than 24 hours and still open (`stale` of a row): no outcome and no kept watch state
+    `merged` or `closed` - the hub's open filter (`OPEN_FILTER`) -, so an ended pull request is never flagged."""
+    ended = row[7] is not None or (kept or {}).get("state") in ("merged", "closed")
+    return not ended and row[6] <= now - STALE_AFTER
 
 
 def _open_links(connection: Connection, wg_id: UUID) -> list[Any]:

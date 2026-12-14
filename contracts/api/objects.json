@@ -4807,7 +4807,7 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is older than 24 hours (the hub decides the age; an open pull request should not be)"
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4888,7 +4888,7 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is older than 24 hours (the hub decides the age; an open pull request should not be)"
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [
@@ -4962,7 +4962,7 @@
             },
             "stale": {
               "type": "boolean",
-              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is older than 24 hours (the hub decides the age; an open pull request should not be)"
+              "description": "contracts/changes/PR-AGE-RESPONSIBLE.md: only in the list - the link is still open (no outcome, no kept state merged or closed) and older than 24 hours (the hub decides the age; an open pull request should not be); an ended one is never flagged"
             }
           },
           "required": [

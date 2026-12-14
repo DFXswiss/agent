@@ -29,6 +29,8 @@ import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, useLinks } from
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { sameValue } from '../members/lists';
+import { personName } from '../../names/names';
+import { useDirectory, useOrgView } from '../tasks/hooks';
 import { usePeople } from '../tasks/tickets';
 import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 
@@ -49,6 +51,8 @@ function All({ scope }: { readonly scope: PullsScope }) {
   const { list, items } = links;
   const me = useStore((state) => state.me.userId, app.store);
   const people = usePeople(org);
+  const { state: log } = useOrgView(org);
+  const directory = useDirectory(org, log !== null);
   const [personFilter] = useQueryParam('person');
   const [age] = useQueryParam('age');
   const [stateFilter] = useQueryParam('state');
@@ -101,6 +105,11 @@ function All({ scope }: { readonly scope: PullsScope }) {
           { value: 'mine', label: t('pulls.filter.person.mine') },
           { value: 'nobody', label: t('pulls.filter.person.nobody') },
           ...people.map((person) => ({ value: person.id, label: person.name })),
+          // a person in the address who is no option (left the organization, or the log is not read yet) is named as
+          // the rows name them, never shown as an ID (C9, Review 2)
+          ...(['', 'mine', 'nobody'].includes(personFilter) || people.some((person) => person.id === personFilter)
+            ? []
+            : [{ value: personFilter, label: personName(t, directory, personFilter) }]),
         ],
       },
       {
@@ -114,7 +123,7 @@ function All({ scope }: { readonly scope: PullsScope }) {
         options: AUTO_FILTERS.map((value) => ({ value, label: t(`pulls.filter.auto.${value}`) })),
       },
     ],
-    [t, people],
+    [t, people, personFilter, directory],
   );
   const sorts = useMemo(
     (): SortDef<LinkEntry>[] => [

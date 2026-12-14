@@ -510,9 +510,13 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     # `auto_merge` (ADR-695 section 10 point 7)
     watched = [{**item, "watch": None, "untold": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
     # the list adds the link's own responsible person and its age flag by the hub's clock (PR-AGE-RESPONSIBLE); the
-    # shared fixture keeps the form without them, which the clients read as an older hub's
+    # shared fixture keeps the form without them, which the clients read as an older hub's; only an open link (no
+    # outcome) is ever flagged as old (Review 2)
     old = checkpoints.outbox.hub.clock() - STALE_AFTER
-    listed = [{**item, "assignee_id": None, "stale": parse_time(item["created_at"]) <= old} for item in watched]
+    listed = [
+        {**item, "assignee_id": None, "stale": item["outcome"] is None and parse_time(item["created_at"]) <= old}
+        for item in watched
+    ]
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
     assert (status, page) == (200, {"items": listed, "next_cursor": None, "titles": {task: None}})
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
@@ -577,8 +581,10 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
     for tag in tags:
         assert link(checkpoints, task, tag=tag, sealed=sealed(task, f"user:{scene.writer.id}", tag=tag))[0] == 201
         hub.clock.advance(1)  # one second between the links: their order
-    # `old` is made exactly 24 hours older (a day of the hub's clock would end the browser session of the test)
-    desk.execute("UPDATE hub.pr_link SET created_at = created_at - %s WHERE tag = %s", STALE_AFTER, old)
+    # `old` and `ended` are made exactly 24 hours older (a day of the hub's clock would end the browser session of the
+    # test); `ended` is merged, so it is never flagged as old (Review 2)
+    for tag in (old, ended):
+        desk.execute("UPDATE hub.pr_link SET created_at = created_at - %s WHERE tag = %s", STALE_AFTER, tag)
     desk.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at,"
         " conflict_since) VALUES (%s, 1, %s, 'conflict', %s, now(), now(), now())",
@@ -620,6 +626,9 @@ def test_the_open_list_counts_every_open_link_and_marks_the_old_ones(checkpoints
         found = error(scene.reader.browser.get(links(checkpoints), params=query))[1]
         assert "counts" not in found
         assert all(isinstance(item["stale"], bool) and "assignee_id" in item for item in found["items"])
+    # the list of every link (as a task's list) holds the merged one too: old, but not flagged
+    found = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))[1]["items"]
+    assert {item["tag"]: item["stale"] for item in found} == {fresh: False, conflict: False, old: True, ended: False}
 
 
 def assignee(checkpoints: Checkpoints, value: str | None, client: Any = None, tag: str = TAG) -> tuple[int, Any]:
