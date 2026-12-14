@@ -2084,6 +2084,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   A key number tells how far its topic's numbering has run (ADR-906 §12, invariant 2).
   The name of an own type and the key prefix of a topic are sealed events (`type.profile`, `topic.key`) and never reach the hub in clear
   - Purpose: enforcing the hierarchy, the progress of children, numbering keys for every writer, resolving a key to its task, filters
+- Data: Time logging and estimates (ADR-906 §9): per work log of a task (`hub.work_log`) whose work it is, from when and how many seconds, who wrote it when, who voided it when and which log it replaced; a task's original and remaining estimate in seconds (`task.estimate_seconds`, `task.remaining_seconds`);
+  the audit rows `task.worklog` and `task.worklog_void` with the remaining estimate before and after.
+  Never the note of a log: it stays sealed in the workgroup event `task.worklog`
+  - Purpose: the time spent on a task and the sums over its children, the order and the query of a list by an estimate or the time spent, who may correct or void which log
 - Data: Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail)
   - Purpose: scheduling, the platform overview, audit `device.pause`/`device.resume`
 - Data: Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256).

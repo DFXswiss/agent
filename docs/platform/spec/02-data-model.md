@@ -389,6 +389,9 @@ read three tables and no other: the columns of `task` (every field but two), the
 The list function
 `watchedBy` of WM-16a (ADR-906 §9) reads, beside those, the open rows of `task_watcher` with their task and the
 person's access to its workgroup (`wg_access`, `wg`, `org_member`); it adds no table, column or index either.
+The
+fields of the time of WM-16b (ADR-906 §9) read the two estimate columns of `task` and, for `time_spent`, the live rows
+of `work_log` (§2.4.8), summed once per task.
 
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
@@ -695,6 +698,38 @@ switch says (ADR-906 §12, invariants 6 and 10):
 
 The history triggers `issue_type_history`, `topic_type_history`, `task_key_history` and `task_history_tree` (watching
 `issue_type`, `type_id`, `parent_id`, `color`, `topic_id` of `task`) keep every overwritten value (§2.10).
+
+#### 2.4.8 Work logs and time estimates (WM-16b, ADR-906 §9)
+
+Migration `20261214072516_work_logs` (`-- requires: 20261212172315_issue_types`).
+IDs, numbers of seconds and times
+only; the note of a work log is the sealed workgroup event `task.worklog` (`ref` = the log's ID, 04-crypto.md §7).
+An
+organization, task or user ID has no foreign key (as in §2.4.6).
+Nothing is deleted: the writer role has `SELECT`,
+`INSERT`, `UPDATE` on `work_log`, and its trigger allows only the void.
+
+- Table: `work_log`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `task_id` uuid NOT NULL, `user_id` uuid NOT NULL (whose work), `started_at` timestamptz NOT NULL, `seconds` integer NOT NULL CHECK `work_log_seconds` 60 to 604800, `created_at` timestamptz NOT NULL, `created_by` uuid NOT NULL, `voided_at` timestamptz NULL, `voided_by` uuid NULL, `replaces_id` uuid NULL FK `work_log`;
+    CHECK `work_log_voided` (`voided_at` and `voided_by` set together), CHECK `work_log_void_after` (`voided_at` ≥ `created_at`), CHECK `work_log_not_itself` (`replaces_id` ≠ `id`); index `work_log_list` (`task_id`, `created_at` DESC, `id` DESC); index `work_log_live` (`task_id`) INCLUDE (`seconds`) WHERE `voided_at` IS NULL; unique index `work_log_replaces` (`replaces_id`) WHERE NOT NULL
+  - Notes: a log of work on a task: who, from when, how long, written by whom and when.
+    Never changed and never deleted: a correction voids it (`voided_at`, `voided_by`, once), an edit adds the log that names it in `replaces_id` (at most one per log); the trigger `work_log_kept` (BEFORE UPDATE OR DELETE, `ENABLE ALWAYS`) refuses every other change, for every writer.
+    No workgroup column: a log belongs to its task, whose workgroup never changes (ADR-906 §12 invariant 3).
+    The time spent on a task is the sum of its live logs (`voided_at` IS NULL), computed when it is read.
+    At most 2000 live logs per task (the route, under the task's row lock)
+
+`task` gains two columns: `estimate_seconds` integer NULL CHECK `task_estimate_seconds` 0 to 999999999 (the original
+estimate) and `remaining_seconds` integer NULL CHECK `task_remaining_seconds` 0 to 999999999 (the remaining estimate);
+NULL is no estimate, which every existing task takes without a rewrite of its row. 999999999 is
+`agent_hub.worklogs.store.ESTIMATE_MAX`, the one bound of the route, the contract `estimate_seconds` and the agent
+tool.
+Sums cannot overflow: a task's time spent is at most 2000 × 604800 = 1209600000 seconds, the sums over the at
+most 500 children of a parent stay below 2^53, and PostgreSQL sums an integer column as bigint.
+The history trigger
+`task_history_time` (watching `estimate_seconds`, `remaining_seconds`) keeps every overwritten estimate (§2.10),
+whichever writer overwrites it - the fields route, a work log that lowers the remaining estimate or a void that sets
+it.
+The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
 
 ### 2.5 Operations
 
@@ -1176,7 +1211,8 @@ w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a c
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
-an epic), `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
+an epic), `task` again (trigger `task_history_time`, w `estimate_seconds`, `remaining_seconds`: ADR-906 §9, also
+overwritten by a work log or a void that changes the remaining estimate, `20261214072516_work_logs`), `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
 
 **Pattern A – `<table>_removed`** (migration `20261210092541_removed_archives`) for `context_object`, `context_chunk`,
@@ -1237,7 +1273,8 @@ turns a delete of the previous hub code into nothing.
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`), `support_access`,
     `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;
-    `20261211180947_work_watchers`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`; every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
+    `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;
+    every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
     `0100_github_webhooks`), `child_prompt` (`accepted_at` or `refusal` set once, `0104_child_prompts`), `child_jobs` (`ended_at` set once, a new run adds a row, `0104_child_prompts`), `ci_handover` (the state only moves forward, `started_at`, the outcome and the cancel set once, every step of a device audited;
     `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once;
     `20261211141501_monitor`), `monitor_wake` (`delivered_at`, `delivered_by` or `cancelled_at` set once, `turn_session` with the delivery, `turn_ended_at` and `turn_end_reason` once, the order audited as `monitor.wake`; `20261211141501_monitor`, `20261212065926_monitor_turn_end`), `monitor_notice` (`delivered_at` and `delivered_by` set once, the delivery audited as `monitor.notice`;

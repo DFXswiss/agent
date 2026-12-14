@@ -182,7 +182,9 @@ TASK_COLUMNS = (
     " (SELECT CASE WHEN hub.task_level(p.issue_type, p.type_id) = 'epic' THEN p.id ELSE p.parent_id END"
     " FROM hub.task p WHERE p.id = t.parent_id),"
     " (SELECT jsonb_build_object('topic_id', k.topic_id, 'number', k.number) FROM hub.task_key k"
-    " WHERE k.task_id = t.id AND k.ended_at IS NULL)"
+    " WHERE k.task_id = t.id AND k.ended_at IS NULL),"
+    " t.estimate_seconds, t.remaining_seconds,"
+    " (SELECT COALESCE(sum(l.seconds), 0) FROM hub.work_log l WHERE l.task_id = t.id AND l.voided_at IS NULL)"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
@@ -195,7 +197,9 @@ without a pin runs as before and names none), and the task's own status, resolut
 change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while the feature `work_management` is on,
 `bind`), and its type, own type, parent, colour, epic and current key (ADR-906 section 2; `issue_type`, `type_id`,
 `parent_id`, `color`, `epic_id` - derived from the parents when the row is read, stored nowhere - and
-`key {topic_id, number}`, null without a key; likewise only while the feature is on)."""
+`key {topic_id, number}`, null without a key; likewise only while the feature is on), and its time (ADR-906 section 9;
+`time {original, remaining, spent}`: the two estimates in seconds, null without one, and the time spent - the sum of
+the task's live work logs, `agent_hub.worklogs.store`; likewise only while the feature is on)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -345,7 +349,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     base = len(TASK_FIELDS)
     device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
     combination, status, resolution, status_at = row[base + 8 : base + 12]
-    issue_type, type_id, parent, color, epic, key = row[base + 12 :]
+    issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 :]
     if combination is not None:
         found["combination"] = combination
     if device is not None:
@@ -367,6 +371,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
         found["status_at"] = as_json(status_at)
         found["issue_type"], found["type_id"], found["parent_id"] = issue_type, as_json(type_id), as_json(parent)
         found["color"], found["epic_id"], found["key"] = color, as_json(epic), key
+        found["time"] = {"original": original, "remaining": remaining, "spent": int(spent)}
     return found
 
 
