@@ -110,6 +110,7 @@ An old device setting (`WORKVM_MAX_SIZE`) and, during the transition, a check of
 - class M5: `standard` = 4, `large` = 8, `xlarge` = 16.
 
 This repository's checks keep their names in this pull request; its CI device is of class M5, so `xlarge` stays 16 cores (D10).
+Note of 2026-12-14: since #1173 the checks name `cpus` (`platform` 8, `legacy` 8, `static` 4, `web` 8), sizes every class offers ([E-78](../KONZEPT.md#e-78)).
 Reason: stored records and device files written before this change must stay readable with what they had, and a translated name gives the nearest size its class allows.
 
 ### D5 - The session VM takes the cores of its workgroup
@@ -156,8 +157,8 @@ Reason: they are requested by the platform for itself, and naming N there makes 
 Every check of `.agent/ci.json` names `cpus`, a size of the table of the class of the device that runs it.
 During the transition a check may still name a former size `size`: the runner reads it by the `legacy_names` of its device's class (class M6: `standard` 4, `large` 8, `xlarge` 12; class M5: `standard` 4, `large` 8, `xlarge` 16), and the controller logs a deprecation notice for it (`ci.definition_deprecated`).
 A check names cores that the class of the device running the CI offers: a refused size names that class and its sizes (`cores not offered on class M5: 12 (offered: 1, 2, 4, 8, 16)`), while the fixed sentence of D2 stays the offer of the class sold.
-This repository's CI device is of class M5, so its checks name sizes of M5.
-This repository's own `.agent/ci.json` keeps its former names in this pull request (on M5 `xlarge` is 16); pull request #1173 switches it to `platform` 16, `legacy` 8, `static` 4, `web` 8.
+This repository's own `.agent/ci.json` keeps its former names in this pull request (on M5 `xlarge` is 16).
+Note of 2026-12-14: pull request #1173 switches it to `platform` 8, `legacy` 8, `static` 4, `web` 8, sizes every class offers, so every check runs on any runner device ([E-78](../KONZEPT.md#e-78)).
 The CI controller's keys are `cpus` and `build_cpus`; old names in a device's controller file are translated with a warning (D4).
 The RAM of a handover is 2048·N MiB, and the hub's memory hint `HINT_MIB` is 24576 (the largest package).
 Reason: a CI run is treated like every other VM („CI Läufe für Github wird alles identisch behandelt“).
@@ -253,7 +254,7 @@ The input stays the same in every class: the number of cores N, a size of the cl
 
 - **Class M6** is everything D1 to D14 say: sizes 1, 2, 4, 8 and 12, 2 GiB RAM per core (the 12-core size gets all the RAM of the device's VM budget, D3), 15 GiB disk per core (15, 30, 60, 120, 180 GiB), 0.072 USD per package and hour.
   It is the only class sold to other teams and the only one on the public route and page, in the offers, the calculator and the price list.
-  It is sold without handing out more cores than a device has.
+  It is to be sold without handing out more cores than a device has; that is decided, not built: the device admission counts RAM and disk, not cores, and this change leaves it as it is ("What stays open").
 - **Class M5** is the operator's own devices: a MacBook Pro M5 Max with 18 cores and about 124 GiB for VMs, and two Mac Studio M5 Ultra with 36 cores each and about 232 and 488 GiB.
   Class M5 is never charged, never offered to another organization, has no customer price and is not on the public route or page.
 
@@ -276,7 +277,7 @@ Each point with its reason:
    Reason: today's 50, 100 and 200 GiB stay; 25 GiB is the smallest disk a VM works with, which is being verified.
 6. Session VMs on M5 have 4 cores and 8 GiB.
    Reason: the same RAM as now; sessions use about 245 of the 49'932 reserved core-hours.
-7. Deliberately different from M6: class M5 is handed out several times over as today, never charged, not offered to others or on the page, and valued at market prices; M6 is sold without handing out more cores than a device has.
+7. Deliberately different from M6: class M5 is handed out several times over as today, never charged, not offered to others or on the page, and valued at market prices; M6 is to be sold without handing out more cores than a device has (decided, not built: "What stays open").
    Reason: the operator's devices must hold no fewer VMs than today (below), and nothing of M5 is sold.
 8. The heavy backend test keeps a place without change: 16 cores on M5; on M6 it runs with 12 cores and 28 GiB.
 
@@ -364,7 +365,7 @@ The guest tools change with the runner, because the guest is part of the runner'
 - [ADR-080](080-test-runs-as-operations.md): `test.run` takes `cpus` instead of `size` (D1, D8).
 - [ADR-062](062-prepaid-credit-and-usage-billing.md): runtime is priced per package and hour (D11).
 - [ADR-085](085-browser-as-platform-operation.md): the browser VM is requested with 4 cores (D9).
-- [ADR-817](817-ci-never-queues-for-hours.md): the checks name `cpus` of the CI device's class, former names are read by its `legacy_names` during the transition (D10; on this repository's M5 device the `platform` check keeps 16 cores).
+- [ADR-817](817-ci-never-queues-for-hours.md): the checks name `cpus` of the CI device's class, former names are read by its `legacy_names` during the transition (D10; this repository's checks name sizes every class offers, `platform` 8, E-78).
 - [ADR-1010](1010-cost-monitoring.md): the rate of a VM hour is packages × `per_package_hour` for a price list in the new format (D11).
 - [ADR-059](059-work-vm-on-request.md): the implicit start has no standard size (D8).
 - [ADR-538](538-a-runner-is-only-hardware.md) and [ADR-820](820-a-device-decides-nothing.md): the device cap is `WORKVM_MAX_CPUS` (D7).
@@ -387,6 +388,11 @@ Not built, each a follow-up:
   The runner creates it with 2 GiB per core (24 GiB) and admits it like every other VM (RAM admission and disk-sum check), so it can start next to other VMs and others can start next to it.
   Giving it the whole VM budget needs an admission of its own - the real-room floor of `vm.capacity` counts the host's measured use and its reserve, so a VM of the whole budget would never be admitted - and a rule that nothing else starts beside it; both change the device's admission, which this change leaves as it is (D7).
   So the public route `GET /v1/public/vm-offers` states 24 GiB (2 GiB per core) for 12 cores, what a VM gets today; the RAM of the device's VM budget for 12 cores (the promise of D3) comes to the route with that follow-up, never before the runner delivers it.
+- **A device of class M6 may still hand out more cores than it has.**
+  D15 decides that M6 is sold without handing out more cores than a device has; the device admission counts RAM (with its reserve) and disk, not cores, and this change leaves it as it is (D7), so the VMs of an M6 device can together have more cores than the device.
+  Holding the cores needs a core count in the admission of every VM kind and its own refusal; that is the follow-up, until then the rule is decided, not built.
+- **A `VM_POOL_CPUS` that is no size of the device's class warns until the operator changes it.**
+  A value within 1 to 16 that no class table holds, or that the device's class lacks (16 on M6, 12 on M5), gives a pool of 4 cores and the warning `runner.config_size_replaced` at every start (D6), as for the former settings below.
 - **The runner itself does not refuse a new VM on a device without a class.**
   The hub names such a device `vm_class` null and places no session on it; the runner keeps the class it had (`runner.vm_class unknown`), so a work VM, test run or CI check that a session already on it asks for, or a CI check of its own controller, is still sized by that class.
 - **The CLI and the web offer only the sizes of the class sold.**

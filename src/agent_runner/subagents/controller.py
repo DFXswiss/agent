@@ -232,8 +232,8 @@ def child_desired(
     required model (ADR-641 section 2: every session of the task runs it, also a subagent that names none, while
     that setting is null), or the owner's default as a preference. Only without any of them - an answer that names
     no model - it is the model its parent runs on, a preference. The access preference only fills the entry: the
-    parent's recorded access. `vm_cpus` is the size of a new VM of the child: the hub's `vm_cpus` of the entries of
-    its workgroup (`desired.workgroup_cpus`)."""
+    parent's recorded access. `vm_cpus` is the size of a new VM of the child: the hub's `child_vm_cpus` of the
+    registration answer, else its `vm_cpus` of the entries of its workgroup (`Subagents._child_cpus`)."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     model, required = orders.model_pref(decided, parent.model_id)
@@ -350,6 +350,13 @@ class Subagents:
 
     # -- start ---------------------------------------------------------------------------------------------------
 
+    def _child_cpus(self, child: str, wg_id: str) -> int | None:
+        """The size of a new VM of the child (ADR-1085): the hub's `child_vm_cpus` of the registration answer, else the
+        `vm_cpus` the device state names for the sessions of its workgroup; None when the hub named neither - the VM
+        manager then starts no new VM for it (`vm_start_failed` `vm_size_invalid`), never one of a guessed size."""
+        named = orders.remembered_cpus(self.env.context, child)
+        return named if named is not None else workgroup_cpus(self.env.desired, wg_id)
+
     async def start_child(self, ctx: OperationContext) -> dict[str, Any]:
         op, parent = ctx.operation, ctx.session
         child = op.child_session_id
@@ -373,9 +380,7 @@ class Subagents:
         order = orders.remembered(self.env.context, child)
         decided = orders.remembered_model(self.env.context, child)
         requested = ctx.params.get("model_id")
-        desired = child_desired(
-            parent, child, requested, order, decided, vm_cpus=workgroup_cpus(self.env.desired, parent.wg_id)
-        )
+        desired = child_desired(parent, child, requested, order, decided, vm_cpus=self._child_cpus(child, parent.wg_id))
         if decided is None and not (isinstance(requested, str) and requested):
             # no model of the registration answer is remembered, and the request names none: the model of the
             # child's entry when the device state lists it, never silently the parent's (`listed_model`)

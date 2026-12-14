@@ -73,22 +73,29 @@ def _pulls(repo: Repo, numbers: list[int]) -> list[dict[str, Any]]:
     return [{"number": number, "id": repo.pulls[number].id if number in repo.pulls else number} for number in numbers]
 
 
-def check_run(repo: Repo, run: CheckRun, action: str, at: int, pulls: list[int] | None = None) -> dict[str, Any]:
-    """`check_run` (`created`, `completed`, `rerequested`, `requested_action`)."""
-    return {
-        "action": action,
-        "check_run": {
-            "id": run.id,
-            "name": run.name,
-            "head_sha": run.head_sha,
-            "status": run.status,
-            "conclusion": run.conclusion,
-            "started_at": iso(at),
-            "completed_at": iso(at) if run.status == "completed" else None,
-            "pull_requests": _pulls(repo, pulls or []),
-        },
-        **repository(repo),
+def check_run(
+    repo: Repo,
+    run: CheckRun,
+    action: str,
+    at: int,
+    pulls: list[int] | None = None,
+    *,
+    suite_id: int | None = None,
+) -> dict[str, Any]:
+    """`check_run` (`created`, `completed`, `rerequested`, `requested_action`); `suite_id` adds its `check_suite`."""
+    item: dict[str, Any] = {
+        "id": run.id,
+        "name": run.name,
+        "head_sha": run.head_sha,
+        "status": run.status,
+        "conclusion": run.conclusion,
+        "started_at": iso(at),
+        "completed_at": iso(at) if run.status == "completed" else None,
+        "pull_requests": _pulls(repo, pulls or []),
     }
+    if suite_id is not None:
+        item["check_suite"] = {"id": suite_id}
+    return {"action": action, "check_run": item, **repository(repo)}
 
 
 def check_suite(
