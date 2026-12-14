@@ -21,8 +21,13 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   chain is never entered again from `resuming`), so the window finds its pane and the idle suspension takes it again
   once nobody is on it - also when the window closed before the agent was ready;
   `failed` (only with a reason a guest can know, `GUEST_FAILURES`) also writes a `session.status` event
-  (`events.fail`); `prompt_refused` writes the audit `session.prompt_refused`; then the observers of
-  `session_state.py:OBSERVERS`.
+  (`events.fail`) - except a report that the agent is gone (`AGENT_GONE`) about a session the runner holds
+  `suspended`: such a session has no agent on purpose, and the report is stale - the runner suspended it while its VM
+  was stopped (`service.vms_stopped`, reason `device_restart`), so the guest never heard of it, and when the VM ran
+  again its restarted control process found the session still `idle` without a pane (2026-12-14); the runner keeps
+  its own recorded state, logs `stale_failure`, and the session's next prompt takes the resume path
+  (`prompts.resume`) like that of any suspended session; `prompt_refused` writes the
+  audit `session.prompt_refused`; then the observers of `session_state.py:OBSERVERS`.
 - `session.output`, `session.tool`, `session.hook`, `session.file`: device event of the same kind (wg scope, the
   session's task and session in the header, the record's time when it is a valid contract time), sealed at the first
   push with the current epoch key of the workgroup and the device key (`sync.seal`); size limit of E8 (a tool or
@@ -117,6 +122,10 @@ GUEST_FAILURES = frozenset(
         "hook_unavailable",
     }
 )
+AGENT_GONE = frozenset({"agent_exited", "agent_start_failed", "oom", "sandbox_failed"})
+"""The failure reasons with which a guest reports that a session's agent is gone (`agent_guest.sessions._ended`): a
+`suspended` session has no agent on purpose, so such a report about it is stale and is not applied (module
+docstring)."""
 # The codes of the guest journal's `guest.error` record (contracts/guest/journal/record.json, body_guest_error).
 GUEST_ERROR_CODES = frozenset(
     {
@@ -337,6 +346,13 @@ async def _apply_state(journal: Any, conn: AsyncConnection[Any], session: LocalS
             # the turn ended: it is never cut (ADR-631 section 6), only the next one that begins
             moves_of(journal.env.context).turns.pop(session.id, None)
         outbox = journal.env.outbox
+        if target == "failed" and session.state == "suspended" and reason in AGENT_GONE:
+            # the runner suspended the session while its VM was stopped (`service.vms_stopped`), so the guest never
+            # heard of it: its report that the agent's pane is gone after the VM ran again is stale (module docstring)
+            journal.env.log(
+                f"runner.journal stale_failure vm_id={journal.vm.id} session_id={session.id} reason={reason}"
+            )
+            return
         if target == "failed":
             assert reason is not None
             report = reports_restore(journal.env)
