@@ -87,7 +87,9 @@ SUMMARY: LiteralString = (
     " c.open - x.open, c.draft - x.draft, c.conflict - x.conflict, c.red - x.red, c.merge_ready - x.merge_ready,"
     " c.superseded - x.superseded, c.release - x.release, b.branches, x.ignored"
     " FROM hub.core_repo r"
-    " CROSS JOIN LATERAL (SELECT " + COUNT_COLUMNS + " FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') c"
+    " CROSS JOIN LATERAL (SELECT "
+    + COUNT_COLUMNS
+    + " FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') c"
     " CROSS JOIN LATERAL (SELECT " + COUNT_COLUMNS + ", count(*) AS ignored"
     " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
     " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.repo_id = r.id AND p.state = 'open') x"

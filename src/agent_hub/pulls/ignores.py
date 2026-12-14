@@ -95,8 +95,7 @@ def add(connection: Any, org: UUID, user: UUID, repo: str, number: int, *, now: 
         raise HubError("quota_exceeded")
     ignore_id = UUID(uuid7(int(now.timestamp() * 1000)))
     connection.execute(
-        "INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)"
-        " VALUES (%s, %s, %s, %s, %s)",
+        "INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at) VALUES (%s, %s, %s, %s, %s)",
         (ignore_id, org, user, pull_id, now),
     )
     return Ignored(ignore_id, pull_id, True)
