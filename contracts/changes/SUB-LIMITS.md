@@ -11,7 +11,7 @@ The hub keeps every limit it made of a subscription and every observation of a s
 - New `api/subscription-limits.request.json` (`cursor`) and `api/subscription-limits.response.json` (`subscription_id`, `primary`, `version`, `at`, `limits`, `next_cursor`).
 - A page holds at most 50 limits; `next_cursor` asks for the older ones and is null on the last page.
 - Each limit names its `kind`, `at`, `until`, `model`, `reason`, the record version it was made for (`identity`) and the `status` of the observation that made it.
-- The status is that of the observation of the same session and access at the same time, kept in the same call as the limit; a refusal of the runner's own check (`runner_refused`) has none.
+- The status is that of a refusal of the same session and access at the same time, kept in the same push as the limit, the one whose effect is the limit's kind first; a `success` row of the same push is never taken, and a refusal of the runner's own check (`runner_refused`) has none.
 - The provider's error text is stored nowhere and is not part of the answer.
 - `end` names what ended the limit (`until`, `reading`, `success`, `version`) and when; it is null while the limit holds.
 - An end by a new version of the record has a time only while the record's version is the next one after the limit's; an older step of the version has none.

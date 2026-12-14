@@ -11,11 +11,12 @@ for the owner of a subscription record, newest first (`at`, then the limit's ID)
 - per limit its `kind` (`blocked`, `exhausted`, `deferred`, `refused_model`, `runner_refused`), `at`, `until`, the
   `model` of a `refused_model`, the `reason` (the runner's reason of a `runner_refused`, `retry_after` of a mark from a
   provider's wait), the record version it was made for (`identity`; a limit of the primary record names none), and the
-  `status` of the observation that made it (`401`, `403`, `429`, `402`, `model_not_in_plan`): the observation of the
-  same session and access at the same `at`, kept in the same call (`received_at` equals the limit's `created_at`,
-  `limits.observe`), so the join is exact and nothing new is stored. A `runner_refused` limit has no observation (the
-  runner's own check, `limits.refuse`): its `status` is null. The provider's own error text is stored nowhere (the
-  gateway passes on the status only), so none is shown;
+  `status` of the observation that made it (`401`, `403`, `429`, `402`, `model_not_in_plan`): a refusal of the same
+  session and access at the same `at`, kept in the same push (`received_at` equals the limit's `created_at`,
+  `limits.observe`), the one whose effect is the limit's kind first; nothing new is stored. The same push may keep a
+  `success` row of the session (`limits.success`) with the same times: it made no limit and is never taken. A
+  `runner_refused` limit has no observation (the runner's own check, `limits.refuse`): its `status` is null. The
+  provider's own error text is stored nowhere (the gateway passes on the status only), so none is shown;
 - the session that made it with its task, and - as `by_session` of `GET /v1/me/subscriptions/usage` (ADR-103 section
   5) - `readable`, the session's workgroup and organization and the device only when the caller reads that workgroup;
 - `end`: what ended it (`end_of`), null while it holds.
@@ -53,8 +54,9 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _LIMITS = (
     "SELECT l.id, l.kind, l.at, l.until, l.ended_at, l.ended_by, l.model, l.reason, l.identity,"
     " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id FROM hub.access_limit l"
-    " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE x.session_id = l.session_id"
-    " AND x.access_key = l.access_key AND x.at = l.at AND x.received_at = l.created_at"
+    " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE l.kind <> 'runner_refused'"
+    " AND x.session_id = l.session_id AND x.access_key = l.access_key AND x.at = l.at"
+    " AND x.received_at = l.created_at AND x.status <> 'success'"
     " ORDER BY (x.effect = l.kind) DESC, x.id LIMIT 1) o ON true"
     " LEFT JOIN hub.session s ON s.id = l.session_id"
     " WHERE l.access_key = %(key)s AND (%(at)s::timestamptz IS NULL OR l.at < %(at)s"

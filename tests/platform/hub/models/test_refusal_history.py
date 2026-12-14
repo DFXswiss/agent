@@ -337,6 +337,74 @@ def test_a_block_of_the_primary_record_ends_with_its_new_version(keys: Keys) -> 
     assert item["task_id"] is not None
 
 
+def _seen(keys: Keys, session: str, key: str, status: str, *, effect: str, at: datetime) -> None:
+    """An observation of `session` on `key` at `at`, received at `at`, with an ID older than every one the hub's
+    writers make (so it comes first wherever only the ID orders)."""
+    keys.execute(
+        "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, effect, at,"
+        " received_at) VALUES (%s, %s, 1, %s, %s, %s, %s, %s, %s, %s)",
+        uuid7(0),
+        session,
+        keys.org,
+        keys.device.id,
+        key,
+        status,
+        effect,
+        at,
+        at,
+    )
+
+
+def test_a_success_of_the_same_push_is_no_status(keys: Keys) -> None:
+    """One push has one hub time: an answered request (`limits.success`) and a refusal of the runner's own check
+    (`limits.refuse`) of the same session in one push keep a `success` row and a `runner_refused` limit with the same
+    times. The limit has no status, and a `success` row is never the status of a limit."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    placed, order = _placed(keys)
+    assert order == Order("subscription", SHARED, record)
+    _wait(keys, 120)
+    assert _observe(keys, placed, record, "429") == ["deferred"]  # an open streak the answered request ends
+    now = _wait(keys, 1)
+    refusal = Refused(
+        UUID(placed), _current(keys, placed)[0], UUID(keys.org), UUID(keys.device.id), "record_unreadable"
+    )
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.success(connection, UUID(placed), now) is True
+        assert limits.refuse(connection, refusal, now) is True
+    assert {item["kind"]: item["status"] for item in _history(keys, record)["limits"]} == {
+        "runner_refused": None,
+        "deferred": "429",
+    }
+    # the runner's own check has no observation at all: not even a refusal of the same session and times is its status
+    _seen(keys, placed, record, "401", effect="ignored", at=now)
+    assert [item["status"] for item in _history(keys, record)["limits"] if item["kind"] == "runner_refused"] == [None]
+    # a provider's long wait makes a mark of the kind `exhausted` that no observation has as its effect: a `success`
+    # row of the same session and times is not its status, though it comes first by its ID
+    waiting = _session(keys)
+    _wait(keys, 1)
+    assert _observe(keys, waiting, record, "429", retry_after=7200) == ["deferred", "exhausted"]
+    _seen(keys, waiting, record, "success", effect="success", at=_now(keys))
+    statuses = [(item["kind"], item["status"]) for item in _history(keys, record)["limits"][:2]]
+    assert sorted(statuses) == [("deferred", "429"), ("exhausted", "429")]
+
+
+def test_the_status_is_the_refusal_that_made_the_limit(keys: Keys) -> None:
+    """Of the observations of the limit's session and time, the one of the limit's access whose effect is the limit's
+    kind is the status: another observation of the same times without that effect, and one of another access, come
+    first by their IDs and are not taken."""
+    writer = keys.bill.scene.writer.id
+    record, other = _further(keys, writer, 20, fetched=_now(keys)), _further(keys, writer, 25, fetched=_now(keys))
+    session = _session(keys)
+    _wait(keys, 300)
+    assert _observe(keys, session, record, "401") == ["blocked"]
+    blocked_at = _now(keys)
+    _seen(keys, session, record, "429", effect="ignored", at=blocked_at)
+    _seen(keys, session, other, "403", effect="blocked", at=blocked_at)
+    [item] = _history(keys, record)["limits"]
+    assert (item["kind"], item["status"]) == ("blocked", "401")
+
+
 def _stored(keys: Keys, record: str) -> list[str | None]:
     """The column `hub.access_limit.ended_by` of every limit of a record, oldest first."""
     rows = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s ORDER BY at, id", record)
