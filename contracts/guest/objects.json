@@ -6,7 +6,7 @@
   "$defs": {
     "claude_session_id": {
       "type": "string",
-      "description": "Claude Code session ID (UUID of any version)",
+      "description": "Claude Code session ID, or the thread ID of the second agent program codex-app-server (ADR-1027) (UUID of any version)",
       "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
     },
     "boot_id": {

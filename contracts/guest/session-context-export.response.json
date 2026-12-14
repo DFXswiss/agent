@@ -13,8 +13,10 @@
     "agent_kind": {
       "type": "string",
       "enum": [
-        "claude-code"
-      ]
+        "claude-code",
+        "codex-app-server"
+      ],
+      "description": "the agent program whose conversation the archive holds (ADR-1027): claude-code, or codex-app-server, whose conversation is its thread's rollout file"
     },
     "agent_version": {
       "type": "string",
@@ -48,7 +50,7 @@
       },
       "minItems": 1,
       "maxItems": 100000,
-      "description": "exported transcript paths relative to the session's home/.claude (sorted)"
+      "description": "exported transcript paths relative to the session's home/.claude, for agent_kind codex-app-server relative to the program's state directory (sessions/YYYY/MM/DD/rollout-...-<thread>.jsonl) (sorted)"
     },
     "workspace": {
       "type": "string",

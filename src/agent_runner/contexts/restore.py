@@ -51,8 +51,9 @@ decisions/KOR-33.md, review KOR-33 nos. 1, 3, 6, 10, 16-18, 20 and 22). Replaces
    checkpoint the hub holds or an older one (`refused_object`) - unless the cache holds a checkpoint of the session
    itself or of its source that the hub does not hold (upload pending or refused) and, when this device has the
    refused one as well, that is newer than it: that one is restored.
-4. `compatible`: `agent_kind` must be Claude Code and the target VM's Claude Code at least the highest `version` of
-   the transcript lines (spike KOR-33).
+4. `compatible`: `agent_kind` must be the restoring session's program (its request's `agent_program`, absent: Claude
+   Code; the second program `codex-app-server` since the owner's decision of 2026-12-14, ADR-1027) and, for Claude
+   Code, the target VM's Claude Code at least the highest `version` of the transcript lines (spike KOR-33).
 5. **What git holds** (HOT-37, ADR-111 section 1): an archive with `git.json` is expanded first
    (`gitpart.expand`): the committed files of each named repository come from the device's encrypted copies; a
    repository with a copy the device does not hold or cannot read is left `pending` - the archive's changes go to
@@ -315,13 +316,18 @@ def choose(candidates: list[Candidate]) -> Candidate | None:
     return best
 
 
-def compatible(context: archive.Context, target_version: str | None) -> bool:
-    """The version rule (spike KOR-33, decisions/KOR-33.md): the same agent kind, and the target VM's Claude Code is
-    at least the highest version written into the transcript (an older one may not read newer entries; older and
-    newer versions otherwise resume each other). An unknown target version or a transcript without versions does
-    not block the restore."""
-    if context.agent_kind != archive.AGENT_KIND:
+def compatible(context: archive.Context, target_version: str | None, program: str | None = None) -> bool:
+    """The version rule (spike KOR-33, decisions/KOR-33.md): the agent kind of the restoring session's program
+    (`program`, the request's `agent_program`; absent: the first program) - a checkpoint is never restored into a
+    session of another program -, and for the first program the target VM's Claude Code is at least the highest
+    version written into the transcript (an older one may not read newer entries; older and newer versions otherwise
+    resume each other). An unknown target version or a transcript without versions does not block the restore. The
+    second program's version is the one its golden attests (`agent_guest.codex_runtime.load_capability`): no rule of
+    the transcript applies (ADR-1027, the owner's decision of 2026-12-14)."""
+    if context.agent_kind != (program or archive.AGENT_KIND):
         return False
+    if context.agent_kind != archive.AGENT_KIND:
+        return True
     target = archive.version_key(target_version)
     return context.max_version is None or target is None or target >= context.max_version
 
@@ -401,6 +407,8 @@ class Restorer:
     def __init__(self, env: ContextEnv) -> None:
         self.env = env
         self.deadline = 0.0
+        # the agent program of the restoring session (`agent_program` of its request, None: the first program)
+        self.program: str | None = None
 
     # -- the amender ---------------------------------------------------------------------------------------------
 
@@ -411,6 +419,8 @@ class Restorer:
             return None
         env = self.env
         self.deadline = env.clock() + env.wait_s
+        program = request.get("agent_program")
+        self.program = program if isinstance(program, str) else None
         entry = listed(env.sessions, session.id)
         try:
             ref = parse_ref(None if entry is None else entry.get("context"))
@@ -668,7 +678,7 @@ class Restorer:
                 raise RestoreFailed("context_invalid")
             async with env.sessions.transaction() as conn:
                 target = await records.agent_version(conn, session.vm_id)
-            if not compatible(context, target):
+            if not compatible(context, target, self.program):
                 raise RestoreFailed("version_incompatible")
             staged = tar
             if context.git:  # the files git holds come back from the device's copies (HOT-37)

@@ -34,7 +34,7 @@ import time
 import traceback
 from collections.abc import Callable, Generator, Iterable
 
-from agent_guest import contexts, fscrypt, sessions
+from agent_guest import codex_runtime, contexts, fscrypt, sessions
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.files import FilesError
@@ -75,15 +75,18 @@ def export_context(context: ControlContext, request: Request) -> Response:
     if task_id is None:
         raise HttpError("state_conflict")
     began = context.journal.clock.now()
+    # the second program's conversation is its thread's rollout, under the attested version of its golden (ADR-1027)
+    codex = manager.agent_kind(session.id) == "codex"
     try:
         stream = contexts.export_context(
             session,
             task_id=task_id,
-            agent_version=context.info.claude_version,
+            agent_version=codex_runtime.CAPABILITY if codex else context.info.claude_version,
             created_at=iso_ms(began),
             workspace_max=request.data["workspace_max_bytes"],
             transcript_max=request.data["transcript_max_bytes"],
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
+            agent_kind=contexts.CODEX_KIND if codex else contexts.AGENT_KIND,
         )
     except FilesError as error:
         if error.code == "state_conflict":
