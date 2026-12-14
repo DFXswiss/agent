@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-changes.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/changes response",
+  "description": "body of GET /v1/orgs/{org}/pulls/changes (03-api.md section 4.20, ADR-1137 section 7): the change feed of the core pull requests of the organization, oldest first by time and ID, at most 1000 per page, after the time `since` or after the change `after` (one of them)",
+  "type": "object",
+  "properties": {
+    "changes": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "repo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "alias": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_-]{0,31}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "opened",
+              "merged",
+              "closed",
+              "reopened",
+              "head",
+              "draft",
+              "mergeable",
+              "ci",
+              "review",
+              "class",
+              "comment",
+              "task"
+            ]
+          },
+          "from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "delivery",
+              "read",
+              "reconcile"
+            ]
+          },
+          "delivery_seq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "repo",
+          "alias",
+          "number",
+          "at",
+          "kind",
+          "from",
+          "to",
+          "cause",
+          "delivery_seq"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "more": {
+      "type": "boolean"
+    },
+    "next": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "changes",
+    "more",
+    "next"
+  ],
+  "additionalProperties": false
+}

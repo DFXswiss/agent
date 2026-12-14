@@ -651,6 +651,46 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
 
+  # Reads of the core pull requests (ADR-1137 section 7): every summary read of slow-hub takes 0.1 to 0.25 s (p95
+  # about 0.24 s), so the rate is defined from minute 1 and the rule fires at minute 11; fast-hub answers within 5 ms
+  # and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.005"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.01"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.025"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.05"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.1"}'
+        values: '0x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.25"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="0.5"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="1.0"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="2.5"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="slow-hub", route="summary", le="+Inf"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="fast-hub", route="summary", le="0.005"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="fast-hub", route="summary", le="0.1"}'
+        values: '0+10x160'
+      - series: 'agent_hub_pulls_read_seconds_bucket{server="fast-hub", route="summary", le="+Inf"}'
+        values: '0+10x160'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: agent-hub-pulls-read-slow
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: agent-hub-pulls-read-slow
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: slow-hub, route: summary }
+
   # Hub data volume (ADR-111 addendum 2026-12-07): 85 % used fires the warning at minute 10 and never the critical;
   # 95 % fires the critical at minute 5 and the warning at minute 10; a healthy hub (40 %) fires neither.
   - interval: 15s

@@ -563,6 +563,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
 - Rule: `agent-hub-database-per-task` (HOT-37, ADR-111 §4)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes_per_active_task) > 50 MiB` - the hub's own textfile `agent_hub.prom` (`AGENT_HUB_TEXTFILE_DIR`, `agent_hub.storage.textfile`)
   - For: 30m
+- Rule: `agent-hub-pulls-read-slow` (ADR-1137 §7)
+  - Expression (sketch): `histogram_quantile(0.95, sum by (server, route, le) (rate(agent_hub_pulls_read_seconds_bucket[10m]))) > 0.1` - the reads of the core pull requests, in `agent_hub.prom`
+  - For: 10m
 - Rule: `agent-hub-data-volume-warning` (ADR-111 addendum 2026-12-07)
   - Expression (sketch): `max by (server) (agent_hub_data_volume_used_ratio) > 0.8` - `statvfs` of `AGENT_HUB_DATA_VOLUME_DIR`, in `agent_hub.prom`
   - For: 10m

@@ -1,0 +1,517 @@
+"""U-HUB-pulls-read (ADR-1137 section 7): the four reads of the core pull requests for a member of the organization -
+the summary with its counts, totals, branches and reader states, the filtered and paged list with every field and the
+task, one pull request with its checks and review comments, the change feed - each answer within its contract, read
+audited, a stranger refused, a malformed value refused, and each read's time in the histogram."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.pulls import metrics, read
+from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, SHA_C, Seed
+
+Json = dict[str, Any]
+
+
+def base(desk: Desk) -> str:
+    return f"/v1/orgs/{desk.scene.org}/pulls"
+
+
+def get(desk: Desk, path: str = "", status: int = 200, **params: str) -> Json:
+    """A read of the reader; a refused malformed request is outside the request contract on purpose."""
+    extensions = NOT_CONTRACT if status == 400 else {}
+    response = desk.scene.reader.browser.get(base(desk) + path, params=params, extensions=extensions)
+    assert response.status_code == status, response.text
+    return dict(response.json())
+
+
+def number(desk: Desk, task: str) -> int:
+    return int(desk.fleet.rows("SELECT number FROM hub.task WHERE id = %s", task)[0][0])
+
+
+@pytest.fixture
+def seed(desk: Desk) -> Seed:
+    return Seed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+
+
+def estate(desk: Desk, seed: Seed) -> dict[str, str]:
+    """Two listed repositories (one by an alias) with branches and pull requests of every class, an unlisted one, and
+    a repository of another organization."""
+    now = seed.now
+    agent = seed.repo(
+        "dfxswiss/agent",
+        github_id=7,
+        private=False,
+        default_branch="develop",
+        read_at=now,
+        open_issues=4,
+        reader="ok",
+        reconcile_seconds=60,
+    )
+    api = seed.repo(
+        "dfxswiss/invented", alias="api", private=True, open_issues=None, reader="throttled", reader_reset_at=now
+    )
+    seed.repo("dfxswiss/gone", unlisted_at=now)
+    seed.repo("dfxswiss/elsewhere", org=seed.id())
+    seed.branch(agent, "develop", head_sha=SHA_A, ci="failure", ci_counts='{"failure": 1}', read_at=now)
+    seed.branch(agent, "main", head_sha=SHA_B, ci="success")
+    seed.branch(agent, "staging", unlisted_at=now)
+    seed.branch(api, "develop", ci="success")
+    ids = {
+        "waiting": seed.pull(agent, 1),
+        "draft": seed.pull(agent, 2, draft=True, **{"class": "draft"}),
+        "conflict": seed.pull(agent, 3, mergeable="conflict", mergeable_head_sha=SHA_A, **{"class": "conflict"}),
+        "red": seed.pull(agent, 4, ci="failure", ci_counts='{"failure": 2}', **{"class": "red"}),
+        "ready": seed.pull(
+            agent,
+            5,
+            mergeable="clean",
+            mergeable_head_sha=SHA_A,
+            mergeable_base_sha=SHA_B,
+            mergeable_current=True,
+            ci="success",
+            review1_count=1,
+            review1_result="no_defect",
+            review1_head_sha=SHA_A,
+            review1_on_head=True,
+            merge_ready=True,
+            author="dfx-agent[bot]",
+            labels=["ci", "hub"],
+            comments=3,
+            comment_id=99,
+            comment_author="someone",
+            comment_at=now,
+            review_decision="APPROVED",
+            **{"class": "merge_ready"},
+        ),
+        "superseded": seed.pull(agent, 6, title="Superseded by 7", **{"class": "superseded"}),
+        "release": seed.pull(
+            agent, 7, head="develop", base="staging", counted=False, release=True, **{"class": "release"}
+        ),
+        "main": seed.pull(agent, 8, base="main", counted=False),
+        "merged": seed.pull(
+            agent,
+            9,
+            state="merged",
+            merged_by="someone",
+            merged_at=now,
+            closed_at=now,
+            written_by="delivery",
+            delivery_seq=12,
+        ),
+        "api_pull": seed.pull(api, 1, head_sha=SHA_C, author="other"),
+    }
+    return {"agent": agent, "api": api, **ids}
+
+
+def test_the_summary_counts_per_repository_and_in_total(desk: Desk, seed: Seed) -> None:
+    estate(desk, seed)
+    body = get(desk, "/summary")
+    assert [repo["repo"] for repo in body["repos"]] == ["dfxswiss/agent", "dfxswiss/invented"]
+    agent, api = body["repos"]
+    assert agent["counts"] == {
+        "open": 6,
+        "draft": 1,
+        "conflict": 1,
+        "red": 1,
+        "merge_ready": 1,
+        "superseded": 1,
+        "release": 1,
+        "open_issues": 4,
+    }
+    assert agent["reader"] == {"state": "ok", "reconcile_seconds": 60, "reset_at": None}
+    assert agent["blocked"] is True
+    assert [(item["name"], item["ci"], item["ci_counts"]) for item in agent["branches"]] == [
+        ("develop", "failure", {"failure": 1}),
+        ("main", "success", {}),
+    ]
+    assert agent["branches"][0]["read_at"] == "2026-11-21T12:00:00.123Z"
+    assert agent["branches"][1]["read_at"] is None
+    assert (agent["github_id"], agent["private"], agent["default_branch"]) == (7, False, "develop")
+    assert api["alias"] == "api"
+    assert api["reader"] == {"state": "throttled", "reconcile_seconds": None, "reset_at": "2026-11-21T12:00:00.123Z"}
+    assert (api["blocked"], api["counts"]["open"], api["counts"]["open_issues"]) == (False, 1, None)
+    assert body["totals"] == {**agent["counts"], "open": 7}
+    assert body["blocked"] == 1
+
+
+def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> None:
+    ids = estate(desk, seed)
+    scene = desk.scene
+    living = seed.task(scene.wg, scene.writer.id)
+    closed = seed.task(scene.wg, scene.writer.id, state="closed", session="stopped")
+    # a link of role `created` wins over a newer link of another role; a title link has no role
+    for task, role, source, at in (
+        (living, "created", "operation", seed.now - timedelta(minutes=5)),
+        (closed, "pushed", "operation", seed.now),
+    ):
+        seed.insert(
+            "core_pull_task",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": ids["agent"],
+                "number": 5,
+                "task_id": task,
+                "operation_id": seed.id(),
+                "role": role,
+                "source": source,
+                "at": at,
+            },
+        )
+    seed.insert(
+        "core_pull_task",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": ids["agent"],
+            "number": 4,
+            "task_id": closed,
+            "source": "title",
+            "at": seed.now,
+        },
+    )
+    body = get(desk)
+    assert (body["more"], body["next"]) == (False, None)
+    numbers = [(item["repo"], item["number"]) for item in body["pulls"]]
+    # newest repository row first, then the highest number; the release, merged pull requests are not listed
+    assert numbers == [("dfxswiss/invented", 1)] + [("dfxswiss/agent", n) for n in (8, 6, 5, 4, 3, 2, 1)]
+    ready = next(item for item in body["pulls"] if item["number"] == 5)
+    assert ready == {
+        "id": ids["ready"],
+        "repo": "dfxswiss/agent",
+        "alias": None,
+        "number": 5,
+        "title": "Pull 5",
+        "author": "dfx-agent[bot]",
+        "draft": False,
+        "labels": ["ci", "hub"],
+        "state": "open",
+        "base": "develop",
+        "head": "feature-5",
+        "head_sha": SHA_A,
+        "merged_by": None,
+        "created_at": "2026-11-20T12:00:00.123Z",
+        "updated_at": "2026-11-21T12:00:00.123Z",
+        "merged_at": None,
+        "closed_at": None,
+        "review_decision": "APPROVED",
+        "mergeable": "clean",
+        "mergeable_for": {"head_sha": SHA_A, "base_sha": SHA_B},
+        "mergeable_current": True,
+        "mergeable_pending_since": None,
+        "ci": "success",
+        "ci_counts": {},
+        "review1": {"count": 1, "result": "no_defect", "head_sha": SHA_A, "on_head": True},
+        "review2": {"count": 0, "result": None, "head_sha": None, "on_head": False},
+        "comments": 3,
+        "comment": {"id": 99, "author": "someone", "at": "2026-11-21T12:00:00.123Z"},
+        "class": "merge_ready",
+        "counted": True,
+        "merge_ready": True,
+        "release": False,
+        "read_at": "2026-11-21T12:00:00.123Z",
+        "written_by": "reconcile",
+        "delivery_seq": None,
+        "task": {
+            "id": living,
+            "number": number(desk, living),
+            "state": "working",
+            "living": True,
+            "source": "operation",
+            "role": "created",
+        },
+    }
+    red = next(item for item in body["pulls"] if item["number"] == 4)
+    assert red["task"] == {
+        "id": closed,
+        "number": number(desk, closed),
+        "state": "closed",
+        "living": False,
+        "source": "title",
+        "role": None,
+    }
+    assert red["comment"] is None
+    assert red["mergeable_for"] is None
+    assert (
+        next(item for item in body["pulls"] if item["number"] == 1 and item["repo"] == "dfxswiss/agent")["task"] is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("params", "numbers"),
+    [
+        ({"repo": "api"}, [1]),
+        ({"repo": "DFXswiss/Agent"}, [8, 6, 5, 4, 3, 2, 1]),
+        ({"repo": "dfxswiss/agent", "class": "conflict"}, [3]),
+        ({"repo": "dfxswiss/agent", "mergeable": "clean"}, [5]),
+        ({"repo": "dfxswiss/agent", "merge_ready": "1"}, [5]),
+        ({"repo": "dfxswiss/agent", "merge_ready": "0", "class": "draft"}, [2]),
+        ({"repo": "dfxswiss/agent", "release": "1"}, [7]),
+        ({"repo": "dfxswiss/agent", "release": "0", "author": "dfx-agent[bot]"}, [5]),
+        ({"repo": "dfxswiss/agent", "state": "merged"}, [9]),
+        ({"author": "other"}, [1]),
+        ({"repo": "dfxswiss/gone"}, []),
+    ],
+)
+def test_the_list_filters(desk: Desk, seed: Seed, params: dict[str, str], numbers: list[int]) -> None:
+    estate(desk, seed)
+    assert [item["number"] for item in get(desk, "", 200, **params)["pulls"]] == numbers
+
+
+def test_the_list_without_a_task(desk: Desk, seed: Seed) -> None:
+    ids = estate(desk, seed)
+    task = seed.task(desk.scene.wg, desk.scene.writer.id)
+    seed.insert(
+        "core_pull_task",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": ids["api"],
+            "number": 1,
+            "task_id": task,
+            "source": "title",
+            "at": seed.now,
+        },
+    )
+    assert [item["number"] for item in get(desk, repo="api", task="none")["pulls"]] == []
+    assert len(get(desk, repo="dfxswiss/agent", task="none")["pulls"]) == 7
+
+
+def test_the_list_pages_after_its_last_pull_request(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    estate(desk, seed)
+    monkeypatch.setattr(read, "PULLS_MAX", 3)
+    first = get(desk)
+    assert (len(first["pulls"]), first["more"], first["next"]) == (3, True, first["pulls"][-1]["id"])
+    second = get(desk, after=first["next"])
+    third = get(desk, after=second["next"])
+    assert (third["more"], third["next"]) == (False, None)
+    seen = [item["number"] for page in (first, second, third) for item in page["pulls"]]
+    assert seen == [1, 8, 6, 5, 4, 3, 2, 1]
+    # an `after` that names no pull request of the hub answers an empty page
+    assert get(desk, after=seed.id())["pulls"] == []
+
+
+def test_one_pull_request_with_its_checks_and_review_comments(desk: Desk, seed: Seed) -> None:
+    ids = estate(desk, seed)
+    now = seed.now
+    for kind, name, workflow, at in (
+        ("status", "deploy", "", None),
+        ("check_run", "lint", "platform-static", now),
+    ):
+        seed.insert(
+            "core_check",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": ids["agent"],
+                "head_sha": SHA_A,
+                "kind": kind,
+                "workflow": workflow,
+                "name": name,
+                "status": "completed",
+                "conclusion": "success",
+                "github_id": 11,
+                "started_at": at,
+                "completed_at": at,
+                "updated_at": at,
+                "read_at": now,
+            },
+        )
+    seed.insert(
+        "core_check",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": ids["agent"],
+            "head_sha": SHA_B,
+            "kind": "status",
+            "name": "other head",
+            "status": "pending",
+            "github_id": 12,
+            "read_at": now,
+        },
+    )
+    seed.insert(
+        "core_review",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": ids["agent"],
+            "number": 5,
+            "comment_id": 21,
+            "run": 1,
+            "head_sha": SHA_A,
+            "result": "defects",
+            "defects": 2,
+            "author": "someone",
+            "at": now,
+            "read_at": now,
+        },
+    )
+    body = get(desk, "/DFXswiss/Agent/5")
+    assert body["id"] == ids["ready"]
+    assert body["checks"] == [
+        {
+            "kind": "check_run",
+            "name": "lint",
+            "workflow": "platform-static",
+            "status": "completed",
+            "conclusion": "success",
+            "github_id": 11,
+            "started_at": "2026-11-21T12:00:00.123Z",
+            "completed_at": "2026-11-21T12:00:00.123Z",
+            "updated_at": "2026-11-21T12:00:00.123Z",
+            "heavy": False,
+            "read_at": "2026-11-21T12:00:00.123Z",
+        },
+        {
+            "kind": "status",
+            "name": "deploy",
+            "workflow": "",
+            "status": "completed",
+            "conclusion": "success",
+            "github_id": 11,
+            "started_at": None,
+            "completed_at": None,
+            "updated_at": None,
+            "heavy": False,
+            "read_at": "2026-11-21T12:00:00.123Z",
+        },
+    ]
+    assert body["reviews"] == [
+        {
+            "comment_id": 21,
+            "run": 1,
+            "head_sha": SHA_A,
+            "result": "defects",
+            "defects": 2,
+            "author": "someone",
+            "at": "2026-11-21T12:00:00.123Z",
+            "read_at": "2026-11-21T12:00:00.123Z",
+        }
+    ]
+    # the checks belong to the head: pull request 1 has the same head, the other repository's has none
+    assert len(get(desk, "/dfxswiss/agent/1")["checks"]) == 2
+    assert get(desk, "/dfxswiss/invented/1")["checks"] == []
+    for path in ("/dfxswiss/agent/77", "/dfxswiss/gone/1", "/dfxswiss/elsewhere/1"):
+        get(desk, path, status=404)
+    for path in (
+        "/-bad/agent/1",
+        "/dfxswiss/a b/1",
+        "/dfxswiss/agent/0",
+        "/dfxswiss/agent/x",
+        "/dfxswiss/agent/2147483648",
+    ):
+        get(desk, path, status=404)
+
+
+def test_the_change_feed_pages_by_time_and_change(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = estate(desk, seed)
+    now = seed.now
+    changes = []
+    for index, (kind, cause, seq) in enumerate(
+        (("opened", "reconcile", None), ("ci", "delivery", 7), ("class", "read", None))
+    ):
+        change = seed.id()
+        changes.append(change)
+        seed.insert(
+            "core_pull_change",
+            {
+                "id": change,
+                "org_id": seed.org,
+                "repo_id": ids["agent"],
+                "number": 5,
+                "at": now + timedelta(seconds=index),
+                "kind": kind,
+                "from_value": None if index == 0 else "a",
+                "to_value": "b",
+                "cause": cause,
+                "delivery_seq": seq,
+            },
+        )
+    body = get(desk, "/changes")
+    assert [item["id"] for item in body["changes"]] == changes
+    assert body["changes"][1] == {
+        "id": changes[1],
+        "repo": "dfxswiss/agent",
+        "alias": None,
+        "number": 5,
+        "at": "2026-11-21T12:00:01.123Z",
+        "kind": "ci",
+        "from": "a",
+        "to": "b",
+        "cause": "delivery",
+        "delivery_seq": 7,
+    }
+    assert [item["id"] for item in get(desk, "/changes", since="2026-11-21T12:00:00.500Z")["changes"]] == changes[1:]
+    monkeypatch.setattr(read, "CHANGES_MAX", 2)
+    first = get(desk, "/changes")
+    assert (first["more"], first["next"]) == (True, changes[1])
+    last = get(desk, "/changes", after=first["next"])
+    assert ([item["id"] for item in last["changes"]], last["more"], last["next"]) == ([changes[2]], False, None)
+    get(desk, "/changes", status=400, since="2026-11-21T12:00:00.500Z", after=changes[0])
+
+
+@pytest.mark.parametrize(
+    ("path", "params"),
+    [
+        ("", {"class": "ready"}),
+        ("", {"state": "draft"}),
+        ("", {"mergeable": "unknown"}),
+        ("", {"merge_ready": "yes"}),
+        ("", {"release": "2"}),
+        ("", {"task": "some"}),
+        ("", {"author": "-x"}),
+        ("", {"repo": "no repo"}),
+        ("", {"after": "not-an-id"}),
+        ("", {"unknown": "1"}),
+        ("/changes", {"since": "yesterday"}),
+        ("/changes", {"after": "x"}),
+        ("/summary", {"repo": "api"}),
+    ],
+)
+def test_a_malformed_query_is_refused(desk: Desk, path: str, params: dict[str, str]) -> None:
+    get(desk, path, status=400, **params)
+
+
+def test_a_stranger_reads_nothing_and_a_member_of_another_org_reads_its_empty_rows(desk: Desk, seed: Seed) -> None:
+    estate(desk, seed)
+    for path in ("/summary", "", "/changes", "/dfxswiss/agent/5"):
+        response = desk.scene.stranger.browser.get(base(desk) + path)
+        assert response.status_code == 404, (path, response.text)
+    other = desk.world.public_org(desk.scene.stranger)
+    empty = desk.scene.stranger.browser.get(f"/v1/orgs/{other.id}/pulls/summary")
+    assert empty.status_code == 200, empty.text
+    assert empty.json() == {"repos": [], "totals": dict.fromkeys(empty.json()["totals"], 0), "blocked": 0}
+
+
+def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
+    estate(desk, seed)
+    before = {route: _count(route) for route in metrics.ROUTES}
+    get(desk, "/summary")
+    get(desk)
+    get(desk, "/changes")
+    get(desk, "/dfxswiss/agent/5")
+    get(desk, "/dfxswiss/agent/77", status=404)
+    assert {route: _count(route) - before[route] for route in metrics.ROUTES} == {
+        "summary": 1,
+        "pulls": 1,
+        "changes": 1,
+        "pull": 2,
+    }
+    found = desk.fleet.rows("SELECT action FROM hub.audit WHERE action LIKE %s", "read.org.pull%")
+    actions = {row[0] for row in found}
+    assert actions == {"read.org.pulls_summary", "read.org.pulls", "read.org.pull_changes", "read.org.pull"}
+
+
+def _count(route: str) -> int:
+    line = next(
+        line for line in metrics.READ_SECONDS.lines() if line.startswith(f'{metrics.NAME}_count{{route="{route}"}}')
+    )
+    return int(line.rsplit(" ", 1)[1])
