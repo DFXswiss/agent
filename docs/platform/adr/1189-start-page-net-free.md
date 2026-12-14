@@ -119,6 +119,7 @@ Reason: the start page lists no task, and the landing page of "Tasks" lists thes
 Rule E-61 allows one presentation of a view.
 The owner's order puts the figure and the chart of "My subscriptions" on the start page as well; they are one component with one source (section 2), and `web/tests/ui/one-place.test.tsx` names the two modules that render `NetFreeChart` with this order as the reason.
 The start page shows nothing else of the subscriptions and links to their one place.
+The entry of this exception in KONZEPT is open (D-1189-6).
 
 ## Consequences
 
@@ -140,3 +141,9 @@ The start page shows nothing else of the subscriptions and links to their one pl
   While the switch is on that is no longer true of the start page; the text is to be reworded when the switch is on in production.
 - **D-1189-4 – The code of the situation view.**
   Whether the start page of the situation view (`HomeScreen`) is removed once the switch is on in every environment, keeping its sub-pages, or stays as the page of the switch off.
+- **D-1189-5 – The current navigation entry of the sub-pages.**
+  On the sub-pages `/o/:org/situation` and `/o/:org/people` the navigation entry "Home" is the current one in both states of the switch (its fixed list `also` in `web/src/ui/screens/home/nav.ts`), although their way back leads to "Tasks" while the switch is on.
+  Making "Tasks" current there needs a change of the shell's fixed `also` lists, which `isCurrent` of `web/src/ui/nav.ts` reads without the hub's switches, and of the rule that each route belongs to exactly one navigation entry (ADR-642 §2, `web/tests/ui/one-place.test.tsx`).
+- **D-1189-6 – One place of the figure and the chart.**
+  Rule [E-61](../KONZEPT.md#e-61) (with [E-30](../KONZEPT.md#e-30): the subscriptions have one place, "My subscriptions") allows every view in exactly one place.
+  The owner's order of 2026-12-14 puts the figure "Net free (DFX Workspace)" and the chart "Net free over time" in a second place (section 7); KONZEPT records no entry or exception for it yet, and that entry is the owner's.
