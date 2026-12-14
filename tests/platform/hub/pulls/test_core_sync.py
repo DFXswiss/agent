@@ -208,12 +208,35 @@ def test_a_named_entry_added_while_an_alias_maps_to_its_repository(writer: psyco
     assert listed == [(None, "dfxswiss/agent"), ("api", None)]
 
 
-def test_the_reader_state_is_one_of_section_2(writer: psycopg.Connection[Any]) -> None:
+def test_the_reader_state_is_one_of_section_2_with_its_details(writer: psycopg.Connection[Any]) -> None:
     write(writer, (AGENT,))
-    for state in ("ok", "throttled", "not_configured"):
-        writer.execute("UPDATE hub.core_repo SET reader = %s", (state,))
-    with pytest.raises(psycopg.errors.CheckViolation):
-        writer.execute("UPDATE hub.core_repo SET reader = 'reading'")
+    row = writer.execute("SELECT reader, reader_reset_at, reconcile_seconds FROM hub.core_repo").fetchone()
+    assert row == ("not_configured", None, None)
+    for state, reset_at, seconds in (
+        ("ok", None, 60),
+        ("ok", None, 300),
+        ("throttled", FIXED_NOW, None),
+        ("not_configured", None, None),
+    ):
+        writer.execute(
+            "UPDATE hub.core_repo SET reader = %s, reader_reset_at = %s, reconcile_seconds = %s",
+            (state, reset_at, seconds),
+        )
+    for state, reset_at, seconds in (
+        ("reading", None, None),  # no state of section 2
+        ("ok", None, None),  # ok without its interval
+        ("ok", None, 120),  # an interval section 3 does not know
+        ("ok", FIXED_NOW, 60),  # a reset time only throttled has
+        ("throttled", None, None),  # throttled without its reset time
+        ("throttled", FIXED_NOW, 300),
+        ("not_configured", FIXED_NOW, None),
+        ("not_configured", None, 60),
+    ):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            writer.execute(
+                "UPDATE hub.core_repo SET reader = %s, reader_reset_at = %s, reconcile_seconds = %s",
+                (state, reset_at, seconds),
+            )
 
 
 def test_each_organization_has_its_own_rows(writer: psycopg.Connection[Any]) -> None:

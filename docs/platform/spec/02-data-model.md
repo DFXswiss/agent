@@ -825,6 +825,41 @@ The history triggers `issue_type_history`, `topic_type_history`, `task_key_histo
 - Table: `repo_change` **(new, ADR-1035)**
   - Columns: `id` PK, `org_id`, `watch_id` → `repo_watch`, `at`, `kind` (`opened`, `merged`, `closed`, `class`, `branch`), `tag` NULL, `item_id` NULL → `repo_item`, `ref` NULL (`develop`, `staging`, `main`; exactly for `branch`), `from_value`, `to_value`; index (`watch_id`, `at`, `id`)
   - Notes: every change of the overview the hub saw when it wrote a version; append-only (E-66); the answer of `?since=`
+- Table: `core_repo` **(new, ADR-1137)**
+  - Columns: `id` PK, `org_id`, `full_name` NULL (lower case, `owner/name`), `alias` NULL (at least one of both), `github_id` NULL, `private` NULL, `default_branch` NULL, `listed_at`, `unlisted_at` NULL, `read_at` NULL,
+    `read_error` NULL (`alias_unmapped` exactly while `full_name` is NULL, `not_installed`, `forbidden`), `open_issues` NULL, `reader` (`ok`, `throttled`, `not_configured`; default `not_configured`),
+    `reader_reset_at` NULL (set exactly while `throttled`), `reconcile_seconds` NULL (60 or 300, set exactly while `ok`)
+  - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
+  - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
+    A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+- Table: `core_branch` **(new, ADR-1137)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `name`, `listed_at`, `unlisted_at` NULL, `head_sha` NULL, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb (counts per conclusion), `read_at` NULL
+  - Keys: UNIQUE (`repo_id`, `name`)
+  - Notes: a listed branch of a core repository; a branch removed from the repository's row gets `unlisted_at` (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+- Table: `core_pull` **(new, ADR-1137)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `title` (at most 300 characters), `author`, `draft`, `labels` text[], `state` (`open`, `merged`, `closed`), `base`, `head`, `head_sha`, `merged_by` NULL, `created_at`, `updated_at`, `merged_at` NULL, `closed_at` NULL,
+    `review_decision` NULL (`APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`; display only), `mergeable` NULL (`clean`, `conflict`), `mergeable_head_sha` NULL, `mergeable_base_sha` NULL, `mergeable_current`, `mergeable_pending_since` NULL, `ci`, `ci_counts` jsonb,
+    `review1_count`, `review1_result` NULL, `review1_head_sha` NULL, `review1_on_head`, the same four of `review2`, `comments`, `comment_id` NULL, `comment_author` NULL, `comment_at` NULL,
+    `class` (`release`, `superseded`, `draft`, `conflict`, `red`, `merge_ready`, `waiting`), `counted`, `merge_ready`, `release`, `read_at`, `written_by` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
+  - Keys: UNIQUE (`repo_id`, `number`), index (`repo_id`, `class`) WHERE `state` = `open`, index (`head_sha`)
+  - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`).
+- Table: `core_check` **(new, ADR-1137)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `head_sha`, `kind` (`check_suite`, `check_run`, `status`), `workflow` ('' without one), `name`, `status`, `conclusion` NULL, `github_id`, `started_at` NULL, `completed_at` NULL, `updated_at` NULL, `heavy`, `read_at`
+  - Keys: UNIQUE (`repo_id`, `head_sha`, `kind`, `workflow`, `name`)
+  - Notes: a check suite, check run or commit status of a head of a pull request or a listed branch; every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+- Table: `core_review` **(new, ADR-1137)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `comment_id`, `run` (1, 2), `head_sha` NULL, `result` (`no_defect`, `defects`, `invalid`), `defects` NULL (none exactly for `invalid`, above 0 exactly for `defects`), `author`, `at`, `read_at`
+  - Keys: UNIQUE (`repo_id`, `comment_id`), index (`repo_id`, `number`, `at`)
+  - Notes: an A38 review comment on a pull request of a core repository, never its text (E-67); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
+- Table: `core_pull_change` [AO] **(new, ADR-1137)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `at`, `kind` (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), `from_value` NULL, `to_value` NULL,
+    `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
+  - Keys: index (`at`, `id`)
+  - Notes: every change of a core pull request the hub writes, the change feed of ADR-1137 section 7; append-only (`hub.refuse_change()`, E-66).
+- Table: `core_pull_task` [AO] **(new, ADR-1137)**
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`
+  - Keys: index (`repo_id`, `number`, `at` DESC)
+  - Notes: the task links of a core pull request (ADR-1137 section 6), the newest one the responsible task; append-only (`hub.refuse_change()`, E-66).
 - Table: `telegram_bot_use`
   - Columns: `id` PK (the row's own ID), `credential_id` (the record's ID, no foreign key; UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_credential_id_key`), `owner_id` (UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_owner_id_key`), `bot_id` bigint (UNIQUE among the claimed rows without `removed_at`:
     partial index `telegram_bot_use_bot_id_key`), `state` CHECK in (`unchecked`,`ok`,`token_revoked`,`conflict`,`unreachable`,`mismatch`), `refused`, `blocked` (counters), `state_at`, `device_id` NULL, `claimed`, `removed_at` NULL (CHECK `telegram_bot_use_removed_unclaimed`: a removed row is never claimed); the writer holds no DELETE right

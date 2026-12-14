@@ -1132,6 +1132,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("read_error", T),
         ("open_issues", INT),
         ("reader", T),
+        ("reader_reset_at", TS),
+        ("reconcile_seconds", INT),
     ],
     "core_branch": [
         ("id", U),

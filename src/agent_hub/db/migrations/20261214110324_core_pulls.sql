@@ -27,8 +27,14 @@ CREATE TABLE hub.core_repo (
   read_at         timestamptz,
   read_error      text        CHECK (read_error IN ('alias_unmapped', 'not_installed', 'forbidden')),
   open_issues     integer     CHECK (open_issues >= 0),
-  -- the reader's state of section 2; a repository it cannot read carries `read_error` instead
-  reader          text        NOT NULL DEFAULT 'not_configured' CHECK (reader IN ('ok', 'throttled', 'not_configured')),
+  -- the reader's state of section 2 with its details, so every answer shows what the database holds: `ok` with its
+  -- reconciliation interval (60 s, or 300 s while the bucket runs low), `throttled` with the time GitHub resets the
+  -- bucket, `not_configured` with neither; a repository the reader cannot read carries `read_error` instead
+  reader             text        NOT NULL DEFAULT 'not_configured' CHECK (reader IN ('ok', 'throttled', 'not_configured')),
+  reader_reset_at    timestamptz,
+  reconcile_seconds  integer     CHECK (reconcile_seconds IN (60, 300)),
+  CHECK ((reader = 'throttled') = (reader_reset_at IS NOT NULL)),
+  CHECK ((reader = 'ok') = (reconcile_seconds IS NOT NULL)),
   CHECK (full_name IS NOT NULL OR alias IS NOT NULL),
   CHECK ((read_error IS NOT DISTINCT FROM 'alias_unmapped') = (full_name IS NULL))
 );
