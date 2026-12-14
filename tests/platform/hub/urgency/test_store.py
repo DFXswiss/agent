@@ -321,7 +321,7 @@ def test_my_subscriptions_name_the_most_held_organizations_first(keys: Keys, mon
     monkeypatch.setattr(rule, "org_figures", lambda *_args: (None, None))
     scene = UUID(keys.org)
     # three more organizations of the user: two hold one task each (ordered by ID), one holds none
-    first, second, idle = sorted((uuid7(), uuid7(), uuid7()), key=str)
+    first, second, idle = sorted((UUID(uuid7()), UUID(uuid7()), UUID(uuid7())), key=str)
     monkeypatch.setattr(
         store,
         "member_orgs",
