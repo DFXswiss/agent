@@ -9,8 +9,9 @@
 //   until the hub answers and changes no count meanwhile; the hub's refusal (a condition of the workflow) puts it back
 //   with the reason in words.
 // - A key in a task's description is a link that opens the task it names; the task page names the task by its key.
-// The switched-off state has no hub of its own in this suite: `tests/ui/work/*.test.tsx` render the parts and the
-// existing pages against a hub that has the switch off.
+// - With the switch off (the browser reads the hub's configuration with `work_management` false; the suite's hub has
+//   it on) the list, the status groups and the task page are as before, and nothing of the parts is read;
+//   `tests/ui/work/*.test.tsx` render every part and the existing places against a hub with the switch off too.
 //
 // With `DESIGN_ACCEPTANCE=<dir>` the test also takes the pictures of the design acceptance (rule 8 of
 // work-management-work-packages.md) in the light and the dark theme into that directory.
@@ -123,6 +124,56 @@ test('the task list names each task by its key and shows the ticket parts of the
   expect(await axeViolations(page)).toEqual([]);
 });
 
+test('with the switch off the existing pages are exactly as before and nothing of the parts is read', async ({
+  page,
+  baseURL,
+}) => {
+  // the hub of the suite has work management on; this browser reads its configuration with the switch off (the data
+  // are seeded through the hub's routes all the same), so the client is the one of a hub that has it off
+  await page.route('**/v1/config', async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { features?: Record<string, boolean> };
+    await route.fulfill({ response, json: { ...body, features: { ...body.features, work_management: false } } });
+  });
+  // the reads of the parts (the seed's writes go through the page as well and are no read)
+  const reads: string[] = [];
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() === 'GET' && /\/issue-types|\/keys\/|\/readers?\b/.test(path)) reads.push(path);
+  });
+  await addAuthenticator(page);
+  const ada = await onboard(page, { origin: baseURL! });
+  const user = await PageUser.open(page, ada.recoveryCode);
+  const seed = await seedWork(user, ada.org);
+  await openList(page, seed);
+
+  // the rows by their titles alone: no key, no handle of the parts, no ticket part
+  await expect(row(page, seed.story).getByTestId('tasks.row.title')).toHaveText('Checkout page');
+  await expect(row(page, seed.bug).getByTestId('tasks.row.title')).toHaveText('Login fails on Safari');
+  await expect(page.getByTestId('tasks.row.key')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="tasks.row.ticket."]')).toHaveCount(0);
+  await expect(page.locator('[data-testid^="work."]')).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+  expect(await layoutProblems(page)).toEqual([]);
+
+  // grouped by status: the groups as before, without a handle to move a row or "Move to …"
+  await groupByStatus(page);
+  await expect(header(page, 'todo')).toBeVisible();
+  await expect(page.getByTestId('tasks.move.handle')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.move.menu')).toHaveCount(0);
+
+  // the task page: the title alone, a key in the description stays plain text
+  await navigateInApp(page, `/o/${seed.org}/t/${seed.bug}?tab=details`);
+  await expect(page.getByTestId('task.title')).toHaveText('Login fails on Safari');
+  await expect(page.getByTestId('task.fields.description')).toHaveText(
+    'Started after PAY-2 was deployed; see the review.',
+  );
+  await expect(page.getByTestId('work.keyref')).toHaveCount(0);
+  expect(await axeViolations(page)).toEqual([]);
+  // nothing of the parts was read: no own types, no key, no per-reader object
+  expect(reads).toEqual([]);
+});
+
 test('a row moves between the status groups and waits for the hub, which may refuse it', async ({
   page,
   baseURL,
@@ -142,6 +193,17 @@ test('a row moves between the status groups and waits for the hub, which may ref
   const bugRow = row(page, seed.bug);
   const handle = bugRow.getByTestId('tasks.move.handle');
   await expect(handle).toHaveAccessibleName('Move PAY-5 Login fails on Safari');
+  // the focus order of a row: the handle first, then the row's own controls in their order, "Move to …" among them,
+  // before the focus leaves the row
+  await handle.focus();
+  const order: string[] = [];
+  for (let step = 0; step < 12; step += 1) {
+    await page.keyboard.press('Tab');
+    const inRow = await bugRow.evaluate((node) => node.contains(document.activeElement));
+    if (!inRow) break;
+    order.push(await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? ''));
+  }
+  expect(order).toContain('tasks.move.menu');
   await handle.focus();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('tasks.move.live')).toHaveText('PAY-5 Login fails on Safari picked up, over To do.');
@@ -164,6 +226,12 @@ test('a row moves between the status groups and waits for the hub, which may ref
   await expect(header(page, 'todo')).toContainText('(5)');
   await expect(header(page, 'completed')).toContainText('(1)');
   await picture(page, info, '05-move-pending', pending);
+  // the pending mark pulses, and stands still where the system asks for reduced motion
+  const dot = pending.locator('[aria-hidden="true"]').first();
+  expect(await dot.evaluate((node) => getComputedStyle(node).animationName)).not.toBe('none');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await dot.evaluate((node) => getComputedStyle(node).animationName)).toBe('none');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   release();
   // refused: back at its place with the reason in words
   const refused = page.getByTestId('tasks.move.refused');
