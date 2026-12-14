@@ -63,6 +63,7 @@ import type { TasksContext } from './pull';
 import { pullEvents } from './pull';
 import type { AgentTriple } from './combination';
 import { deriveTitle } from './title';
+import { putTaskReader } from '../work/reader';
 
 /** Prompts are 1–65 536 characters (`contracts/events/prompt.json`). */
 export const PROMPT_MAX = 65536;
@@ -525,6 +526,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
   putTasks(context.store, [body.task]);
+  // the per-reader object of the task (work management, ADR-906 section 11; absent while the switch is off)
+  putTaskReader(context.store, body, body.task.task_id);
   // the task's newest model switch (an older hub names none; `core/credentials/switches.ts` checks its form)
   putModelSwitch(context.store, body.task.task_id, body.model_switch ?? null);
   // a malformed record, or one of another task, is ignored (never half-applied)

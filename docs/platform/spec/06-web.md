@@ -4765,6 +4765,111 @@ look of the client on a hub with the feature off.
   "Appearance" and sends no `theme`: the page is the light theme whatever the device asks for and whatever is
   stored.
 
+**The shared parts of work management** (work package WM-06, [ADR-906](../adr/906-work-management.md) §10, §2 and
+§12; only on a hub that has `work_management` switched on).
+The parts live in `web/src/ui/work/`, their state in
+`web/src/core/work/`; no page of their own, no route, no navigation entry and no entry of the calm guard's allow-list.
+
+- **The shared read of the per-reader object** (`core/work/reader.ts`, slice `readers`): `readers` of
+  `GET /v1/workgroups/{wg}/tasks` and `reader` of `GET /v1/tasks/{task}` are kept per task.
+  A `task` frame marks the
+  reader of the task and of its parent stale; a part shows a stale or unread reader as loading and reads it again
+  through the client's one throttle (`throttled` of `core/attention/load.ts`, one round per second, at most 50
+  `GET /v1/tasks/{task}` per round; `core/work/refresh.ts`), never the value read before.
+  The client checks only the
+  fields it reads (`watching`, `children`) and keeps every other field of a reader as it came, for the later package
+  that reads it (WM-16b's time sums, WM-07, WM-09): a reader with a field the client does not know is stored, never
+  dropped and read again.
+  WM-09 adds the time zone of the request to these two reads.
+- **Names, and what a reader without the organization key sees** (`core/work/names.ts`, `core/work/naming.ts`, the
+  one place of invariant 16): the key prefix (`topic.key`), the name of an own type (`type.profile`) and of an own
+  status (`workflow.profile`) are pulled once per sign-in (five pages each kind) by a member whose verified log gives
+  the organization scope.
+  Every other reader - a support person - sees the handle `#<number>`, the status by its
+  category and an own type by the built-in label of its level with its own icon.
+  The own types' icon codes and
+  colours come from `GET /v1/orgs/{org}/issue-types?archived=true`, read once per organization and sign-in.
+- **The part that names a task** (`ui/work/TaskName.tsx`): the key before the title - `<prefix>-<number>`, the
+  handle `#<number>` where the topic has no keys - in the rows and cards of every task list, the task page's heading,
+  the task's links, the pull-request rows and the link form, the cost monitoring, the start tree, the
+  notifications' sentences, the support page's task list, the audit's and the monitoring's task names and the
+  sessions of "Who used how much".
+  Where the handle stands before the title, the agent's label beside it leaves its
+  own `#<number>` out, so the number is shown once.
+  A place that names a task in a text through the store by its ID alone (a notification in the center and in a toast,
+  the audit, the monitoring, the sessions of "Who used how much") pulls the names and the row of each such task the
+  store does not hold itself (`useWorkTasksOf`; the row through `core/work/rows.ts`: `GET /v1/tasks/{task}` once per
+  task and sign-in, through the client's one throttle, at most 50 a round), also when the switch or the reader's log
+  arrives later, and its cached texts are keyed by the switch and the logs; it never depends on a list having loaded
+  the task before.
+  Until the row is there, and for a task the reader cannot read, the place shows the title as the hub answers it -
+  no key, no error, no second read.
+- **The key link** (`ui/work/KeyText.tsx`): in a prompt (`LinkedText`), an agent's output and a whiteboard entry
+  (`Markdown`, never inside a link or code) and a task's description, a key `PREFIX-123` that stands alone and whose
+  prefix is a current or former prefix of a topic the reader opened is a button that resolves it when pressed
+  (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, the current holder of the prefix before a former one; two
+  holders alike resolve nothing) and opens the task; a key that names no task the reader reads says so beside it, in
+  parentheses inside the reader's sentence - the same words for a task the reader may not read as for none.
+  A key inside an address (`https://…/?id=PAY-2`, path, query or fragment) is no link.
+  While it resolves the link stays focusable (`aria-disabled`) and ignores a second press; it keeps the focus after
+  every answer but the opened task, also in Markdown when the names are read again (one link component there).
+  The
+  text itself is unchanged.
+  A task's description is plain text, not Markdown: a key between backticks there is a link like any other key.
+- **Lozenge, icons, avatar, progress, epic badge**: the lozenge is the calm `StateLabel` with `fill` (the status
+  name on the colour of its category; the own status's sealed name, else "To do", "Begun", "Completed").
+  Type icons
+  draw one Lucide path set (ISC, `ui/work/LICENSE-Lucide.txt`) per code of the hub's closed list
+  (`ui/work/icons.tsx`; `tests/ui/work/parts.test.tsx` fails for a code without a drawing); priority is a signal of
+  one to four bars.
+  The avatar is the initials on one of the eight label colours chosen by the user ID.
+  The progress
+  is the hub's `children` of the per-reader object in words and a bar that fills only with the completed share ("0 of
+  1 children completed" is an empty bar; the begun and open counts are said to a screen reader).
+  The epic badge is the epic's title on its
+  colour; an epic the store does not hold is read once with `GET /v1/tasks/{task}`.
+  The tokens of these parts are
+  the own tokens `work-*` of `theme/tokens.ts`, each text pair at least 4.5:1 and each icon colour at least 3:1 in
+  both themes (`tests/ui/work/tokens.test.ts`).
+- **The ticket parts of the row and the card**: the existing `TaskItem` and `TaskBoardCard` show the type icon,
+  the priority icon, the lozenge, the person's avatar with the name, the topic, the epic badge and the progress in
+  place of the badges "Ticket: …" and "Urgency: …"; there is no row and no card of work management of its own.
+- **Drag and drop with its pending state** (`core/work/dnd.ts`, `ui/work/DragDrop.tsx`), the one behaviour WM-20,
+  WM-21 and WM-22 use: a handle lifts an item by pointer and touch (it follows the pointer, the target under it is
+  outlined) and by keyboard (Space or Enter lifts and drops, the arrows choose the target, Escape and leaving the
+  handle put it back); "Move to …" does the same by a menu.
+  After the drop the item stands at its drop place with
+  "Waiting for confirmation" while the write goes to the hub, and no count changes; accepted, the store holds the
+  hub's answer; refused, the item stands at its old place with the refusal in words (`409 conflict` with
+  `transition`, `condition` and its conditions, `hierarchy`; a refused right, a task gone, any other failure).
+  Every
+  step is said once, in the place's live region (the refusal beside the item is shown, not announced again).
+  The
+  keyboard focus stays with the moved item: after a drop, the hub's answer, a refusal, its dismissal and a cancel the
+  control the move came from - the handle, or "Move to …" for a move from the menu - has the focus at the item's new
+  place, also when the item is mounted anew there; while a move waits the controls stay focusable (`aria-disabled`)
+  and ignore activation.
+  Where the item's new place hides its items (a collapsed group), the focus goes to that place's own control - the
+  group's header, which names the waiting item - after the drop and stays there after the hub accepted; after a
+  refusal the control the move came from has it again at the item's old place.
+  A place that names itself (`place`; the task list by organization, list and workgroups) keeps a waiting or refused
+  move in the store: a refusal that arrives after the person left the list is shown when the list is shown again, in
+  whatever grouping it opens (above the list where it is not grouped by status, or where the status groups hold no row
+  of the task), and said by its live region once it is shown; a sign-out lets it go.
+  Its dismissal is a step of the move as well: where the item's handle is mounted (grouped by status) the handle has
+  the focus; where the place has no control of the item (another grouping, or a task the list does not hold) the
+  place's named element has it - the link of the task's row if the list shows it, else the list itself
+  (`tabindex=-1`) - never the page's body.
+  A refusal brings itself into view when it is shown (the hub's answer, or the list shown again with a kept one),
+  whole and above a phone's bottom navigation.
+  A collapsed group names a row that waits there below its header, with the pending mark.
+  This focus rule is part of the shared behaviour, not of a page.
+  The first place that uses it is the task list grouped by status: a row moves to
+  another status category through `PUT /v1/tasks/{task}/fields` with `status`; while a row is lifted every status
+  is a target, also one no loaded row has, and while one waits the group it left keeps its header and count.
+- **With the feature off** (and on a hub from before it) none of this is shown or read: the rows, cards, texts and
+  groups are those of before (`tests/ui/work/row.test.tsx`, `names.test.tsx`, `status-groups.test.tsx`).
+
 ### 12.3b One presentation per piece of information
 
 Every piece of information is shown only once on a page, in one clean, professionally ordered presentation (rule of

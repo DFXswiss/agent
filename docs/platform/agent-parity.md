@@ -1097,6 +1097,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the status control of work package WM-08: the moves a task may take now and a move to a status of the workflow of its topic, judged by the hub; behind the feature `work_management`; ADR-906 §1)
   - Command: `task transitions --task`, `task move --task --to --resolution`
   - State: done
+- Action: work-parts
+  - Screen: screens/tasks, screens/task (the shared parts of WM-06, ADR-906 §10: a task's key before its title, the type and priority icons, the status lozenge, the epic and the children's progress, a key in sealed text as a link, a row moved between the status groups by drag and drop, keyboard or "Move to …"; only with work management on)
+  - Command: `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution`
+  - State: done
 - Action: issue-types
   - Screen: – (agent only until the configuration pages of work package WM-19: the built-in and own issue types of an organization, the types a topic offers, the key prefix of a topic and the start of its keys with the adoption of an existing number list; behind the feature `work_management`; ADR-906 §2)
   - Command: `type list --org --archived`, `type save --org --type --level --icon --color --name`, `type archive --org --type`, `type unarchive --org --type`, `topic types --org --topic --offer`, `topic key --org --topic --set`, `topic keys-start --org --topic --adopt --apply`
@@ -1527,7 +1531,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `POST /v1/tasks`
   - Actions: task-create, task-github-identity, process-analysis, task-capture, task-modes-choose, task-model, task-handling
 - Route: `PUT /v1/tasks/{task}/fields`
-  - Actions: task-fields, tasks-table
+  - Actions: task-fields, tasks-table, work-parts
+- Route: `GET /v1/orgs/{org}/issue-types`
+  - Actions: issue-types, work-parts
+- Route: `GET /v1/orgs/{org}/topics/{topic}/keys/{number}`
+  - Actions: work-parts
 - Route: `POST /v1/tasks/{task}/links`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}/links`
@@ -1535,7 +1543,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Route: `DELETE /v1/tasks/{task}/links/{link}`
   - Actions: task-links
 - Route: `GET /v1/tasks/{task}`
-  - Actions: task-view, task-runtime, task-modes-view, task-details
+  - Actions: task-view, task-runtime, task-modes-view, task-details, work-parts
 - Route: `GET /v1/tasks/{task}/charges`
   - Actions: task-charges, consumption-per-person, task-details
 - Route: `GET /v1/tasks/{task}/consumption`
