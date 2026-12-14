@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from collections.abc import Callable
 from typing import Annotated, Any, cast
 from uuid import UUID
 
@@ -59,11 +60,15 @@ def _all(value: str | None, pointer: str) -> bool:
     return True
 
 
-def _overview(context: HubContext, user: UUID, org: UUID, found: Span, **choices: Any) -> dict[str, Any]:
+def _overview(
+    context: HubContext, answer: Callable[..., dict[str, Any]], user: UUID, org: UUID, found: Span, **choices: Any
+) -> dict[str, Any]:
+    """An organization's overview of a span for an active member, from one snapshot: `answer` is the cost monitoring's
+    (`read.overview`) or the AI value overview's (`value.overview`)."""
     with context.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
-        return read.overview(connection, org, user, found, context.clock(), **choices)
+        return answer(connection, org, user, found, context.clock(), **choices)
 
 
 def _person(context: HubContext, user: UUID, org: UUID, person: UUID, **choices: Any) -> dict[str, Any]:
@@ -106,7 +111,7 @@ async def get_costs(
         "models_sort": read.parse_sort(models_sort, read.MODEL_SORTS, "/models_sort"),
     }
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(functools.partial(_overview, context, user, org_id, found, **choices))
+    return await asyncio.to_thread(functools.partial(_overview, context, read.overview, user, org_id, found, **choices))
 
 
 @router.get(
@@ -148,13 +153,6 @@ async def get_person_costs(
 # --- the AI value overview (ADR-1164) ---
 
 
-def _value(context: HubContext, user: UUID, org: UUID, found: Span, **choices: Any) -> dict[str, Any]:
-    with context.pool.connection() as connection, connection.transaction():
-        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
-        return value.overview(connection, org, user, found, context.clock(), **choices)
-
-
 @router.get(
     "/v1/orgs/{org}/costs/value",
     auth="browser",
@@ -184,12 +182,14 @@ async def get_value(
     choices = {
         "all_people": _all(people, "/people"),
         "all_tasks": _all(tasks, "/tasks"),
-        "tasks_sort": value.parse_sort(tasks_sort, value.TASK_SORTS, "/tasks_sort"),
-        "people_sort": value.parse_sort(people_sort, value.PEOPLE_SORTS, "/people_sort"),
-        "models_sort": value.parse_sort(models_sort, value.MODEL_SORTS, "/models_sort"),
+        "tasks_sort": read.parse_sort(tasks_sort, value.TASK_SORTS, "/tasks_sort", value.DEFAULT_SORT),
+        "people_sort": read.parse_sort(people_sort, value.PEOPLE_SORTS, "/people_sort", value.DEFAULT_SORT),
+        "models_sort": read.parse_sort(models_sort, value.MODEL_SORTS, "/models_sort", value.DEFAULT_SORT),
     }
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(functools.partial(_value, context, user, org_id, found, **choices))
+    return await asyncio.to_thread(
+        functools.partial(_overview, context, value.overview, user, org_id, found, **choices)
+    )
 
 
 class PriceEntry(Strict):

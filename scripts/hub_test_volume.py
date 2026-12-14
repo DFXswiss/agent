@@ -138,7 +138,7 @@ own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed o
 `direct_messages`: the long messages of the founder to a joined user (ADR-1050), one conversation of more than ten
 messages, written when the user has joined (`joined`), since they are sealed to the user's key.
 `value_*`: the token consumption of the AI value overview (ADR-1164, `Seeder.value`) - more tasks with tokens than its
-full list holds (`agent_hub.costs.value.TASKS_MAX`), each with `value_hours` token hours in the last 30 days, more
+full list holds (`agent_hub.costs.read.TASKS_MAX`), each with `value_hours` token hours in the last 30 days, more
 responsible people than its overview shows, and `value_subscriptions` of the shared subscriptions with a tier."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""

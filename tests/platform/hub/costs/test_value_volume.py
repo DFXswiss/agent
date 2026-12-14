@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.costs import value
+from agent_hub.costs import read
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from tests.platform.hub.billing.support import Bill
@@ -28,8 +28,9 @@ def ai(bill: Bill) -> Value:
 
 def test_the_seed_reaches_past_the_caps_of_the_lists() -> None:
     volume: Any = script("hub_test_volume")
-    assert volume.COUNTS["value_tasks"] > value.TASKS_MAX  # `tasks_more` and `tasks_truncated` show
-    assert volume.COUNTS["value_people"] > value.PEOPLE_OVERVIEW  # `people_more` shows
+    # the caps of the AI value lists are the cost monitoring's (ADR-1164 section 5)
+    assert volume.COUNTS["value_tasks"] > read.TASKS_MAX  # `tasks_more` and `tasks_truncated` show
+    assert volume.COUNTS["value_people"] > read.PEOPLE_OVERVIEW  # `people_more` shows
     assert volume.COUNTS["value_subscriptions"] > len(volume.VALUE_TIERS)  # every tier, one without a price
     assert volume.COUNTS["value_tasks"] <= volume.COUNTS["tasks"] - 2 - volume.COUNTS["live_sessions"]
     assert volume.COUNTS["value_people"] <= volume.COUNTS["members"]

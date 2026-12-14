@@ -51,7 +51,6 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.subsummary import shared_label
-from agent_platform.work import CONFIG
 
 FEATURE = "ai_value"
 REASON = "ai_value_off"
@@ -80,8 +79,7 @@ def switched_off() -> PlatformError:
 def require(account: Account) -> None:
     """Ends with `switched_off` unless `features.ai_value` of the hub's signed `GET /v1/config` is true; a failure of
     the request stays what it is (an unreachable hub is not a switched-off one)."""
-    features = account.call("GET", CONFIG).get("features")
-    if not (isinstance(features, dict) and features.get(FEATURE) is True):
+    if not costs.enabled(account, FEATURE):
         raise switched_off()
 
 
@@ -159,20 +157,17 @@ def _refusal(error: PlatformError, entries: dict[str, str]) -> PlatformError:
 
 
 def _value_query(args: Any) -> dict[str, str]:
-    orders = {"tasks_sort": args.tasks_sort, "people_sort": args.people_sort, "models_sort": args.models_sort}
     return {
         **costs.period_query(args),
         **({"people": "all"} if args.all_people else {}),
         **({"tasks": "all"} if args.all_tasks else {}),
-        **{key: value for key, value in orders.items() if value is not None},
+        **costs._given(tasks_sort=args.tasks_sort, people_sort=args.people_sort, models_sort=args.models_sort),
     }
 
 
 def _rows(answer: dict[str, Any], name: str) -> list[dict[str, Any]]:
-    value = answer.get(name)
-    if not isinstance(value, list) or not all(isinstance(row, dict) for row in value):
-        raise unverified("response_invalid")
-    return value
+    """The list `name` of the answer, its items all objects (`agent_platform.costs._rows`: `response_invalid`)."""
+    return costs._rows(answer.get(name))
 
 
 def _views(answer: dict[str, Any]) -> dict[str, dict[str, Any]]:

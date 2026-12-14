@@ -28,37 +28,40 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from uuid import UUID
-
-import psycopg
 
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.costs.attribution import RESPONSIBLE
 from agent_hub.costs.periods import Span
-from agent_hub.costs.read import MIGRATION, share
+from agent_hub.costs.read import (
+    DIRECTIONS,
+    MODELS_MAX,
+    PEOPLE_MAX,
+    PEOPLE_OVERVIEW,
+    TASKS_MAX,
+    TASKS_OVERVIEW,
+    Connection,
+    recorded_since,
+    share,
+    span_params,
+)
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.subscriptions.shared import OWNER_IN_ORG
 
-Connection = psycopg.Connection[Any]
-TIERS = ("pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise")
-"""The subscription tiers in their order (ADR-1164 section 3)."""
 Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
+TIERS: tuple[str, ...] = get_args(Tier)
+"""The subscription tiers in their order (ADR-1164 section 3)."""
 MONTH_US = 30 * 86_400 * 1_000_000
 """The month of a monthly price in microseconds (`month_is_30_days`)."""
 DAY_US = 86_400 * 1_000_000
 MILLION = 1_000_000
-TASKS_OVERVIEW = 10
-"""Tasks in the answer; `tasks=all` lists up to `TASKS_MAX`."""
-TASKS_MAX = 1000
-PEOPLE_OVERVIEW = 10
-"""People in the answer; `people=all` lists up to `PEOPLE_MAX`."""
-PEOPLE_MAX = 10_000
-MODELS_MAX = 1000
-"""Models in one answer."""
+# The caps of the lists are those of the cost monitoring (ADR-1164 section 5, "as ADR-1010"): `TASKS_OVERVIEW` and
+# `PEOPLE_OVERVIEW` in the answer, up to `TASKS_MAX` and `PEOPLE_MAX` with `tasks=all` and `people=all`, `MODELS_MAX`.
 SUBSCRIPTIONS_MAX = 1000
 """Subscriptions in an admin's answer."""
 AUDIT = "org.ai_value_settings"
@@ -77,13 +80,12 @@ ALWAYS = (
 )
 """The assumptions of the method, named in every answer (ADR-1164 section 5)."""
 
-SORT_KEYS = ("api", "subscription", "tokens")
 TASK_SORTS = {"api": "tf.api", "subscription": "{sub}", "tokens": "tf.tokens", "number": "t.number"}
 """The orders of the tasks (`tasks_sort`); `{sub}` is the task's subscription value (`_spread`)."""
 PEOPLE_SORTS = {"api": "sum(api)", "subscription": "{sub}", "tokens": "sum(tokens)", "tasks": "count(*)"}
 MODEL_SORTS = {"api": "sum(value)", "subscription": "{sub}", "tokens": "sum(quantity)"}
-DIRECTIONS = {"asc": "ASC", "desc": "DESC"}
 DEFAULT_SORT = ("api", "desc")
+"""The order without a sort parameter (`agent_hub.costs.read.parse_sort` with this default)."""
 
 
 def _spread(tokens: str) -> str:
@@ -147,13 +149,11 @@ _SEGMENTS = (
 """The prices of every tier as segments of time: the first one reaches back without a start, each ends where the next
 one starts."""
 _OVERLAP = "extract(epoch FROM (least(s.seg_to, x.a_to) - greatest(s.seg_from, x.a_from))) * 1000000"
-_SHOWN_OWNER = (
-    "CASE WHEN EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = c.owner_id AND m.org_id = %(org)s"
-    " AND m.removed_seq IS NULL) THEN c.owner_id END"
-)
-"""SQL over the record `c`: its owner while the owner is an active member of the organization - the admin reads the
-member's name in the organization anyway, as the list of shared subscriptions shows an organization share's owner
-(`agent_hub.subscriptions.shared`, ADR-754) -, else null (the operator's pool, a former member)."""
+_SHOWN_OWNER = f"CASE WHEN {OWNER_IN_ORG.format(owner='c.owner_id', org='%(org_text)s')} THEN c.owner_id END"
+"""SQL over the record `c`: its owner while the owner is an active member of the organization (the membership
+condition of the shared list, `agent_hub.subscriptions.shared.OWNER_IN_ORG`) - the admin reads the member's name in
+the organization anyway, as the list of shared subscriptions shows an organization share's owner (ADR-754) -, else
+null (the operator's pool, a former member)."""
 _POOL = "coalesce((SELECT u.pool FROM hub.subscription_use u WHERE u.credential_id = c.id), false)"
 """SQL over the record `c`: whether its use mirror puts it into the operator's pool (`use.pool` of the shared list)."""
 _SUBSCRIPTIONS = (
@@ -203,16 +203,6 @@ def round_even(numerator: int | Decimal, denominator: int) -> int:
 def per_million(value: int, tokens: int) -> int | None:
     """Micro-USD per million tokens, half-even; None without tokens."""
     return None if tokens == 0 else round_even(value * MILLION, tokens)
-
-
-def parse_sort(text: str | None, keys: Mapping[str, str], pointer: str) -> tuple[str, str]:
-    """`(key, direction)` of `<key>_<asc|desc>` (`DEFAULT_SORT` without one); `400 request_invalid` with `pointer`."""
-    if text is None:
-        return DEFAULT_SORT
-    key, _sep, direction = text.rpartition("_")
-    if key not in keys or direction not in DIRECTIONS:
-        raise HubError("request_invalid", detail={"pointers": [pointer]})
-    return key, direction
 
 
 @dataclass(frozen=True)
@@ -305,14 +295,9 @@ def factor_reason(
 
 
 def _params(org: UUID, span: Span, now: datetime) -> dict[str, Any]:
-    return {
-        "org": org,
-        "org_text": str(org),
-        "start": span.start,
-        "end": span.end,
-        "until": min(span.end, now),
-        "edges": [edge.timestamp() for edge in span.edges],
-    }
+    """The cost monitoring's parameters of the span (`span_params`, for everybody) and what the subscriptions need:
+    the organization as text (the use mirror's JSON list) and the end of their active time."""
+    return span_params(org, span, None) | {"org_text": str(org), "until": min(span.end, now)}
 
 
 def _ordered(template: str, keys: Mapping[str, str], sort: tuple[str, str], sub: str) -> str:
@@ -365,8 +350,7 @@ def overview(
         column_tokens[bucket] += int(quantity)
         column_api[bucket] += int(value)
 
-    since = connection.execute("SELECT applied_at FROM hub.schema_version WHERE version = %s", (MIGRATION,)).fetchone()
-    recorded_since = None if since is None else since[0]
+    since = recorded_since(connection)
     # a subscription with a tier but no price of it in force at any time of its active time is left out of the cost; a
     # price cleared inside the span still values the time before it (the tier row shows the price at the span's end)
     tiers_without_price = any(sub.tier is not None and not sub.priced for sub in subscriptions)
@@ -376,7 +360,7 @@ def overview(
         "tiers_without_price": tiers_without_price,
         "subscriptions_without_tier": bool(unassigned),
         "price_before_first_set": any(sub.before_first for sub in priced),
-        "spread_before_recorded_since": recorded_since is None or span.start < recorded_since,
+        "spread_before_recorded_since": since is None or span.start < since,
         "api_value_provider_cost": "provider" in bases,
     }
     body: dict[str, Any] = {
@@ -388,7 +372,7 @@ def overview(
         "to": format_time(span.end),
         "bucket": span.bucket,
         "time_zone": span.zone_name,
-        "recorded_since": None if recorded_since is None else format_time(recorded_since),
+        "recorded_since": None if since is None else format_time(since),
         "totals": {"tokens": tokens, "spread_tokens": spread_tokens, "tasks": tasks_count, "people": people_count},
         "api": {
             "value_micro_usd": api,
@@ -512,7 +496,7 @@ def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], l
         f"SELECT DISTINCT ON (a.credential_id) a.credential_id, a.tier, a.set_at, a.set_by, {_SHOWN_OWNER}"
         " FROM hub.subscription_tier_assignment a LEFT JOIN hub.credential c ON c.id = a.credential_id"
         " WHERE a.org_id = %(org)s ORDER BY a.credential_id, a.set_at DESC",
-        {"org": org},
+        {"org": org, "org_text": str(org)},
     ).fetchall()
     return (
         sorted(
