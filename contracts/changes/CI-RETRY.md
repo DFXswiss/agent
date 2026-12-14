@@ -33,9 +33,11 @@ device's desired state").
   each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the contract's 3600 s from a
   restart on) and the reason with the schedule's `attempts` (`again`), all absent in a ledger of an older start, so a
   restart of the controller keeps the bound, the wait and the status. Of a run that ended under a later key than its
-  first, or ended `error`, the ledger keeps the key and the end (`ended`, absent in a ledger of an older start): a
-  restarted controller asks for that key, so the runner joins its result (a success after a retry stays a success),
-  and a new command for a check whose run ended `error` takes the next key and runs anew.
+  first, or ended `error`, the ledger keeps the key and the end (`ended`, absent in a ledger of an older start), with
+  the schedule's count (`tries`) and whether the `error` was judged for good (`final`: the bound reached, a reason
+  not listed, no schedule, a heavy check): a restarted controller asks for that key, so the runner joins its result (a
+  success after a retry stays a success), never gives the check a fresh budget of runs and never runs a final `error`
+  again by itself; a new command for a check whose run ended `error` takes the next key and runs anew.
 
 ## A person's new command after an `error`
 
