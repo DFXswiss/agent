@@ -19,7 +19,7 @@
   - `stale`: `no_success_recorded` (no complete backup, 0 or absent) or `last_success_too_old` (older than 26 hours);
   - `unknown`: `status_unreadable` (no readable file), `no_run_recorded` (no gauges of a full run) or `clock_skew` (a time of a run, of the last complete backup or of the last dump more than 1 hour after the hub's time);
   - `failed`: `last_run_failed` (the last full run was not successful) or `no_space_for_dump` (free plus prunable less the reserve is below the estimate of the next dump).
-- `space_unknown` is listed when free space, prunable space, reserve, the estimate of the next full run or of the next dump is absent; a verdict that needs the missing figure is not given.
+- `space_unknown` is listed when free space, reserve, the estimate of the next full run or of the next dump is absent, and when the prunable space is absent, unless free space less the reserve holds both estimates (below); a verdict that needs the missing figure is not given.
 - Without free space or reserve there is no space verdict at all, and the state does not change for it (`ok`); the same for an absent estimate of the next full run or of the next dump: a script without these gauges must not warn for ever.
 - An absent prunable space is different: the script leaves it out when it cannot size a folder, so it is not known and never counts as 0.
   Free space less the reserve is then a lower bound, judged against each estimate that is present.
@@ -27,6 +27,8 @@
   When it holds both estimates, the space is certainly enough: `ok` without a space reason (`generations_fit` that lower bound).
   When it holds the one estimate that is present (exactly that figure is enough), the answer is `ok` with `space_unknown` for the absent one.
 - `Cache-Control: public, max-age=30` on both answers, and each hub process reads the file at most once in 30 seconds (one computation at a time, under a lock, in a thread of the pool, never on the event loop).
-  A request waits at most 10 milliseconds for the lock; while another read hangs on a stalled volume it answers at once the cached state while that is younger than 30 seconds, else `unknown` with `status_unreadable`, so a hung read is `503 unknown` within 30 seconds and holds no further thread.
+  A request waits at most 10 milliseconds for the lock; while another computation runs it answers at once the last computed state while that is less than 60 seconds away from the request's time, else `unknown` with `status_unreadable`.
+  A computation starts only once the cache expired, so a slow but healthy read never answers `unknown`, and a hung read is `503 unknown` within 60 seconds and holds no further thread.
+  With nothing computed yet (the first requests after a start), a request waits at most 1 second for the running computation before it answers `unknown`.
   The anonymous rate limit applies as to every anonymous route.
 - The answer names no path, no byte figure and no host name.

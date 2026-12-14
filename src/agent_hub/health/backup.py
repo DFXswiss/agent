@@ -55,9 +55,16 @@ MIN_GENERATIONS = 2
 CACHE_SECONDS = 30
 """The answer is computed at most once in this many seconds per hub process and may be cached as long."""
 LOCK_WAIT_SECONDS = 0.01
-"""A request waits at most this long for the computation of another one. A computation of a healthy volume (one read
-of at most 64 KiB and its parse) ends well within it; one that hangs on a stalled volume does not, and every other
-request then answers at once (`StateCache.state`) instead of holding a thread of the pool."""
+"""A request waits at most this long for the computation of another one; when that computation still runs, the
+request answers at once from the last computed state (`GRACE_SECONDS`) instead of holding a thread of the pool."""
+GRACE_SECONDS = 2 * CACHE_SECONDS
+"""While another computation runs, the last computed state is answered as long as it is this young: a computation
+starts only once the cache expired, so a request in the meantime finds an expired entry by definition, and a slow but
+healthy read must not answer `unknown`. A read that hangs turns into `503 unknown` at the latest this long after the
+last computation."""
+FIRST_WAIT_SECONDS = 1.0
+"""With nothing computed yet for a directory (the first requests after a start), a request waits at most this long in
+all for the running computation before it answers `unknown`, so a slow first read does not page either."""
 MAX_FIGURE = 2**53
 """The largest value of a gauge: every figure of the script (seconds, bytes, 0/1) is a whole number up to it, exact as
 a float, so no computation of the rule can overflow."""
@@ -297,17 +304,22 @@ def backup_state(gauges: Mapping[str, float] | None, now: datetime) -> BackupSta
 
 
 UNREADABLE = BackupState(UNKNOWN, (STATUS_UNREADABLE,), None, None, None)
-"""The state without a readable file, also the answer while another computation hangs and no fresh state is cached."""
+"""The state without a readable file, also the answer while another computation hangs and the last computed state is
+older than `GRACE_SECONDS` (or none came within `FIRST_WAIT_SECONDS`)."""
 
 
 class StateCache:
     """The state per status directory, computed at most once in `CACHE_SECONDS` (per hub process): an outside check
     that calls often reads the file no more often than that. One computation runs at a time (`_lock`: the route
     computes in the thread pool, so two requests could otherwise read the file at once). A request waits for the lock
-    at most `LOCK_WAIT_SECONDS`; when another computation still holds it (a read that hangs on a stalled volume), the
-    request answers at once the cached state while it is younger than `CACHE_SECONDS`, else `UNREADABLE`. So a hung
-    read holds one thread of the pool, no other request waits, and the route answers `503 unknown` at the latest
-    `CACHE_SECONDS` after the last computation, never an old `ok`. A clock that went back computes anew."""
+    at most `LOCK_WAIT_SECONDS`; when another computation still holds it, the request answers at once the last computed
+    state while it is less than `GRACE_SECONDS` away from the request's time (either way: the time of a request is read
+    before it reaches the cache, so a concurrent one may be a little earlier), else `UNREADABLE`. With nothing computed
+    yet for the directory, the request waits for the lock at most `FIRST_WAIT_SECONDS` in all, then answers
+    `UNREADABLE`. So a slow but healthy read never answers `unknown`, a hung read holds one thread of the pool, no
+    other request waits longer than `LOCK_WAIT_SECONDS` (`FIRST_WAIT_SECONDS` before the first state), and the route
+    answers `503 unknown` at the latest `GRACE_SECONDS` after the last computation, never an old `ok`. With the lock
+    free, a clock that went back computes anew."""
 
     def __init__(self) -> None:
         self._entries: dict[Path, tuple[datetime, BackupState]] = {}
@@ -322,10 +334,13 @@ class StateCache:
 
     def state(self, directory: Path, now: datetime) -> BackupState:
         """The state of the status file in `directory` at `now`, from the cache while it is younger than
-        `CACHE_SECONDS`."""
+        `CACHE_SECONDS` (class docstring for the answer while another computation runs)."""
         if not self._lock.acquire(timeout=LOCK_WAIT_SECONDS):
-            cached = self._cached(directory, now)
-            return UNREADABLE if cached is None else cached
+            last = self._entries.get(directory)
+            if last is not None:
+                return last[1] if abs((now - last[0]).total_seconds()) < GRACE_SECONDS else UNREADABLE
+            if not self._lock.acquire(timeout=FIRST_WAIT_SECONDS - LOCK_WAIT_SECONDS):
+                return UNREADABLE
         try:
             cached = self._cached(directory, now)
             if cached is not None:

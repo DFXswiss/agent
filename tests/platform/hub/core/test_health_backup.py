@@ -538,75 +538,149 @@ def test_cache(tmp_path: Path) -> None:
     assert cache.state(other, NOW).status == "unknown"  # one entry per directory
 
 
-def test_cache_computes_one_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Two requests at once read the file once: while the first reads (and hangs), the second does not read and does
-    not wait - it answers `unknown` at once, as nothing is cached yet (without the lock both would read at the same
-    time)."""
-    write_status(tmp_path, gauges())
-    entered = threading.Event()
-    release = threading.Event()
-    reads: list[int] = []
-    inside = 0
-    most = 0
-    guard = threading.Lock()
+UNKNOWN_STATE = BackupState("unknown", ("status_unreadable",), None, None, None)
 
-    def slow_read(directory: Path) -> dict[str, int] | None:
-        nonlocal inside, most
-        with guard:
-            inside += 1
-            most = max(most, inside)
-            reads.append(threading.get_ident())
-        entered.set()
-        release.wait(5)
-        with guard:
-            inside -= 1
+
+class GatedRead:
+    """`read_status` that records every read and holds it until `release` is set (a slow or stalled volume)."""
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.reads = 0
+        self.inside = 0
+        self.most = 0
+        self._guard = threading.Lock()
+
+    def __call__(self, directory: Path) -> dict[str, int] | None:
+        with self._guard:
+            self.reads += 1
+            self.inside += 1
+            self.most = max(self.most, self.inside)
+        self.entered.set()
+        self.release.wait(10)
+        with self._guard:
+            self.inside -= 1
         return read_status(directory)
 
-    monkeypatch.setattr(backup, "read_status", slow_read)
+
+def test_cache_computes_one_at_a_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two requests at once read the file once (without the lock both would read at the same time): while the first
+    reads and nothing is computed yet, the second waits for it at most `FIRST_WAIT_SECONDS`, does not read, and
+    answers `unknown` when the read still hangs then."""
+    write_status(tmp_path, gauges())
+    gated = GatedRead()
+    monkeypatch.setattr(backup, "read_status", gated)
     cache = StateCache()
     states: list[BackupState] = []
     first = threading.Thread(target=lambda: states.append(cache.state(tmp_path, NOW)))
     second = threading.Thread(target=lambda: states.append(cache.state(tmp_path, NOW)))
     first.start()
-    assert entered.wait(5)
+    assert gated.entered.wait(5)
+    started = time.monotonic()
     second.start()
-    second.join(1)  # the second request answers while the first still reads
+    second.join(8)  # the second request answers while the first still reads (it is held for up to 10 s)
+    waited = time.monotonic() - started
     assert not second.is_alive()
-    assert [state.status for state in states] == ["unknown"]
-    release.set()
+    # a bounded wait: about FIRST_WAIT_SECONDS, never until the read ends (scheduling under load adds up to seconds)
+    assert backup.FIRST_WAIT_SECONDS - 0.05 <= waited < backup.FIRST_WAIT_SECONDS + 4
+    assert states == [UNKNOWN_STATE]
+    gated.release.set()
     first.join(5)
-    assert (most, len(reads)) == (1, 1)
+    assert (gated.most, gated.reads) == (1, 1)
     assert [state.status for state in states] == ["unknown", "ok"]
 
 
+def test_cache_first_requests_wait_for_the_first_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first requests after a start, at once: nothing is computed yet, so the others wait for the first read
+    (here 50 ms, longer than `LOCK_WAIT_SECONDS`) and answer its `ok`, never a false `unknown`; the file is read
+    once. The bound of that wait is `test_cache_computes_one_at_a_time`'s; here it is long, so a slow scheduler (many
+    busy threads) cannot end the wait before the gated read does."""
+    write_status(tmp_path, gauges())
+    gated = GatedRead()
+    monkeypatch.setattr(backup, "read_status", gated)
+    monkeypatch.setattr(backup, "FIRST_WAIT_SECONDS", 8.0)
+    cache = StateCache()
+    states: list[BackupState] = []
+    first = threading.Thread(target=lambda: states.append(cache.state(tmp_path, NOW)))
+    others = [threading.Thread(target=lambda: states.append(cache.state(tmp_path, NOW))) for _ in range(3)]
+    first.start()
+    assert gated.entered.wait(5)
+    for other in others:
+        other.start()
+    time.sleep(0.05)
+    gated.release.set()
+    for thread in (first, *others):
+        thread.join(5)
+    assert [state.status for state in states] == ["ok"] * 4
+    assert gated.reads == 1
+
+
+def test_cache_slow_read_at_expiry_answers_the_last_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The cache expired and one request computes anew with a read of 50 ms: a second request in the meantime answers
+    the last computed `ok` (younger than `GRACE_SECONDS`), not `unknown`, and does not read."""
+    write_status(tmp_path, gauges())
+    cache = StateCache()
+    assert cache.state(tmp_path, NOW).status == "ok"
+    gated = GatedRead()
+    monkeypatch.setattr(backup, "read_status", gated)
+    expiry = NOW + timedelta(seconds=backup.CACHE_SECONDS)
+    states: list[BackupState] = []
+    first = threading.Thread(target=lambda: states.append(cache.state(tmp_path, expiry)))
+    first.start()
+    assert gated.entered.wait(5)
+    started = time.monotonic()
+    second = cache.state(tmp_path, expiry)
+    assert time.monotonic() - started < 0.9  # below FIRST_WAIT_SECONDS: no wait for the running read
+    assert second.status == "ok"
+    time.sleep(0.05)
+    gated.release.set()
+    first.join(5)
+    assert [state.status for state in states] == ["ok"]
+    assert gated.reads == 1
+
+
 def held(cache: StateCache, directory: Path, now: datetime) -> BackupState:
-    """The answer of `cache` at `now` while another computation hangs (holds the lock); it must come at once."""
+    """The answer of `cache` at `now` while another computation hangs (holds the lock); with a computed state it must
+    come at once."""
     assert cache._lock.acquire()
     try:
         started = time.monotonic()
         state = cache.state(directory, now)
-        assert time.monotonic() - started < 0.5  # no request waits for a hung read
+        assert time.monotonic() - started < 0.9  # below FIRST_WAIT_SECONDS: no request waits for a hung read
         return state
     finally:
         cache._lock.release()
 
 
 def test_cache_while_a_read_hangs(tmp_path: Path) -> None:
-    """A computation that hangs (a stalled volume) holds the lock: every other request answers at once - the cached
-    state while it is younger than 30 s, else `unknown` with `status_unreadable` - and caches nothing. So a hung read
-    turns into `503 unknown` within 30 s and never keeps an old `ok`."""
-    unknown = BackupState("unknown", ("status_unreadable",), None, None, None)
+    """A computation that hangs (a stalled volume) holds the lock: every other request answers at once - the last
+    computed state while it is less than 60 s (`GRACE_SECONDS`) away, else `unknown` with `status_unreadable` - and
+    caches nothing. So a hung read turns into `503 unknown` within 60 s and never keeps an old `ok`."""
+    assert (backup.GRACE_SECONDS, backup.CACHE_SECONDS, backup.LOCK_WAIT_SECONDS) == (60, 30, 0.01)
     cache = StateCache()
     write_status(tmp_path, gauges())
-    assert held(cache, tmp_path, NOW) == unknown  # nothing cached
     assert cache.state(tmp_path, NOW).status == "ok"
     write_status(tmp_path, gauges(run_success=0))
     assert held(cache, tmp_path, NOW + timedelta(seconds=29)).status == "ok"  # cached and fresh
-    assert held(cache, tmp_path, NOW + timedelta(seconds=30)) == unknown  # cached, 30 s old
-    assert held(cache, tmp_path, NOW + timedelta(seconds=300)) == unknown
-    assert held(cache, tmp_path, NOW - timedelta(seconds=1)) == unknown  # the clock went back
+    assert held(cache, tmp_path, NOW + timedelta(seconds=30)).status == "ok"  # expired, within the grace
+    assert held(cache, tmp_path, NOW + timedelta(seconds=59.9)).status == "ok"
+    assert held(cache, tmp_path, NOW + timedelta(seconds=60)) == UNKNOWN_STATE  # the grace is over
+    assert held(cache, tmp_path, NOW + timedelta(seconds=300)) == UNKNOWN_STATE
     assert cache.state(tmp_path, NOW + timedelta(seconds=30)).status == "failed"  # computed anew, nothing was cached
-    assert backup.LOCK_WAIT_SECONDS <= 0.01
+
+
+def test_cache_while_a_read_hangs_and_the_clock_went_back(tmp_path: Path) -> None:
+    """A request whose time lies before the last computation (its time was read before that request's, or the clock
+    went back) answers the last state within the same 60 s, and `unknown` beyond: a clock far back never keeps an old
+    `ok` while a read hangs. With the lock free, a clock that went back computes anew (`test_cache`)."""
+    cache = StateCache()
+    write_status(tmp_path, gauges())
+    assert cache.state(tmp_path, NOW).status == "ok"
+    assert held(cache, tmp_path, NOW - timedelta(seconds=1)).status == "ok"
+    assert held(cache, tmp_path, NOW - timedelta(seconds=59.9)).status == "ok"
+    assert held(cache, tmp_path, NOW - timedelta(seconds=60)) == UNKNOWN_STATE
+    assert held(cache, tmp_path, NOW - timedelta(days=1)) == UNKNOWN_STATE
 
 
 def test_route_computes_off_the_event_loop(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
