@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.turn.json",
+  "title": "audit detail monitor.turn",
+  "description": "detail of audit rows with action monitor.turn: the watched turn a delivered wake's prompt (kind wake, ref the wake) or the newest prompt of the owner's hosted orchestrator (kind asked, ref that prompt's event) started ended - reported by the device of the session it went to (reason reported, actor the device; PUT /v1/device/tasks/{task}/monitor/turns/{ref}), or closed by the hub's sweep because that session is no longer live (reason session_ended, actor the hub) - with the notice turn_end it ordered (null without a hosted orchestrator); target the task; ADR-940 section 7. Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "wake",
+        "asked"
+      ]
+    },
+    "ref": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "reported",
+        "session_ended"
+      ]
+    },
+    "notice_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "kind",
+    "ref",
+    "reason",
+    "notice_id"
+  ],
+  "additionalProperties": false
+}

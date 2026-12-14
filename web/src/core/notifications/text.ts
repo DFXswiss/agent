@@ -35,6 +35,7 @@
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
 // | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
 //   `{operation}` |
+// | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -58,6 +59,7 @@ import {
 import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { boardPath } from '../whiteboards/location';
+import { DIRECT_MESSAGES } from '../work/features';
 
 export interface Names {
   readonly org: string | null;
@@ -144,6 +146,9 @@ export const SKILLS_KIND = 'skills.failed';
  *  the task. */
 export const HOST_WAITING_KIND = 'host.waiting';
 
+/** A direct message from another member of the organization (ADR-1050 C5); the hub's detail is `{from, message}`. */
+export const DIRECT_KIND = 'message.direct';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -224,6 +229,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'support.access':
       return { key: 'notifications.text.support.access', params: { subject, wg, org } };
+    case DIRECT_KIND:
+      return { key: 'notifications.text.message.direct', params: { subject, org } };
     case 'support.people':
       return { key: `notifications.text.support.people.${peopleChange(row) ?? 'unknown'}`, params: { org } };
     case SUBSCRIPTION_KIND: {
@@ -260,6 +267,15 @@ export function notificationOrg(row: NotificationRow, member = true): string | n
 }
 
 /**
+ * The hub feature (ADR-906 section 11) whose route a row's target is, null for a target of no feature: the
+ * conversation of a `message.direct` (`messages`) is a route of `direct_messages`. While the hub has that feature off
+ * the route does not exist, so the row is shown without a way there (a click only marks it read, `useOpen`).
+ */
+export function targetFeature(row: Pick<NotificationRow, 'target'>): string | null {
+  return row.target.kind === 'messages' ? DIRECT_MESSAGES : null;
+}
+
+/**
  * Where a click leads (06-web.md section 6.2: "click marks read and navigates"): the route of the hub's `target`.
  * `member`: the user is a member of the row's organization, as the client verified it from the signed log – a support
  * person, who is told of releases of organizations it does not belong to, opens the support area instead; this check of
@@ -289,6 +305,10 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       return `/o/${id('org')}/${target.kind}`;
     case 'workgroup_settings':
       return `/o/${id('org')}/w/${id('wg')}/settings`;
+    case 'messages':
+      // the conversation with the sender (ADR-1050 C5); no quote inside the template, so the one-place check reads the
+      // path (web/tests/ui/one-place.test.tsx)
+      return `/o/${encodeURIComponent(target.org!)}/messages/${encodeURIComponent(target.with!)}`;
     case 'milestone':
       // the page of the milestone (ADR-1049 section 9)
       return `/o/${id('org')}/milestones/${id('milestone')}`;
@@ -348,6 +368,7 @@ function readNames(state: StoreState, row: NotificationRow): Names {
   const invited = detailText(row, 'subject');
   const admin = detailText(row, 'admin');
   const person = detailText(row, 'person');
+  const sender = detailText(row, 'from');
   const subject =
     row.kind === 'invite.accepted' && invited !== ''
       ? (directory.members.get(invited) ?? deviceLabel(state, row.org_id, invited))
@@ -355,7 +376,9 @@ function readNames(state: StoreState, row: NotificationRow): Names {
         ? (directory.members.get(admin) ?? null)
         : row.kind === 'support.access' && person !== ''
           ? (state.support.orgs[row.org_id]?.people[person] ?? null)
-          : null;
+          : row.kind === DIRECT_KIND && sender !== ''
+            ? (directory.members.get(sender) ?? null)
+            : null;
   return {
     org: directory.orgName,
     wg: row.wg_id === null ? null : (directory.workgroups.get(row.wg_id) ?? null),

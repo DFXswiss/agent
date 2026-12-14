@@ -36,6 +36,8 @@ export const NOTIFICATION_KINDS = [
   'skills.failed',
   // a session waits for the owner's laptop bridge (ADR-904 stage S4b), to the task owner
   'host.waiting',
+  // a direct message from another member of the organization (ADR-1050 C5)
+  'message.direct',
   // a milestone turned at risk, overdue or reached, to its responsible person (ADR-1049 section 4)
   'milestone.at_risk',
   'milestone.overdue',
@@ -66,12 +68,14 @@ export interface NotificationTarget {
   readonly task?: string;
   readonly level?: Level;
   readonly subscription?: string;
+  /** The other person of a conversation (`messages`, ADR-1050 C5). */
+  readonly with?: string;
   /** The milestone of a target `milestone` (ADR-1049 section 4). */
   readonly milestone?: string;
 }
 
 /** The IDs each target kind needs; a target without them is refused like a malformed row. */
-export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task' | 'milestone')[]>> = {
+export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task' | 'with' | 'milestone')[]>> = {
   subscriptions: [],
   settings: [],
   board: ['org'],
@@ -82,6 +86,7 @@ export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task'
   workgroups: ['org'],
   workgroup_settings: ['org', 'wg'],
   org_skills: ['org'],
+  messages: ['org', 'with'],
   // the page of a milestone (ADR-1049 section 4)
   milestone: ['org', 'milestone'],
 };
@@ -134,7 +139,7 @@ const isIdOrNull = (value: unknown): boolean => value === null || isId(value);
 
 function isTarget(value: unknown): value is NotificationTarget {
   if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
-  const optional = ['org', 'wg', 'task', 'subscription', 'milestone'].every(
+  const optional = ['org', 'wg', 'task', 'subscription', 'with', 'milestone'].every(
     (name) => value[name] === undefined || isId(value[name]),
   );
   const level = value.level === undefined || LEVELS.includes(value.level as Level);

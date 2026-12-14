@@ -57,6 +57,14 @@
         "local": true
       }
     },
+    "direct_messages": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "milestones": {
       "environments": {
         "dev": true,

@@ -95,6 +95,11 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
         {"item", "url"},
         {"method", "place", "headers", "body", "timeout_seconds"},
     ),
+    # ADR-940 section 8 (P2)
+    "monitor.set_check": ({"path"}, {"interpreter"}),
+    "monitor.result": ({"run_id"}, set()),
+    "monitor.mute": ({"key"}, {"hours", "ack"}),
+    "monitor.configure": ({"interval_s"}, set()),
     # ADR-904 stage S2a
     "mail.draft": ({"mailbox"}, {"to", "cc", "bcc", "subject", "body"}),
     "mail.send": ({"mailbox", "to", "subject", "body"}, {"cc", "bcc"}),

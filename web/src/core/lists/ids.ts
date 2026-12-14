@@ -73,6 +73,9 @@ export const LIST_IDS = [
   // the models of the token costs of the period, and of one person (ADR-1010)
   'costs.models',
   'costs.person.models',
+  // direct messages (ADR-1050): the full list of the conversations of an organization and of the messages of one
+  'messages.conversations',
+  'messages.thread',
   // every milestone of an organization (paged by the hub), and the pull requests, tasks and checklist items of one
   // milestone (at most 100, 100 and 50, ADR-1049 section 1)
   'milestones',

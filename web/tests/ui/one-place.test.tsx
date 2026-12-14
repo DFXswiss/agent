@@ -363,6 +363,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
+  // the conversation with a member (ADR-1050): from the member list, from a notification `message.direct`, and from the
+  // conversations of the organization and the way back of its full list of messages; `paths.ts` holds the link helper
+  // `conversationPath` they use
+  '/o/:org/messages/:member': [
+    'src/ui/screens/members/MembersScreen.tsx',
+    'src/ui/screens/notifications/useOpen.ts',
+    'src/ui/screens/messages/MessagesScreen.tsx',
+    'src/ui/screens/messages/ConversationScreen.tsx',
+    'src/ui/screens/messages/paths.ts',
+  ],
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
@@ -407,6 +417,15 @@ const SUB_PAGES: Readonly<
   '/o/:org/costs/people/:user/models': {
     landing: '/o/:org/costs',
     module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
+  },
+  // direct messages (ADR-1050): the conversations of an organization, and the messages of one conversation
+  '/o/:org/messages/all': {
+    landing: '/o/:org/messages',
+    module: 'src/ui/screens/messages/MessagesScreen.tsx',
+  },
+  '/o/:org/messages/:member/all': {
+    landing: '/o/:org/messages/:member',
+    module: 'src/ui/screens/messages/ConversationScreen.tsx',
   },
   '/platform/fleet/all': {
     landing: '/platform/fleet',
@@ -480,6 +499,7 @@ const code = (text: string): string =>
 const LINK_HELPERS: Readonly<Record<string, string>> = {
   loginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
+  conversationPath: 'src/ui/screens/messages/paths.ts',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

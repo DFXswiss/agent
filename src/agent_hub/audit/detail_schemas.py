@@ -670,6 +670,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["operation_id", "owner_id", "table", "filter", "rows", "result"],
     },
+    "direct_message.send": {
+        "properties": {
+            "ct_bytes": [{"type": "integer", "minimum": 1, "maximum": 16384}],
+            "reply": [{"type": "boolean"}],
+        },
+        "required": ["ct_bytes", "reply"],
+    },
     "event.append": {
         "properties": {
             "kind": [
@@ -1371,6 +1378,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["provider", "model"],
     },
+    "monitor.check_set": {
+        "properties": {
+            "version": [{"type": "integer", "minimum": 1}],
+            "size": [{"type": "integer", "minimum": 1, "maximum": 262144}],
+            "sha256": [{"type": "string", "pattern": "^[0-9a-f]{64}$"}],
+        },
+        "required": ["version", "size", "sha256"],
+    },
     "monitor.delivered": {
         "properties": {
             "wake_id": [
@@ -1378,6 +1393,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ]
         },
         "required": ["wake_id"],
+    },
+    "monitor.mute": {
+        "properties": {
+            "digest": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
+            "hours": [{"type": "integer", "minimum": 1, "maximum": 8760}, {"type": "null"}],
+            "ack": [{"type": "boolean"}],
+        },
+        "required": ["digest", "hours", "ack"],
+    },
+    "monitor.notice": {
+        "properties": {
+            "notice_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "delivery_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "superseded": [{"type": "integer", "minimum": 0}],
+            "event": [
+                {"type": "string", "enum": ["degraded", "stale", "wake_cap", "cost_cap", "recovered", "turn_end"]}
+            ],
+        },
+        "required": ["notice_id", "event", "delivery_id", "superseded"],
     },
     "monitor.run": {
         "properties": {
@@ -1405,6 +1443,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["state", "reason", "from_state", "from_reason"],
+    },
+    "monitor.turn": {
+        "properties": {
+            "kind": [{"type": "string", "enum": ["wake", "asked"]}],
+            "ref": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [{"type": "string", "enum": ["reported", "session_ended"]}],
+            "notice_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["kind", "ref", "reason", "notice_id"],
     },
     "monitor.update": {
         "properties": {
@@ -2446,6 +2498,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
     "read.device.model_credential": {"properties": {}, "required": []},
+    "read.device.monitor.check": {"properties": {}, "required": []},
+    "read.device.monitor.run": {"properties": {}, "required": []},
     "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.personal_rules": {"properties": {}, "required": []},
     "read.device.platform_key": {"properties": {}, "required": []},
@@ -2466,6 +2520,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.workgroup.usage": {"properties": {}, "required": []},
     "read.device.wraps": {"properties": {}, "required": []},
     "read.device_request": {"properties": {}, "required": []},
+    "read.direct_messages.conversations": {"properties": {}, "required": []},
+    "read.direct_messages.list": {"properties": {}, "required": []},
+    "read.direct_messages.message": {"properties": {}, "required": []},
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
