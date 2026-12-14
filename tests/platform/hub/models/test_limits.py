@@ -22,7 +22,6 @@ from agent_hub.models.limits import Limit
 from agent_hub.scheduler import settings
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.outbox.support import usage_body
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
@@ -41,6 +40,7 @@ from tests.platform.hub.models.test_access import (
 )
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.outbox.support import item, usage_body
 from tests.platform.hub.usage.support import window
 
 
@@ -626,6 +626,30 @@ def test_a_block_of_a_record_ends_at_an_answered_request_after_it(keys: Keys) ->
     assert end <= _now(keys)
 
 
+def test_a_session_still_on_the_record_answers_in_the_push_of_the_block(keys: Keys) -> None:
+    """An older runner names no record in its `usage` item: the access the session runs on counts. In one push the
+    refusal of one session blocks the record and an answered request of another session still on it ends the block
+    (the decision for the sessions on it runs after the push)."""
+    writer = keys.bill.scene.writer.id
+    device = keys.bill.platform(keys.device)
+    _settings(keys, "subscription")
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    refused, _order = _placed(keys, device)
+    other, order = _placed(keys, device)
+    assert order == Order("subscription", SHARED, record)
+    outbox = keys.bill.meter.outbox
+    seq = outbox.position(device)
+    at = _wait(keys, 120)
+    observed = {"session_id": refused, "seq": 1, "status": "401", "at": format_time(at)}
+    answered = at + timedelta(milliseconds=200)
+    used = {**usage_body(other, output_tokens=7), "at": format_time(answered)}
+    pushed = outbox.statuses(item(seq + 1, "access_observation", observed), item(seq + 2, "usage", used), device=device)
+    assert pushed == [(seq + 1, "ok", None), (seq + 2, "ok", None)]
+    assert _held(keys, record) == [("blocked", None, answered)]
+    assert _ended_by(keys, record) == ["success"]
+    assert _current(keys, other)[1:4] == ("subscription", SHARED, record)
+
+
 def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys: Keys) -> None:
     """The usage endpoint may answer while the provider refuses the record's model requests: a reading would end
     each block, and the next session placed there would be refused again. A block made within 24 hours after a reading
@@ -636,7 +660,7 @@ def test_a_block_of_the_same_version_after_a_reading_ended_one_is_confirmed(keys
     _settings(keys, "subscription")
     record = _further(keys, writer, 20, fetched=_now(keys))
     session, _order = _placed(keys, device)
-    assert limits.CONFIRMED_WITHIN == timedelta(hours=24)
+    assert limits.CONFIRMED_WITHIN.total_seconds() == 24 * 3600
 
     def refused() -> datetime:
         """A `401` of the session on the record, 600 s after its last act."""
