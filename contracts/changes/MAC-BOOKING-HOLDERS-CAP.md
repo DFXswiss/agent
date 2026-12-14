@@ -13,14 +13,24 @@ Reason: ADR-086 section 2 (no `GET` route answers without a bound); the booking 
 
 ## Readers
 
-- Agent tool and hub of the same release know the key (`agent_platform.mac.BOOKING_KEYS`); an older agent tool reports
-  `response_invalid` for every answer of `wg mac-booking` that carries a booking (`booking` not null) until it is
-  updated, from the first hub that serves this change on, wherever the switch `mac_booking`
-  (`src/agent_hub/features.json`) is on; an answer without a live booking (`booking` null) it still reads.
-- It checks the answer after the hub carried out the write: `--book` of an older agent tool makes the booking and
-  `--end` ends it at the hub although the tool reports `response_invalid`, and a repeated `--book` then gets
-  `409 conflict` (`exists`).
+- Agent tool and hub of the same release know the key (`agent_platform.mac.BOOKING_KEYS`); the agent tool checks the
+  exact key set of a booking (`agent_platform.mac._checked_booking`), so the version skew breaks in both directions,
+  only for an answer of `wg mac-booking` that carries a booking (`booking` not null) and only where the switch
+  `mac_booking` (`src/agent_hub/features.json`) is on; an answer without a live booking (`booking` null) every agent
+  tool still reads.
+  - An older agent tool against a hub with this change reports `response_invalid`: the booking carries the key
+    `holders_truncated` that the older tool does not know.
+  - An agent tool with this change against an older hub reports `response_invalid` as well: an older hub sends no
+    `holders_truncated`, which this tool requires.
+- The agent tool checks the answer after the hub carried out the write, in both directions: its `--book` makes the
+  booking and its `--end` ends it at the hub although the tool reports `response_invalid`, and a repeated `--book`
+  then gets `409 conflict` (`exists`).
   Only the read and `--assign` change nothing (`--assign` stops at the read before its write).
-  Update the agent tool before `--book`, `--end` or `--assign`.
+- The guide installs the agent tool from `main`, while each hub follows its own branch, so the skew happens in both
+  directions during a rollout: after the merge into `develop` the published agent tool is the older one against the
+  hubs that already carry this change, and once the change is on `main` the published agent tool is the newer one
+  against the hubs that do not carry it yet.
+  Agent tool and hub must therefore be of the same release in each environment before `--book`, `--end` or
+  `--assign`.
 - The web client (`web/src/core/wg-settings/macBooking.ts`, `parseBooking`) reads the flag and refuses a booking without
   it (`response_invalid`); the hub serves the web client of its own release (ADR-019), so both change together.
