@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-check-put.response.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/check response",
+  "description": "the version the hub stored",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

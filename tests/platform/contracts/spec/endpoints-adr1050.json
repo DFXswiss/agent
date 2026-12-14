@@ -1,0 +1,51 @@
+{
+  "description": "Direct messages between members of an organization (03-api.md section 4.12a, ADR-1050; feature direct_messages).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/direct-messages",
+      "rights": [
+        "user"
+      ],
+      "section": "4.12a"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/direct-messages/conversations",
+      "rights": [
+        "user"
+      ],
+      "section": "4.12a"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/direct-messages",
+      "rights": [
+        "user"
+      ],
+      "section": "4.12a"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/direct-messages/{id}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.12a"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/direct-messages/read",
+      "rights": [
+        "user"
+      ],
+      "section": "4.12a"
+    }
+  ]
+}

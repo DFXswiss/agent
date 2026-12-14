@@ -63,6 +63,8 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   operation (an operation is admitted once) and not again for the same task while an earlier one is unread, only
   while the owner reads the task's workgroup. It names no command, path
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
+- `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
+  transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -191,6 +193,25 @@ def _write(
 def write_account(connection: Connection, recipient: UUID, kind: str, at: datetime, *, ref: str) -> list[Notification]:
     """One account-level row (no org): `subscription.attention` (`agent_hub.subscriptions.need`)."""
     return _write(connection, recipient, kind, at, org_id=None, ref=ref)
+
+
+DIRECT_MESSAGE = "message.direct"
+
+
+def direct_message_rule(
+    connection: Connection, recipient: UUID, org_id: UUID, *, sender: UUID, message_id: UUID, at: datetime
+) -> list[Notification]:
+    """`message.direct` to the recipient of a new direct message (module docstring)."""
+    return _write(connection, recipient, DIRECT_MESSAGE, at, org_id=org_id, ref=f"{sender}:{message_id}")
+
+
+def milestone_rule(
+    connection: Connection, recipient: UUID, kind: str, at: datetime, *, org_id: UUID, wg_id: UUID | None, ref: str
+) -> list[Notification]:
+    """One row of a milestone's transition to `at_risk`, `overdue` or `reached` (ADR-1049 section 4): the caller
+    (`agent_hub.milestones.service.record`) writes it once per recorded transition, `ref` `<milestone>:<seq>`, no
+    task."""
+    return _write(connection, recipient, kind, at, org_id=org_id, wg_id=wg_id, ref=ref)
 
 
 def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:

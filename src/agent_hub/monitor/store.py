@@ -58,6 +58,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.modes import store as modes
 from agent_hub.monitor import rules
+from agent_hub.monitorops import notices
 from agent_hub.notifications.rules import Notification, _write
 from agent_hub.orgs import rights
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
@@ -70,6 +71,9 @@ ORDERED, OK = "ordered", "ok"
 LOST, MONITOR_OFF = "lost", "monitor_off"
 KIND = "monitor.alert"
 RECOVERED = "recovered"
+UNTIL_CLEARED = datetime(9999, 12, 31, tzinfo=UTC)
+"""`muted_until` of a hit muted until it clears (`monitor.mute` without hours, ADR-940 P2): its clear ends the mute,
+so a new opening of the digest does not carry it."""
 SHOULD_RUN = (RUNNING, DEGRADED, STALE)
 LIVE_SESSION = ("sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "suspended", "resuming")
 """The states of a main session whose VM can run a check (its device holds the VM)."""
@@ -272,9 +276,12 @@ def as_json(connection: Connection, monitor: Monitor, *, on: bool, now: datetime
 
 
 def alert(connection: Connection, task: TaskRow, event: str, now: datetime) -> list[Notification]:
-    """One `monitor.alert` for the task's owner while the owner reads the task's workgroup (`ref` = the event)."""
+    """One `monitor.alert` for the task's owner while the owner reads the task's workgroup (`ref` = the event), and the
+    same event as a notice to the owner's hosted orchestrator while the owner has one (`agent_hub.monitorops.notices`,
+    ADR-940 section 7)."""
     if not rights.can(connection, task.owner_id, rights.TASK_READ, wg_id=task.wg_id):
         return []
+    notices.order(connection, task, event, now)
     return _write(
         connection, task.owner_id, KIND, now, org_id=task.org_id, wg_id=task.wg_id, task_id=task.id, ref=event
     )
@@ -418,18 +425,21 @@ class Swept:
 
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     """One sweep of the task's monitor, the task locked first (the lock order of the tasks area): the daily cost cap,
-    a lost run, a stale monitor and the next run (module docstring)."""
+    a lost run, a stale monitor, the watched turns of sessions that ended (`notices.close_ended`, their notices' device
+    told) and the next run (module docstring)."""
     swept = Swept([], [])
     task = lock_task(connection, task_id)
     monitor = load(connection, task_id, lock=True)
     if task is None or monitor is None or not _active(connection, task):
         return swept
     swept.notices += _cost(connection, task, monitor, now)
-    wake, notices = _lose_overdue(connection, task, now)
-    swept.notices += notices
+    wake, lost = _lose_overdue(connection, task, now)
+    swept.notices += lost
     if wake is not None:
         swept.devices += [device for device in [wake_device(connection, task_id)] if device is not None]
     swept.notices += _stale(connection, task, now)
+    for notice in notices.close_ended(connection, task, now):
+        swept.devices += notices.devices_of(connection, notice)
     ordered = _order_due(connection, task, now)
     if ordered is not None:
         swept.devices.append(ordered)
@@ -669,9 +679,9 @@ def _succeeded(
     for cleared in result.cleared:
         connection.execute(
             "UPDATE hub.monitor_hit SET state = 'cleared', cleared_run = %s, cleared_at = %s,"
-            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END"
-            " WHERE id = %s",
-            (run_id, now, cleared.quiet, now, cleared.quiet, cleared.hit.id),
+            " told_at = CASE WHEN %s THEN %s ELSE told_at END, told_wake = CASE WHEN %s THEN NULL ELSE told_wake END,"
+            " muted_until = CASE WHEN muted_until = %s THEN NULL ELSE muted_until END WHERE id = %s",
+            (run_id, now, cleared.quiet, now, cleared.quiet, UNTIL_CLEARED, cleared.hit.id),
         )
     if result.opened or result.changed:
         connection.execute("UPDATE hub.monitor SET last_hit_at = %s WHERE task_id = %s", (now, task.id))
@@ -695,17 +705,20 @@ def _mutes(connection: Connection, task_id: UUID, digests: list[str]) -> dict[st
 
 def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID, now: datetime) -> None:
     """The device that serves the task's main session delivered the wake (`404 not_found` for a wake of another task,
-    a cancelled one or another device); a repeat changes nothing."""
+    a cancelled one or another device); a repeat changes nothing. The wake's turn is watched in the session it went to
+    (`turn_session`), whose end is reported apart (`agent_hub.monitorops.notices.turn_reported`)."""
     found = connection.execute(
         "SELECT task_id, delivered_at, cancelled_at FROM hub.monitor_wake WHERE id = %s FOR UPDATE", (wake_id,)
     ).fetchone()
-    if found is None or found[0] != task.id or found[2] is not None or wake_device(connection, task.id) != device:
+    live = live_main_session(connection, task.id)
+    if found is None or found[0] != task.id or found[2] is not None or live is None or live[1] != device:
         raise HubError("not_found")
     if found[1] is not None:
         unchanged()
         return
     connection.execute(
-        "UPDATE hub.monitor_wake SET delivered_at = %s, delivered_by = %s WHERE id = %s", (now, device, wake_id)
+        "UPDATE hub.monitor_wake SET delivered_at = %s, delivered_by = %s, turn_session = %s WHERE id = %s",
+        (now, device, live[0], wake_id),
     )
     audit(
         connection,

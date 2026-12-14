@@ -175,6 +175,11 @@ their vectors: [key model](../key-model.md)** (§11).
   - Created by: HKDF per event
   - Held by: transient
   - At the hub: never
+- Key: Direct message key `DMK` **(new, ADR-1050)**
+  - Type: 32 B per message
+  - Created by: the sender's client
+  - Held by: the readers of the message (§4.19): sealed to each in the message header
+  - At the hub: wraps only (inside the message)
 - Key: Dedupe key `dk_e`
   - Type: 32 B
   - Created by: HKDF from `WK_e`
@@ -261,10 +266,14 @@ their vectors: [key model](../key-model.md)** (§11).
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-key")`: the HMAC key of the conflict key of a linked pull request (§4.11b)
 - Name: `k_notice` **(new, ADR-608)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b)
+- Name: `k_monitor` **(new, ADR-940 P2)**
+  - Definition: `HKDF(ikm=WK_e, info=P‖"monitor")`: the AES-256-GCM key of a monitor's sealed check versions, run results and states (§4.11d)
 - Name: `k_head` **(new, ADR-695)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-automerge-head")`: the HMAC key of the auto-merge head key of a linked pull request (§4.11b)
 - Name: `k_facts` **(new, ADR-695)**
   - Definition: `HKDF(ikm=WK_e, info=P‖"pr-automerge-facts")`: the HMAC key of the auto-merge facts key of a linked pull request (§4.11b)
+- Name: `k_dm` **(new, ADR-1050)**
+  - Definition: `HKDF(ikm=DMK, salt=header.salt (32 B), info=P‖"direct-message")`: the key of one direct message (§4.19)
 - Name: `k_att` **(new, ATT-01)**
   - Definition: `HKDF(ikm=WK_e, salt=salt (32 B random per object), info=P‖"attachment\0"‖object_id)`: the key of one attachment of a prompt (§4.14)
 - Name: storage key **(new)**
@@ -289,7 +298,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 §4.15e)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
-**(new, ADR-563, §4.16–§4.18; built from AUTH-02)**.
+**(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
 With ADR-563 the agent labels `agent-account\0` and
 `agent-recover\0` stay readable for the conversion of ADR-563 §15 and are not used for new accounts.
 
@@ -403,6 +412,14 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
   - Scope: org
   - Author: user
   - Right required at `lh` and at receipt: org admin
+- Kind: `milestone.profile` / `milestone.item` (`ref` = the milestone or item ID, a UUIDv7; `wg`, `task` empty; the title and goal of a milestone of the organization and the texts of its checklist items, ADR-1049 §2; taken by the hub only through the milestone routes, which check the manager's or contributor's right, and only while the feature `milestones` is on)
+  - Scope: org
+  - Author: user
+  - Right required at `lh` and at receipt: org member
+- Kind: `milestone.profile` / `milestone.item` (`wg` = scope, `task` empty, `ref` as above; a milestone of a workgroup, ADR-1049 §2)
+  - Scope: wg
+  - Author: user
+  - Right required at `lh` and at receipt: wg write
 - Kind: `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry)
   - Scope: org
   - Author: user
@@ -956,6 +973,28 @@ Every key derives from the workgroup key `WK_e` of the watched entry's workgroup
 
 A text of another form is `header_invalid`, one that does not open `decrypt_failed`.
 
+### 4.11d Sealed parts and hit digests of a monitor **(new, ADR-940 P2)**
+
+The hub stores a monitor's check versions, the result and the state of each run and never opens them
+(`agent_runner.monitor.seal`).
+The device that executes the operation or the run seals them under the newest epoch of
+the task's workgroup key it holds and opens them with the key of the epoch they name:
+
+- `k_monitor = HKDF(WK_e, info=P‖"monitor")`;
+- `sealed = "mon1"‖epoch (4 bytes, big endian)‖nonce12‖AES-256-GCM(k_monitor, canonical JSON, AAD)` with
+  `AAD = P‖"monitor\0"‖kind‖"\0"‖wg_id‖"\0"‖task_id‖"\0"‖epoch‖"\0"‖ref` (epoch in decimal; `kind` `check` with an
+  empty `ref`, `result` or `state` with the run ID as `ref`), so a part opens only for its kind, workgroup, task and
+  run; the plaintexts `{"interpreter", "salt", "script"}` (salt and script b64u), `{"hits", "note"}` and `{"state"}`;
+- the **key salt**: 32 random bytes drawn with the first check version and carried into every later one; it exists
+  only inside the sealed check;
+- `digest = b64u(HMAC-SHA-256(salt, "monitor-key\0"‖key))` and
+  `fingerprint = b64u(HMAC-SHA-256(salt, "monitor-hit\0"‖key‖"\0"‖severity‖"\0"‖text))` (UTF-8), computed by the guest
+  for a run's hits and by the device for `monitor.mute`: a reader of the hub cannot test a guessed key.
+
+Refused: bytes without the prefix or shorter than its header, or a key the device does not hold (`sealed_invalid`,
+`key_missing`).
+Like the conflict key the format is runner-only and has no reference in `agent_hub/crypto`.
+
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
@@ -1380,6 +1419,50 @@ until P6.
   (`PUT` of its slot with `method_sig`).
 - **Proof text** (access key in a proof ceremony, §5.14.5): `P‖"method-proof\0"‖canonical({"ceremony":ceremony_id,
   "challenge":b64u(32 B),"key_id":key_id,"user":user_id})`, signed by the access key.
+
+### 4.19 Direct message **(new, ADR-1050)**
+
+A message between two members A (sender) and B (recipient) of an organization O, readable by exactly its readers: A,
+B and the active agents of both in the verified membership log of O (`OrgState.agents_of`).
+Reference
+`agent_hub.crypto.directmessage` (runner copy `agent_runner.crypto.directmessage`).
+
+```json
+{"header":{"v":1,"alg":"A256GCM-HKDF","id":"<uuidv7>","org":"<org>","author":"<principal>","to":"<user>",
+           "reply_to":"<uuidv7 or ''>","ts":"<time>","keys":{"<reader>":"<b64u wrap>"},"salt":"<32 B>","nonce":"<12 B>"},
+ "ct":"<b64u AES-GCM(k_dm, body, AAD=canonical(header))>",
+ "sig":"<b64u Ed25519_author(P‖'dm-sig\\0'‖canonical(header)‖ct_raw)>"}
+```
+
+- **Message key** `DMK`: 32 random bytes per message, drawn by the sender.
+  `k_dm = HKDF(ikm=DMK, salt=header.salt,
+  info=P‖"direct-message")`.
+- **Wraps** `keys[r]`: `b64u(enc‖ct)`, the HPKE base-mode seal (suite of §1) of `DMK` to the X25519 `kem` key of
+  reader `r` (its key in the verified log), `info = P‖"dm-key\0"‖canonical({"id":header.id,"org":header.org,
+  "recipient":r})`, empty AAD; exactly 80 bytes.
+  `keys` names 2 to 64 readers; the wraps are part of the signed header,
+  so no separate wrap signature exists.
+- **Author**: the sender or one of its active agents; `to` is the recipient person; `reply_to` a message of the same two
+  persons in O, or `""`.
+- **Body** (body JSON): `{"text":…,"v":1}`, exact key set; `text` by the rule of the community's text
+  (`14-community.md` §3, reference `agent_hub.crypto.text`, shared with the community messages); `ct` at most 16 KiB
+  decoded.
+- **Checks**: as §4.3 (key sets, canonical form, field formats `header_invalid`, size `size_exceeded`, signature
+  `signature_invalid`); a reader then opens its wrap and the ciphertext (`decrypt_failed`) and checks the body
+  (`header_invalid`).
+  A reader verifies the signature under the author's key from its own verified log, that the
+  header agrees with the hub's row (`id`, `org`, `author`, `to`, and `reply_to` with `""` for none), that the author
+  acts for the row's sender, the **reader set** - both persons of the row are keys of `header.keys` and every key is
+  one of the two persons or an agent of one of them in its verified log - and, when it asked for the conversation with
+  one person, that the row is a message between itself and that person; a message that fails shows "could not be
+  verified", never its content, and is never answered.
+  The hub checks the format, the signature, that
+  the author is the request's actor and that `keys` names exactly the readers of its verified log (ADR-1050 C4); it
+  holds no key that opens a message.
+- **Vectors**: `contracts/vectors/direct-message.json`, generated by `agent_hub/directmessages/vectors.py` - a
+  message and a reply with every reader's keys and HPKE ephemeral key, reproduced byte for byte and opened by the
+  reference, the runner copy and the web client, and negative vectors for every check (a reader ID that is no UUIDv7
+  is `header_invalid`).
 
 ## 5. Flows
 
@@ -1971,9 +2054,12 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`)
   - Purpose: the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access
 - Data: Monitors (ADR-940; `hub.monitor`, `hub.monitor_run`, `hub.monitor_hit`, `hub.monitor_wake`, `hub.monitor_tell`): a monitor's state and reason, interval and the bounds of its brakes, the version of its check, the times of its runs, successes, hits and wakes, the error codes and the number of hits and operations of each run,
-  the hits by their digests and fingerprints (HMAC-SHA-256 under a salt that exists only inside the sealed check, so a guessed key cannot be tested) with their severity, acknowledgement and mute, the cost figures of the UTC day.
+  the hits by their digests and fingerprints (HMAC-SHA-256 under a salt that exists only inside the sealed check, so a guessed key cannot be tested) with their severity, acknowledgement and mute, the cost figures of the UTC day; the notices to the owner's hosted orchestrator (`hub.monitor_notice`: task, owner, event, times) and when the orchestrator last prompted the task (`hub.monitor.asked_at`).
   The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them
-  - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`)
+  - Purpose: the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`), the notices to the owner's hosted orchestrator and when they are delivered
+- Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
+  Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
+  - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person
 - Data: Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata
   - Purpose: rights, notifications, the organization's audit
 - Data: Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext
@@ -2005,6 +2091,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the hub runs the query with its own read login at the log store; release, bounds, audit
 - Data: Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators)
   - Purpose: community (ADR-069); names and texts are ciphertext under the community key
+- Data: Direct messages (ADR-1050, §4.19): message IDs, organization, sender person, author, recipient, reply reference and thread, receive and read times, ciphertext sizes, the sender's clock time (`header.ts`), the IDs of the readers of each message (the keys of `header.keys`), the counts of conversations and unread messages
+  - Purpose: membership, reader and signature checks, conversations, unread counts, notifications, audit; the text and the message key are never seen
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
 outputs, scope keys, private keys, credential values, the handover secret of an agent pairing and the label of a person's delegated agent, the name of a main agent

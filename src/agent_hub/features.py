@@ -66,6 +66,11 @@ asked for a program's runtime and its request fields are refused (another progra
 `409 combination_unavailable`, `agent_hub.agents.pinning.refused_fields`)."""
 TASK_HANDLING = "task_handling"
 """The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
+DIRECT_MESSAGES = "direct_messages"
+"""Members write to each other end-to-end encrypted (ADR-1050): the routes of `agent_hub.directmessages`."""
+MILESTONES = "milestones"
+"""Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
+the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -74,6 +79,8 @@ FEATURES = (
     COST_MONITORING,
     MULTI_AGENT,
     TASK_HANDLING,
+    DIRECT_MESSAGES,
+    MILESTONES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -83,6 +90,8 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "resolution.profile": WORK_MANAGEMENT,
         "type.profile": WORK_MANAGEMENT,
         "topic.key": WORK_MANAGEMENT,
+        "milestone.profile": MILESTONES,
+        "milestone.item": MILESTONES,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

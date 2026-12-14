@@ -131,6 +131,7 @@ READ_TYPES = frozenset(
         "github.request_connection",
         "loki.query",
         "mail.find",
+        "monitor.result",
         "telegram.find",
     }
 )

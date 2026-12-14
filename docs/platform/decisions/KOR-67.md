@@ -29,8 +29,9 @@ person) and E-19 (the class, not the single case).
    Amended 2026-12-10: `main`.
    Production follows `main` (ADR-758), and `ad5f2026-live` stopped on 2026-12-07
    (4249c10f, without `telegram`) while the hub went on, so the installed tool lacked commands the hub served.
-   Amended 2026-12-12: production runs a commit of `main` only after its release with two device approvals
-   ([ADR-758 amendment](../adr/758-three-environments-each-follows-its-branch.md#amendment-2026-12-12-production-only-after-two-device-approvals));
+   Amended 2026-12-12 and corrected 2026-12-14: production runs a commit of `main` only after its release with two
+   valid approvals from whitelisted keys
+   ([ADR-758 correction](../adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys));
    until then the archive of `main` can be ahead of the production hub, so the installed tool can have commands the
    production hub does not serve yet.
    Open: which archive the installer takes for production.

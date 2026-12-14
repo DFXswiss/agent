@@ -37,10 +37,10 @@ function Body({ message }: { readonly message: CommunityMessage }) {
     );
   }
   if (message.status === 'verified') return <MessageText text={message.text!} />;
-  const key = message.status === 'pending' ? 'pending' : 'unverifiable';
+  const pending = message.status === 'pending';
   return (
-    <p className="italic text-gray-600" data-testid={`community.message.${key}`}>
-      {t(`community.${key}`)}
+    <p className="italic text-gray-600" data-testid={`community.message.${pending ? 'pending' : 'unverifiable'}`}>
+      {t(pending ? 'community.pending' : 'chat.unverifiable')}
     </p>
   );
 }

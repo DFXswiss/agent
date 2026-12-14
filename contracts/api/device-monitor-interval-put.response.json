@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-interval-put.response.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/interval response",
+  "description": "the interval after the change",
+  "type": "object",
+  "properties": {
+    "interval_s": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 86400
+    }
+  },
+  "required": [
+    "interval_s"
+  ],
+  "additionalProperties": false
+}

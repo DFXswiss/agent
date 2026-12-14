@@ -4,7 +4,8 @@
 
    - install / activate: a new version takes over at once.
    - push: the hub sends no text, only the kind of event (`variant`), the page to open and the language. The
-     notification text comes from the table below. A payload that is missing or cannot be read still shows a generic
+     notification text comes from the table below (`message`: a direct message, ADR-1050; it names neither the sender
+     nor the text). A payload that is missing or cannot be read still shows a generic
      notification (the subscription promises a visible notification for every push). `unread` sets the app badge
      where the browser supports it. The `tag` (`<kind>:<task_id>`) makes a newer notification of the same task
      replace the older one, and `renotify` alerts again for it.
@@ -31,6 +32,7 @@ const TEXTS = {
     blocked: ['Aufgabe blockiert', 'Eine Aufgabe kommt nicht weiter.'],
     reply: ['Neue Antwort', 'Zu einer Aufgabe gibt es eine Antwort.'],
     laptop: ['Dein Laptop wird gebraucht', 'Eine Session möchte deinen Laptop.'],
+    message: ['Neue Nachricht', 'Ein Mitglied hat dir geschrieben.'],
     generic: ['agent.dfx.swiss', 'Neue Meldung'],
   },
   en: {
@@ -42,6 +44,7 @@ const TEXTS = {
     blocked: ['Task blocked', 'A task cannot go on.'],
     reply: ['New reply', 'There is a reply on a task.'],
     laptop: ['Your laptop is wanted', 'A session wants your laptop.'],
+    message: ['New message', 'A member wrote to you.'],
     generic: ['agent.dfx.swiss', 'New notification'],
   },
 };

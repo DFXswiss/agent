@@ -43,6 +43,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "crypto",
         "db",
         "device",
+        "directmessages",
         "downloads",
         "events",
         "failover",
@@ -66,6 +67,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "modes",
         "monitor",
         "monitoring",
+        "monitorops",
         "notifications",
         "operations",
         "orgs",
@@ -129,6 +131,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "metrics",
         "model",
         "modes",
+        "monitor",
         "operations",
         "orchestrator",
         "orgs",
@@ -162,7 +165,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "vnc",
         "workvm",
     ],
-    agent_guest: ["api_routes", "control_routes", "hook_addons", "mcp_tools", "sandbox"],
+    agent_guest: ["api_routes", "control_routes", "hook_addons", "mcp_tools", "monitorkit", "sandbox"],
     agent_doubles: ["atk", "ci", "common", "github", "login_cli", "mail", "model", "mtproto"],
 }
 COMMANDS: dict[str, tuple[Callable[[Sequence[str] | None], int], str]] = {

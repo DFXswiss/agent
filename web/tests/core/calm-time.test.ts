@@ -1,7 +1,15 @@
 // U-WEB-calm-time (ADR-796, 06-web.md section 12.4): the times of calm pages – relative labels by locale, the exact
 // local time, the log time without milliseconds and the time left until a reset, as a span and as its label.
 import { describe, expect, it } from 'vitest';
-import { durationUntil, exactTime, logTime, relativeTime, spanText, untilLabel } from '../../src/core/calm/time';
+import {
+  durationUntil,
+  exactDate,
+  exactTime,
+  logTime,
+  relativeTime,
+  spanText,
+  untilLabel,
+} from '../../src/core/calm/time';
 import { createI18n, type Locale } from '../../src/core/i18n';
 import '../../src/core/i18n/lazy/calm';
 
@@ -80,6 +88,16 @@ describe('exactTime', () => {
     expect(exactTime(at, { locale: 'de', timeZone: 'UTC' })).toBe('08.12.2026, 13:05');
     // midnight is 00, not 24
     expect(exactTime(Date.UTC(2026, 11, 8, 23, 0), { locale: 'en', timeZone: ZURICH })).toBe('12/09/2026, 00:00');
+  });
+});
+
+describe('exactDate', () => {
+  it('gives the local date without a time of day, by locale and zone', () => {
+    // 23:30 UTC is already the next day in Zurich
+    const at = Date.UTC(2026, 11, 8, 23, 30);
+    expect(exactDate(at, { locale: 'de', timeZone: ZURICH })).toBe('09.12.2026');
+    expect(exactDate(at, { locale: 'en', timeZone: ZURICH })).toBe('12/09/2026');
+    expect(exactDate(at, { locale: 'de', timeZone: 'UTC' })).toBe('08.12.2026');
   });
 });
 
