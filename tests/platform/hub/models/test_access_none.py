@@ -1,20 +1,37 @@
 """U-HUB-models (2026-12-14): when nothing of a session's family is free the hub orders a wait, spreads the waits of
-the sessions over `access.SPREAD` past the release so they do not resume together, and tells the organization's
-admins once per outage (`model.access_none`, `agent_hub.notifications.rules.no_access_rule`)."""
+the sessions over `access.SPREAD` past the release so they do not resume together, and - when every subscription of
+the organization is used up as a whole (`access.org_outage`) - tells the organization's admins once per outage
+(`model.access_none`, `agent_hub.notifications.rules.no_access_rule`)."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
-from agent_hub.models.access import FILE, Order
+from agent_hub.models.access import FILE, Order, Outage
+from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _child, _current, _decide, _files, _session, _settings
+from tests.platform.hub.models.test_access import (
+    FABLE,
+    LATER,
+    T0,
+    _child,
+    _current,
+    _decide,
+    _file,
+    _files,
+    _further,
+    _limit,
+    _session,
+    _settings,
+    _task,
+)
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_logs_kept import _read
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
@@ -130,6 +147,10 @@ def test_the_admins_are_told_once_per_outage(keys: Keys) -> None:
     # many waiting sessions of one outage: one row per admin, with the true release
     first = [(admin, keys.org, format_time(release)) for admin in admins]
     assert _notices(keys) == first
+    # decided again over several times of the next try: still one
+    for tries in range(1, 4):
+        _decide(keys, parent, T0 + tries * (limits.PROBE + timedelta(minutes=1)), again=True)
+    assert _notices(keys) == first
     # still the same outage, also when the rows were read and after its release passed: only an order on one of the
     # organization's subscriptions without a wait ends it
     keys.execute("UPDATE hub.notification SET read_at = created_at WHERE kind = 'model.access_none'")
@@ -195,6 +216,94 @@ def test_a_wait_that_is_no_outage_of_the_organization_tells_nobody(keys: Keys) -
     _used_up(keys, T0 + timedelta(hours=2))
     _decide(keys, _session(keys, keys.device), T0 + timedelta(minutes=2))
     assert _notices(keys) == [(admin, keys.org, format_time(T0 + timedelta(hours=2))) for admin in _admins(keys)]
+
+
+def test_a_deferred_subscription_is_no_outage(keys: Keys) -> None:
+    """Review 1 at 5445fcf: a start whose only subscription is deferred waits for the end of the deferral - the
+    subscription is usable, so nobody is told."""
+    _platform(keys)
+    _files(keys, keys.device, _file("herni", 5))
+    session = _session(keys, keys.device)
+    _limit(keys, limits.operator_key("herni"), "deferred", session, until=T0 + limits.DEFER)
+    order = _decide(keys, session, T0)
+    assert order is not None
+    assert order.wait_until is not None
+    assert _notices(keys) == []
+
+
+def test_a_used_up_week_of_one_model_is_no_outage(keys: Keys) -> None:
+    """Review 1 at 5445fcf: one file free as a whole (10 % of its five hours) whose week of Fable is used up - a Fable
+    session waits, a session of another model runs on it, again and again: nobody is told, because the organization's
+    subscription is usable."""
+    _platform(keys)
+    windows = [window("five_hour", 10, format_time(LATER)), window("weekly:Fable", 100, format_time(LATER))]
+    _files(keys, keys.device, _subscription("herni", "usable", windows=windows, fetched_at=format_time(T0)))
+    for minutes in range(0, 60, 10):
+        fable = _session(keys, keys.device)
+        _task(keys, fable, model_id=FABLE)
+        waits = _decide(keys, fable, T0 + timedelta(minutes=minutes))
+        assert waits is not None
+        assert waits.wait_until is not None
+        assert _decide(keys, _session(keys, keys.device), T0 + timedelta(minutes=minutes + 1)) == Order(
+            "subscription", FILE, "operator:herni"
+        )
+    assert _notices(keys) == []
+
+
+def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys) -> None:
+    """`org_outage`: every further subscription and token file of the organization used up as a whole or exhausted or
+    blocked by a limit the hub keeps; the earliest release when every one has a known release, else none."""
+    writer = keys.bill.scene.writer.id
+    session = _session(keys)
+
+    def outage(granted: bool = False) -> Outage | None:
+        with keys.hub.pool.connection() as connection:
+            platform = platform_state(connection, keys.hub.config.platform_root_key) if granted else None
+            return access.org_outage(connection, UUID(keys.org), T0, platform)
+
+    assert outage() is None  # no subscription at all
+    _further(keys, writer, 100, forged=True)  # the hub's verdict does not verify it: none of the organization's
+    assert outage() is None
+    first = _further(keys, writer, 100)  # used up until LATER
+    assert outage() == Outage(LATER)
+    second = _further(keys, writer, 5)
+    assert outage() is None  # one is free
+    # a deferral, a refused model and a refusal of a runner are no outage
+    for kind in ("deferred", "refused_model", "runner_refused"):
+        _limit(keys, second, kind, session, until=LATER, model=FABLE if kind == "refused_model" else None)
+    assert outage() is None
+    # exhausted by the hub: the earliest of both releases; the later of window and limit for one subscription
+    _limit(keys, second, "exhausted", session, until=T0 + timedelta(hours=1))
+    assert outage() == Outage(T0 + timedelta(hours=1))
+    _limit(keys, first, "exhausted", session, until=LATER + timedelta(hours=1))
+    _limit(keys, second, "exhausted", session, until=LATER + timedelta(hours=2))
+    assert outage() == Outage(LATER + timedelta(hours=1))
+    # a limit without an end, a block, or a window without a known reset: no known release
+    unknown = _further(keys, writer, windows=[window("seven_day", 100, None)])
+    _limit(keys, unknown, "exhausted", session, until=LATER)
+    assert outage() == Outage(None)
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", T0, unknown)
+    assert outage() == Outage(None)  # the window alone
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", unknown)
+    _limit(keys, second, "blocked", session)
+    assert outage() == Outage(None)
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE kind = 'blocked'", T0)
+    _limit(keys, second, "exhausted", session)
+    assert outage() == Outage(None)
+    keys.execute("DELETE FROM hub.subscription_use")
+    # the token files the organization is granted: a file its device cannot read is none
+    keys.bill.platform(keys.device)
+    _grant_operator_subscriptions(keys)
+    _files(keys, keys.device, _file("ignored", state="ignored"))
+    assert (outage(), outage(granted=True)) == (None, None)
+    _files(keys, keys.device, _file("ignored", state="ignored"), _file("used", 100))
+    assert outage(granted=True) == Outage(LATER)
+    _limit(keys, limits.operator_key("blocked"), "blocked", session)
+    _files(keys, keys.device, _file("used", 100), _file("blocked", 5), _file("unknown", state="exhausted"))
+    assert outage(granted=True) == Outage(None)
+    for state in ("usable", "deferred"):
+        _files(keys, keys.device, _file("used", 100), _file("free", 5, state))
+        assert outage(granted=True) is None
 
 
 def test_an_organization_without_subscriptions_for_the_session_has_no_outage(keys: Keys) -> None:

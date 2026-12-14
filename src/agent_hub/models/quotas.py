@@ -283,23 +283,30 @@ def operator_files(connection: Connection, org: UUID, now: datetime) -> list[dic
     return limited_files(connection, found, now)
 
 
-def used_up_file(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """A token file its device calls usable whose reading shows it used up is `exhausted` - decided by the hub from
-    the windows, not by the device's state, which knows no exhaustion (`agent_runner.model.operator.STATES`): until
-    the release of `subscription_state` (a window of the whole subscription at 100 % or more with a reset in the
-    future), or with an unknown release (`until` null) while such a window has no known reset - as a used-up week of
-    a model blocks for an unknown time. Every other entry is returned as it is."""
-    if entry["state"] != "usable":
-        return entry
-    windows = entry["windows"]
+def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, datetime | None]:
+    """Whether a reading shows the whole subscription used up, and until when: by `subscription_state` without a
+    family (a window of the whole subscription at 100 % or more with a reset in the future, released when the last
+    of them resets), or for an unknown time (None) while such a window has no known reset - as a used-up week of a
+    model blocks for an unknown time. A week per model never counts."""
     open_ended = any(
         window["window"] in WHOLE and window["used_percent"] >= FULL and window["resets_at"] is None
         for window in windows
     )
     release = subscription_state(windows, now)
-    if release is None and not open_ended:
+    return open_ended or release is not None, None if open_ended else release
+
+
+def used_up_file(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """A token file its device calls usable whose reading shows it used up (`whole_used_up`) is `exhausted` - decided
+    by the hub from the windows, not by the device's state, which knows no exhaustion
+    (`agent_runner.model.operator.STATES`): until its release, or with an unknown release (`until` null). Every other
+    entry is returned as it is."""
+    if entry["state"] != "usable":
         return entry
-    return {**entry, "state": limits.EXHAUSTED, "until": None if open_ended else _when(release)}
+    used, release = whole_used_up(entry["windows"], now)
+    if not used:
+        return entry
+    return {**entry, "state": limits.EXHAUSTED, "until": _when(release)}
 
 
 def limited_files(connection: Connection, entries: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:

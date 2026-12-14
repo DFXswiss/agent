@@ -125,10 +125,11 @@ like every new child whose order waits (`agent_runner.model.ordered.attempt`); a
 and a new main session whose only access is blocked or refused by the runner gets an order without a kind that waits,
 and fails at its start with `model_access_unavailable` - a running one is suspended until that time. Every wait is
 moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one after the
-other; the release an order names for the access it leaves stays the true one. When a wait comes with no
-subscription of the organization usable for the session (`_outage`: the step of the organization's subscriptions was
-asked and is used up or held), its admins are told once per outage that none of them is usable until the true
-release, or for an unknown time (`agent_hub.notifications.rules.no_access_rule`).
+other; the release an order names for the access it leaves stays the true one. When a wait comes while every
+subscription of the organization is used up as a whole or exhausted or blocked by a limit the hub keeps
+(`org_outage`, decided from the organization's state alone, never from one session's model, family or device), its
+admins are told once per outage that none of them is usable until the earliest true release, or for an unknown time
+(`_outage`, `agent_hub.notifications.rules.no_access_rule`).
 
 **Within the organization's subscriptions the most free quota wins** (ADR-818 sections 3 and 4; `candidates`,
 `choose`). Candidates are the further subscriptions the one rule releases for the organization
@@ -348,9 +349,8 @@ class Step:
     lasting: bool = False
     """A `refused` own subscription is, besides the refusal, used up for a time nobody knows (no `until`)."""
     probe: bool = False
-    """A `used_up` (or, of the organization's subscriptions, `unusable`) access whose release nobody knows: `until` is
-    the time of the next try (`recheck`), no release - nothing names it as the time the access is free again
-    (`Reader.former`, the notice of `_outage`)."""
+    """A `used_up` access whose release nobody knows: `until` is the time of the next try (`recheck`), no release -
+    nothing names it as the time the access is free again (`Reader.former`)."""
 
 
 @dataclass
@@ -844,7 +844,7 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
         first = next(item for item in found if item.key == held[0][1])
         if first.reason != USED_UP:
             # blocked or refused by the runner: nothing a session could start on, only a time to look again
-            return Step(UNUSABLE, until=retry, probe=True), found
+            return Step(UNUSABLE, until=retry), found
         return Step(USED_UP, first.source, first.key, retry, probe=True), found
     until, key = min(waiting)
     first = next(item for item in found if item.key == key)
@@ -1476,7 +1476,7 @@ def decide(
         record(connection, facts, order, reader.candidates, trigger=trigger, former=former, since=judged.since)
         bind(connection, facts, order, catalog)
         found = _written(connection, facts, order, former, catalog=catalog, task=task, effects=effects)
-        found += _outage(connection, facts, order, reader)
+        found += _outage(connection, facts, order, reader, verified or (lambda held: platform_state(held, root_key)))
         if notices is not None:
             notices.extend(found)
         if again and effects is not None:
@@ -1484,18 +1484,66 @@ def decide(
     return order
 
 
-def _outage(connection: Connection, facts: Facts, order: Order, reader: Reader) -> list[Notification]:
+@dataclass(frozen=True)
+class Outage:
+    """Every subscription of an organization is used up as a whole (`org_outage`): `until` the earliest release
+    among them when every one has a known release, None when one of them has none."""
+
+    until: datetime | None
+
+
+def org_outage(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> Outage | None:
+    """The state of an organization's subscriptions as a whole, whatever any session runs or asks: an outage when it
+    has at least one subscription - a further subscription the one rule releases for it that the hub's verdict
+    verifies (`released_in`, `summary.shared_rows`), and the token files it is granted (`quotas.operator_files`; a
+    file its device cannot read is none) - and every one of them is used up by a window of the whole subscription
+    (`quotas.whole_used_up`) or exhausted or blocked by a limit the hub keeps (`limits.state`). A deferral, a record
+    on probation, a refused model, a refusal of a runner and a week per model are no outage; None without one."""
+    ends: list[datetime | None] = []
+    releases = released_in(connection, [str(org)], platform)
+    usable = [Shared(release.id, release.owner, bool(release.pooled), release.named) for release in releases]
+    held = limits.states(connection, [str(release.id) for release in releases], now)
+    for release, row in zip(releases, summary.shared_rows(connection, usable, now, platform), strict=True):
+        if row.verdict != summary.VERIFIED:
+            continue
+        reading = reading_of(connection, release.id, release.owner, False)
+        used, until = quotas.whole_used_up([] if reading is None else reading["windows"], now)
+        limit = held.get(str(release.id))
+        if limit is not None and limit.kind in (limits.EXHAUSTED, limits.BLOCKED):
+            # the later of both releases; unknown when either is
+            unknown = limit.kind == limits.BLOCKED or limit.until is None or (used and until is None)
+            until = None if unknown else max(until or now, limit.until or now)
+            used = True
+        if not used:
+            return None
+        ends.append(until)
+    granted = platform is not None and platform.operator_subscribed(str(org))
+    for entry in quotas.operator_files(connection, org, now) if granted else []:
+        state = entry["state"]
+        if state in ("usable", limits.DEFERRED):
+            return None
+        if state != "ignored":
+            known = state == limits.EXHAUSTED and entry["until"] is not None
+            ends.append(parse_time(entry["until"]) if known else None)
+    if not ends:
+        return None
+    known = [end for end in ends if end is not None]
+    return Outage(min(known) if len(known) == len(ends) else None)
+
+
+def _outage(
+    connection: Connection, facts: Facts, order: Order, reader: Reader, platform: Verified
+) -> list[Notification]:
     """The notice to the admins of the organization whose subscriptions serve the session (`Reader.org`) that none
-    of them is usable (`rules.no_access_rule`): only for an order that waits while the step of the organization's
-    subscriptions was asked and is not free (`pool`) - a wait because of the session's own subscription, its
-    preference, the crossing rules, the binding to another family or production logs tells nobody, because the
-    organization's subscriptions are free or were never asked for it. The notice names the true release of those
-    subscriptions; a time of the next try is no release, so it names none then (`Step.probe`)."""
-    pooled = reader.seen.get(OPERATOR)
-    if order.wait_until is None or pooled is None or pooled.state not in (USED_UP, UNUSABLE):
-        # free, or the organization has no subscription that serves the session at all (`MISSING`): no outage
+    of them is usable (`rules.no_access_rule`): for an order that waits while the organization's subscriptions as a
+    whole are in an outage (`org_outage`) - decided from the organization's state alone, never from what one session
+    runs, asks or may use, so neither a deferral nor a model, a family or a device of one session makes one. The
+    notice names the earliest true release, none when one of the subscriptions has no known release."""
+    if order.wait_until is None:
         return []
-    return rules.no_access_rule(connection, reader.org, None if pooled.probe else pooled.until, facts.now)
+    # the organization's state needs the verified platform state also for a session on a device of the organization
+    found = org_outage(connection, reader.org, facts.now, facts.platform or platform(connection))
+    return [] if found is None else rules.no_access_rule(connection, reader.org, found.until, facts.now)
 
 
 @dataclass(frozen=True)

@@ -67,9 +67,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   while the owner reads the task's workgroup. It names no command, path
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
 - `model.access_none` (`no_access_rule`, 2026-12-14): to every admin of an organization when the hub's access decision
-  orders a session a wait while no subscription of the organization (its further subscriptions and the token files of
-  its pool) is usable for the session's family (`agent_hub.models.access._outage`) - `ref` the true release of those
-  subscriptions, none while nobody knows it (a time of the next try is no release). Once per outage: not again for an
+  orders a session a wait while every subscription of the organization (its further subscriptions and the token files
+  of its pool) is used up as a whole or exhausted or blocked by a limit the hub keeps
+  (`agent_hub.models.access.org_outage`, the organization's state alone) - `ref` the earliest true release, none while
+  one of them has no known release (a time of the next try is no release). Once per outage: not again for an
   admin while no session of the organization got an order on one of its subscriptions without a wait since the
   earlier row, so many waiting sessions and every next try notify once; written in the deciding transaction and sent
   after its commit (also as a push notification).
@@ -531,8 +532,10 @@ _TOLD = (
     " AND d.source IN ('shared', 'file') AND d.wait IS NULL), '-infinity')"
 )
 """An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
-without a wait (`hub.access_decision`, `agent_hub.models.access.record`) since it was written. A time of the next
-try or a passed release ends no outage: only an order that runs on the organization's subscriptions again does."""
+without a wait (`hub.access_decision`, `agent_hub.models.access.record`) since it was written. While every
+subscription of the organization is used up as a whole or exhausted or blocked (`agent_hub.models.access.org_outage`)
+no session can get such an order, so one is the moment the organization's state was free again; a time of the next
+try, a passed release or a placement during a deferral of another session ends no outage."""
 
 
 def no_access_rule(connection: Connection, org_id: UUID, until: datetime | None, now: datetime) -> list[Notification]:
