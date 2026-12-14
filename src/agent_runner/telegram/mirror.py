@@ -83,6 +83,11 @@ logged once and that chat gets none for the rest of the turn; any other failure 
 only) and the next renewal tries again. A chat action carries no text, and the times live
 in this daemon's memory only.
 
+**Questions** (ADR-993): a message that holds one question block of the orchestrator (`questionform.parse`, written
+with `agent-platform telegram ask`) goes as the text around the block, then the question as a poll or as answer buttons
+(`questions.send`), as its last part, counted in `parts_sent` like every other part; any other message goes as written.
+Every pass that gets this far also closes the polls and buttons of answered questions (`questions.close_owed`).
+
 **Receipts** (ADR-706 section 12): when a pass delivers a message to a chat (`DONE`; not one blocked or failed,
 `GIVEN_UP`), the receipt reactions of that chat's prompts marked until then are owed to come off
 (`receipts.answered`), and every pass that gets this far takes off what is owed (`receipts.clear_owed`) - also what a
@@ -103,7 +108,7 @@ from agent_runner.subagents.results import BATCH, MARGIN
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.outbox import event_drafts, position
 from agent_runner.sync.runtime import runtime
-from agent_runner.telegram import bot, inbound, markup, receipts, store, texts
+from agent_runner.telegram import bot, inbound, markup, questionform, questions, receipts, store, texts
 from agent_runner.telegram.bot import Account, Revoked
 from agent_runner.telegram.client import TelegramClient, TelegramError, unparsable
 
@@ -326,18 +331,51 @@ async def _deliver(context: Any, owner: str, client: TelegramClient, chat_id: in
     await client.send_message(chat_id, part.plain)
 
 
+def _parts(text: str) -> tuple[list[markup.Part], questionform.Question | None]:
+    """The text parts of a message and its question (ADR-993): a message with one question block of the right form
+    (`questionform.parse`) is the text around the block, then the question as its last part; any other message is its
+    text as written."""
+    found = questionform.parse(text)
+    if found is None:
+        return markup.parts(text), None
+    rest, question = found
+    return (markup.parts(rest) if rest else []), question
+
+
 async def send(
-    context: Any, owner: str, client: TelegramClient, session_id: str, *, message: Message, chat_id: int, row: Any
+    context: Any,
+    owner: str,
+    client: TelegramClient,
+    session_id: str,
+    *,
+    message: Message,
+    chat_id: int,
+    row: Any,
+    storage_key: bytes,
 ) -> str | float:
-    """Send the parts of one message to one chat that did not go out yet (`markup.parts`, `_deliver`): `done`, `retry`
-    (the chat waits) or the seconds the whole bot must wait (`429`)."""
-    parts = markup.parts(message.text)
+    """Send the parts of one message to one chat that did not go out yet (`markup.parts`, `_deliver`; a question as
+    its poll or buttons, `questions.send`, sealed with `storage_key`): `done`, `retry` (the chat waits) or the seconds
+    the whole bot must wait (`429`)."""
+    parts, question = _parts(message.text)
+    total = len(parts) + (0 if question is None else 1)
     sent = 0 if row is None else row.parts_sent
     attempts = 0 if row is None else row.attempts
     now = datetime.now(UTC)
-    for index in range(sent, len(parts)):
+    for index in range(sent, total):
         try:
-            await _deliver(context, owner, client, chat_id, parts[index])
+            if index < len(parts):
+                await _deliver(context, owner, client, chat_id, parts[index])
+            else:
+                await questions.send(
+                    context,
+                    owner,
+                    client,
+                    storage_key=storage_key,
+                    session_id=session_id,
+                    draft_id=message.message_id,
+                    chat_id=chat_id,
+                    question=cast(questionform.Question, question),
+                )
         except TelegramError as error:
             if error.kind == "unauthorized":
                 raise Revoked from None
@@ -363,7 +401,7 @@ async def send(
             context.log.write(f"runner.telegram mirror_retry owner={owner} kind={error.kind} attempts={attempts}\n")
             context.log.flush()
             return RETRY
-        state = store.SENT if index + 1 == len(parts) else store.PENDING
+        state = store.SENT if index + 1 == total else store.PENDING
         await _put(context, session_id, message, chat_id, state=state, parts_sent=index + 1, attempts=attempts)
     return DONE
 
@@ -401,6 +439,7 @@ async def mirror_once(context: Any, owner: str, idle: float, every: float) -> fl
             # a message ends the indicator at Telegram: renewed at once after one
             await _typing(context, owner, client, current, chats=found.accounts, every=every, renew=bool(delivered))
             await receipts.clear_owed(context, owner, client)  # also what a pass ended by a pause owed
+            await questions.close_owed(context, owner, client)  # the polls and buttons of answered questions
         except Revoked:
             raise Revoked((found.version, found.record_id)) from None
         return delay
@@ -520,7 +559,16 @@ async def _mirror(
             if row is not None and row.next_at is not None and row.next_at > now:
                 waiting.add(account.chat_id)  # its later messages wait behind it: the order holds
                 continue
-            outcome = await send(context, owner, client, current.id, message=message, chat_id=account.chat_id, row=row)
+            outcome = await send(
+                context,
+                owner,
+                client,
+                current.id,
+                message=message,
+                chat_id=account.chat_id,
+                row=row,
+                storage_key=storage_key,
+            )
             if isinstance(outcome, float):
                 return outcome
             _settle_chat(context, owner, client, account.chat_id, outcome=outcome, waiting=waiting, delivered=delivered)
