@@ -174,6 +174,12 @@ def checkpoints(scene: Scene) -> None:
     scene.archived_object(k, s5)
     scene.archived_chunk(j)
     scene.archived_chunk(k)
+    # kept: an archived copy of a checkpoint that is live again (a newer live one of its session exists)
+    s6 = store.session()
+    again = store.checkpoint(s6)
+    store.checkpoint(s6)
+    scene.archived_object(again, s6)
+    scene.archived_chunk(again)
 
     # checkpoint-duplicate: object X (newest complete of its session): index 0 twice, index 2 three times (same bytes)
     # -> 1 + 2 go; index 1 twice with other bytes stays
@@ -311,6 +317,24 @@ def queue_history(scene: Scene) -> None:
             t0 + timedelta(minutes=minute),
         )
     scene.version("device_vm_queue", "device_id", queue, {"counts": {"work": 2}}, t0 - timedelta(minutes=1))
+    # a drifting run, 0.6 s a step: y2 goes (0.6 s from y3, the newest), y1 stays (1.2 s from y3, the kept successor -
+    # never compared with the removed y2)
+    drift = str(UUID(int=14))
+    y_ids = [
+        scene.version(
+            "device_vm_queue",
+            "device_id",
+            drift,
+            {"entries": entries((task_a, since))},
+            t0 + timedelta(minutes=minute),
+        )
+        for minute, since in (
+            (1, "2026-11-21T12:00:00.000Z"),
+            (2, "2026-11-21T12:00:00.600Z"),
+            (3, "2026-11-21T12:00:01.200Z"),
+        )
+    ]
+    scene.expect("history-queue-jitter", "row_history", y_ids[1])
 
 
 def capacity_history(scene: Scene) -> None:
@@ -465,9 +489,10 @@ def test_apply_removes_only_the_named_classes_in_batches(
         done, skipped = cleanup.apply(run, names)
         assert (set(done), skipped) == (set(names), 0)
         assert before - snapshot(owner) == scene.expected["receipt-archive"] | scene.expected["history-queue-jitter"]
-        # one batch per row: 3 receipts (a fourth empty batch ends it) and 3 versions, a pause between full batches
-        assert [len(run.timings[name]) for name in names] == [4, 3]
-        assert pauses == [0.007] * 5
+        # one batch per row: 3 receipts (a fourth search finds none and ends it) and 4 versions, a pause between full
+        # batches
+        assert [len(run.timings[name]) for name in names] == [3, 4]
+        assert pauses == [0.007] * 6
         with pytest.raises(ValueError, match="at least one"):
             cleanup.apply(run, ())
 

@@ -211,24 +211,32 @@ class ArchiveClass(Class):
         return Pruned(int(row[0]), int(row[1]))
 
     def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
-        """Batches in the order of removal (`removed_seq`), each after the last one removed: what a class names does
-        not depend on the rows it removes (module docstring), so the rows before the cursor stay as they were."""
+        """Batches in the order of removal (`removed_seq`), each after the last one found: what a class names does not
+        depend on the rows it removes (module docstring), so the rows before the cursor stay as they were. Each batch's
+        rows are searched before the lock, in a read of their own; the locked transaction only deletes them by their
+        key, the class's condition checked again on just those rows."""
         batch = min(batches.batch, self.max_batch)
         total, after = Pruned(), 0
+        table, where = sql.Identifier("hub", self.table), sql.SQL(self.where)
+        search = sql.SQL(
+            "SELECT t.removed_seq FROM {} t WHERE {} AND t.removed_seq > %(after)s ORDER BY t.removed_seq"
+            " LIMIT %(batch)s"
+        ).format(table, where)
         with pool.connection() as connection:
             size = size_of(connection, self.table, "t")
             connection.commit()
-            delete = sql.SQL(
-                "DELETE FROM {table} t WHERE t.removed_seq IN (SELECT t.removed_seq FROM {table} t WHERE {where}"
-                " AND t.removed_seq > %(after)s ORDER BY t.removed_seq LIMIT %(batch)s) RETURNING t.removed_seq, {size}"
-            ).format(table=sql.Identifier("hub", self.table), where=sql.SQL(self.where), size=size)
+            delete = sql.SQL("DELETE FROM {} t WHERE t.removed_seq = ANY(%(keys)s) AND {} RETURNING {}").format(
+                table, where, size
+            )
             while True:
-                params = {"after": after, "batch": batch}
-                rows = delete_batch(connection, self.table, delete, params, batches=batches, name=self.name)
-                total += Pruned(len(rows), sum(int(row[1]) for row in rows))
-                if len(rows) < batch:
+                keys = [int(row[0]) for row in connection.execute(search, {"after": after, "batch": batch})]
+                connection.commit()
+                if keys:
+                    rows = delete_batch(connection, self.table, delete, {"keys": keys}, batches=batches, name=self.name)
+                    total += Pruned(len(rows), sum(int(row[0]) for row in rows))
+                if len(keys) < batch:
                     return total
-                after = max(int(row[0]) for row in rows)
+                after = keys[-1]
                 batches.pause()
 
 
