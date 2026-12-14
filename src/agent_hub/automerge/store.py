@@ -13,6 +13,16 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   organization enabled for the workgroup (ADR-681); the task is open; the pull request has no outcome; and the hub has
   not ended auto-merge of the link (`merged`, `stopped`). Only a candidate's assignment item, and that of a link whose
   outcome is pending, carries `auto_merge` (`assignments`).
+- **Classes** (ADR-695 addendum of 2026-12-14, `Link.by_class`): a link whose setting is `inherit` while its task's
+  mode is off - the default - is a candidate too, under the same workgroup switch, merge account, open task and
+  pull request, but only through the classes of its repository: its assignment carries `by_class` true, the device
+  reports the class of the head (`change_class`: `markdown` or `tests` when every changed path, both paths of a rename,
+  falls in that class of the trusted `.github/auto-merge.json` on the default branch, else `none`), and the hub decides
+  the conditions of `conditions.first_missing` only for a head in a class (`conditions.classed`). A head in no class
+  waits with reason null and no event (`_facts`), and such a link - or one whose facts are unread - is not shown
+  (`Link.hidden`: no state, not `effective`): nothing wanted it, and most links are in no class. A head in a class
+  waits, is audited, ordered and merged exactly as a link the setting or the mode wants; the audit rows carry its
+  `change_class`. A setting `off` keeps any link out, `on` or the mode make the classes irrelevant.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken. The device merges right after the report that ordered it, and `POST /v1/device/pr-outcomes`, the
   closing of the task (ADR-387), a person's setting of the link (below), a session's `off`, a change of the task's mode
@@ -87,7 +97,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge.conditions import Conditions, Facts, first_missing
+from agent_hub.automerge.conditions import Conditions, Facts, classed, first_missing
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -104,6 +114,7 @@ MAX_REFUSALS = 3
 PROTECTED_PATHS = (
     ".github/workflows/**",
     ".github/pr-guard.json",
+    ".github/auto-merge.json",
     ".github/a38.json",
     ".agent/ci.json",
     "src/agent_cli/a38_guard.py",
@@ -178,9 +189,21 @@ class State:
     restarted: bool = False
     """A person's setting restarted the link while its attempt's outcome was pending (only with `merging`): the
     attempt is kept for the report only (module docstring, "A person's setting")."""
+    classed: bool = False
+    """The hub decided the row on a head in a class of a link only the classes make a candidate (module docstring,
+    "Classes"); false for any other decision."""
 
     def values(self) -> tuple[Any, ...]:
-        return (self.state, self.reason, self.head_key, self.facts_key, self.attempt, self.refusals, self.restarted)
+        return (
+            self.state,
+            self.reason,
+            self.head_key,
+            self.facts_key,
+            self.attempt,
+            self.refusals,
+            self.restarted,
+            self.classed,
+        )
 
 
 @dataclass(frozen=True)
@@ -220,8 +243,25 @@ class Link:
         return self.state is not None and self.state.state in ENDED
 
     @property
+    def by_class(self) -> bool:
+        """Neither the setting nor the task's mode wants the link, and the setting does not refuse it (`inherit` with
+        the mode off): only the classes of its repository can make it a candidate (module docstring, "Classes")."""
+        return self.setting == INHERIT and not self.mode_on
+
+    @property
+    def hidden(self) -> bool:
+        """A link only the classes make a candidate whose head the hub does not know to be in a class: no decision yet,
+        a head in no class, unread facts, or a row the hub decided while the setting or the mode wanted the link (not
+        `classed`). Nothing is shown of it (`view`); the hub's `merged` and `stopped` stay shown."""
+        state = self.state
+        if not self.by_class or (state is not None and state.state in ENDED):
+            return False
+        return state is None or not state.classed or state.reason == "unread"
+
+    @property
     def candidate(self) -> bool:
-        return self.wanted and self.blocker is None and self.task_open and not self.ended and not self.done
+        wanted = self.wanted or self.by_class
+        return wanted and self.blocker is None and self.task_open and not self.ended and not self.done
 
     @property
     def outcome_pending(self) -> bool:
@@ -233,8 +273,12 @@ class Link:
     @property
     def may_carry_out(self) -> bool:
         """The assignment hands the pending attempt to the device as an order: only a candidate's, and never one a
-        person's setting restarted since (module docstring, "Carried out")."""
-        return self.candidate and self.outcome_pending and not cast(State, self.state).restarted
+        person's setting restarted since (module docstring, "Carried out"); for a link only the classes make a
+        candidate, only an attempt the hub ordered on a head in a class (`classed`, module docstring "Classes")."""
+        state = cast(State, self.state)
+        if not (self.candidate and self.outcome_pending and not state.restarted):
+            return False
+        return state.classed or not self.by_class
 
 
 _LINKS = (
@@ -244,7 +288,7 @@ _LINKS = (
     " COALESCE(r.enabled, false), r.identity_id,"
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
-    " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted"
+    " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed"
     " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -280,7 +324,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
-     state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted) = row  # fmt: skip
+     state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed) = row  # fmt: skip
     return Link(
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -297,7 +341,7 @@ def _link(row: tuple[Any, ...]) -> Link:
         account=bool(account),
         state=None
         if state is None
-        else State(state, reason, head_key, facts_key, attempt, refusals, updated_at, bool(restarted)),
+        else State(state, reason, head_key, facts_key, attempt, refusals, updated_at, bool(restarted), bool(classed)),
     )
 
 
@@ -333,11 +377,15 @@ def view(link: Link) -> dict[str, Any]:
     # nothing wants it any more, or its pull request ended without the hub's merge (a person merged or closed it,
     # `ended`): no old state, only the hub's merge stays shown - and a pending outcome (`merging`) until it is taken
     # (the link stays assigned for it, whatever changed since the order)
-    gone = not (link.wanted and link.task_open) or link.ended
+    gone = not ((link.wanted or link.by_class) and link.task_open) or link.ended
     if link.outcome_pending:
         pass  # the stored `merging`
     elif gone and (state is None or state.state != MERGED):
         shown = {"state": None, "reason": None}
+    elif link.by_class and (link.hidden or not (link.candidate or link.done)):
+        # only the classes could want it: in no known class, or held by the workgroup - nothing wanted it, so nothing
+        # of its rows is shown (most links are in no class)
+        state, shown = None, {"state": None, "reason": None}
     elif link.candidate:
         shown = {"state": WAITING, "reason": "unread"} if state is None else shown
     elif not link.done:  # wanted, task open, not ended (above) and no candidate: the workgroup holds it (`blocker`)
@@ -345,7 +393,7 @@ def view(link: Link) -> dict[str, Any]:
     return {
         "setting": link.setting,
         "conditions": conditions_json(link.conditions),
-        "effective": link.candidate,
+        "effective": link.candidate and not link.hidden,
         **shown,
         "refusals": 0 if state is None else state.refusals,
         "updated_at": None if state is None or state.updated_at is None else format_time(state.updated_at),
@@ -374,6 +422,8 @@ def assignment(link: Link) -> dict[str, Any] | None:
     }
     if link.outcome_pending and not link.may_carry_out:
         found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
+    if link.by_class:
+        found["by_class"] = True  # the device reports the head's class (module docstring, "Classes")
     return found
 
 
@@ -445,8 +495,8 @@ class Decision:
 
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
-        "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted FROM hub.auto_merge_state"
-        " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
+        "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed"
+        " FROM hub.auto_merge_state WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
     return None if row is None else State(*row)
@@ -490,14 +540,21 @@ def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -
     """The decision of a candidate without an open attempt on the facts of the report (module docstring)."""
     state = decision.state or State(WAITING)
     if facts is None:
-        if not (state.state == WAITING and state.reason == "unread"):
-            # the device could not read the head: told once, not on every unread report (no facts to audit)
+        if not link.by_class and not (state.state == WAITING and state.reason == "unread"):
+            # the device could not read the head: told once, not on every unread report (no facts to audit); a link
+            # only the classes make a candidate is in no known class, so there is nothing to tell
             decision.events.append((WAITING_EVENT, None, "unread", None))
-        decision.state = replace(state, state=WAITING, reason="unread")
+        decision.state = replace(state, state=WAITING, reason="unread", classed=False)
         return
     told = (state.head_key, state.reason)
     if facts.head_key != state.head_key:
         state = replace(state, head_key=facts.head_key, refusals=0)
+    if link.by_class and not classed(facts):
+        # a head in no class of its repository: no condition is decided, nothing is told or shown (module docstring,
+        # "Classes"); once a head is in a class, its first missing condition is new to the task
+        decision.state = replace(state, state=WAITING, reason=None, classed=False)
+        return
+    state = replace(state, classed=link.by_class)  # decided on a head in a class, or for a link that is wanted
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         decision.state = replace(state, state=WAITING, reason=missing)
@@ -522,10 +579,11 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
         return
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
-        " restarted, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag)"
-        " DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason, head_key = EXCLUDED.head_key,"
-        " facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt, refusals = EXCLUDED.refusals,"
-        " restarted = EXCLUDED.restarted, updated_at = EXCLUDED.updated_at",
+        " restarted, classed, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason,"
+        " head_key = EXCLUDED.head_key, facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt,"
+        " refusals = EXCLUDED.refusals, restarted = EXCLUDED.restarted, classed = EXCLUDED.classed,"
+        " updated_at = EXCLUDED.updated_at",
         (*key, *after.values(), now),
     )
 
@@ -543,6 +601,8 @@ def _audit(
     detail["code"] = code
     if facts is not None:
         detail.update({flag: getattr(facts, flag) for flag in FACT_FLAGS})
+        if facts.change_class is not None:
+            detail["change_class"] = facts.change_class  # the class a link of the classes was merged in
     append_audit(
         connection,
         AuditRow(
@@ -584,7 +644,7 @@ def decide(
     shown = view(link)
     answer = {
         "state": shown["state"] or WAITING,
-        "reason": shown["reason"] if link.wanted else None,
+        "reason": shown["reason"] if link.wanted or link.by_class else None,
         "attempt": None if decision.ordered is None else _order(decision.ordered),
     }
     return answer, [event[0] for event in decision.events]

@@ -219,7 +219,13 @@ def _cursors(values: list[str]) -> list[pull.Cursor]:
     return found
 
 
-@router.get("/v1/device/pull", auth="device", right=("device:wg", "device:org"), read_resource="device.pull")
+@router.get(
+    "/v1/device/pull",
+    auth="device",
+    right=("device:wg", "device:org"),
+    read_resource="device.pull",
+    read_cursor=("cursor",),
+)
 async def get_pull(
     context: Context,
     principal: ActiveDevice,

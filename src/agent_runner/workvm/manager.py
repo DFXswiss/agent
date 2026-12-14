@@ -98,14 +98,14 @@
   (`agent_runner.login.sandbox`): no session, task or organization (`NO_ID`, `session_id` = the login request), no
   credit check, no per-organization or per-owner limit (the capacity queue applies), not billed; deleted by the login
   (`login_ended`) or a restart.
-- **logs**: a job whose output is longer than `RUN_OUTPUT_LIMIT` is captured as an encrypted log object in the
-  background (`capture`, injected); its final `workvm.run` event names the log, and the teardown of its VM waits for
-  the capture (at most `CAPTURE_TIMEOUT`). The `workvm.run` event itself carries no output and only the command's
-  program name with its size, SHA-256 and line count (`operations.contentfree.run_command`; the hub keeps no file
-  contents, owner decision of 2026-12-12).
+- **logs**: the final `workvm.run` event of a job whose output is longer than `RUN_OUTPUT_LIMIT` names its log
+  `{bytes, kept: "machine"}`: the complete output stays in the job's work VM while that VM lives (`workvm_output` with
+  an offset); nothing of it is uploaded - the hub stores no full log (ADR-080, addendum of 2026-12-12). The
+  `workvm.run` event itself carries no output and only the command's program name with its size, SHA-256 and line
+  count (`operations.contentfree.run_command`; the hub keeps no file contents, owner decision of 2026-12-12).
 - **memory timeline** (JOB-TIMELINE): every job that ends - also one that is `lost` at teardown - sends the memory
   timeline its job helper sampled in the VM to the hub in the background (`jobmemory.remember`, injected
-  `report_memory`); the teardown waits for it like for a log capture.
+  `report_memory`); the teardown waits for it (at most `CAPTURE_TIMEOUT`).
 - **credit**: on a platform device an exhausted organization gets no new VM (`credit_exhausted`).
 - **lease** (ADR-087 section 4): `workvm_exec` and `workvm_browse` (and the implicit VM they start) reach the internet
   without a hub registration; they are refused `unavailable` (`NO_LEASE`) while the runner has not reached the hub for
@@ -328,8 +328,11 @@ SLOT = "slot"
 """What held a request back: every slot account is held and no idle VM could give one back."""
 RUN_COMMAND_LIMIT = 4096
 RUN_OUTPUT_LIMIT = 8192
-"""Bytes of a job's output above which it is captured as a log object (HOT-37); the `workvm.run` event keeps none of
-it."""
+"""Bytes of a job's output above which its final `workvm.run` event names its log, kept on the machine (`ON_MACHINE`;
+HOT-37); the event keeps none of the output."""
+ON_MACHINE = "machine"
+"""`kept` of a job's log reference: the complete output stays on the machine of the job (its work VM, or a dedicated
+Mac) while that machine lives, readable with `workvm_output` and an offset."""
 BROWSE_COMMAND = "/usr/local/bin/workvm-browse"
 BROWSE_TIMEOUT = 120
 CAPTURE_TIMEOUT = 300.0
@@ -588,8 +591,6 @@ class Deps:
     scratch: Path = field(default_factory=lambda: Path(tempfile.gettempdir()))
     exhausted: Callable[[str], bool] = field(default_factory=lambda: _never)
     """The organization's credit is used up on this (platform) device (`billing.state.exhausted`)."""
-    capture: Callable[[WorkVm, Identity, str, int], Awaitable[dict[str, Any] | None]] | None = None
-    """Stores the output of a final job (`vm, identity, job_id, output_bytes`) as a log; returns its `log_ref`."""
     report_memory: jobmemory.Report | None = None
     """Hands the memory timeline of an ended job to the hub (outbox item `job_memory`, JOB-TIMELINE); default: none."""
     hub_lease: Callable[[], bool] = field(default_factory=lambda: _always)
@@ -897,7 +898,7 @@ class WorkVms:
         self.pool_wanted = asyncio.Event()
         """Set when a pool entry was assigned: the daemon task refills the pool at once (`tasks.py`)."""
         self.captures: dict[str, set[asyncio.Task[None]]] = {}
-        """Running log captures per work VM (its teardown waits for them)."""
+        """The memory-timeline sends of ended jobs per work VM (its teardown waits for them)."""
         self.mirror_locks: dict[tuple[str, str], asyncio.Lock] = {}
         """One lock per (work VM, session): its mirrors run one after the other (`push`)."""
         self.starting: dict[tuple[str, str], Starting] = {}
@@ -1377,7 +1378,7 @@ class WorkVms:
             await self.open_volume(vm, session.task_id)
         except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
             await self.delete(vm, reason="failed")
-            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED) from None
+            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED, cause="volume_failed") from None
         return vm
 
     async def open_volume(self, vm: WorkVm, task_id: str) -> None:
@@ -2401,7 +2402,7 @@ class WorkVms:
         return True
 
     async def wait_captures(self, workvm_id: str) -> None:
-        """Wait (at most `CAPTURE_TIMEOUT`) for the running log captures of the VM."""
+        """Wait (at most `CAPTURE_TIMEOUT`) for the memory timelines of the VM's ended jobs still being sent."""
         pending = self.captures.get(workvm_id, set())
         if pending:
             await asyncio.wait(set(pending), timeout=CAPTURE_TIMEOUT)
@@ -2517,26 +2518,26 @@ class WorkVms:
     async def _record(
         self, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False, silent: bool = False
     ) -> None:
-        """Write the `workvm.run` event of a known job: `running` at its start (`initial`), its final state once. A
-        final job with more output than the event keeps is captured as a log first, in the background; the event then
-        names the log. `silent`: the VM did not answer for the job just now (its timeline is not asked for)."""
+        """Write the `workvm.run` event of a known job: `running` at its start (`initial`), its final state once. The
+        final event of a job with more output than the event keeps names its log (`{bytes, kept: "machine"}`): the
+        complete output stays in the job's work VM while that VM lives, readable with `workvm_output` and an offset; the
+        hub stores no full log (ADR-080, addendum of 2026-12-12). `silent`: the VM did not answer for the job just now
+        (its timeline is not asked for)."""
         run = self.runs.get(job_id)
         final = (state or view.state) != "running"
         if run is None or (not final and not initial):
             return
+        log = None
         if final:
             del self.runs[job_id]
             self._remember(run, job_id, silent=silent)
-            if view.output_bytes > RUN_OUTPUT_LIMIT and self.deps.capture is not None:
-                task = asyncio.ensure_future(self._captured(run, job_id, view, state))
-                self.captures.setdefault(run.workvm_id, set()).add(task)
-                task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
-                return
-        await self._write_run(run, job_id, view, state=state, final=final)
+            if view.output_bytes > RUN_OUTPUT_LIMIT:
+                log = {"bytes": view.output_bytes, "kept": ON_MACHINE}
+        await self._write_run(run, job_id, view, state=state, final=final, log=log)
 
     def _remember(self, run: Run, job_id: str, *, silent: bool = False) -> None:
         """Send the memory timeline of the ended job to the hub in the background (JOB-TIMELINE, `jobmemory`); the
-        teardown of its VM waits for it like for a log capture. A VM whose alarm is raised, or that just did not answer
+        teardown of its VM waits for it (`wait_captures`). A VM whose alarm is raised, or that just did not answer
         for this job (`silent`), is not asked (HOT-45: its teardown does not wait for calls that time out); the job
         then has no timeline, and the log line says why."""
         if self.deps.report_memory is None:
@@ -2563,17 +2564,6 @@ class WorkVms:
             started_at=run.started_at,
             ended_at=self.deps.now(),
         )
-
-    async def _captured(self, run: Run, job_id: str, view: JobView, state: str | None) -> None:
-        log: dict[str, Any] | None = None
-        vm = await records.get(self.deps.db, run.workvm_id)
-        capture = self.deps.capture
-        if vm is not None and capture is not None:
-            try:
-                log = await capture(vm, run.identity, job_id, view.output_bytes)
-            except Exception as error:  # the run is recorded without its log; the log line keeps the fact
-                self.deps.log(f"runner.workvm capture_failed job_id={job_id} {describe(error)}")
-        await self._write_run(run, job_id, view, state=state, final=True, log=log)
 
     async def _write_run(
         self,
@@ -3170,6 +3160,8 @@ class WorkVms:
         look lacks it too and the volume stayed in place during that second listing (`instance_gone`)."""
         if status is None and not await self.instance_gone("slot_pass", vm, evidence):
             return False
+        if status is not None and vm.state == "starting" and not await self._still_starting(vm):
+            return False
         if status is None or vm.state == "starting":
             cause = "instance_missing" if status is None else "start_interrupted"
             self.deps.log(f"runner.workvm slot_released workvm_id={vm.id} state={vm.state} cause={cause}")
@@ -3396,6 +3388,16 @@ class WorkVms:
         # after the cancelled starts ended: none of them keeps its place (only a resized one does, `_resized`)
         self.forget_places(task_id, *session_ids)
         return plain
+
+    async def _still_starting(self, vm: WorkVm) -> bool:
+        """The row the slot pass read `starting` before its listing (`slot_pass`) is still `starting` now and no start
+        of it is in flight here: only then was its start interrupted. Lima lists every slot in a thread, which takes
+        seconds on a busy device; a start that ended meanwhile left the queue (`_leave`) with the VM `running`, so the
+        snapshot alone would tear down a VM that just started - the `vm_lost` of a CI check whose job had begun, and the
+        failed volume of its sibling started in the same tick (2026-12-14, ci.job audit: both checks of one head ended
+        together 22 s after their start)."""
+        current = await records.get(self.deps.db, vm.id)
+        return current is not None and current.state == "starting" and not self._busy_here(current)
 
     def _busy_here(self, vm: WorkVm) -> bool:
         """This daemon works on the VM now: a start of it is in flight (`_start_in_flight`) or its lock is held."""
@@ -4668,13 +4670,11 @@ def _time(milliseconds: int) -> str:
     return _iso(datetime.fromtimestamp(milliseconds / 1000, UTC))
 
 
-async def export_workspace(
-    env: Any, session: LocalSession, target: Path, *, exclude: Mapping[str, Any] | None = None
-) -> None:
-    """The guest export of the whole workspace into `target` (raises `CallFailed` when it cannot be read); `exclude`
-    for an export that goes into the hub's storage: the hub's rule of what it leaves out (ADR-072 addendum
-    2026-12-12), which a guest without `CHECKPOINT-EXCLUDE` refuses (`CallFailed`)."""
-    await _export(env, session, ".", target, exclude=exclude)
+async def export_workspace(env: Any, session: LocalSession, target: Path) -> None:
+    """The guest export of the whole workspace into `target` (raises `CallFailed` when it cannot be read); it stays
+    on this device - a `test.run` exports into its own run VM, nothing of it goes to the hub (ADR-631 addendum of
+    2026-12-12)."""
+    await _export(env, session, ".", target)
 
 
 async def export_directory(env: Any, session: LocalSession, root: str, target: Path) -> None:
@@ -4728,26 +4728,22 @@ async def _export(
     known: Sequence[str] | None = None,
     paths: Sequence[str] | None = None,
     head: int | None = None,
-    exclude: Mapping[str, Any] | None = None,
 ) -> None:
     """Export `root` of the session's workspace into `target`; `known` (FIX-02) and `head` (only the first bytes of
-    each file, ADR-390) are left out again for a guest that refuses them (`OLD_GUEST_REFUSALS`); `exclude` (the hub's
-    rule, ADR-072 addendum 2026-12-12) never is: an export into the hub's storage fails rather than carry pictures."""
+    each file, ADR-390) are left out again for a guest that refuses them (`OLD_GUEST_REFUSALS`)."""
     from agent_runner.github import snapshot  # noqa: PLC0415 - the github area imports the operation pipeline
     from agent_runner.guestlink.errors import GuestError, GuestRefused  # noqa: PLC0415
 
     try:
         guest = await snapshot.guest_for(env, session)
         async with guest, bulkio.FileSink(target) as sink:
-            if exclude is not None:  # into the hub's storage: the whole of `root` without what the rule names
-                await guest.export_files(session.id, root, sink.write, exclude=exclude)
-            elif paths is None:
+            if paths is None:
                 await guest.export_files(session.id, root, sink.write, known=known)
             else:  # only the listed files (the resource declarations, ADR-390)
                 await guest.export_files(session.id, root, sink.write, paths=paths, head=head)
     except GuestRefused as error:
         target.unlink(missing_ok=True)
-        if exclude is None and (known is not None or head is not None) and error.error in OLD_GUEST_REFUSALS:
+        if (known is not None or head is not None) and error.error in OLD_GUEST_REFUSALS:
             await _export(env, session, root, target, missing_ok=missing_ok, paths=paths)
             return
         if missing_ok and error.error == "not_found":

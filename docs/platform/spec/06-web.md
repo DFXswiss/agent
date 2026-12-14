@@ -247,7 +247,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: pull requests of the default / a workgroup, a calm landing page: the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/pulls/all` and `/o/:org/w/:wg/pulls/all`
-  - Screen: its full list: every open pull request of the workgroup with search, the filters state and auto-merge and two orders (§5.6)
+  - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch`
   - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`)
@@ -809,6 +809,9 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   it finds is seen without a click on each; the totals of the first level and every (i) stay the hub's figures of all
   their subscriptions.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
+  Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; both variants a page holds are of one read, and when the other one of the newest read is not there (on its way or failed) the switch waits for its own read instead of showing an older one.
+  A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search, the order, the range and the preview of the charts and a login running on the page stay; the figures, the charts and the lists of the variant show again with its answer, the levels of the full list closed and the data tables of the charts hidden.
+  A page with a chart asks for the chart's code when it opens on a wide screen, beside its data (section 12.2a); a phone draws a sparkline and never asks for it.
   The
   parameter `?charts=1` that opened the charts from 2026-12-08 to 2026-12-11 is no longer read: the charts are always
   open, so an older link with it shows the page as it is, and nothing replaces it; what can be closed now is the list,
@@ -2711,8 +2714,8 @@ the hub stored without it since the owner decision of 2026-12-12 says, once it e
 contents, and the session got the output.", `testrun.tail.not_stored`, and a `workvm.run` without `output` the same,
 `workvm.run.output.not_stored`) and "Open log"; the operation card of `test.run` shows the summary and "Open log" on the tab "Operations" only, the conversation
 shows them once, in the run's card (ADR-642 §3).
-`workvm.run` items whose job kept a full log offer
-"Open full log".
+`workvm.run` items name the size of a longer output and that it stays on the job's machine (ADR-080, addendum of 2026-12-12);
+an item whose job kept a full log before offers "Open full log".
 The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642).
 The log viewer reads
@@ -2722,6 +2725,13 @@ with the workgroup key of the manifest's epoch (`src/core/crypto/runlog.ts`, `04
 lines (never the whole log in the page), jumps to the end and downloads the whole log as a file chunk by chunk.
 A
 truncated log says how much was kept.
+Since the ADR-080 addendum of 2026-12-12 the hub stores no full log:
+a log reference without an object (`{bytes, kept}`) offers no viewer;
+in its place the card says "Full log not kept by the hub" / "Volles Log nicht im Hub gespeichert" with the size of the
+output and where the complete output is - "it stays in the work VM or on the Mac while that runs" (`machine`) or "the
+complete output ended with its VM" (`nowhere`) - never an error (`ui/logs/LogView.tsx`, `UnkeptLog`,
+`data-testid="log.not-kept"`).
+Logs stored before open as described.
 A work VM that starts implicitly (`workvm.state` `starting`) counts down like an
 open `workvm.request`; a stopped one (paused session) reads "stopped – starts again on the next use".
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
@@ -2947,15 +2957,29 @@ Every frame
   person's link can be removed ("Unlink"); a device's link stays.
 - **Calm pages** (rule E-70, ADR-796, calm pages WP-6; `ui/screens/pulls/`, `core/pulls/order.ts`).
   The workgroup view is a landing page: the heading with one sentence, "Link a pull request" as one control that opens the form in a dialog (the task chosen with a search over the titles), the workgroup bar, the summary, the first ten rows and "Show all {n}".
-  The summary counts the delivered open links, those with a kept conflict, those the hub names past the bound of ADR-608 (`untold`) and those whose auto-merge waits; each is the number of delivered rows with one exact value of a field of the hub (rule E-58) and a link to the full list with that filter set.
-  While the hub has a further page the figures say that they count the loaded links, and the way on is "Show all pull requests" without a number.
+  The summary names the open links of the workgroup, those with a kept conflict, those past the bound of ADR-608 (`untold`), those whose auto-merge waits and those older than 24 hours.
+  The last one says "should be 0" and is in the bad tone while any (contracts/changes/PR-AGE-RESPONSIBLE.md).
+  The figures are the hub's `counts` over every open link (the first page of `GET …/pr-links?state=open`), each a link to the full list with that filter set (`?age=stale` for the last).
+  The client counts nothing itself (rule E-58): from a hub before `counts` the figures are "–".
+  While the hub has a further page the way on is "Show all pull requests" without a number.
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
-  The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, the filters "State" (`?state=conflict|untold|checking|clean|unknown`) and "Auto-merge" (`?auto=waiting|merging|stopped`), the orders "Needs action first" and "Newest first" (`?sort=newest`), and "Load more".
-  A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions; then the task, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, four filters, three orders and "Load more".
+  The filters are "Age" (`?age=stale`: older than 24 hours, the hub's `stale`), "Responsible" (`?person=mine|nobody|<user>`), "State" (`?state=conflict|untold|checking|clean|unknown`) and "Auto-merge" (`?auto=waiting|merging|stopped`).
+  "Age" stands in the bar, the other three behind "More filters"; a filtered list is an address that can be kept and sent.
+  The orders are "Needs action first", "Newest first" (`?sort=newest`) and "Oldest first" (`?sort=oldest`, the link's `created_at`).
+  While a filter or "Oldest first" is set the page reads every page of the open list (only open pull requests), so a figure and the filtered list it leads to agree and the oldest pull requests are among the rows.
+  After a link or an unlink on the page it reads the hub's figures anew (the first page of one row); the client computes no figure.
+  Every pull request has one responsible person, the same concept as a task's (`core/pulls/person.ts`, `core/tasks/people.ts`).
+  It is the person a member set for the link by hand (`assignee_id`), else the task's `assignee_id`, else the signed opener of the task; "nobody" only when it can never be known.
+  While "Responsible" is set the page reads the task rows and openers of every loaded link, so the filter takes every loaded row.
+  A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
+  The second line holds the task, the responsible person, the age, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
-  "Details" holds who opened it, the migration check in full, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
+  "Details" holds who opened it, the migration check in full, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
+  The responsible person by hand is offered to users who may write in the workgroup: "As the task" or a member (`PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`).
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
   ("Load more"); the landing page renders ten.
@@ -2970,7 +2994,9 @@ Every frame
   `pulls.summary` (`.figure.<id>`, `.link.<id>`, `.show-all`, `.remainder`), `pulls.actions` (`.more`, `.destructive`),
   `pulls.details` (`.toggle`, `.panel`), `pulls.migrations.summary`, `pulls.link.open`, `pulls.link.sheet`,
   `pulls.link.close`, `pulls.link.task.search`, `pulls.lookup`, `pulls.all` (`.title`, `.back`, `.count`, `.sort`,
-  `.rows`); ADR-650:
+  `.rows`); PR-AGE-RESPONSIBLE: `pulls.age` (`data-at`, `data-stale`; `.time`, `.stale`), `pulls.person`
+  (`data-person`: a user, `pending` or `unresolvable`; `data-own`), `pulls.person.change`, `pulls.person.select`,
+  `pulls.person.saved`, `pulls.person.error`; ADR-650:
   `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
   `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`,
   `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
@@ -2984,7 +3010,8 @@ Every frame
   commit, the run's state (red as soon as one check is red, green only when every check passed, else in progress) and
   when it was queued; per check its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out,
   cancelled, error, superseded) with the reason, exit code and test counts, start, duration and "Open log" once it
-  ended (the log viewer of §5.2, text only, one page at a time).
+  ended for a log stored before 2026-12-12 (the log viewer of §5.2, text only, one page at a time);
+  a check since then names only the size of its output and says "Full log not kept by the hub" (§5.4a).
   There is no live log: a running check shows "After
   the end".
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
@@ -4519,7 +4546,6 @@ of the start page and the situation view (#272, #283) and the Claude Code view (
 The task tickets
 (#274) and the attachments of prompts (#289) then took it to 229.3 KiB; the areas `attach`, `wg-settings` and
 `connect` are lazily added as well, which brings it to 223.5 KiB.
-`connect` are lazily added as well, which brings it to 223.5 KiB.
 The device names (#337, #338, #341), the name of the
 default workgroup (#334), the start page overview (#335) and the tab "Details" (#342) then took it to 227.9 KiB
 (measured with `npm run build:check` on 6432772); the areas `countdown`, `guest-error`, `resume`, `testrun`, `names`
@@ -4565,6 +4591,40 @@ well, and the link to it on the sign-in page stays in the first load as the area
 224.5 KiB (measured with `npm run build:check` on the final head of this change, merged with develop 9698eee3).
 Staging 4c98927e, which does not hold #1062, measured 231.5 KiB with `npm run build:check`.
 The staging fixes of #1105, merged with develop b48d8628, which holds #1062, measured 219.8 KiB with `npm run build:check`, so no further area moved.
+
+### 12.2a Page budget: 100 ms
+
+Owner order of 2026-12-14: "alle seiten auf agent sollen innert 100 ms geladen werden".
+The budget has three parts; a page held to it that exceeds a bound fails its check.
+
+1. **In-app visit.**
+   The person is signed in and opens a page inside the app (a link, back or forward).
+   The page shows its content within **100 ms** of the navigation in the volume gate (the real hub, the volume data set, network time zero) on the desktop profile; the phone profile (CPU ×4) has 400 ms.
+   The page reads what it shows again at every visit, unless a client of its own keeps it current from the live frames (`/community`, below) (CONTRIBUTING.md, "The frontend shows what the database holds"), so the 100 ms bind the hub's time and the browser's work together.
+   Every request a page waits for answers within **50 ms** at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
+   On production one network round trip comes on top: 28-41 ms from the platform browser to agent.dfx.swiss on 2026-12-14.
+2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
+3. **Cold load.**
+   A new tab loads the document, the scripts and the fonts and needs the passkey and the verified logs before it shows a page with data.
+   That cannot happen in 100 ms: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).
+   Its bounds are those of section 12.2 (initial JavaScript, time to interactive) and of the volume gate (ADR-086 section 4, `usableMs`).
+
+**The check.**
+The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, each by the id its spec measures it with in `openView` and a CSS selector of its content.
+After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
+It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
+A held page fails when the visit took longer than its bound or a request took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
+Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>), hub [...]`).
+A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
+`/community` is held without a read of the hub at the visit: the community client of the browser runs from the sign-in on and pulls every message and deletion the live frames `message` and `delete` announce, and after every reconnect (14-community.md section 4.2), so its held number is the browser's work alone.
+
+**Measuring production.**
+A signed-in member measures a page in any environment with the developer tools of the browser, reading only:
+
+1. Open `/settings`, open the developer tools, tab "Network", filter "Fetch/XHR", and clear the list.
+2. Open the page through the app (its link in the navigation), and wait until its content is shown.
+3. The requests of the visit are listed with their start (column "Waterfall"), duration ("Time") and size; a request's "Timing" tab shows its time to the first byte ("Waiting for server response") and the hub's own time ("Server Timing: hub").
+4. The tab "Performance", recording steps 1 and 2, shows when the content was painted and the browser's work after the last answer.
 
 ### 12.3 Accessibility
 

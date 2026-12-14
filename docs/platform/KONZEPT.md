@@ -669,6 +669,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** präzisiert [Idee 47](#k-idee-47) („nach Aufladung“ = nach einer Gutschrift des Betreibers) und
   [Idee 46](#k-idee-46); die Ergänzung beantwortet die offene Frage F1 aus
   [ADR-079](adr/079-no-approval-as-precondition.md) (Startguthaben statt Freigabe): kein Startguthaben.
+  Ergänzt durch [E-85](#e-85) (Empfehlungsguthaben; gekauftes Guthaben trägt der Betreiber als Art `purchase` ein).
 - **Umsetzung:** gebaut – [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) (KOR-31); die Einstellung
   Startguthaben bleibt 0 (Voreinstellung), vor dem Einschalten der Abrechnung verteilt der Betreiber Guthaben an die
   bestehenden Organisationen ([Runbook](runbooks/credit.md), DOC-05).
@@ -2399,6 +2400,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Gebaut sind P0 (Regel, Prüfung `hardware_only`, Runbooks) und P1 im Hub: das
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 <a id="e-63"></a>
 
@@ -2574,8 +2576,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code).
   Ein Kontext-Checkpoint
   ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät.
-  Protokolle behalten
-  ihre eigene Grenze.
+  Protokolle behielten
+  ihre eigene Grenze; seit 2026-12-12 speichert der Hub keine vollständige Ausgabe mehr (Schärfung vom 2026-12-14
+  unten).
   Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden.
   Code, der
   Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
@@ -2600,8 +2603,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
   nicht mehr, und der Runner lässt sie aus dem Archiv eines älteren Gasts weg; ein Checkpoint ist höchstens 32 MiB
   gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
-  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
-  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+  seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behielt seine eigene Grenze
+  (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB), die seit dem Nachtrag zu ADR-080 vom 2026-12-12 nichts mehr begrenzt: der
+  Hub speichert kein Protokoll mehr.
 - **Geschärft am 2026-12-12 – der Hub speichert keine Kopien von Code, ohne Ausnahme:** Git (GitHub) hält den Code.
   Der
   Hub speichert keine Kopie von Code oder von Dateien eines Repositorys, in keiner Form, auch nicht verschlüsselt und
@@ -2629,10 +2633,23 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
     Arbeitsverzeichnis mehr, der Runner lässt jedes Mitglied `work/` aus dem Archiv eines älteren Gasts weg, bevor er
     etwas versiegelt; die fortgesetzte Session checkt ihre Branches mit `github.checkout` wieder aus.
-  - **Noch offen (widerspricht der Regel, wird entfernt, ist keine Erlaubnis):** Die Übergabe eines laufenden
-    `test.run` oder CI-Checks an ein anderes Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md)
-    §8) lädt noch eine versiegelte Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace`
-    hoch.
+  - **Entfernt (ADR-631, Nachtrag vom 2026-12-12):** Die Übergabe eines `test.run` oder CI-Checks an ein anderes
+    Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md) §8) ist zurückgezogen; kein Gerät lädt mehr
+    eine Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace` hoch.
+    Früher gespeicherte Kopien bleiben (E-66), niemand liest sie.
+- **Geschärft am 2026-12-14 – der Hub speichert, was er bekommt, nicht was lokal passiert:** Was auf einem Gerät
+  oder in einer Arbeits-VM geschieht – die vollständige Ausgabe eines Testlaufs, eines CI-Checks oder eines Jobs –,
+  wird nicht in den Hub kopiert.
+  Was der Hub bekommt, speichert er.
+  Die Session bekommt das Ende der Ausgabe mit der Antwort der Operation; die Aufgabe nennt die Grösse und wo die
+  vollständige Ausgabe liegt (bei einem Job die Maschine, solange sie lebt; bei einem Testlauf und einem CI-Check
+  nirgends, ihre VM geht mit ihnen).
+  - **Wortlaut:** „nein, der hub speichert alles was der hub bekommt, nicht was local passiert“ (Entscheid des
+    Auftraggebers vom 2026-12-14, auf die Frage, ob vollständige Protokolle von Testläufen, CI-Checks und Jobs im Hub
+    gespeichert werden).
+  - **Umsetzung:** [ADR-080](adr/080-test-runs-as-operations.md), Nachtrag 2026-12-12 (mit dem Entscheid vom
+    2026-12-14): kein Protokoll-Objekt, die Referenz nennt Grösse und Ort.
+- **Geändert durch [E-83](#e-83)** (2026-12-14): Den aktuellen Zustand jedes Pull Requests der Core-Repositories speichert der Hub, obwohl GitHub ihn hält; Texte, Diffs und Logs bleiben nur bei GitHub ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) §4).
 
 <a id="e-68"></a>
 
@@ -3329,24 +3346,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
   der offenen Abweichungen fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
-- **Nachtrag 2026-12-14 (Auftraggeber, owner decision 14.12.2026, Pull Request #1069):** Die offene Abweichung von
-  [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
-  Die Erweiterung
-  beruht auf seinem Entscheid, wie ihn seine Anweisung vom 2026-12-14 liest.
-  Wortlaut des Auftraggebers: „codex und
-  claude vollständig identisch machen“.
-  Die Anweisung vom 2026-12-14, die die Plattform als vom Auftraggeber über
-  seinen eigenen Agenten gesendet bestätigt hat, liest diesen Satz so (Lesart seines Agenten, neutral wiedergegeben):
-  „keep security parity: a key of the second program is handled exactly like a credential of the first program is
-  handled today“.
-  Damit sind
-  `openai_api_key` und `openai_subscription` Datensätze unter dem `CK` des Owners; auf dem direkten Weg öffnet sie
-  ein Runner-Gerät und gibt sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des
-  ersten Programms ([E-81](#e-81), Nachtrag vom 2026-12-14;
-  [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md),
-  [ADR-538](adr/538-a-runner-is-only-hardware.md) §3 und §7).
-  Die Erweiterung endet mit P6 von ADR-538 zusammen
-  mit dem ersten Programm; weitere Erweiterungen erlaubt sie nicht.
+- **Nachtrag 2026-12-14 (Auftraggeber, Entscheid A, Pull Requests #1069 und #1176):**
+  Die offene Abweichung von [E-62](#e-62) wird auf die Familie `openai` erweitert (Punkt 8: das kann nur der Auftraggeber).
+  Grundlage: Der Auftraggeber entschied „codex und claude vollständig identisch machen“.
+  Die Anweisung vom 2026-12-14 (10:05 UTC) hat die Plattform als Anweisung des Auftraggebers bestätigt, gesendet über seinen Orchestrator.
+  Sie berichtet die Worte des Auftraggebers „entscheide das selbst“ und im selben Text die Wahl des Orchestrators, Entscheid A mit seinen vier Bedingungen.
+  Wer die Übertragung berichtet, ist also dieselbe Partei, die gewählt hat: der Orchestrator; gesendet hat diese Anweisung der Auftraggeber (von der Plattform bestätigt).
+  **Entscheid A**: Runner-Geräte dürfen `openai_api_key` und `openai_subscription` auf dem direkten Weg genau so öffnen, wie sie die Zugangsdaten des ersten Programms öffnen.
+  Das ersetzt den Entscheid vom 2026-12-12 „nie über ein Runner-Gerät“ für die Familie `openai` und gilt nur bis P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
+  **Die Abweichung von E-62 wird damit breiter:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
+  Vier verbindliche Bedingungen:
+  1. Jeder Schutz der Zugangsdaten des ersten Programms gilt auch für sie, nachgewiesen mit denselben, erweiterten Tests.
+  2. Dieser Nachtrag hält den Entscheid fest.
+  3. Zuerst DEV; Staging und Produktion nur über den normalen Release-Weg, und dort bleibt `multi_agent` aus, bis die Abnahme auf DEV bestanden ist.
+  4. Sonst ändert sich nichts am Sicherheitsmodell; würde A eine Eigenschaft schwächen, die das erste Programm heute hat, hält die Arbeit an und meldet es.
+
+  Die frühere Anweisung des Auftraggebers vom 2026-12-14 (06:39 UTC) sagt wörtlich: „If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it.“
+  Bedingung 4 der Anweisung zu Entscheid A (10:05 UTC) setzt diesen Satz um.
+  Weitere Erweiterungen erlaubt der Nachtrag nicht ([E-81](#e-81), Nachtrag vom 2026-12-14; [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Nachtrag vom 2026-12-14; [ADR-538](adr/538-a-runner-is-only-hardware.md) §3 und §7).
 
 <a id="e-79"></a>
 
@@ -3479,7 +3496,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-81"></a>
 
-### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang nur über das zentrale Relay
+### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang über das zentrale Relay (für OpenAI seit 2026-12-14 auch direkt)
 
 - **Datum:** 2026-12-12
 - **Regel:** (owner decision 12.12.2026, Pull Request #1027)
@@ -3488,6 +3505,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Runner-Gerät.
      Sie trägt das zentrale Modell-Relay von ADR-538 §3 (Paket P3); der Runner öffnet, prüft,
      speichert und liefert sie nie.
+     *Für OpenAI ersetzt durch Entscheid A vom 2026-12-14 (Nachtrag unten, [E-78](#e-78) Nachtrag), bis P6 von ADR-538; für Google gilt Punkt 1 weiter.*
   2. **Weitere Agentenprogramme.**
      Neben Claude Code sind **Codex** (OpenAI) und die **Antigravity CLI `agy`**
      (Google, Modell Gemini 4 Neon) erlaubte Agentenprogramme.
@@ -3509,7 +3527,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** die Entscheide 1–7 des Auftraggebers vom 12.12.2026, wie sie der Auftrag des Pull Requests #1027
   festhält (oben sinngleich wiedergegeben).
 - **Bezug:** **Ändert** [§4 Punkt 1](#k-4-b1) (Claude Code nicht mehr einzige Agentensoftware) und erfüllt
-  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
+  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme für `google`; für `openai` erweitert Entscheid A (Nachtrag vom 2026-12-14, [E-78](#e-78) Nachtrag) die offene Abweichung bis P6 von ADR-538; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
   Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
 - **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
   #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3
@@ -3530,10 +3548,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Das erweitert die offene
   Abweichung von [E-62](#e-62) auf die Familie `openai`:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und
   geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
-  Das
-  darf nach [E-78](#e-78) Punkt 8 nur der Auftraggeber; die Erweiterung beruht auf seinem Entscheid vom 2026-12-14,
-  wie ihn seine Anweisung dieses Tages liest (Nachtrag zu E-78).
-  Die erweiterte Abweichung endet für beide Programme mit P6 von ADR-538.
+  Das darf nach [E-78](#e-78) Punkt 8 nur der Auftraggeber.
+  Die Anweisung vom 2026-12-14 (10:05 UTC), von der Plattform als Anweisung des Auftraggebers bestätigt und über seinen Orchestrator gesendet, berichtet seine Worte „entscheide das selbst“ und im selben Text die Wahl des Orchestrators; wer die Übertragung berichtet, ist also die Partei, die gewählt hat.
+  Entscheid A: Runner-Geräte öffnen die Zugangsdaten von OpenAI auf dem direkten Weg genau so wie die des ersten Programms, anstelle von Punkt 1,
+  nur bis P6 von ADR-538 und unter den vier Bedingungen des Nachtrags zu E-78 vom 2026-12-14 (gleicher Schutz mit erweiterten Tests, dieser Nachtrag, zuerst DEV mit `multi_agent` aus in Staging und Produktion bis zur Abnahme, Anhalten und Melden, wenn A eine heutige Eigenschaft des ersten Programms schwächen würde).
   Der
   ChatGPT-Plan-Login ist erlaubt wie ein Claude-Abo.
   Es bleiben drei Sicherheitsausnahmen: das Abnahme-Gate der
@@ -3581,6 +3599,76 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft immer
   mit dem ersten Programm (Claude Code); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+
+<a id="e-83"></a>
+
+### E-83 – Der Hub kennt jederzeit den aktuellen Zustand jedes Pull Requests der Core-Repositories
+
+- **Datum:** 2026-12-14
+- **Regel:** Jedes Repository, das `docs/a38.md` unter „Core repositories“ führt, überwacht der Hub selbst, fortlaufend und ohne Handgriff.
+  Jede Änderung eines Pull Requests dieser Repositories (eröffnet, geschlossen, gemergt, neuer Commit, neuer Kommentar, CI, Review, alles) steht sofort in der Datenbank des Hubs, immer im aktuellsten Zustand.
+  Fragen wie „wie viele offene Pull Requests“ oder „welche haben einen Merge-Konflikt“ beantwortet der Hub innerhalb von 100 Millisekunden aus seiner Datenbank.
+  Alles läuft zentral auf dem Hub; kein Runner, kein zentraler Ausführungsdienst und kein anderes Gerät liest GitHub dafür.
+- **Wortlaut:** „Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
+  Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
+  Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
+  Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+  In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
+  Nicht ein veralteter Zustand, immer der aktuellste Zustand.
+  Und wenn ich frage, wie viele offene Pull Requests haben wir?
+  Haben die Pull Requests Merge Conflicts?
+  Ja oder nein?
+  Dann müssen alle diese Informationen innerhalb 100 Millisekunden von Agent Hub kommen.
+  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“
+  (Entscheid des Auftraggebers vom 2026-12-14, über den Agenten erteilt.)
+- **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
+  Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.
+  Ändert die Option A vom 2026-12-09 ([ADR-798](adr/798-github-limit-never-holds-up-work.md) A1.3a) und 04-crypto.md §7 für die Core-Repositories; für jedes andere Repository bleibt alles versiegelt ([E-01](#e-01): die jüngere ausdrückliche Aussage gilt).
+  Ändert [A25](#a-25) („die Hub-Anwendung bleibt blind …, bis der Auftraggeber anders entscheidet“) und [§5 Punkt 2](#k-5-b2) für die Core-Repositories (Vermerk dort), ebenso KM-36 in `key-model.md` (der Schlüssel der GitHub App ist eine Ausnahme neben den Datenbank-Zugangsdaten und dem Leselogin des Log-Speichers) und die Zeile von [E-78](#e-78) dort.
+  Löst den Leseweg über den zentralen Ausführungsdienst von [ADR-1035](adr/1035-central-repository-overview.md) ab, der nie lief, weil es in keiner Umgebung ein zentrales Zertifikat gibt.
+- **Umsetzung:** offen – [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (Entwurf und Aufteilung in Pull Requests).
+
+<a id="e-85"></a>
+
+### E-85 – Wer einen Kunden bringt, erhält 10 % von dessen Umsatz als Guthaben, unbefristet
+
+- **Datum:** 2026-12-14
+- **Regel:** Wer einen Kunden auf die Plattform gebracht hat, erhält 10 % jedes Umsatzes dieses Kunden, ohne zeitliche Grenze, als Guthaben der Plattform ([E-14](#e-14)), nie als Geld.
+  Umsatz ist, was der Kunde für Kapazität wirklich bezahlt: der Teil seiner Belastungen für VM-Laufzeit und den dedizierten Mac, den gekauftes Guthaben deckt.
+  Token-Belastungen zählen nicht, weil sie ohne Marge weitergegeben werden; Guthaben vom Betreiber und Empfehlungsguthaben zählen nicht, damit keine Schleife entsteht.
+  Den Kunden bringt, wer die Plattform-Einladung erstellt hat, mit der dessen private Organization entstand; das Guthaben erhält die private Organization des Einladenden.
+  Rückwirkend gibt es nichts: gezählt werden nur Belastungen ab der Einführung.
+- **Wortlaut:** „wir zahlen 10% Refferal“ und „10% auf jeden umsatz, unbefristet, als guthaben“
+- **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
+- **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`); den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
+
+<a id="e-86"></a>
+
+### E-86 – Ein ganzer Mac mini wird vom Workspace für mindestens 24 Stunden gebucht und ist jederzeit zwischen seinen Agenten wechselbar
+
+- **Datum:** 2026-12-14
+- **Regel:**
+  1. **Mindestens 24 Stunden.**
+     Ein ganzer Mac mini ([E-08](#e-08), [ADR-325](adr/325-dedicated-mac.md)) wird für mindestens 24 Stunden am Stück gebucht und für mindestens 24 Stunden berechnet.
+     Grund ist die Lizenz von macOS: Apple erlaubt die Vermietung eines Mac nur für mindestens 24 aufeinanderfolgende Stunden (Lizenzvertrag von macOS, Abschnitt 3A(ii)).
+  2. **Die Buchung gehört dem Workspace.**
+     Workspace heisst hier die Arbeitsgruppe: Buchung, Belastung und Mitglieder der Plattform hängen an ihr und an ihrer Organisation.
+     Die Buchung gehört weder einem Agenten noch einer Session noch einer Aufgabe; belastet wird die Organisation der Arbeitsgruppe, gleich welcher Agent den Mac benutzt.
+  3. **Zuweisen und Wechseln jederzeit.**
+     Innerhalb der Buchung ist der Mac genau einem Agenten (einer Session) der Arbeitsgruppe zugewiesen.
+     Er wechselt jederzeit zu einem anderen Agenten derselben Arbeitsgruppe, ohne dass die Buchung endet und ohne neue Mindestdauer.
+     Ein Mitglied mit Schreibrecht bucht den Mac im Web oder im Werkzeug für einen Agenten und gibt ihn einem anderen; ein Agent nimmt ihn mit seiner eigenen Anforderung.
+     Die Sitzungen der Arbeitsgruppe starten bevorzugt auf dem Gerät, das den gebuchten Mac steuert, damit jeder ihrer Agenten ihn nehmen kann.
+     Beim Wechsel wird der Mac nicht gelöscht: Dateien und Konto gehören der Arbeitsgruppe; laufende Jobs des bisherigen Agenten werden beendet.
+  4. **Nie ein anderer Kunde.**
+     Während einer laufenden Buchung geht der Mac nie an eine andere Arbeitsgruppe oder Organisation.
+     Gelöscht und neu aufgesetzt wird er erst, wenn die Buchung endet.
+- **Wortlaut:** „das mit den 24h ist korrekt, der mac soll für mindestens 24h gebucht werden müssen, er kann dann aber innerhalb vom workspace einem agenten zugewiesen werden, und der wechsel innerhalb des workflows ist jederzeit möglich. de buchung läuft auf workspace ebene“
+  (Entscheid des Auftraggebers vom 2026-12-14.)
+- **Bezug:** [ADR-1106](adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md); ändert [ADR-325](adr/325-dedicated-mac.md) (bisher je Aufgabe oder Session, ohne Mindestdauer); Preis nach [ADR-062](adr/062-prepaid-credit-and-usage-billing.md) und dem Paketpreis des Mac.
+- **Umsetzung:** hinter dem Feature-Schalter `mac_booking` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
+  Der Hub entscheidet die Buchung, der Runner des Geräts, in dessen Bestand der Mac steht, führt sie aus ([E-76](#e-76)).
+  Ein Agent übernimmt den Mac der Arbeitsgruppe mit `mac.request` und gibt ihn mit `mac.release` frei; ein Mitglied beendet die Buchung frühestens nach der Mindestdauer.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -3748,7 +3836,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   vorgelegt. (1) „Agent Hub“ heisst die zentrale Seite der Plattform: die Hub-Anwendung und der zentrale
   Ausführungsdienst von [E-62](#e-62).
   Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
-  die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet. (2) Ein Gerät
+  die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet.
+  **Geändert durch [E-83](#e-83)** (2026-12-14): Für die Pull Requests der Core-Repositories ist die Hub-Anwendung nicht mehr blind; sie liest sie selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihren Zustand im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)). (2) Ein Gerät
   braucht einen Schlüssel, um sich beim Hub anzumelden.
   Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
   dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
@@ -3951,8 +4040,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll;
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
-    Seit 2026-12-14 erweitert auf die Familie `openai`, gestützt auf den Entscheid des Auftraggebers, wie ihn seine Anweisung dieses Tages liest ([E-78](#e-78), Nachtrag vom 2026-12-14):
-    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (vorgesehen, noch nicht gebaut)
+    Seit 2026-12-14 breiter: Entscheid A, den der Orchestrator des Auftraggebers wählte und mit dessen Worten „entscheide das selbst“ in der von der Plattform bestätigten Anweisung des Auftraggebers vom 2026-12-14 (10:05 UTC) berichtete ([E-78](#e-78), Nachtrag vom 2026-12-14), erweitert die Abweichung auf die Familie `openai`:
+    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (vorgesehen, noch nicht gebaut; nur bis P6 und unter den vier Bedingungen des Nachtrags)
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
@@ -4028,8 +4117,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     scheitert das Fortsetzen einer Session, die schon gearbeitet hat, gibt der Hub sie keinem anderen Gerät und zählt es nicht (nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, geht an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
     ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25));
     ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); der gehostete Orchestrator bleibt auf seinem Gerät;
-    ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts)
-  - Schließt: CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
+    ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts);
+    ein `test.run` läuft auf dem Gerät seiner Session und ein CI-Check auf dem Gerät seines Controllers, kein anderes Gerät übernimmt sie, weil der Hub keine Kopie des Arbeitsverzeichnisses mehr speichert (seit c3d31e6, [ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md), Nachtrag vom 2026-12-12)
+  - Schließt: Weitergabe von Testläufen und CI-Checks an ein Gerät mit Platz: Entscheid des Auftraggebers zwischen einer Weitergabe durch den Hub ohne Speichern und dieser Bindung (offener Punkt 1A/1B des Nachtrags zu ADR-631), danach Paket noch nicht vergeben;
+    CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
 - Regel / Stelle: [E-79](#e-79) CPU-Kerne und RAM
   - Gebauter Stand heute: Arbeits- und CI-VMs gibt es nur in drei festen Grössen (4 Kerne/8 GiB, 8/16, 16/32); die grösste passt nicht auf einen Mac Mini mit 32 GB, und die CI dieses Repositorys bestellt sie (`.agent/ci.json`, `platform`).

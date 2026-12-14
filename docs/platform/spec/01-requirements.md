@@ -1115,7 +1115,7 @@ row adds `R-` rows with their tests and replaces the row here.
   - Ref: [Idee 27](../KONZEPT.md#k-idee-27)
   - Requirement: Temporary test VMs: every test run gets an isolated temporary Lima VM; results, logs and exit codes stored; VM removed even on failure.
   - Status: gebaut
-  - As built today: Operation `test.run`: a fresh VM per run, result with exit code and summary, the complete log kept encrypted outside the VM, the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
+  - As built today: Operation `test.run`: a fresh VM per run, result with exit code, summary and a log reference `{bytes, kept: "nowhere"}` (ADR-080 addendum), the VM deleted on every path; tests go through it, everything else stays free in the work VM ([ADR-080](../adr/080-test-runs-as-operations.md), [A6](../KONZEPT.md#a-6), [A8](../KONZEPT.md#a-8), [A9](../KONZEPT.md#a-9)).
   - Package: KOR-43
 - ID: K-28
   - Ref: [Idee 28](../KONZEPT.md#k-idee-28)
@@ -1643,7 +1643,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The hub deletes nothing: E-66 holds, nothing of E-66 is decided here.
   - Status: gebaut
   - Where: [ADR-072](../adr/072-session-context-resume.md), addendum 2026-12-12: the guest exports no workspace, the runner strips every `work/` member and names the repositories by reference (`git.json` v2), the restore checks them out from git and names what git did not hold;
-    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; a log keeps its own limit (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB)
+    [ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08: the guest no longer exports `file-history` and the runner leaves it out of an older guest's archive; `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` 32 MiB per checkpoint, a larger one is refused (`413 quota_exceeded`) and the refusal deletes nothing; `AGENT_HUB_LOG_MAX_OBJECT_BYTES` bounds nothing (no log stored, ADR-080 addendum)
 - ID: E-68
   - Ref: [E-68](../KONZEPT.md#e-68)
   - Rule (short): All development happens on agent.dfx.swiss: an org admin names the organization's skill source (a GitHub repository, a branch or commit and a manifest; optionally per workgroup), and every session - main session, subagent, a session started again - gets the complete set of the team's Claude Code skills pinned to a commit, read-only;
@@ -1742,12 +1742,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: `agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`, `queries.device_api.session_models`; the organization setting and the process part are open
 - ID: E-81
   - Ref: [E-81](../KONZEPT.md#e-81)
-  - Rule (short): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are allowed agent programs next to Claude Code, each by the owner's subscription login or API key; their keys and logins only through the central model relay of ADR-538 §3, never through a runner device (no exception to E-62);
+  - Rule (short): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are allowed agent programs next to Claude Code, each by the owner's subscription login or API key; their keys and logins only through the central model relay of ADR-538 §3, never through a runner device (no exception to E-62;
+    for `openai` replaced by decision A of 2026-12-14, below);
     a task is pinned to its combination (program, family, access kind) for its whole life without fallback (`combination_unavailable`); every workgroup has an editable default combination.
     Amended 2026-12-14 (owner decision 14.12.2026, ADR-1027 amendment of that day): Codex runs exactly like Claude Code (same devices, session kinds, subagents, profiles, restore, orchestrators, captured tasks, analyses, model access page);
     `openai_api_key` and `openai_subscription` are owner records under `CK` with the first program's dual path (relay while online, direct otherwise), the ChatGPT plan login is allowed; kept: ATK gate per pinned binary, no subscription token in the sandbox, the program's own multi-agent, shell and sandbox off; the window is a follow-up.
   - Status: offen
-  - Where: ADR-1027; behind the feature switch `multi_agent`; `google` runs only once the relay part of ADR-538 P3 that carries a model key is deployed, `openai` takes the first program's dual path (amendment of 2026-12-14, which widens the open E-62 deviation to `openai` resting on the owner's decision as the owner's instruction of 14.12.2026 reads it, E-78 addendum)
+  - Where: ADR-1027; behind the feature switch `multi_agent`; `google` runs only once the relay part of ADR-538 P3 that carries a model key is deployed, `openai` takes the first program's dual path (amendment of 2026-12-14;
+    decision A, chosen by the owner's orchestrator and reported in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), widens the open E-62 deviation to `openai` until ADR-538 P6 under four binding conditions, E-78 addendum)
 - ID: E-82
   - Ref: [E-82](../KONZEPT.md#e-82)
   - Rule (short): Whoever creates a task chooses how it is handled: to-do only (nothing starts), one session, or an orchestrator session that writes no code itself - it coordinates, starts executing subagents, accepts their results, runs the reviews and merges - and the platform, not only the prompt, refuses it every operation and tool that writes or runs code.
@@ -1755,6 +1757,22 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
+- ID: E-83
+  - Ref: [E-83](../KONZEPT.md#e-83)
+  - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
+  - Status: offen
+  - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
+- ID: E-85
+  - Ref: [E-85](../KONZEPT.md#e-85)
+  - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
+  - Status: gebaut
+  - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
+- ID: E-86
+  - Ref: [E-86](../KONZEPT.md#e-86)
+  - Rule (short): A whole Mac mini is booked by a workgroup for at least 24 hours (Apple's macOS licence, section 3A(ii)) and charged for at least 24 hours to its organization; inside the booking one session of the workgroup holds it and any other session of the workgroup takes it at any time, without a new minimum and without an erase; it never goes to another workgroup during the booking.
+  - Status: teilweise
+  - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_hub.scheduler.load`, `agent_runner.mac.manager`, `web/src/ui/screens/wg-settings/MacBookingSection.tsx`, `agent-platform wg mac-booking`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`).
+    Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

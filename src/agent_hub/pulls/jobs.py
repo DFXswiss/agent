@@ -1,0 +1,22 @@
+"""The jobs of the pulls area (ADR-1137 section 1; ADR-027 section 4 `<area>/jobs.py:JOBS`).
+
+`pulls.sync_repos` writes the list of the core repositories into the hub's tables at start (`at_start`: the reader of
+ADR-1137 sections 2 and 3 finds the list before the first request) and every 10 minutes (`agent_hub.pulls.sync`).
+"""
+
+from __future__ import annotations
+
+from agent_hub.jobs import Job
+from agent_hub.pulls.sync import sync_repos
+
+SYNC_INTERVAL_SECONDS = 600.0
+
+JOBS = (
+    Job(
+        "pulls.sync_repos",
+        SYNC_INTERVAL_SECONDS,
+        sync_repos,
+        initial_delay_seconds=SYNC_INTERVAL_SECONDS,
+        at_start=True,
+    ),
+)

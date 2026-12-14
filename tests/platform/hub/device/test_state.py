@@ -54,6 +54,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
     "monitor": {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []},  # ADR-940 (notices, turns: P3)
     "restore_reports": True,  # agent_hub.contexts.start_failures
+    "mac_bookings": [],  # ADR-1106: the switch `mac_booking` (`src/agent_hub/features.json`)
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
     # ADR-072 addendum 2026-12-12: api 2, the restore outcome from git; what a checkpoint leaves out (no pictures)
     "contexts": {
@@ -73,6 +74,23 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "renewals": [],
     },
     "queue_move": {"api": 1},  # ADR-953 decision 4: always, also without the gate of ADR-631
+    # CI-RETRY: the hub's retry schedule of the CI controller's checks, always (`agent_hub.capacity.ci_retry`)
+    "ci_retry": {
+        "api": 1,
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": [
+            "workvm_unavailable",
+            "upstream_error",
+            "device_short",
+            "volume_failed",
+            "timeout",
+            "vm_lost",
+            "transfer_failed",
+            "start_failed",
+            "runner_restarted",
+        ],
+    },
 }
 
 

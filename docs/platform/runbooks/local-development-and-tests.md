@@ -15,6 +15,7 @@ uv venv --python 3.12 .venv && . .venv/bin/activate
 pip install -e ".[platform,hub,platform-test]"   # agent-hub, agent-runner, agent-guest, agent-platform, doubles
 make native-opaque                               # the OPAQUE binding native/opaque; needs Rust 1.85 or later
 cd web && npm ci && cd ..                        # Node version in web/.nvmrc
+npm ci --prefix contracts                        # Ajv for the contract harness contracts/tools/validate.mjs
 ```
 
 `make native-opaque` builds the repository's own OPAQUE binding with the Rust toolchain (1.85 or later, the

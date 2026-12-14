@@ -144,35 +144,13 @@ def test_emit_writes_a_session_event(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert env.entered == ["begin", "commit"]
 
 
-def test_the_capturer_stores_the_output_as_a_log(monkeypatch: pytest.MonkeyPatch) -> None:
-    import agent_runner.contexts.env as contexts_env  # noqa: PLC0415
-    import agent_runner.contexts.logs as contexts_logs  # noqa: PLC0415
-
-    stored: list[tuple[str, int]] = []
-
-    async def store_log(env: Any, owner: Any, *, ref: str, total: int, pieces: Any) -> dict[str, Any]:
-        stored.append((ref, total))
-        return {"object_id": "x"}
-
-    found: dict[str, Any] = {"env": None}
-    monkeypatch.setattr(contexts_logs, "store_log", store_log)
-    monkeypatch.setattr(contexts_env, "contexts_for", lambda ctx: found["env"])
-    capture = service.Capturer(SimpleNamespace(config=SimpleNamespace(log_max_mib=1)))
-    identity = Identity("o", "w", "t", "s")
-    shell: Any = None
-    assert asyncio.run(capture(cast(Any, None), shell, identity, "j-00000000000a", 10)) is None
-    found["env"] = "env"
-    assert asyncio.run(capture(cast(Any, None), shell, identity, "j-00000000000a", 10)) == {"object_id": "x"}
-    assert stored == [("j-00000000000a", 10)]
-
-
 # -- executors ---------------------------------------------------------------------------------------------------
 
 
-def operation_context(params: dict[str, Any]) -> OperationContext:
+def operation_context(params: dict[str, Any], checked: dict[str, Any] | None = None) -> OperationContext:
     return OperationContext(
         context=CONTEXT,
-        operation=cast(Operation, SimpleNamespace(type="mac.request", actor_id=ACTOR)),
+        operation=cast(Operation, SimpleNamespace(type="mac.request", actor_id=ACTOR, checked=checked)),
         session=session(),
         params=params,
         data={},
@@ -190,18 +168,25 @@ def test_executors(monkeypatch: pytest.MonkeyPatch) -> None:
     assert asyncio.run(executors.release_mac(operation_context({}))) == {"released": False}
 
     class FakeMacs:
-        async def request(self, local: Any, params: Any, *, triggered_by: str | None = None) -> Any:
-            return {"requested": dict(params), "by": triggered_by}
+        async def request(self, local: Any, params: Any, *, triggered_by: str | None = None, order: Any = None) -> Any:
+            return {"requested": dict(params), "by": triggered_by, "order": order}
 
-        async def release(self, local: Any, params: Any) -> Any:
-            return {"released": True}
+        async def release(self, local: Any, params: Any, *, order: Any = None) -> Any:
+            return {"released": True, "order": order}
 
     monkeypatch.setattr(executors, "macs_for", lambda context: FakeMacs())
     assert asyncio.run(executors.request_mac(operation_context({"purpose": "x"}))) == {
         "requested": {"purpose": "x"},
         "by": ACTOR,
+        "order": None,
     }
-    assert asyncio.run(executors.release_mac(operation_context({}))) == {"released": True}
+    assert asyncio.run(executors.release_mac(operation_context({}))) == {"released": True, "order": None}
+    # ADR-1106: the hub's booking order the pipeline kept with the checks reaches the manager; any other form none
+    order = {"booking_id": "0192f3a4-0000-7000-8000-0000000000b1"}
+    kept = {"mac_booking": order}
+    assert asyncio.run(executors.release_mac(operation_context({}, kept))) == {"released": True, "order": order}
+    assert asyncio.run(executors.request_mac(operation_context({"purpose": "x"}, kept)))["order"] == order
+    assert asyncio.run(executors.release_mac(operation_context({}, {"mac_booking": "x"})))["order"] is None
 
 
 # -- daemon task, observer, reconcile ----------------------------------------------------------------------------
@@ -276,10 +261,16 @@ def test_the_session_observer(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_reconcile_step(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [(step.order, step.name) for step in reconcile.STEPS] == [(46, "mac")]
     recorder = Recorder()
-    recorder.deps = SimpleNamespace(db="db", exhausted=lambda org: org == ORG)  # type: ignore[attr-defined]
+    now = datetime.fromtimestamp(WALL, UTC)
+    recorder.deps = SimpleNamespace(  # type: ignore[attr-defined]
+        db="db", exhausted=lambda org: org == ORG, now=lambda: now
+    )
     found: dict[str, Any] = {"macs": None}
     monkeypatch.setattr(reconcile, "existing", lambda context: found["macs"])
-    live = [SimpleNamespace(id="mac-0000000a", org_id=ORG), SimpleNamespace(id="mac-0000000b", org_id="other")]
+    live = [
+        SimpleNamespace(id="mac-0000000a", org_id=ORG, minimum_until=None, booking_id=None),
+        SimpleNamespace(id="mac-0000000b", org_id="other", minimum_until=None, booking_id=None),
+    ]
 
     async def assigned(db: Any, *states: str) -> list[Any]:
         assert (db, states) == ("db", ("assigned",))
