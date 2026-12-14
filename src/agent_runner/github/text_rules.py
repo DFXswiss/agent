@@ -366,12 +366,23 @@ def kind(body: str, *, a38_review: bool) -> str:
     return TEXT
 
 
-def without_code(body: str, *, inline: bool = True) -> str:
+CODE_LT = chr(0x2039)
+"""A single left-pointing angle quotation mark: what `without_code(..., escaped=True)` writes for a `<` inside inline
+code. No regex of this module reads it as the start of a tag or comment, so a tag in code cannot make `visible` fail or
+break a line; unlike `\\<`, `_text` does not strip what follows it, so a tag in code stays an answer."""
+
+
+def _escaped(span: re.Match[str]) -> str:
+    return span.group(0).replace("<", CODE_LT)
+
+
+def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> str:
     """`body` with every line of a code block replaced by a line `code` and every inline code span by the word `code`:
     code is text, not markup, and a visible block counts with every line it shows. Code blocks as GitHub renders
     them: a fence of three or more backticks or tildes, closed by a fence of the same character at least as long or
     else open to the end of the text, and an indented block (four spaces or a tab) after a blank line. `inline` false
-    keeps inline code: the lane lines of an A38 review comment quote their lane id that way."""
+    keeps inline code: the lane lines of an A38 review comment quote their lane id that way; with `escaped` every `<`
+    inside it becomes `CODE_LT`, so its text stays text (`visible`, `required`)."""
     out: list[str] = []
     fence: str | None = None
     indented = False
@@ -395,7 +406,12 @@ def without_code(body: str, *, inline: bool = True) -> str:
             continue
         indented = _INDENTED.match(line) is not None and (blank or indented)
         blank = False
-        out.append("code" if indented else _INLINE_CODE.sub("code", line) if inline else line)
+        if indented:
+            out.append("code")
+        elif inline:
+            out.append(_INLINE_CODE.sub("code", line))
+        else:
+            out.append(_INLINE_CODE.sub(_escaped, line) if escaped else line)
     return "\n".join(out)
 
 
@@ -411,8 +427,9 @@ def visible(body: str, *, hidden: str | None = None, inline: bool = True) -> str
     content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
     shown `<details>` (as its own line, `_label`); `<details>`, `<summary>`, `<br>` and `<p>` break the line. Code is
     text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a closed `<details>` outside any
-    other starts. `inline` false keeps the text of inline code (`required`: an answer that is only inline code)."""
-    text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body, inline=inline)))
+    other starts. `inline` false keeps the text of inline code with its tags escaped (`without_code`, `CODE_LT`), so the
+    lines are those of the first reading (`required`: an answer that is only inline code)."""
+    text = _BREAK.sub("\n", _COMMENT.sub("", without_code(body, inline=inline, escaped=not inline)))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
     start = 0
@@ -923,7 +940,8 @@ def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) 
         for name, lines in texts.items()
         if lines and not (name == PRODUCTION_IMPACT and (docs or markdown_only))
     }
-    # the same sections with their inline code kept: an answer that is only inline code is judged on its text
+    # the same sections with the text of inline code kept and its tags escaped (`CODE_LT`): an answer that is only
+    # inline code is judged on its text, and a tag in code anywhere cannot make this reading fail or shift its lines
     coded = visible(body, hidden=_HIDDEN, inline=False)
     raw = _scan(coded.splitlines(), rule)[2] if coded is not None else {}
     if markdown_only:

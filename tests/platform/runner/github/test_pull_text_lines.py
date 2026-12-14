@@ -228,8 +228,32 @@ def test_an_answer_that_is_only_inline_code_is_judged_on_its_text() -> None:
     with its text (`` `none` `` needs a reason, `` `#1145` `` answers)."""
     assert codes(text({"Merge order": "`#1145` `first`"})) == []
     assert codes(text({"Merge order": "`none`"})) == ["section_line_none_reason"]
-    # inline code the second reading cannot follow (a tag inside it, no partner there): its answer stays as read
+    # a tag inside inline code is text: an answer that is only such code answers, `<x>` outside code does not
     assert codes(text({"Merge order": "`<details>`"})) == []
+    assert codes(text({"Merge order": "`<!-- x -->` `<br>`"})) == []
+
+
+def test_a_tag_in_inline_code_elsewhere_does_not_hide_an_inline_none() -> None:
+    """Review 1 of #1196 at 963c1897: the second reading escapes the tags of inline code, so a tag in code anywhere in
+    the text neither makes it fail nor shifts its lines, and `` `none` `` stays refused."""
+    inline_none = text({"Data changes": "`none`"})
+    in_details = inline_none.replace("Everything else.", "The gate keeps `<details>` as text.")
+    assert in_details != inline_none
+    assert codes(in_details) == ["section_line_none_reason"]
+    summary = text({"Data changes": "`none`", "Running processes": "the hub keeps `<summary>` labels."})
+    assert codes(summary) == ["section_line_none_reason"]
+    broken_line = text({"Data changes": "`none`", "Running processes": "the gate reads `a<br>b` as one line."})
+    assert codes(broken_line) == ["section_line_none_reason"]
+
+
+def test_without_code_escapes_the_tags_of_inline_code_on_request() -> None:
+    body = "A `<details>` and `<!-- c -->` here.\n```\n<details>\n```"
+    assert text_rules.without_code(body, inline=False) == body.replace("```\n<details>\n```", "code\ncode\ncode")
+    lt = text_rules.CODE_LT
+    assert text_rules.without_code(body, inline=False, escaped=True) == (
+        f"A `{lt}details>` and `{lt}!-- c -->` here.\ncode\ncode\ncode"
+    )
+    assert text_rules.visible(body, inline=False) is not None
 
 
 def test_an_autolink_is_an_answer() -> None:
