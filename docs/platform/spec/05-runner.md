@@ -5461,7 +5461,9 @@ The device decides nothing (rule E-76); the hub decides every use.
   (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
   placed child whose request event it cannot take with `agent_start_failed`, which also ends its booking at the hub:
   `PARAMS_WAIT_S` (600 s) after a pull since it first saw the child drained the workgroup's inbox scope (no `more`, not
-  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
+  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains
+  (a failed child the hub lists with `setting_failure` fails the request with the sentence that names the task
+  owner's setting for subagents instead, ADR-1032 §3, `model.orders.listed_setting_failure`);
   `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
   (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
   succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the

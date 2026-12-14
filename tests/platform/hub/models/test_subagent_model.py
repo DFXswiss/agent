@@ -8,7 +8,7 @@ registration of a `subagent.request` (`POST /v1/device/operations`)."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -18,6 +18,7 @@ from agent_hub.models import access
 from agent_hub.operations import children, placement
 from agent_hub.operations.register import CHILD_MODEL_REFUSAL
 from agent_hub.scheduler import settings
+from agent_hub.sessions.taskstate import TaskRow, lock_task
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
@@ -307,8 +308,15 @@ def test_the_request_is_denied_while_the_device_cannot_carry_the_setting_out(key
     assert "child_session_id" not in answer
     assert ops.operation(operation)[:2] == ("denied", CHILD_MODEL_REFUSAL)
     assert keys.rows("SELECT count(*) FROM hub.session") == created
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", parent)
     with keys.hub.pool.connection() as connection:
-        assert placement.outdated_for_setting(connection, UUID(keys.device.id)) is True
+        device = UUID(keys.device.id)
+        assert placement.outdated_for_setting(connection, device) is True
+        # the placement itself answers no device for such a child, and one for a child without the setting
+        row = cast(TaskRow, lock_task(connection, task))
+        assert placement.device_for(connection, row, device, keys.hub.clock(), 30, setting=True) is None
+        assert placement.device_for(connection, row, device, keys.hub.clock(), 30) == device
+        connection.rollback()
     # only that request: any other operation of the session registers as before
     assert ops.decide(parent)[1]["state"] == "accepted"
     # once the runner announces that it obeys the orders, the same request creates the child on the setting's model

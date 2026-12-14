@@ -108,7 +108,8 @@ and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, 
 6. **Older runners never run such a child on another model.**
    Only a runner that announced `model.access_order`
    takes `child_model` and starts the child on it; an older one reads past the hub's order and would start the child
-   on the task's model or its parent's. It also does not name `child_model` in its registration, so the hub cannot
+   on the task's model or its parent's.
+   It also does not name `child_model` in its registration, so the hub cannot
    tell whether its request named a model.
    The hub therefore treats such a child by the rule of the task's model since the amendment of ADR-641 of
    2026-12-12 ("the hub places a chosen model, it does not refuse it"), with the feature `model.access_order` in the
