@@ -2231,6 +2231,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.audit.verify": {"properties": {}, "required": []},
     "read.org.billing": {"properties": {}, "required": []},
     "read.org.catch_up": {"properties": {}, "required": []},
+    "read.org.costs": {"properties": {}, "required": []},
+    "read.org.costs.person": {"properties": {}, "required": []},
     "read.org.devices": {"properties": {}, "required": []},
     "read.org.invites": {"properties": {}, "required": []},
     "read.org": {"properties": {}, "required": []},

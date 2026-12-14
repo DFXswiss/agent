@@ -2949,6 +2949,135 @@ value" has no command (no plain value in the tool's output, ADR-101 decision 5).
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
 
+### 9.3 Cost monitoring (`/o/:org/costs`)
+
+**(new, [ADR-1010](../adr/1010-cost-monitoring.md); feature `cost_monitoring`.)** Who causes which costs, and of what
+kind, for the organization. Every figure, share, order and bucket is the hub's (`GET /v1/orgs/{org}/costs`, `GET
+/v1/orgs/{org}/costs/people/{user}`, 03-api.md §4.11b); the client sums, divides and orders nothing, keeps no copy of
+an answer across loads and reads it on every visit and period change, then again as every page that reads once on
+mount (`useFreshReload` of `web/src/ui/hooks/`): every 60 s while the page is visible - the interval of the credit
+badge, which reads the balance the real costs are charged from -, when the page becomes visible again and after the
+live channel reconnects; one person's page is not read again by itself while a further page of tasks ("Load more") is
+on its way or more than the first page is shown. An answer is applied only if it is the newest of the current request
+(period, order) since its last "Reload": late answers and failures of earlier reads - a former period or order, before
+"Reload", an older re-read, a first page asked before the viewer's "Load more" - are dropped, and a further page only
+continues the first page it was asked for (`web/src/ui/screens/costs/useCosts.ts`). Every applied success clears the
+failure shown before it: a further page that arrives ends the failure line of a failed "Load more" and that of an
+earlier failed re-read alike, as the list then holds current data of the hub. Money is
+shown in USD from the hub's micro-USD (presentation only), people by the organization's member list (`NameWithId`), a
+task by its number and, where the caller reads it, its title.
+
+- **Feature switch.** The six routes (`web/src/ui/screens/costs/routes.tsx`: `/o/:org/costs`, `/o/:org/costs/people`,
+  `/o/:org/costs/tasks`, `/o/:org/costs/models`, `/o/:org/costs/people/:user` and `/o/:org/costs/people/:user/models`)
+  carry `handle: { feature: 'cost_monitoring' }` (`web/src/core/work/features.ts`,
+  `COST_ROUTE`); the router leaves them out and the navigation entry "Costs" (below "Monitoring") is hidden while the
+  hub has the feature off.
+- **Period.** The shared range switch of the charts (`web/src/ui/charts/RangeSwitch.tsx`: a radio group, the arrow
+  keys move the choice and the focus, one tab stop; not the `FilterBar` of the lists: the page has no filter, only the
+  period) Today (the default) / 7 days / 30 days / Custom (two date-time fields, sent as `from`/`to`; before the viewer
+  chose a span they propose the last seven days up to now; while one of them holds no date-time nothing is asked and
+  one line under the fields says so), and for every period but 30 days - Today, 7 days and every Custom span, also one
+  longer than 7 days - a second group Hour / Day, checked by the address's `bucket` or else by the bucket the hub
+  answered with; the hub refuses Hour for a Custom span longer than 7 days (pointer `/bucket`, below); the choice is
+  part of the address (`?period=&from=&to=&bucket=`) so a link reopens the same view and the sub-pages keep it; the
+  viewer's time zone goes as `tz`. The hub sums the span `[from, to)`, `from` widened down to its hour, and
+  names the span it summed. A refused period (`400 request_invalid`) is shown where the hub's pointer names it: `/from`
+  and `/to` at that date-time field (marked `aria-invalid`, described by the message), `/bucket` at the Hour / Day
+  group, `/period` at the period switch - then no general failure line; another pointer is a failure like any other.
+  Where the span reaches back before `recorded_since` (its `from` lies before it; a span that begins exactly at
+  `recorded_since` has nothing spread) one quiet line says "Before <time> the course is spread evenly over each
+  session's lifetime"; `recorded_since` and `egress_through` may be null (no line then). Every time of the page is
+  in the answer's `time_zone`: the times of the lines and of the rates (the spread line, the egress line) as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`, "12/08/2026,
+  05:30"); the time labels of the course chart (tooltip and data table) with the chart's own `Intl.DateTimeFormat` of
+  the locale - `dateStyle: 'medium'` per day bucket ("Dec 10, 2026"), with `timeStyle: 'short'` per hour bucket ("Dec
+  10, 2026, 5:30 AM") - because no helper of `web/src/core` writes a bucket's date alone in a given zone.
+- **Overview** (`/o/:org/costs`, calm building blocks of `web/src/ui/calm/`, criteria C1–C14 of §12.3c), compact:
+  the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
+  stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link). From
+  top to bottom: 1 over the whole width, then 4 and 5 side by side where there is room, then 2 and 3:
+  1. Two headline figures side by side, never added: "Real costs (charged)" and "Computed costs (equivalent at market
+     prices)", each with an (i) that opens the shared `Explain` sheet (`web/src/ui/responsive/Explain`, not
+     `ChartInfo`: one explanation pattern on every screen) naming its formula and rates (below), and the hub's
+     `without_task.real_micro_usd` once, as one quiet line under the real figure when it is not 0 ("Charged without a
+     task") - never as a person and never in the person lists. Under the computed figure one quiet line names the
+     hub's `totals.tokens` ("{tokens} tokens", `formatCompact`).
+  2. "By cost type": two lists, "Computed costs" (tokens, vCPU, memory, disk, Mac, egress) and "Real costs" (tokens,
+     runtime), each with one row per type the hub lists: the type's name - the resources in the words of the price list
+     (`billing.market.resource.*`: "Dedicated Mac", "Network egress"), the tokens and the runtime in the page's own -
+     with an (i) of its formula and rates (below), its own `UsageBar` of the hub's `share` with the percent, and its
+     amount. The hub lists only the types with a quantity or an amount in the span (`by_type`); a type it leaves out is
+     not shown. Below them two `Disclosure`s, closed by default: "Tokens by model" (`?models=1`; the hub's `models`
+     in a `ResponsiveTable` - model, computed amount, the hub's share as a `UsageBar`, real amount, tokens - the first
+     five rows, then "Show all {n}" with n = the hub's `models_count`, the models with tokens or a charge in the span
+     before the hub's cut, to `/o/:org/costs/models`; on the page of one person the same with the person's
+     `models_count`, to `/o/:org/costs/people/:user/models`) and "Quantities" (`?quantities=1`; a `ResponsiveTable`
+     of every type of both kinds with the columns type - "{type} (computed)" / "{type} (real)" -, amount and quantity
+     with its unit, under it "{quantity} {unit} without a price" where `unpriced_quantity` is above 0; no share).
+  3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours (the
+     chart series tokens `chart-series-1` to `chart-series-6` of §12.3a, never a status colour), and below it one of the real costs (tokens, runtime), each with the (i) of its headline figure - the chart
+     conventions of the subscription charts (`Chart` with legend, tooltip, data table toggle and sparkline on a phone,
+     `formatCompact` value axis, the hub's buckets as the time axis; `HoursChart` of `web/src/ui/subscriptions/` is the
+     model, ADR-103, ADR-896); the period is the page's switch above.
+  4. "By person": the first five of the hub's `by_person` (the hub sends at most 10; five keep the overview within the
+     calm page height, criterion C2 of §12.3c), each with name, the number of tasks, real and computed amount and the
+     hub's share of the computed costs (`computed_share`) as a `UsageBar`; the name opens the person's page. "Show all
+     {n}" (n = the hub's `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
+  5. "Most expensive tasks": the first five of the hub's `top_tasks` (C2 as above), each with number, title where
+     readable, the responsible person, real and computed amount, linking to the task's tab Consumption
+     (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task #N · not
+     readable for you", without a title and without a link. "Show all {n}" (n = the hub's `totals.tasks`) leads to
+     `/o/:org/costs/tasks`.
+- **Search and order of the full lists** (C4 of §12.3c). The order is the hub's: the `FullListPage` order control
+  (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of
+  tasks; `tasks_sort` and `sort` of one person - computed or real costs, the task's number; `models_sort` of the
+  overview and of one person - computed or real costs, tokens; each descending or ascending), sends the chosen one to
+  the hub (the default `computed_desc` is not sent) and shows the rows as the hub answers them; the client orders
+  nothing. The search (`#q=`) filters the rows the page holds, as every full list does: the hub reads no name and no
+  title - people by their name, tasks by "Task #N" and the responsible person's name, models by their name. A full list
+  the hub cut at its cap (`people_truncated`, `tasks_truncated`, `models_truncated`) says so in one quiet line, "The list
+  shows the first {n} in this order." - the hub cuts in the chosen order, so the line names no measure; n is the hub's
+  cap of that list (`limits.people`, `limits.tasks`, `limits.models`), formatted with `formatNumber`, never a number
+  of the client ("The list shows only the first entries in this order." where the answer names no cap).
+- **Every person** (`/o/:org/costs/people`, `?people=all`): `FullListPage` with the same columns as 4, the period of the
+  overview kept in the address, the hub's order.
+- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type and course (each in a
+  `Disclosure` closed by default as on the overview, C6; `?types=1`, `?course=1`) and the
+  person's tasks (50 per page, "Load more" sends the hub's `next` back as `before` with the same `sort` - an opaque
+  cursor the client never builds or reads), each linking to the task's tab Consumption when `readable` ("Task #N · not
+  readable for you" otherwise, without state, title or link) and naming the task's state as the task list does (its
+  words `tasks.state.*` as a `StateLabel`, the states of `TASK_STATES` in `web/src/core/tasks/countdown.ts`; a state
+  the client has no word for is left out); this is the drill-down person -> tasks -> task consumption. A person
+  without costs in the span shows the figures at 0.
+- **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
+- **Every model** (`/o/:org/costs/models`): `FullListPage` of the hub's `models` of the period in its order (the most
+  computed first, the model not known last), each with the computed and the real amount, the hub's share as a
+  `UsageBar` and the tokens; a search by the model's name; the line of a cut list while the hub cut them
+  (`models_truncated`); the period of the overview kept in the address; the order control as on the other full lists,
+  sent as `models_sort` (computed or real costs, tokens).
+- **Every model of one person** (`/o/:org/costs/people/:user/models`): the same list of the person route's `models`,
+  its order sent as the person route's `models_sort`, back to the person's page with the period kept.
+- **Who sees it.** Every active member of the organization; for anyone else, and while the feature is off, the hub
+  answers `404 not_found` and the page shows "not found" like any unknown address.
+- **The formulas** (the (i) of each headline figure and of each type, texts of the client, figures of the hub's
+  `rates`): computed tokens - the comparison value of the usage counters with its bases (`token_bases`, in the words
+  of the task's tab Consumption, `consumption.basis.*`); vCPU, memory,
+  disk, Mac - reserved capacity x the time it was held x the market price in force then; egress - bytes x the GiB price;
+  real tokens - tokens x the price list's price per million tokens x the factor of the access kind; real runtime - VM
+  hours x the price per hour of its size (`price_list_versions`). The market prices themselves are not listed a second
+  time: the hub sends `rates.market_prices` to an admin only (ADR-477 §7, ADR-1010 §5), and an admin's (i) links to
+  the one place of that list with its sources, the market prices of the section "Credit and usage"
+  (`/o/:org/billing#billing-market`), or says "No market price was in force in this period" where the span had none;
+  the (i) of every other member shows the formula alone. Only the overview's answer names `rates`: on the page of one
+  person each (i) shows the formula alone, without bases, market prices or price list versions.
+- **Empty, loading, failure** as the subscription charts show them; a period without costs shows "No costs in this
+  period" and the headline figures at 0. Each of the six pages shows every state of its read: "Loading" until the first
+  answer, a failure with its reason and "Reload" in place of the rows while nothing was read, and a failed re-read (the
+  interval, visible again, a reconnect) or a failed further page with its reason and "Reload" beside the rows it keeps
+  (`StaleFailure` of `web/src/ui/screens/costs/parts.tsx`), so kept rows never look current.
+- Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list
+  (100 rows at first, 50 per move, at most 200 rendered). View types of the UI health report: `costs`,
+  `costs.people`, `costs.person`, `costs.tasks`, `costs.models`, `costs.person-models`.
+
 ## 10. Build, reproducibility, CSP, SRI, security page
 
 ### 10.1 Build output

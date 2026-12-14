@@ -147,6 +147,37 @@ def test_a_part_of_no_time_is_not_recorded(bill: Bill) -> None:
     assert rows == [("vcpu", later, 1)]  # the larger part (600 ms of 1000) gets the millisecond
 
 
+def test_a_counter_row_written_before_is_only_added_to(bill: Bill) -> None:
+    """A row an earlier split wrote keeps its stored quantity: nothing is recomputed, a later item only adds its share
+    to it (ADR-1010 section 4)."""
+    now = bill.hub.clock()
+    first = _price(bill, "vcpu", "0.036", now - timedelta(hours=1))
+    later = _price(bill, "vcpu", "0.072", now - timedelta(milliseconds=600))
+    _task, session = bill.meter.session("platform")
+    # the stored values of an earlier item, as an earlier split wrote them (one millisecond off its exact share)
+    for resource, price_id, quantity in (("held", 0, 4_095), ("vcpu", first, 2 * 4_094)):
+        bill.execute(
+            "INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+            " VALUES (%s, 'vm-0000abcd', 'session', %s, %s, %s)",
+            session,
+            resource,
+            price_id,
+            quantity,
+        )
+    interval = {"from": format_time(now - timedelta(seconds=1)), "to": format_time(now)}
+    assert bill.runtime(session, 1000, cpus=2, memory_mib=512, extra=interval) == ("ok", None)
+    rows = bill.rows(
+        "SELECT resource, price_id, quantity FROM hub.reservation_counter"
+        " WHERE session_id = %s AND resource IN ('held', 'vcpu') ORDER BY 1, 2",
+        session,
+    )
+    assert rows == [
+        ("held", 0, 4_095 + 1_000),
+        ("vcpu", first, 2 * 4_094 + 2 * 400),  # the old value plus the new share (400 ms of 1000 before the change)
+        ("vcpu", later, 2 * 600),
+    ]
+
+
 def test_macs_old_runners_and_org_devices(bill: Bill) -> None:
     task, session = bill.meter.session("platform")  # an org device: nothing is charged, the equivalent counts
     assert bill.runtime(session, 60_000, vm_id="mac-0a1b2c3d", vm_kind="mac", size="mac") == ("ok", None)
@@ -195,6 +226,27 @@ def test_periods_and_shares() -> None:
     assert prices.shares(10, periods) == [(1, 3), (2, 7)]
     assert prices.shares(2, [(0, start, start)]) == [(0, 2)]
     assert sum(share for _id, share in prices.shares(1001, [(1, start, third), (2, third, end)])) == 1001
+    # one share per period, also for parts shorter than a millisecond (a price may start at any microsecond): split by
+    # their exact length, never one share for several periods
+    quarter = start + timedelta(microseconds=250)
+    assert prices.shares(1, [(1, start, quarter), (2, quarter, start + timedelta(milliseconds=1))]) == [(1, 0), (2, 1)]
+    assert prices.shares(4, [(1, start, quarter), (2, quarter, start + timedelta(milliseconds=1))]) == [(1, 1), (2, 3)]
+    # parts of whole milliseconds are measured exactly: the float measure of the split before cut 4 095 ms to 4 094
+    first = start + timedelta(milliseconds=4095)
+    last = start + timedelta(milliseconds=8691)
+    assert prices.shares(8691, [(1, start, first), (2, first, last)]) == [(1, 4095), (2, 4596)]
+    # two price changes inside one item: the float measure lost a millisecond on two parts and the largest remainder
+    # gave both to the first one (233 200 / 61 308 / 26 499); one part moves by one millisecond per price change, the
+    # item's total stays the same
+    one = start + timedelta(microseconds=233_198_537)
+    two = one + timedelta(microseconds=61_308_873)
+    three = two + timedelta(microseconds=26_499_590)
+    split = prices.shares(321_007, [(1, start, one), (2, one, two), (3, two, three)])
+    assert split == [(1, 233_198), (2, 61_309), (3, 26_500)]
+    # periods of no length at all: the whole total to the last one, a share of nothing to every other one
+    assert prices.shares(3, [(1, start, start), (2, start, start)]) == [(1, 0), (2, 3)]
+    # a period that ends before it starts counts as no length
+    assert prices.shares(5, [(1, third, start), (2, start, end)]) == [(1, 0), (2, 5)]
 
 
 def test_price_entries_are_checked_and_never_back_dated(bill: Bill) -> None:

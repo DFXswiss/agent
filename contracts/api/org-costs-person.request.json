@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-costs-person.request.json",
+  "title": "GET /v1/orgs/{org}/costs/people/{user} request",
+  "description": "query parameters (03-api.md section 4.11b)",
+  "type": "object",
+  "properties": {
+    "period": {
+      "type": "string",
+      "enum": [
+        "today",
+        "7d",
+        "30d",
+        "range"
+      ],
+      "description": "today (default): from the start of the caller's day in tz to now; 7d / 30d: now minus 7 / 30 days to now; range: from to to"
+    },
+    "from": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "only with period range (400 request_invalid /from otherwise)"
+    },
+    "to": {
+      "$ref": "../common.json#/$defs/time",
+      "description": "only with period range (400 request_invalid /to otherwise); default now; at most 92 days after from (/to)"
+    },
+    "bucket": {
+      "type": "string",
+      "enum": [
+        "hour",
+        "day"
+      ],
+      "description": "default hour for today, else day; hour only for a span of at most 7 days (/bucket)"
+    },
+    "tz": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "query parameter text: the caller's time zone for today and the day buckets - UTC or the name of a zone of a region of the zone database; the hub checks the zone database lists it (400 request_invalid /tz otherwise); default UTC"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before",
+      "description": "the next of the previous page, an opaque cursor of the same sort"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "computed_desc",
+        "computed_asc",
+        "real_desc",
+        "real_asc",
+        "number_desc",
+        "number_asc"
+      ],
+      "description": "the order of the tasks: the computed or real amount or the task's number; default computed_desc; ties by the computed and real amounts (descending), then the ID"
+    },
+    "models_sort": {
+      "type": "string",
+      "enum": [
+        "computed_desc",
+        "computed_asc",
+        "real_desc",
+        "real_asc",
+        "tokens_desc",
+        "tokens_asc"
+      ],
+      "description": "the order of the person's models, as models_sort of the overview"
+    }
+  },
+  "additionalProperties": false
+}
