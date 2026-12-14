@@ -14,7 +14,9 @@ runs at the same time is waited for and then seen.
 
 A removed object and its chunks move to `hub.context_object_removed` and `hub.context_chunk_removed` (rule E-66,
 migration `20261210092541_removed_archives`): no reader of a checkpoint finds it any more, so the bound of ADR-111
-holds for what the readers load, and nothing is lost.
+holds for what the readers load, and nothing is lost. The task is closed, so every chunk moves - also those of a
+checkpoint whose newer one of the same session is still live (migration `20261214102521_superseded_chunks_kept_out`
+leaves out only the chunks a commit supersedes in an open task).
 """
 
 from __future__ import annotations

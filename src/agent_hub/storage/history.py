@@ -11,7 +11,10 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   arguments.
 - `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
   typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
-  they are and are moves now: a live table stays small for its readers, nothing is lost.
+  they are and are moves now: a live table stays small for its readers, nothing is lost. One exception (owner's
+  decision (a) under E-66/E-67, migration `20261214102521_superseded_chunks_kept_out`): the chunks of a complete
+  checkpoint that a newer complete checkpoint of the same session supersedes in an open task do not move - its
+  transcript is a prefix of the successor's; its `context_object_removed` row does, with `chunks_kept` false.
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the

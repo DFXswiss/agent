@@ -2016,6 +2016,9 @@ ARCHIVED = (
 the live columns with their names and types after the order of removal and its time."""
 for _table in ARCHIVED:
     EXPECTED[f"{_table}_removed"] = [("removed_seq", BI), ("removed_at", TS), *EXPECTED[_table]]
+# whether the chunks of an archived checkpoint were archived too: false for a checkpoint a newer complete one of the
+# same session superseded, NULL before the migration (owner's decision (a), 20261214102521_superseded_chunks_kept_out)
+EXPECTED["context_object_removed"].append(("chunks_kept", BOOL))
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
 
@@ -2428,6 +2431,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("row_history", "(table_name, changed_at)"),
         ("row_history", "(sel_kind, sel_id)"),
         ("context_object_removed", "(org_id)"),
+        # the chunk trigger reads the decision of its object (20261214102521_superseded_chunks_kept_out)
+        ("context_object_removed", "(id)"),
         ("context_chunk_removed", "(object_id)"),
         ("attachment_object_removed", "(org_id)"),
         ("attachment_chunk_removed", "(object_id)"),

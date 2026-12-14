@@ -65,7 +65,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed",
+            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed, except those of a checkpoint"
+            " a newer complete one of the same session superseded (a copy: 20261214102521_superseded_chunks_kept_out)",
         ),
         "context_start_failure": (
             "entity",

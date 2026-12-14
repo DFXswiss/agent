@@ -2537,6 +2537,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
   Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
   [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7).
+  Ausnahme nach Entscheid (a) des Auftraggebers unter E-66/[E-67](#e-67) (Aufgabe 01a2699c, Migration
+  `20261214102521_superseded_chunks_kept_out`, ADR-111 Nachtrag 2026-12-14): Löst ein neuerer vollständiger
+  Checkpoint derselben Session einer offenen Aufgabe einen Checkpoint ab, kommt dessen Zeile ins Archiv
+  (`chunks_kept` = false), seine Chunks nicht – sein Transkript ist ein Anfang des Transkripts seines Nachfolgers,
+  also eine Kopie; alle übrigen entfernten Chunks (Protokolle, abgelaufene Uploads, geschlossene Aufgaben, ein von
+  einer anderen Session abgelöster Checkpoint) kommen weiter ins Archiv.
   Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
   Daten bleiben.

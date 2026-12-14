@@ -38,7 +38,10 @@ one commit of the task at a time, the commit deletes the complete checkpoints of
 for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
 complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
 A deleted checkpoint, log or upload moves with its chunks to `hub.context_object_removed` and
-`hub.context_chunk_removed` (rule E-66, migration `20261210092541_removed_archives`), where no reader looks.
+`hub.context_chunk_removed` (rule E-66, migration `20261210092541_removed_archives`), where no reader looks - except
+the chunks of a complete checkpoint that a newer complete checkpoint of the same session supersedes in an open task:
+its transcript is a prefix of the successor's, so only its row moves, with `chunks_kept` false (owner's decision (a),
+migration `20261214102521_superseded_chunks_kept_out`, ADR-111 addendum 2026-12-14).
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
 (UUIDv7, chosen by the session's own device), both descending - never by a device clock or by the time of the commit.
