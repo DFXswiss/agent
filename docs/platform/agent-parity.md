@@ -1025,19 +1025,19 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task show --task`
   - State: done
 - Action: monitor-create
-  - Screen: – (the task form's "Arbeitsweisen" with the mode `monitor`; the interval of the web's monitor block follows with package P4 of ADR-940: the shorthand of the mode plus its interval, ADR-940 §1)
+  - Screen: screens/tasks (the task form's "Arbeitsweisen" with the mode `monitor`; the web sets no interval, the monitor runs at the hub's default until the agent tool sets one, ADR-940 §1)
   - Command: `task create --monitor`
   - State: done
 - Action: monitors-list
-  - Screen: – (the page "Monitors" and the chip in the task list follow with package P4 of ADR-940: every monitor the user reads with its state, ADR-940 §8)
+  - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, and the monitor chip in the task list, ADR-940 §8)
   - Command: `monitor list`
   - State: done
 - Action: monitor-view
-  - Screen: – (the monitor block of the task page follows with package P4 of ADR-940: state, reason, interval, last run, open hits, ADR-940 §8)
+  - Screen: screens/task (the monitor block of the Details tab: state, reason, interval, last run, open hits, ADR-940 §8)
   - Command: `monitor show --task`
   - State: done
 - Action: monitor-pause
-  - Screen: – (pause and resume in the monitor block of the task page follow with package P4 of ADR-940, ADR-940 §6)
+  - Screen: screens/task (Pause and Resume in the monitor block of the Details tab, ADR-940 §6)
   - Command: `task pause --task`, `task resume --task`
   - State: done
 - Action: task-capture

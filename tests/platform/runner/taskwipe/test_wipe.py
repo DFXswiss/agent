@@ -200,7 +200,8 @@ COVERED = [
     *("operator_binding", "operator_origin", "orchestrator", "orchestrator_state", "ping", "platform_prompt"),
     *("pr_outcome", "profile_event", "prompt_delivery", "prompt_event", "prompt_withdrawal", "read_event", "session"),
     *("session_profile", "subagent_instruction", "task_mode", "test_run", "turn_retry", "vm", "workspace_state"),
-    *("telegram_out", "telegram_poll", "telegram_update", "workvm", "workvm_mirror"),
+    *("telegram_out", "telegram_poll", "telegram_question", "telegram_update", "workvm", "workvm_mirror"),
+    "relay_grant",
     *("remote_child", "remote_child_event", "auto_merge_attempt"),
 ]
 """Every table the artefacts of `store_task` fill."""
@@ -460,6 +461,18 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         (
             "INSERT INTO runner.telegram_out (session_id, message_id, chat_id, state) VALUES (%s, 'm-1', 42, 'sent')",
             (ids.main,),
+        ),
+        # a question of the main session sent as a poll (ADR-993); its texts are sealed with the storage key
+        (
+            "INSERT INTO runner.telegram_question (owner_id, chat_id, message_id, session_id, draft_id, bot_id, kind,"
+            " poll_id, sent_date, texts_ct) VALUES (%s, 42, 1, %s, 'd-1', 9, 'poll', 'p-1', 1, '\\x00')",
+            (ids.user, ids.main),
+        ),
+        # the session grant a central executor issued for the main session (ADR-538 section 3a): only its digest
+        (
+            "INSERT INTO runner.relay_grant (grant_id, session_id, boot_key, token_digest, issued_at, ended_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (uuid7(), ids.main, "k" * 43, b"\x01" * 32, AT, AT),
         ),
         (
             "INSERT INTO runner.ping (id, session_id, kind, ref) VALUES (%s, %s, 'operation.finished', %s)",

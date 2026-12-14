@@ -86,6 +86,7 @@ silent or ambiguous.
     Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete) both move the
     rows into the archive `hub.request_nonce_removed` (migration `20261210092541_removed_archives`); the replay check reads only
     the live table, so its answer does not change.
+    Since 2026-12-14 both delete the rows without a copy ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
 12. **Signed host** is the host line of `AGENT_HUB_PUBLIC_URL`, never the `Host` header (legacy `self.host`).
     The
     target is the raw path and raw query as sent (visible ASCII only).

@@ -35,6 +35,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
+  '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
+  '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
 };
 
 /** Each view and the one module that renders it. */
@@ -94,6 +96,17 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the owner decision of 2026-12-14: the second agent program's subscription login, a record under CK in the section
   // "Credentials" like the first program's
   ProgramSubscription: 'src/ui/settings/sections/credentials/index.tsx',
+  // a task's monitor (ADR-940 P4): its block on the task's tab "Details"; the monitors of the user on the page
+  // "Monitors" and its full list (their rows, `MonitorRow`, are rendered by these two pages of one module only); the
+  // task list shows at most the chip with the state word
+  TaskMonitor: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  MonitorsScreen: 'src/ui/screens/monitors/routes.tsx',
+  MonitorsAllScreen: 'src/ui/screens/monitors/routes.tsx',
+};
+
+/** Row components that a list renders through its `Row` prop, with the one module that passes them. */
+const ROWS: Readonly<Record<string, string>> = {
+  MonitorRow: 'src/ui/screens/monitors/MonitorsScreen.tsx',
 };
 
 /** View components rendered by several modules, with why that is one place. */
@@ -363,6 +376,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
+  // the page "Monitors" (ADR-940 P4): the link "All monitors" of a task's monitor block, and the way back of its full
+  // list
+  '/monitors': ['src/ui/task-tabs/details/TaskMonitor.tsx', 'src/ui/screens/monitors/MonitorsScreen.tsx'],
   // the conversation with a member (ADR-1050): from the member list, from a notification `message.direct`, and from the
   // conversations of the organization and the way back of its full list of messages; `paths.ts` holds the link helper
   // `conversationPath` they use
@@ -435,6 +451,10 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
+  '/monitors/all': {
+    landing: '/monitors',
+    module: 'src/ui/screens/monitors/MonitorsScreen.tsx',
   },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
@@ -633,6 +653,11 @@ describe('the navigation tree', () => {
 describe('every view in one place', () => {
   it('renders each view in its one module only', () => {
     expect(Object.entries(VIEWS).filter(([name, module]) => renderers(name).join() !== module)).toEqual([]);
+    const passers = (name: string): string =>
+      FILES.filter((file) => new RegExp(`\\bRow=\\{${name}\\}`).test(file.text))
+        .map((file) => file.path)
+        .join();
+    expect(Object.entries(ROWS).filter(([name, module]) => passers(name) !== module)).toEqual([]);
   });
 
   it('keeps the overlapping views of ADR-642 section 6 at their named places', () => {
