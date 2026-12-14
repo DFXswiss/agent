@@ -250,6 +250,8 @@ This step marks the drop as applied on production without running it, so `agent-
 When: during that release ([platform-release.md](platform-release.md) §0), after step 3 (the restore point) and step 4 (the previous hub stopped), right before step 5 (`agent-hub migrate` of the new image).
 Not earlier: the previous release knows no file of this version, so its `agent-hub migrate` (and `--plan`) would refuse the database (`failed checksum`) while the row exists.
 A way back through the restore point (step 6, or step 5 after an applied migration) takes the row back as well: do this step again before the next attempt, after that attempt's restore point and stop, before its `agent-hub migrate`.
+A red step 5 that rolled back without the restore point (the previous image started, no restore) leaves the row in place: then the INSERT of the next attempt ends with a duplicate key error of `schema_version_pkey`, which means the step is already done; check it with `agent-hub migrate --plan --list` (no `20261214104832` in the list) and go on.
+Never delete the row: without it the next migrate runs the full drop.
 
 As the owner role (`AGENT_HUB_OWNER_DATABASE`), in one transaction:
 
@@ -265,5 +267,6 @@ COMMIT;
 - `version` is the ID of the file name, `name` the part after it (as `agent-hub migrate` stores it), `checksum` the hex SHA-256 of the file's bytes on develop (`agent_hub.db.migration_files.read_file`; `sha256sum src/agent_hub/db/migrations/20261214104832_drop_unneeded_archives.sql`).
 - Check before the migration: `agent-hub migrate --plan --list` of the new image no longer lists `20261214104832` and lists `20261214151831` as pending.
 - This plan, taken after the INSERT, replaces the pending set of step 2 of [platform-release.md](platform-release.md) §0 for the comparison of a red step 5: compare the second plan of step 5 with it, not with the plan of step 2, which still listed `20261214104832`.
-- It lists `20261214072516`, `20261214090514` and `20261214104512` with ` late`, since they are older than the inserted row: that is expected, and `agent-hub migrate` applies them like any other pending migration (ADR-504 section 3).
+- It lists every pending version below `20261214104832` with ` late`, since it is older than the inserted row: that is expected, and `agent-hub migrate` applies them like any other pending migration (ADR-504 section 3).
+  On 2026-12-14 these were `20261214072516`, `20261214090514`, `20261214091252` and `20261214104512`; every older ID that `main` gains before the release joins them.
 - Check after it: `SELECT count(*) FROM hub.context_chunk_removed;` (and the other five archives) shows the rows of before; `tests/platform/hub/storage/test_restored_archives.py` runs the same path.
