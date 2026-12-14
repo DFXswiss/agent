@@ -35,9 +35,9 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, field_validator
 
-from agent_hub import signals
+from agent_hub import signals, vm_size
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
@@ -104,9 +104,17 @@ class PauseRequest(Closed):
 
 
 class VmClassRequest(Closed):
-    """The class of a device (`agent_hub.platform.vm_class`, `agent_hub.vm_size.CLASSES`)."""
+    """The class of a device (`agent_hub.platform.vm_class`): a name of the form `agent_hub.vm_size.CLASS_FORMAT` that
+    the catalogue holds (`agent_hub.vm_size.CLASSES`, ADR-1085 D16: a new class needs no code change)."""
 
-    vm_class: Literal["M6", "M5"]
+    vm_class: StrictStr = Field(pattern=vm_size.CLASS_FORMAT.pattern)
+
+    @field_validator("vm_class")
+    @classmethod
+    def _of_the_catalogue(cls, value: str) -> str:
+        if not vm_size.is_class(value):
+            raise ValueError("vm_class is no class of the catalogue")
+        return value
 
 
 class RetireRequest(Closed):

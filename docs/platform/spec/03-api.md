@@ -2632,8 +2632,8 @@ Follow-up requests
     The migration `20261214163000_device_class_from_chip` let every existing device whose hardware name names M6 or M5 follow its chip and kept M6 as the choice of every other existing device, so none of them lost its VMs.
     Idempotent: the same choice again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` (`previous` the class the device had, null for none) and re-runs the scheduler for the device's workgroups.
     The class reaches the runner in the device state (§6.1, `vm_class`).
-    While the hub switch `vm_classes` is off (`src/agent_hub/features.json`, ADR-1085 D12), the hub places as before the classes and checks the session VM size only against the sizes of all classes.
-    While it is on, an M5 device takes work only of the workgroups of the organization that owns it, a device takes a workgroup only when its class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
+    A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
+    While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
     `400 request_invalid` for another value, `403 forbidden` without the platform role `operator`, `404 not_found` for an unknown or removed device.
 - Endpoint: `POST /v1/platform/devices/{device}/retire` **(ADR-1006, feature `device_retirement`)**

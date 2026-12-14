@@ -83,11 +83,11 @@ referrer, whose own settle books it (`agent_hub.billing.referral`). The relation
 and other credit of every organization are recorded whatever the switch: a period switched on later must already know
 them."""
 VM_CLASSES = "vm_classes"
-"""The placement by device class (ADR-1085 D15): a device of a class that is not sold serves only the workgroups of the
-organization that owns it, and a workgroup's session VM size is placed only on a device whose class offers it, a device
-without a class on none (`agent_hub.scheduler.load.class_allows`). While it is off the hub places as before the
-classes: on every assigned device, the size checked only against the sizes of all classes together. The classes
-themselves - the class of a device, the sizes, RAM and disk, the device state, the prices - are not behind it."""
+"""The organization rule of the device classes (ADR-1085 D12, D15): a device of a class that is not sold serves only the
+workgroups of the organization that owns it (`agent_hub.scheduler.load.class_allows`). While it is off such a device
+serves every workgroup assigned to it, as before the classes. Not behind it: the classes themselves - the class of a
+device, the sizes, RAM and disk, the device state, the prices - and the rule that a device's class must offer the
+session VM size (a device without a class takes nothing), which moves no organization."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

@@ -932,6 +932,22 @@ def test_a_former_workvm_max_size_is_translated(base: dict[str, str], name: str,
     assert env.get("AGENT_RUNNER_WORKVM_MAX_CPUS") == (None if cpus == 8 else str(cpus))
 
 
+@pytest.mark.parametrize(
+    ("name", "vm_class", "cpus"),
+    [("xlarge", "M5", 16), ("xlarge", "M6", 12), ("large", "M5", 8), ("standard", "M5", 4)],
+)
+def test_a_former_workvm_max_size_follows_the_class_of_the_device(
+    base: dict[str, str], name: str, vm_class: str, cpus: int
+) -> None:
+    """Review 1 of 817a5f5 (ADR-1085 D4, D7): once the device's class is read (`config.with_class`, after
+    `vm.device_class.read`), a former `WORKVM_MAX_SIZE` is translated by that class - `xlarge` keeps the 16 cores of an
+    M5 device; a set `WORKVM_MAX_CPUS` is never changed."""
+    cfg = config_module.with_class(load({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": name}), vm_class)
+    assert (cfg.vm_class, cfg.workvm_max_cpus, cfg.workvm_max_size_name) == (vm_class, cpus, name)
+    kept = config_module.with_class(load({**base, "AGENT_RUNNER_WORKVM_MAX_CPUS": "4"}), "M5")
+    assert (kept.vm_class, kept.workvm_max_cpus, kept.workvm_max_size_name) == ("M5", 4, None)
+
+
 def test_a_former_workvm_max_size_that_is_no_name_or_comes_with_the_new_one_is_refused(base: dict[str, str]) -> None:
     refused({**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "huge"}, "WORKVM_MAX_SIZE:vm_size_invalid")
     both = {**base, "AGENT_RUNNER_WORKVM_MAX_SIZE": "large", "AGENT_RUNNER_WORKVM_MAX_CPUS": "8"}

@@ -1333,6 +1333,31 @@ def test_refill_counts_reserved_slots(harness: Harness) -> None:
     assert harness.run(body) == 0
 
 
+def test_a_workgroup_vm_is_admitted_with_the_ram_of_its_own_size(harness: Harness) -> None:
+    """Review 1 of 817a5f5 (ADR-1085 D5): the admission of a workgroup VM, the room it asks back and its refusal count
+    the RAM of the placed size (`VmSettings.memory_of`), never the warm pool's: room for one VM of the pool's 4 cores
+    (8 GiB) is no room for one of 12 cores (24 GiB); a refusal names the need of 12 cores, and nothing stays
+    reserved."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    harness.physical_mib = 32768 + 8400  # room for one VM of 8 GiB
+
+    async def body(manager: VmManager) -> Any:
+        small = (4, manager.env.settings.memory_of(4))
+        large = (12, manager.env.settings.memory_of(12))
+        fits = await manager._free_slot(WG_A, small)
+        short = await manager._free_slot(WG_A, large)
+        with pytest.raises(RunnerError) as refused:
+            await manager._give_room(short or lifecycle.SHORT, WG_A, large, evict=False)
+        return fits, short, refused.value.name, manager.reserved, manager.reserved_mib, large
+
+    fits, short, reason, reserved, reserved_mib, large = harness.run(body)
+    assert (fits, short, reason, reserved, reserved_mib) == (None, lifecycle.SHORT, "memory", 0, 0)
+    assert large == (12, 24576)
+    [logged] = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+    assert logged["need_mib"] == capacity.vm_footprint_mib(24576)
+
+
 def test_tokens_never_appear_in_logs_or_events(harness: Harness) -> None:
     harness.add_golden()
     harness.fake.fail["start"] = (1, "", "boom\n")

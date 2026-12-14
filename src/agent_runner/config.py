@@ -14,7 +14,7 @@ import re
 import stat
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, TypedDict
 from urllib.parse import urlsplit
@@ -241,7 +241,8 @@ class Config:
     hub_url: str | None
     platform_root_key: str | None
     vm_pool_cpus: int
-    """`VM_POOL_CPUS`: the cores of the session-VM warm pool and of the golden image (1-12, `agent_runner.vm_size`)."""
+    """`VM_POOL_CPUS`: the cores of the session-VM warm pool and of the golden image (1-16, a size of the device's
+    class; `agent_runner.vm_size`)."""
     memory_reserve_mib: int | None
     """The host reserve when set; None: the host's base need on every device (`vm.capacity.host_reserve_mib`)."""
     session_idle_seconds: int
@@ -340,7 +341,10 @@ class Config:
 
     workvm_slots_self: bool = False
     workvm_max_cpus: int = 8
-    """`WORKVM_MAX_CPUS`: the cores of the largest work VM of the device (1-12)."""
+    """`WORKVM_MAX_CPUS`: the cores of the largest work VM of the device (1-16; 16 only on class M5)."""
+    workvm_max_size_name: str | None = None
+    """The former `WORKVM_MAX_SIZE` when it was set (`standard`, `large`, `xlarge`): `with_class` translates it by the
+    device's class once that is read."""
     workvm_idle_seconds: int = 600
     workvm_keep_stopped_seconds: int = 86_400
     workvm_pool_size: int = 1
@@ -615,9 +619,10 @@ def _pool_cpus(raw: Callable[[str], str], cpus: int) -> tuple[int, tuple[str, ..
 
 
 def _max_cpus(raw: Callable[[str], str], cpus: int) -> int:
-    """`WORKVM_MAX_CPUS`, or the former `WORKVM_MAX_SIZE` translated by its name (`standard` 4, `large` 8, `xlarge`
-    12); another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`, both together `config_invalid`
-    `WORKVM_MAX_SIZE`."""
+    """`WORKVM_MAX_CPUS`, or the former `WORKVM_MAX_SIZE` translated by its name in the class sold (`standard` 4,
+    `large` 8, `xlarge` 12) - the class of the device is not known yet; `with_class` translates it again by the
+    device's class (M5: `xlarge` 16). Another name is `config_invalid` `WORKVM_MAX_SIZE:vm_size_invalid`, both
+    together `config_invalid` `WORKVM_MAX_SIZE`."""
     old = raw("WORKVM_MAX_SIZE")
     if not old:
         return cpus
@@ -629,9 +634,20 @@ def _max_cpus(raw: Callable[[str], str], cpus: int) -> int:
         raise RunnerError("config_invalid", f"WORKVM_MAX_SIZE:{VM_SIZE_INVALID}") from None
 
 
+def with_class(config: Config, vm_class: str) -> Config:
+    """`config` on a device of `vm_class` (the class the hub last named, `vm.device_class.read`): the class, and a
+    former `WORKVM_MAX_SIZE` translated by that class's `legacy_names` (ADR-1085 D4, D7: `xlarge` is 12 cores on M6,
+    16 on M5), so the cap of an M5 device keeps the 16 cores it had."""
+    if config.workvm_max_size_name is None:
+        return replace(config, vm_class=vm_class)
+    cpus = vm_size.from_old_name(config.workvm_max_size_name, vm_class)  # a name `_max_cpus` took: of every class
+    return replace(config, vm_class=vm_class, workvm_max_cpus=cpus)
+
+
 class _WorkVmSettings(TypedDict):
     workvm_slots_self: bool
     workvm_max_cpus: int
+    workvm_max_size_name: str | None
     workvm_idle_seconds: int
     workvm_keep_stopped_seconds: int
     workvm_pool_size: int
@@ -655,6 +671,7 @@ def _workvm(
     return {
         "workvm_slots_self": slots_self,
         "workvm_max_cpus": _max_cpus(raw, integers["WORKVM_MAX_CPUS"]),
+        "workvm_max_size_name": raw("WORKVM_MAX_SIZE") or None,
         "workvm_idle_seconds": integers["WORKVM_IDLE_SECONDS"],
         "workvm_keep_stopped_seconds": integers["WORKVM_KEEP_STOPPED_SECONDS"],
         "workvm_pool_size": integers["WORKVM_POOL_SIZE"],

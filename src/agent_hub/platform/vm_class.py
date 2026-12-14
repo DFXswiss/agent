@@ -4,11 +4,11 @@
 **Right** `platform:operator`, as for closing a device (`agent_hub.platform.pause`): a user who holds the platform role
 `operator`; anyone else is `403 forbidden`. An unknown or removed device is `404 not_found`.
 
-`{vm_class}` stores the operator's choice of the class (`M6` sold, `M5` the operator's own workspace device,
-`agent_hub.vm_size.CLASSES`) in `hub.device.vm_class`, which wins over the class of the device's chip
-(`agent_hub.vm_size.class_sql`), and writes the audit row `device.vm_class {vm_class, previous}` (`previous` the class
-the device had, null for a chip no class names); the same choice again writes nothing (`changed: false`). The device
-row is locked while it changes.
+`{vm_class}` stores the operator's choice of the class, a class of the catalogue (`agent_hub.vm_size.CLASSES`; another
+name is `400 request_invalid`, checked by the route), in `hub.device.vm_class`, the device's one stored class
+(`agent_hub.vm_size.class_sql`; the hub derived it once from the chip, ADR-1085 D15), and writes the audit row
+`device.vm_class {vm_class, previous}` (`previous` the class the device had, null for none); the same choice again
+writes nothing (`changed: false`). The device row is locked while it changes.
 
 What the class does lies with its readers, on every placement and every booking: the device state names it to the
 runner with every session (`vm_class` next to `vm_cpus`, `agent_hub.sessions.device_state`), which creates a new VM with
@@ -41,14 +41,13 @@ def set_class(connection: Connection, user: UUID, device: UUID, *, vm_class: str
     if not is_admin(connection, user, OPERATOR_ROLES):
         raise HubError("forbidden")
     row = connection.execute(
-        f"SELECT d.vm_class, {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s AND d.state <> 'removed'"
-        " FOR UPDATE",
+        f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s AND d.state <> 'removed' FOR UPDATE",
         (device,),
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    chosen, previous = row
-    if chosen == vm_class:
+    (previous,) = row
+    if previous == vm_class:
         unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
         return {"device_id": str(device), "changed": False, "vm_class": vm_class}
     connection.execute("UPDATE hub.device SET vm_class = %s WHERE id = %s", (vm_class, device))

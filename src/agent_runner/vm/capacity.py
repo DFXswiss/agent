@@ -291,7 +291,8 @@ never add up to more than it has). It covers what the host itself keeps on that 
 and work VM images (about 4 GiB each really used: ADR-539, and a work VM measured 2026-12-14), the runner's store, its
 logs and context checkpoints, and room for a macOS update. The smallest sold device, a Mac mini M6 with a 256 GB SSD
 (an APFS container of about 245 GB, 228 GiB), then keeps 188 GiB for VMs: its 12 packages need 12 x 15 = 180 GiB, so
-they always fit. An M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB for its 36 x 24 = 864 GiB."""
+they always fit. A device of class M5 is handed out several times over and is not held to this sum (ADR-1085 D15:
+its disk checks stay those of before the packages, `vm_size.overcommit`)."""
 LEGACY_VM_DISK_GIB = 20
 """The disk of a workgroup VM created before the packages (the former default of `VM_DISK_GIB`): a row without
 `disk_gib` counts with it (ADR-1085: a running VM keeps its disk)."""

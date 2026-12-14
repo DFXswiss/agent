@@ -3661,7 +3661,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Session-VM, Arbeits-VM, Test-VM, Browser-VM, die VM eines Subagenten, vorbereitete VMs eines Pools und CI-Läufe für GitHub werden in diesem Punkt identisch behandelt.
   4. **Die grösste passt auf die Mindesthardware.**
      Das grösste Paket, 12 Kerne und 24 GiB, passt auf einen M6 Mac Mini mit 32 GB ([E-79](#e-79) Punkt 2 und 3, [A25](#a-25) Punkt 5).
-     Seit Punkt 12 hat die grösste Grösse der Klasse M6 allen RAM, den das Gerät für VMs hat; sie belegt ein ganzes Gerät und passt damit auf die Mindesthardware.
+     Seit Punkt 12 soll die grösste Grösse der Klasse M6 allen RAM bekommen, den das Gerät für VMs hat, und ein ganzes Gerät belegen; damit passt sie auf die Mindesthardware.
+     Das ist entschieden, aber noch nicht gebaut: bis dahin bekommt sie 24 GiB und belegt das Gerät nicht allein ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), „What stays open“).
   5. **Preis je Paket und Stunde.**
      Eine VM kostet 0,072 USD je Paket und Stunde, gerechnet nach den reservierten Paketen mal der Zeit, die sie gehalten wird.
      Die Preisliste dafür gilt erst, wenn der Auftraggeber die Abrechnung einschaltet.
@@ -3729,7 +3730,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Echte Kosten (gegen das Guthaben gebucht, Klasse M6) und errechnete Kosten (USD-Gegenwert) bleiben getrennt.
       Die Klasse ist eine Eigenschaft des Geräts, die der Hub hält und der Betreiber setzt; der Hub leitet sie daraus ab, wo die Arbeit läuft, und kein Mitglied nennt sie ([E-76](#e-76)).
       Offen und in dieser Aufgabe nicht getan: Die beiden Mac Studio bedienen heute auch andere Organisationen; sie auf den Workspace des Betreibers zu beschränken, ist eine Änderung am laufenden Hub und ein Schritt des Auftraggebers.
-      Die Platzierung nach Klasse (eine Klasse, die nicht verkauft wird, nur für die eigene Organisation; eine Grösse nur auf einem Gerät, dessen Klasse sie anbietet) liegt deshalb hinter dem Hub-Schalter `vm_classes` ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12); ist er aus, platziert der Hub wie vor den Klassen.
+      Die Regel, dass ein Gerät einer Klasse, die nicht verkauft wird, nur der eigenen Organisation dient, liegt deshalb hinter dem Hub-Schalter `vm_classes` ([ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) D12); ist er aus, dient ein solches Gerät wie vor den Klassen jeder zugewiesenen Workgroup.
+      Eine Grösse kommt in jedem Fall nur auf ein Gerät, dessen gespeicherte Klasse sie anbietet; die Klasse leitet der Hub einmal aus dem Chip ab, danach setzt sie der Betreiber.
   12. **Wer 12 Kerne kauft, bekommt allen RAM.**
       In der Klasse M6 behalten die Grössen 1, 2, 4 und 8 je Kern 2 GiB RAM.
       Die Grösse mit 12 Kernen bekommt allen RAM des Geräts, der für VMs zur Verfügung steht, genommen aus dem tatsächlichen VM-Budget des Geräts (beim Mac Mini M6 heute 28 GiB).

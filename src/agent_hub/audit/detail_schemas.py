@@ -530,8 +530,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "device.vm_class": {
         "properties": {
-            "vm_class": [{"type": "string", "enum": ["M6", "M5"]}],
-            "previous": [{"type": "string", "enum": ["M6", "M5"]}, {"type": "null"}],
+            "vm_class": [{"type": "string", "pattern": "^[A-Z][A-Z0-9]{0,15}$"}],
+            "previous": [{"type": "string", "pattern": "^[A-Z][A-Z0-9]{0,15}$"}, {"type": "null"}],
         },
         "required": ["vm_class", "previous"],
     },

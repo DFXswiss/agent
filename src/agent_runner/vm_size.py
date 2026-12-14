@@ -174,8 +174,13 @@ def _shown(value: object) -> str:
     return text if len(text) <= _REASON_LIMIT else text[: _REASON_LIMIT - 3] + "..."
 
 
-def not_offered(value: object) -> str:
-    return f"cores not offered: {_shown(value)}"
+def not_offered(value: object, vm_class: str | None = None) -> str:
+    """The reason of a number of cores no size offers: with the device's class, that class and its sizes (the fixed
+    sentence names the offer of the class sold, which another class does not have; Review 1 of 817a5f5)."""
+    if vm_class is None:
+        return f"cores not offered: {_shown(value)}"
+    offer = ", ".join(str(cpus) for cpus in CLASSES[vm_class].cpus)
+    return f"cores not offered on class {vm_class}: {_shown(value)} (offered: {offer})"
 
 
 def memory_not_following(value: object) -> str:
@@ -234,7 +239,7 @@ def cpus(value: object, vm_class: str | None = None) -> int:
     if value is None:
         raise VmSizeInvalid(CORES_MISSING)
     if isinstance(value, bool) or not isinstance(value, int) or value not in offered(vm_class):
-        raise VmSizeInvalid(not_offered(value))
+        raise VmSizeInvalid(not_offered(value, vm_class))
     return value
 
 

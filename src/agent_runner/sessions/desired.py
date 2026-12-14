@@ -67,8 +67,9 @@ class Desired:
     model_access_pref: str
     model_id_pref: str | None
     vm_cpus: int | None
-    """The cores of a new workgroup VM for the session (the hub's `vm_cpus`: its workgroup's `session_vm_cpus`, 1-12,
-    RAM twice the cores in GiB, `agent_runner.vm_size`); a running VM of another size keeps its sessions. Every entry
+    """The cores of a new workgroup VM for the session (the hub's `vm_cpus`: its workgroup's `session_vm_cpus`, a size
+    of the device's class with the RAM and disk of its row, `agent_runner.vm_size`); a running VM of another size keeps
+    its sessions. Every entry
     of the hub names it; None only for a session the hub does not list (a child not listed yet, `child_desired`; a
     resume of an unlisted session) whose workgroup has no listed entry either (`workgroup_cpus`): `ensure_vm` gives such
     a new VM the pool's `VM_POOL_CPUS`."""

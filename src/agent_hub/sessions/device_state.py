@@ -2,9 +2,9 @@
 `restore_reports` of `GET /v1/device/state`
 (03-api.md section 6.1, ADR-027 section 4: `<area>/device_state.py:SECTION`).
 
-- `vm_class`: the class of the requesting device (`agent_hub.vm_size.class_sql`: the class a platform operator chose,
-  `agent_hub.platform.vm_class`, else the class of the chip its runner reports): the size table of the VMs it creates
-  (`contracts/vm/packages.json`); null for a device of a chip no class names, which gets no new VM; every session also
+- `vm_class`: the stored class of the requesting device (`agent_hub.vm_size.class_sql`: derived once from its chip,
+  set by a platform operator, `agent_hub.platform.vm_class`): the size table of the VMs it creates
+  (`contracts/vm/packages.json`); null for a device without a class, which gets no new VM; every session also
   names it next to `vm_cpus`.
 
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner

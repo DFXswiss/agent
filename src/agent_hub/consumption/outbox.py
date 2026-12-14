@@ -58,15 +58,21 @@ SESSION_CAPACITY = (vm_size.DEFAULT_SESSION_CPUS, 8192, 20)
 `VM_DISK_GIB`), for an item of an older runner that names no capacity."""
 
 
-def capacity(body: RuntimeBody, vm_class: str = vm_size.SOLD) -> dict[str, int]:
+def capacity(body: RuntimeBody, vm_class: str | None = vm_size.SOLD) -> dict[str, int]:
     """Per priced resource the amount the VM reserved (module docstring): never nothing for a VM - every consumption
-    has its USD equivalent, also on a device that is never charged (owner decision of 2026-12-14)."""
+    has its USD equivalent, also on a device that is never charged (owner decision of 2026-12-14). A part the item
+    leaves out on a device without a class (`vm_class` None) counts 2 GiB RAM and 15 GiB disk per core, the figures the
+    hub keeps for a size no table holds - never the table of another class."""
     if body.vm_kind == "mac":
         return {"mac": 1}
     if body.cpus is not None:
         # a part the item leaves out follows from the cores and the class of the pushing device
-        memory = vm_size.memory_mib(body.cpus, vm_class) if body.memory_mib is None else body.memory_mib
-        disk = vm_size.disk_gib(body.cpus, vm_class) if body.disk_gib is None else body.disk_gib
+        table = vm_class if vm_class is not None and vm_class in vm_size.CLASSES else None
+        memory, disk = body.memory_mib, body.disk_gib
+        if memory is None:
+            memory = vm_size.MIB_PER_CPU * body.cpus if table is None else vm_size.memory_mib(body.cpus, table)
+        if disk is None:
+            disk = vm_size.DISK_GIB_PER_CPU * body.cpus if table is None else vm_size.disk_gib(body.cpus, table)
         return {"vcpu": body.cpus, "memory": memory, "disk": disk}
     if body.vm_kind == "session":
         cpus, memory, disk = SESSION_CAPACITY
@@ -76,13 +82,13 @@ def capacity(body: RuntimeBody, vm_class: str = vm_size.SOLD) -> dict[str, int]:
     return {"vcpu": cpus, "memory": memory, "disk": disk}
 
 
-def device_class(item: ItemContext, body: RuntimeBody) -> str:
-    """The class of the pushing device (`agent_hub.vm_size.class_sql`; its row exists: the signature gate admitted it).
-    A device of a chip no class names gets no new VM, but a VM it still runs is computed all the same: with the class
-    its runner reports, else the class sold - the market prices are the same in every class."""
+def device_class(item: ItemContext) -> str | None:
+    """The stored class of the pushing device (`agent_hub.vm_size.class_sql`; its row exists: the signature gate
+    admitted it), None for a device without a class. Such a device gets no new VM, but a VM it still runs is computed
+    all the same and recorded with an unknown class (NULL) - never with a fallback class and never with the class its
+    runner reports (E-76: a device decides nothing); the market prices are the same in every class."""
     query = f"SELECT {vm_size.class_sql('d')} FROM hub.device d WHERE d.id = %s"
-    found = cast(tuple[str | None], item.connection.execute(query, (item.device,)).fetchone())[0]
-    return found or body.vm_class or vm_size.SOLD
+    return cast(tuple[str | None], item.connection.execute(query, (item.device,)).fetchone())[0]
 
 
 def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
@@ -90,7 +96,7 @@ def record_reservation(item: ItemContext, body: RuntimeBody) -> None:
     the interval in `hub.cost_hour` (ADR-1010 section 4, `agent_hub.costs.record.reserved`): each quantity over the
     part of `[from, to)` its price was in force."""
     start, end = parse_time(body.from_), parse_time(body.to)
-    vm_class = device_class(item, body)
+    vm_class = device_class(item)
     rows: list[tuple[str, int, int, datetime, datetime]] = [("held", 0, body.runtime_ms, start, end)]
     for resource, amount in capacity(body, vm_class).items():
         periods = prices.in_force(item.connection, resource, start, end)

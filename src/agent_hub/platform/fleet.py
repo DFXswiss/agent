@@ -14,9 +14,10 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   most `DEVICES_MAX` (`devices_truncated: true` when cut): kind, state, `owner_org` (an org device's org), `org_ids`
   (the orgs it is an active member of), presence (`online`, `last_seen_at`), `agent_version`, `pause` (null, or
   since when, which platform operator and why the device is closed for new sessions: `agent_hub.platform.pause`;
-  `online` stays the presence, the scheduler counts a closed device as offline), `vm_class` (M6 sold or M5 the
-  operator's own workspace device: the operator's choice, `agent_hub.platform.vm_class`, else the class of the chip of
-  its hardware name, `agent_hub.vm_size.class_sql`; null for a chip no class names), the capacity fields of
+  `online` stays the presence, the scheduler counts a closed device as offline), `vm_class` (the stored class, M6
+  sold or M5 the operator's own workspace device: derived once from the chip, set by an operator,
+  `agent_hub.platform.vm_class`, `agent_hub.vm_size.class_sql`; null for a device without a class), the capacity
+  fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
   `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
@@ -134,7 +135,7 @@ def _devices(connection: Connection, now: datetime, online_seconds: int) -> tupl
                 "last_seen_at": None if seen is None else format_time(seen),
                 "agent_version": row[5],
                 "pause": pause_json(row[9], row[10], row[11]),
-                # the operator's choice, else the class of the chip; None for a chip no class names
+                # the stored class (derived once from the chip, set by an operator); None for a device without one
                 "vm_class": row[13],
                 **capacity.fields(load_json(stored_load(*row[-4:]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),

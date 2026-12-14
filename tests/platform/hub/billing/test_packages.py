@@ -220,6 +220,20 @@ def test_a_vm_of_an_m5_device_is_never_charged(bill: Bill, cpus: int) -> None:
     assert [amount for _k, amount, _v, _q in bill.charges()] == [12 * PER]
 
 
+def test_the_stored_class_decides_the_charge_never_the_hardware_name(bill: Bill) -> None:
+    """ADR-1085 D15 (Review 1): a platform device is charged unless its stored class is not sold. A device without a
+    class is charged as before the classes, and a hardware name that names an M5 chip changes nothing while the stored
+    class is M6 - only the operator's class counts."""
+    session = _scene(bill, package_list())
+    body = {"vm_kind": "session", "cpus": 4}
+    m5_name = "Mac Studio M5 Ultra"
+    bill.execute("UPDATE hub.device SET vm_class = NULL, name_hint = %s WHERE id = %s", m5_name, bill.device.id)
+    assert bill.runtime(session, HOUR_MS, extra=body, valid=False) == ("ok", None)
+    bill.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", bill.device.id)
+    assert bill.runtime(session, HOUR_MS, extra=body, valid=False) == ("ok", None)
+    assert [amount for _k, amount, _v, _q in bill.charges()] == [4 * PER, 4 * PER]
+
+
 def _mac_request(bill: Bill, session: str, assigned: datetime) -> str:
     """A succeeded `mac.request` of the session's task, assigned (finished) at `assigned`."""
     operation = new_id()

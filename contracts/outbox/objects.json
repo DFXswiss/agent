@@ -1220,7 +1220,7 @@
         },
         "vm_class": {
           "$ref": "../common.json#/$defs/vm_class",
-          "description": "the class of the device as the runner knows it from its device state (M6 or M5); the hub prices and charges by its own record (hub.device.vm_class, E-76: a device decides nothing), so a report taken before a change of the class books nothing differently"
+          "description": "the class of the device as the runner knows it from its device state (a class of the catalogue vm/packages.json); the hub prices and charges by its own record (hub.device.vm_class, E-76: a device decides nothing), so a report taken before a change of the class books nothing differently"
         },
         "vm_id": {
           "type": "string",

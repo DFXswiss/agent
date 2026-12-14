@@ -1,24 +1,28 @@
 """The VM sizes of the hub (rule E-84, ADR-1085; 13-work-vm.md section 2).
 
 A Lima VM has `N` cores, `N` one of the sizes of the class of the device it runs on; the number of cores is the only
-size input, RAM and disk follow from that row of the class's size table (`CLASSES`, a copy of the one catalogue
-`contracts/vm/packages.json`, ADR-1085 D14; the contracts directory is not installed with the package, and a test
-compares the two):
+size input, RAM and disk follow from that row of the class's size table (`CLASSES`, read from `CATALOGUE_FILE`, the
+byte copy of the one catalogue `contracts/vm/packages.json` the hub ships, ADR-1085 D14, D16; a test keeps the two
+equal). Today the catalogue holds:
 
 - class M6, the class sold to every organization (`sold`, not `overcommit`): 1, 2, 4, 8 and 12 cores with 2 GiB RAM
-  per core and 15 GiB disk per core, except that 12 cores get all the memory the device makes available to VMs
-  (`DEVICE_BUDGET`, owner decision of 2026-12-14), still billed as 12 packages with 180 GiB disk;
+  per core and 15 GiB disk per core; the catalogue gives 12 cores all the memory the device makes available to VMs
+  (`DEVICE_BUDGET`, owner decision of 2026-12-14, decided but not built: the runner gives them 24 GiB), still billed as
+  12 packages with 180 GiB disk;
 - class M5, the operator's own workspace devices: never sold and never charged, handed out several times over as
   before the packages (`overcommit`): 1, 2, 4, 8 and 16 cores (16 with 48 GiB RAM), disk 25 to 200 GiB;
 - `memory_mib(N, class)`, `disk_gib(N, class)` and `catalogue(class)`, the tuples `(N, memory_mib, disk_gib)` of the
   sizes of a class; `SIZES` are the sizes of the class sold, the offer of every organization (ADR-1085 D1);
   `ALL_SIZES` every size of any class; `next_size(n)` is the smallest size sold of at least `n` packages.
 
-The class of a device (ADR-1085 D15, D16): a platform operator's choice (`hub.device.vm_class`) or, without one, the
-class whose `chips` name the chip family of the hardware name its runner reports (`hub.device.name_hint`, for example
-"Mac Studio M5 Ultra"; `chip_family`, `class_of_chip`); a device of a chip no class names has no class and gets no new
-VM (`CLASS_SQL`, fail closed - never a fallback class). `OFFERED_SQL` is the condition that the class of a device
-offers a size, which the scheduler asks for every placement.
+The class of a device (ADR-1085 D15, D16) is stored in `hub.device.vm_class` and decided by the operator, not by the
+device: the hub derives it once from the chip family of the first hardware name the runner reports (`hub.device.
+name_hint`, for example "Mac Studio M5 Ultra"; `chip_family`, `class_of_chip`, `agent_hub.device.name_hint`), the
+migration `20261214163000_device_class_from_chip` did the same for the devices that existed, and a platform operator
+sets another one (`agent_hub.platform.vm_class`); a later hardware name changes nothing. A device of a chip no class
+names has no class (NULL) and gets no new VM until an operator sets one (`class_sql`, fail closed - never a fallback
+class). `offered_sql` is the condition that the class of a device offers a size, which the scheduler asks for every
+placement.
 
 `check_cpus` takes a requested size and answers `N` or raises `VmSizeInvalid`, whose message starts with the fixed
 sentence `SENTENCE` and ends with one short reason (missing, not offered - any other value, also a text that is no
@@ -34,10 +38,14 @@ number of packages a VM is billed for: its cores, or more where an older VM had 
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from importlib import resources
+from types import MappingProxyType
+from typing import Any
 
 from agent_hub.errors import HubError
 
@@ -84,39 +92,37 @@ class VmClass:
         return next((size for size in self.sizes if size.cpus == cpus), None)
 
 
-SOLD = "M6"
-"""The class sold to every organization, charged by the price list."""
-WORKSPACE = "M5"
-"""The operator's own workspace devices: never sold, never charged."""
-CLASSES: Mapping[str, VmClass] = {
-    SOLD: VmClass(
-        sold=True,
-        overcommit=False,
-        chips=("M6",),
-        sizes=(
-            Size(1, 2048, 15),
-            Size(2, 4096, 30),
-            Size(4, 8192, 60),
-            Size(8, 16384, 120),
-            Size(12, None, 180),
-        ),
-        legacy_names={"standard": 4, "large": 8, "xlarge": 12},
-    ),
-    WORKSPACE: VmClass(
-        sold=False,
-        overcommit=True,
-        chips=("M5",),
-        sizes=(
-            Size(1, 2048, 25),
-            Size(2, 4096, 25),
-            Size(4, 8192, 50),
-            Size(8, 16384, 100),
-            Size(16, 49152, 200),
-        ),
-        legacy_names={"standard": 4, "large": 8, "xlarge": 16},
-    ),
-}
+CATALOGUE_FILE = "vm_packages.json"
+"""The catalogue the hub ships (package data): a byte copy of `contracts/vm/packages.json`, the one configured value
+of every class (a test keeps the two equal); no class, size or sentence is a constant of the code (ADR-1085 D16)."""
+CLASS_FORMAT = re.compile(r"^[A-Z][A-Z0-9]{0,15}$")
+"""The form of a class name (`classes` of the catalogue, `common.json#/$defs/vm_class`, the CHECKs of the columns
+`hub.device.vm_class` and `hub.unheld_cost_hour.vm_class`): which names exist only the catalogue says."""
+
+
+def _size(entry: Mapping[str, Any]) -> Size:
+    memory = entry["memory_mib"]
+    return Size(int(entry["cpus"]), None if memory == DEVICE_BUDGET else int(memory), int(entry["disk_gib"]))
+
+
+_CATALOGUE: dict[str, Any] = json.loads(
+    resources.files("agent_hub").joinpath(CATALOGUE_FILE).read_text(encoding="utf-8")
+)
+CLASSES: Mapping[str, VmClass] = MappingProxyType(
+    {
+        name: VmClass(
+            sold=bool(entry["sold"]),
+            overcommit=bool(entry["overcommit"]),
+            chips=tuple(str(chip) for chip in entry["chips"]),
+            sizes=tuple(_size(size) for size in entry["sizes"]),
+            legacy_names=MappingProxyType({str(key): int(value) for key, value in entry["legacy_names"].items()}),
+        )
+        for name, entry in _CATALOGUE["classes"].items()
+    }
+)
 """The classes of `contracts/vm/packages.json`."""
+[SOLD] = [name for name, found in CLASSES.items() if found.sold]
+"""The class sold to every organization, charged by the price list (exactly one in the catalogue)."""
 SIZES: tuple[int, ...] = CLASSES[SOLD].cpus
 """The sizes of the class sold in cores (1, 2, 4, 8 and 12): what every organization can order."""
 ALL_SIZES: tuple[int, ...] = tuple(sorted({cpus for found in CLASSES.values() for cpus in found.cpus}))
@@ -124,9 +130,7 @@ ALL_SIZES: tuple[int, ...] = tuple(sorted({cpus for found in CLASSES.values() fo
 MIN_CPUS = SIZES[0]
 MAX_CPUS = SIZES[-1]
 """The largest size of the class sold (12)."""
-SENTENCE = (
-    "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
-)
+SENTENCE = str(_CATALOGUE["message"])
 """The fixed first sentence of every refusal `vm_size_invalid` (hub, runner, guest, CLI and web; ADR-1085 D2)."""
 OLD_NAMES: Mapping[str, int] = CLASSES[SOLD].legacy_names
 """The cores of the size names before the packages in the class sold: history and configuration only, never a
@@ -211,17 +215,25 @@ def class_of_chip(chip: str | None) -> str | None:
     return next((name for name, found in CLASSES.items() if chip is not None and chip in found.chips), None)
 
 
-def class_of(chosen: str | None, name_hint: str | None) -> str | None:
-    """The class of a device: the operator's choice, else the class of the chip its hardware name names."""
-    return chosen if chosen is not None else class_of_chip(chip_family(name_hint))
+def class_of_name(name_hint: str | None) -> str | None:
+    """The class of the chip a hardware name names: what the hub stores once for a device that has no hardware name
+    yet (`agent_hub.device.name_hint.record_name`); None for a name without a chip of a class."""
+    return class_of_chip(chip_family(name_hint))
+
+
+def is_class(value: object) -> bool:
+    """`value` is the name of a class of the catalogue (an operator's choice, a class a runner reports)."""
+    return isinstance(value, str) and CLASS_FORMAT.match(value) is not None and value in CLASSES
+
+
+def sold(vm_class: str | None) -> bool:
+    """Whether the stored class is a class sold; None (no class) and a name the catalogue does not hold are not."""
+    return vm_class is not None and vm_class in CLASSES and CLASSES[vm_class].sold
 
 
 def class_sql(alias: str = "d") -> str:
-    """SQL of the class of the device `alias` (`class_of`): NULL for a device of a chip no class names."""
-    whens = " ".join(f"WHEN '{chip}' THEN '{name}'" for name, found in CLASSES.items() for chip in found.chips)
-    return (
-        f"COALESCE({alias}.vm_class, CASE substring({alias}.name_hint FROM '\\m(M[0-9]+)\\M') {whens} END)"
-    )
+    """SQL of the stored class of the device `alias` (module docstring): NULL for a device without a class."""
+    return f"{alias}.vm_class"
 
 
 def offered_sql(alias: str, cpus: str) -> str:

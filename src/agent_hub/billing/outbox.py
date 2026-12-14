@@ -14,9 +14,10 @@
 - `runtime` (base handler claimed here): VM runtime attributed to a session of an org the pushing device serves (also
   a session that moved to another device since, so late items are not lost). Only a platform device is charged; the
   item of an org device (billing api 2, ADR-477 section 7) is validated and books no charge - its reserved capacity is
-  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. Neither is a Lima VM of a device
-  of a class that is not sold charged (class M5, or a device of a chip no class names; `agent_hub.vm_size.class_sql`,
-  owner decision of 2026-12-14: the operator's own workspace devices are never sold); the price per package and hour
+  recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. A Lima VM of a platform device is
+  charged unless the device's stored class is a class that is not sold (class M5; `agent_hub.vm_size.class_sql`,
+  owner decision of 2026-12-14: the operator's own workspace devices are never sold) - a platform device without a
+  class is charged like before the classes; the price per package and hour
   is the price of class M6, and a dedicated Mac is charged as before -
   under a list with `mac_minimum_hours` at least those hours per assignment (`mac_minimum`).
   An item whose bearer is no session (`bearer_kind` workgroup, device or mac: a VM no session held) is checked - the
@@ -186,8 +187,8 @@ def platform_device(item: ItemContext) -> bool:
 
 
 def device_class(item: ItemContext) -> str | None:
-    """The class of the pushing device (`agent_hub.vm_size.class_sql`: the operator's choice, else the class of its
-    chip; None for a chip no class names, which is never charged; its row exists, `platform_device` read it)."""
+    """The stored class of the pushing device (`agent_hub.vm_size.class_sql`), None for a device without a class;
+    its row exists, `platform_device` read it."""
     row = cast(
         tuple[str | None],
         item.connection.execute(
@@ -263,9 +264,10 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return
-    if body.vm_kind != prices.MAC and device_class(item) != vm_size.SOLD:
-        # a Lima VM of a device of class M5 is never charged (owner decision of 2026-12-14); its reserved capacity is
-        # still recorded by the extension `agent_hub.consumption.outbox`
+    stored = device_class(item)
+    if body.vm_kind != prices.MAC and stored is not None and not vm_size.sold(stored):
+        # a Lima VM of a device whose stored class is not sold (M5) is never charged (owner decision of 2026-12-14);
+        # its reserved capacity is still recorded by the extension `agent_hub.consumption.outbox`
         return
     at = min(end, item.now)
     version = prices.in_force(item.connection, at)

@@ -476,8 +476,9 @@ class RuntimeBody(Strict):
     wg_id: Uuid7 | None = None
     device_id: Uuid7 | None = None
     mac_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")] | None = None
-    vm_class: Literal["M6", "M5"] | None = None
-    """The device's class as the runner reported it; the hub prices and charges by `hub.device.vm_class`."""
+    vm_class: Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9]{0,15}$")] | None = None
+    """The device's class as the runner reported it, a name of the form of a class (`agent_hub.vm_size.CLASS_FORMAT`,
+    ADR-1085 D16); the hub reads it nowhere: it prices, charges and records by `hub.device.vm_class` (E-76)."""
     vm_id: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{1,62}$")]
     vm_kind: Literal["session", "work", "ci", "mac"]
     """`ci`: a CI VM (spec 16 section 17), priced by its packages like a work VM and booked to the session's task;

@@ -122,9 +122,9 @@ def test_every_vm_has_the_ram_and_disk_of_the_device_class() -> None:
     choice = resources.choose(None, 16, max_cpus=16, vm_class=vm_size.M5)
     assert choice is not None
     assert (choice.cpus, choice.memory_mib) == (16, 49152)
-    with pytest.raises(vm_size.VmSizeInvalid, match="cores not offered: 12"):
+    with pytest.raises(vm_size.VmSizeInvalid, match=r"cores not offered on class M5: 12 \(offered: 1, 2, 4, 8, 16\)"):
         resources.choose(None, 12, max_cpus=16, vm_class=vm_size.M5)
-    with pytest.raises(vm_size.VmSizeInvalid, match="cores not offered: 16"):
+    with pytest.raises(vm_size.VmSizeInvalid, match=r"cores not offered on class M6: 16 \(offered: 1, 2, 4, 8, 12\)"):
         resources.choose(None, 16, max_cpus=16, vm_class=vm_size.M6)
     # a declaration names the disk of its size in the device's class
     need = resources.parse("cpus=4 disk=50GiB", "ci.sh", 2)

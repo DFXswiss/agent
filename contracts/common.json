@@ -236,11 +236,8 @@
     },
     "vm_class": {
       "type": "string",
-      "enum": [
-        "M6",
-        "M5"
-      ],
-      "description": "the class of a device (ADR-1085 D15, the catalogue vm/packages.json): M6 is sold to every organization and never handed out more than once (1, 2, 4, 8 and 12 cores, 2 GiB RAM per core and all the device's VM memory at 12, 15 GiB disk per core); M5 is an operator's own workspace device, never sold, never charged, only for the workgroups of the device's own organization and handed out several times over as before (1, 2, 4, 8 and 16 cores, 16 with 48 GiB, disk 25 to 200 GiB); the class of the device's chip unless a platform operator chose one (PUT /v1/platform/devices/{device}/vm-class)"
+      "pattern": "^[A-Z][A-Z0-9]{0,15}$",
+      "description": "the class of a device (ADR-1085 D15, D16): the name of a class of the catalogue vm/packages.json, which alone says which classes exist and what each offers (today M6, sold to every organization, and M5, an operator's own workspace device, never sold or charged); a new class is an entry of the catalogue, no change of this contract. The hub stores it per device, derived once from the device's chip and set by a platform operator (PUT /v1/platform/devices/{device}/vm-class)"
     },
     "workvm_id": {
       "type": "string",

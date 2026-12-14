@@ -95,9 +95,13 @@ def test_each_class_offers_its_own_sizes() -> None:
     assert vm_size.cpus(12, vm_size.M6) == 12
     assert vm_size.cpus(16, vm_size.M5) == 16
     assert vm_size.cpus(16) == 16  # any class: the device's class decides when the VM is sized
-    with pytest.raises(VmSizeInvalid, match=r"cores not offered: 12\.$"):
+    # Review 1 of 817a5f5: the reason names the device's class and its sizes; the fixed sentence stays the offer of the
+    # class sold, which other organizations are given
+    with pytest.raises(VmSizeInvalid) as caught:
         vm_size.cpus(12, vm_size.M5)
-    with pytest.raises(VmSizeInvalid, match=r"cores not offered: 16\.$"):
+    assert caught.value.reason == "cores not offered on class M5: 12 (offered: 1, 2, 4, 8, 16)"
+    assert caught.value.message == f"{SENTENCE} cores not offered on class M5: 12 (offered: 1, 2, 4, 8, 16)."
+    with pytest.raises(VmSizeInvalid, match=r"cores not offered on class M6: 16 \(offered: 1, 2, 4, 8, 12\)\.$"):
         vm_size.cpus(16, vm_size.M6)
     assert vm_size.requested({"cpus": 16}, vm_class=vm_size.M5) == 16
 

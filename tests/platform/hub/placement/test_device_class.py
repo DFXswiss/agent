@@ -1,20 +1,26 @@
-"""U-HUB-placement (device classes, ADR-1085 D15, D16): the class of a device - the class of the chip its runner
-reports, or the one a platform operator chose (`PUT /v1/platform/devices/{device}/vm-class`, audit `device.vm_class`) -,
-the device state that names it to the runner, and the guard of every placement while the switch `vm_classes` is on
-(`load.CLASS_ALLOWS`): a workgroup of another organization never gets a VM of an M5 device, the class must offer the
-workgroup's session VM size, and a device of a chip no class names takes nothing. The hubs of these tests run with every
-feature on (`tests/platform/feature_switches.py`)."""
+"""U-HUB-placement (device classes, ADR-1085 D15, D16): the stored class of a device - derived once from its chip, set
+by a platform operator (`PUT /v1/platform/devices/{device}/vm-class`, audit `device.vm_class`) -, the device state that
+names it to the runner, and the guard of every placement: the class must offer the workgroup's session VM size and a
+device without a class takes nothing; while the switch `vm_classes` is on also a workgroup of another organization never
+gets a VM of an M5 device (`load.CLASS_ALLOWS`). The hubs of these tests run with every feature on
+(`tests/platform/feature_switches.py`)."""
 
 from __future__ import annotations
 
+import re
+from pathlib import Path
 from typing import Any
 
+import agent_hub
 from agent_hub.features import VM_CLASSES, Switches
 from agent_hub.scheduler import load
+from agent_hub.scheduler.core import Decision, NoPlacement, Placement
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.tasks.support import Desk, audit_rows
+
+MIGRATIONS = Path(agent_hub.__file__).parent / "db" / "migrations"
 
 
 def _put(desk: Desk, actor: Actor, device: str, value: object) -> Any:
@@ -34,9 +40,15 @@ def _candidates(desk: Desk) -> list[str]:
     return [item.device_id for item in found]
 
 
+def _decide(desk: Desk) -> Decision:
+    """The scheduler's real decision for a new session of the workgroup (`load.decide`, the bound switches)."""
+    with desk.hub.pool.connection() as connection:
+        return load.decide(connection, desk.wg, desk.hub.clock(), desk.hub.config.device_online_seconds)
+
+
 def test_an_operator_chooses_the_class_of_a_device(desk: Desk, fleet: Fleet) -> None:
     device = desk.scene.device.id
-    assert _chosen(desk, device) is None  # no choice: the class of its chip, a Mac mini M6
+    assert _chosen(desk, device) == "M6"  # the class the hub stored from its chip, a Mac mini M6
     refused = _put(desk, desk.scene.writer, device, "M5")
     assert refused.status_code == 403
     grant_operator(desk, fleet, desk.scene.writer)
@@ -54,7 +66,9 @@ def test_an_operator_chooses_the_class_of_a_device(desk: Desk, fleet: Fleet) -> 
     assert {row["device_id"]: row["vm_class"] for row in overview["devices"]}[device] == "M5"
 
 
-def test_the_device_state_names_the_class_of_the_chip_with_every_session(world: World, fleet: Fleet) -> None:
+def test_the_device_state_names_the_stored_class_with_every_session(world: World, fleet: Fleet) -> None:
+    """The device state names the stored class (ADR-1085 D15): a changed hardware name changes nothing, the
+    operator's class does; a device without a class gets null, never a fallback."""
     desk = Desk(org_device_scene(world))
     device = desk.scene.device
     desk.online(device)
@@ -63,15 +77,37 @@ def test_the_device_state_names_the_class_of_the_chip_with_every_session(world: 
     assert state["vm_class"] == "M6"
     assert [(item["vm_cpus"], item["vm_class"]) for item in state["sessions"]] == [(4, "M6")]
     desk.execute("UPDATE hub.device SET name_hint = 'Mac Studio M5 Ultra' WHERE id = %s", device.id)
+    assert fleet.client(device).get("/v1/device/state").json()["vm_class"] == "M6"  # the name decides nothing
+    desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", device.id)
     state = fleet.client(device).get("/v1/device/state").json()
     assert state["vm_class"] == "M5"
     assert [item["vm_class"] for item in state["sessions"]] == ["M5"]
-    # a chip no class names: no class, never a fallback
-    desk.execute("UPDATE hub.device SET name_hint = 'MacBook Pro M4 Max' WHERE id = %s", device.id)
+    desk.execute("UPDATE hub.device SET vm_class = NULL WHERE id = %s", device.id)
     assert fleet.client(device).get("/v1/device/state").json()["vm_class"] is None
-    # the operator's choice wins over the chip
-    desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", device.id)
-    assert fleet.client(device).get("/v1/device/state").json()["vm_class"] == "M6"
+
+
+def test_the_migration_stores_the_class_of_every_existing_device_from_its_chip(world: World) -> None:
+    """`20261214163000_device_class_from_chip` (Review 1): before it every device had M6; it stores the class of the
+    chip its hardware name names, and every other device keeps M6 as the operator's choice - no existing device is
+    left without a class by a host name, an older chip or no name at all. Its statement runs here on such devices."""
+    desk = Desk(org_device_scene(world))
+    text = (MIGRATIONS / "20261214163000_device_class_from_chip.sql").read_text(encoding="utf-8")
+    [statement] = re.findall(r"^UPDATE hub\.device .*?;", text, re.MULTILINE | re.DOTALL)
+    names = {
+        "Mac Studio M5 Ultra": "M5",
+        "MacBook Pro M5 Max": "M5",
+        "Mac mini M6": "M6",
+        "Mac mini M6 Pro": "M6",
+        "MacBook Pro M4 Max": "M6",
+        "build-host": "M6",
+        None: "M6",
+    }
+    devices = {name: str(desk.hub.keys.device().principal.principal_id) for name in names}
+    for name, device in devices.items():
+        desk.execute("UPDATE hub.device SET vm_class = 'M6', name_hint = %s WHERE id = %s", name, device)
+    desk.execute(statement)
+    for name, device in devices.items():
+        assert _chosen(desk, device) == names[name], name
 
 
 def test_an_m5_device_serves_only_its_own_organization(world: World, fleet: Fleet) -> None:
@@ -118,16 +154,21 @@ def test_a_size_is_placed_only_on_a_device_whose_class_offers_it(world: World) -
     assert device in _candidates(desk)  # but 16 (its own organization's workgroup)
     desk.execute("UPDATE hub.device SET vm_class = NULL WHERE id = %s", device)
     assert device not in _candidates(desk)  # M6 offers no 16 cores
+    desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", device)
     desk.execute("UPDATE hub.wg SET session_vm_cpus = 4 WHERE id = %s", desk.wg)
     assert device in _candidates(desk)
     desk.execute("UPDATE hub.device SET name_hint = 'build-host' WHERE id = %s", device)
-    assert device not in _candidates(desk)  # no chip of a class: no new VM
+    assert device in _candidates(desk)  # a hardware name changes nothing: the stored class decides
+    desk.execute("UPDATE hub.device SET vm_class = NULL WHERE id = %s", device)
+    assert device not in _candidates(desk)  # no class: no new VM
 
 
-def test_switched_off_the_placement_is_that_of_before_the_classes(world: World) -> None:
-    """The switch `vm_classes` (ADR-1085 D15): off, every assigned device takes the workgroup whatever its class or
-    owner, and the session VM size is checked only against the sizes of all classes together (`SIZE_ALLOWS`); on, the
-    guard of the classes (`CLASS_ALLOWS`). The switches a caller passes win over those the app bound."""
+def test_switched_off_the_class_still_has_to_offer_the_size(world: World) -> None:
+    """The switch `vm_classes` (ADR-1085 D12, D15; Review 1): off, an M5 device takes a workgroup of another
+    organization as before (the organizations are moved off the Mac Studios by the owner), but the device's class must
+    still offer the session VM size (`SIZE_ALLOWS`, the `offered_sql` part of `CLASS_ALLOWS`) - that moves no
+    organization. On, the guard of the classes (`CLASS_ALLOWS`). Judged by the scheduler's real decision; the switches
+    a caller passes win over those the app bound."""
     on, off = Switches("local", frozenset({VM_CLASSES})), Switches("stg")
     assert (load.class_allows(on), load.class_allows(off)) == (load.CLASS_ALLOWS, load.SIZE_ALLOWS)
     desk = Desk(org_device_scene(world))
@@ -139,12 +180,16 @@ def test_switched_off_the_placement_is_that_of_before_the_classes(world: World) 
         other = world.org()
         other.create()
         desk.execute("UPDATE hub.device SET vm_class = 'M5', owner_org = %s WHERE id = %s", other.id, device)
-        assert device in _candidates(desk)  # an M5 device of another organization, as before the classes
+        placed = _decide(desk)
+        assert isinstance(placed, Placement) and placed.device_id == device  # as before the classes
         desk.execute("UPDATE hub.wg SET session_vm_cpus = 12 WHERE id = %s", desk.wg)
-        assert device in _candidates(desk)  # 12 cores, which M5 does not offer: a size of a class all the same
-        desk.execute("UPDATE hub.device SET vm_class = NULL, name_hint = 'build-host' WHERE id = %s", device)
-        assert device in _candidates(desk)  # a device without a class
+        assert isinstance(_decide(desk), NoPlacement)  # M5 offers no 12 cores, also with the switch off
+        desk.execute("UPDATE hub.wg SET session_vm_cpus = 16 WHERE id = %s", desk.wg)
+        assert _decide(desk) == placed  # 16 cores: a size of M5
+        desk.execute("UPDATE hub.device SET vm_class = NULL WHERE id = %s", device)
+        assert isinstance(_decide(desk), NoPlacement)  # a device without a class offers no size
+        desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", device)
         load.bind(on)
-        assert device not in _candidates(desk)
+        assert isinstance(_decide(desk), NoPlacement)  # on: an M5 device of another organization takes nothing
     finally:
         load.bind(desk.hub.config.features)

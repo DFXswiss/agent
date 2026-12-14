@@ -3,6 +3,9 @@ refusal `vm_size_invalid` with its fixed sentence and reason (13-work-vm.md sect
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from agent_hub import vm_size
@@ -117,11 +120,36 @@ def test_each_class_offers_its_own_sizes() -> None:
         (None, None),
     ],
 )
-def test_the_class_of_a_device_follows_its_chip(name: str | None, vm_class: str | None) -> None:
-    """ADR-1085 D15, D16: a device of a chip no class names has no class (no new VM), never a fallback class; the
-    operator's choice wins."""
-    assert vm_size.class_of(None, name) == vm_class
-    assert vm_size.class_of("M6", name) == "M6"
+def test_the_class_derived_from_a_hardware_name_follows_its_chip(name: str | None, vm_class: str | None) -> None:
+    """ADR-1085 D15, D16: the class the hub stores once for a new device; a chip no class names gives none (no new
+    VM), never a fallback class."""
+    assert vm_size.class_of_name(name) == vm_class
+
+
+def test_the_hub_reads_the_catalogue_it_ships_a_byte_copy_of() -> None:
+    """ADR-1085 D14, D16: no class, size or sentence is a constant of the hub; it reads `vm_packages.json`, a byte copy
+    of `contracts/vm/packages.json`."""
+    root = Path(__file__).resolve().parents[4]
+    shipped = (root / "src" / "agent_hub" / vm_size.CATALOGUE_FILE).read_bytes()
+    assert shipped == (root / "contracts" / "vm" / "packages.json").read_bytes()
+    document = json.loads(shipped)
+    assert set(vm_size.CLASSES) == set(document["classes"])
+    assert vm_size.SENTENCE == document["message"]
+    assert [name for name, found in document["classes"].items() if found["sold"]] == [vm_size.SOLD]
+    assert all(vm_size.CLASS_FORMAT.match(name) for name in vm_size.CLASSES)
+
+
+def test_a_class_name_is_checked_against_the_catalogue() -> None:
+    assert (vm_size.is_class("M6"), vm_size.is_class("M5")) == (True, True)
+    assert not any(vm_size.is_class(value) for value in ("M4", "m6", "Mac mini M6", "", None, 6))
+    # only a stored class that is sold is charged; none and an unknown name are not sold
+    assert (vm_size.sold("M6"), vm_size.sold("M5"), vm_size.sold(None), vm_size.sold("M9")) == (
+        True,
+        False,
+        False,
+        False,
+    )
+    assert vm_size.class_sql("d") == "d.vm_class"
 
 
 def test_old_names_and_the_billed_packages_of_older_vms() -> None:

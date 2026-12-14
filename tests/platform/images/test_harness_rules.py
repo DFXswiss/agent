@@ -174,6 +174,8 @@ MANDATORY = [
     "A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of",
     "1, 2, 4, 8 or 12;",
     "so a VM of 12 cores has 24 GiB RAM.",
+    "The sizes depend on the class of the device the VM runs on",
+    "a refused size names the device's class and its sizes.",
     "as is any other number of cores (3, for example)",
     "`agent-resources: cpus=8`",
     "A start of a VM with neither is refused with `vm_size_invalid`",

@@ -579,9 +579,9 @@ class KeyRing:
             )
             connection.execute(
                 "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
-                " arch, capacity, updated_at, features, name_hint)"
-                # a Mac mini M6: its chip gives the device its class (ADR-1085 D15)
-                " VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6')",
+                " arch, capacity, updated_at, features, name_hint, vm_class)"
+                # a Mac mini M6 that reported its hardware: the hub stored the class of its chip (ADR-1085 D15)
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, '0.1.0', 'macos', 'arm64', %s, %s, %s, 'Mac mini M6', 'M6')",
                 (
                     device,
                     kind,

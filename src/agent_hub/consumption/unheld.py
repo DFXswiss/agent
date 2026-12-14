@@ -50,7 +50,7 @@ def record(
     kind: str,
     bearer: str,
     wg: str | None,
-    vm: tuple[str, str, str],
+    vm: tuple[str, str, str | None],
     source: str,
     price_id: int,
     quantity: int,
@@ -58,7 +58,7 @@ def record(
     end: datetime,
 ) -> None:
     """Add a quantity of the interval `[start, end)` to the hours it covers, split by their length (as
-    `agent_hub.costs.record.reserved`); `vm` is the VM's id, kind and class."""
+    `agent_hub.costs.record.reserved`); `vm` is the VM's id, kind and class (None: the device has no class)."""
     periods = hours(start, end)
     vm_id, vm_kind, vm_class = vm
     for (_none, part), (_zero, begin, _until) in zip(prices.shares(quantity, periods), periods, strict=True):
