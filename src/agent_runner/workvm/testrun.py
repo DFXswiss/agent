@@ -291,10 +291,6 @@ class Active:
     org_id: str
     result: asyncio.Future[dict[str, Any]]
     cancel: str | None = None
-    operations: set[str] = field(default_factory=set)
-    """The operations that started or joined the run."""
-    dropped: set[str] = field(default_factory=set)
-    """The operations among them whose own end was asked for (`TestRuns.cancel` with `operation_id`)."""
 
 
 @dataclass
@@ -367,11 +363,8 @@ class TestRuns:
                     task_id=session.task_id,
                     org_id=session.org_id,
                     result=asyncio.get_running_loop().create_future(),
-                    operations={ctx.operation.id},
                 )
                 self.active[active.run_id] = active
-            else:
-                joined.operations.add(ctx.operation.id)
         if joined is not None:
             self.store.log(f"runner.testrun joined run_id={joined.run_id} operation_id={ctx.operation.id}")
             return await asyncio.shield(joined.result)
@@ -711,20 +704,12 @@ class TestRuns:
         reason: str,
         session_id: str | None = None,
         task_id: str | None = None,
-        operation_id: str | None = None,
     ) -> list[str]:
         """Ask the matching runs to end (`cancelled` with `reason`); they end within one poll. The runs of
-        `session_id` or `task_id`, or with `operation_id` the run that operation started or joined - and that run only
-        once each of its operations was asked to end: a run another operation joined keeps running for it."""
+        `session_id` or `task_id`."""
         found: list[str] = []
         for active in self.active.values():
-            if operation_id is not None:
-                if operation_id not in active.operations:
-                    continue
-                active.dropped.add(operation_id)
-                if not active.operations <= active.dropped:
-                    continue
-            elif not (
+            if not (
                 (session_id is not None and active.session_id == session_id)
                 or (task_id is not None and active.task_id == task_id)
             ):

@@ -201,7 +201,7 @@ the mails of a `mail.find`, a test run's output - never reaches the store (crypt
   The sweep also asks the hub about every task the device holds a key of (an event of a
   task that never ran here).
 - `runner.test_run.result` keeps the run's outcome without its output (`tail`, the last lines it printed; `summary`
-  holds counts and `log` the reference of the sealed log object): the output is the operation's result.
+  holds counts and `log` the log reference `{bytes, kept}`, the sealed log object of a run that ended before the ADR-080 addendum of 2026-12-12): the output is the operation's result.
 - Step 4 destroys the task's key inside the deleting transaction, before the commit: the key is forgotten, the file's
   name removed and its directory synced, then the removed file's bytes are overwritten with zeros through the open
   descriptor and synced - under the lock a reader of a key file takes, so no reader caches a half-destroyed key, and
