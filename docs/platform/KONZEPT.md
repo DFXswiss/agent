@@ -3583,6 +3583,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   3. **Zuweisen und Wechseln jederzeit.**
      Innerhalb der Buchung ist der Mac genau einem Agenten (einer Session) der Arbeitsgruppe zugewiesen.
      Er wechselt jederzeit zu einem anderen Agenten derselben Arbeitsgruppe, ohne dass die Buchung endet und ohne neue Mindestdauer.
+     Ein Mitglied mit Schreibrecht bucht den Mac im Web oder im Werkzeug für einen Agenten und gibt ihn einem anderen; ein Agent nimmt ihn mit seiner eigenen Anforderung.
+     Die Sitzungen der Arbeitsgruppe starten bevorzugt auf dem Gerät, das den gebuchten Mac steuert, damit jeder ihrer Agenten ihn nehmen kann.
      Beim Wechsel wird der Mac nicht gelöscht: Dateien und Konto gehören der Arbeitsgruppe; laufende Jobs des bisherigen Agenten werden beendet.
   4. **Nie ein anderer Kunde.**
      Während einer laufenden Buchung geht der Mac nie an eine andere Arbeitsgruppe oder Organisation.

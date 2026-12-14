@@ -17,8 +17,10 @@
         "task_id": "0193000a-0000-7000-8000-0000000000c4",
         "assigned_at": "2026-12-14T10:00:00.000Z",
         "unassigned_at": "2026-12-15T12:00:00.000Z",
-        "reason": "ended"
+        "reason": "ended",
+        "assigned_by": "0193000a-0000-7000-8000-0000000000c5"
       }
-    ]
+    ],
+    "booked_by": null
   }
 }

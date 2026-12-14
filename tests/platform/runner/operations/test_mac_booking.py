@@ -13,7 +13,7 @@ from ..reconcile.rig import Rig
 from .kit import run, setup
 
 BOOKING = "01930000-0000-7000-8000-0000000000dd"
-ORDER = {"booking_id": BOOKING, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_hours": 24}
+ORDER = {"booking_id": BOOKING, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_hours": 24, "holder_seq": 1}
 RESULT = {
     "mac_id": "mac-0000000a",
     "state": "assigned",

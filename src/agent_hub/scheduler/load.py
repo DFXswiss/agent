@@ -41,8 +41,11 @@ reads no history. A device list serves it as `load` (`load_json`, with the two f
 
 A chosen device (`Pin`, ADR-075 section 6, placed by a platform operator, rule E-78 point 6) is a preference among the
 candidates while it is one (`Inputs.preferred`, `agent_hub.scheduler.core.choose`), never the only candidate; a chosen
-VM that is no longer a live VM there counts as not chosen. Without any candidate the decision is `no_device`, or
-`platform_access_required` when the org has no access to the operator's devices and no device of its own.
+VM that is no longer a live VM there counts as not chosen. Without a chosen device, the device that steers the
+workgroup's booked dedicated Mac (ADR-1106, `agent_hub.macbooking.store.device_of_live`) is that preference, so the
+workgroup's sessions start where every one of them can take the Mac. Without any candidate the decision is
+`no_device`, or `platform_access_required` when the org has no access to the operator's devices and no device of its
+own.
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
@@ -79,6 +82,7 @@ from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import MULTI_AGENT
+from agent_hub.macbooking import store as mac_store
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import (
@@ -367,6 +371,11 @@ def inputs(
     kept = with_runtime(connection, found, needed)
     if found and not kept:
         return Inputs([], None, needed)
+    if pin is None:
+        # ADR-1106: while the workgroup books a dedicated Mac, its sessions start on the device that steers the box,
+        # so every agent of the workgroup can take the Mac (a preference like a chosen device, never the only one)
+        booked = mac_store.device_of_live(connection, wg_id, now)
+        pin = None if booked is None else Pin(booked, None)
     kept, preferred = pinned(kept, pin)
     return Inputs(kept, preferred)
 

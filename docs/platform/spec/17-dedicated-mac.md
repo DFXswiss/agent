@@ -48,12 +48,16 @@ It builds on
 
 While the hub switch `mac_booking` is on and the runner announced `mac.booking`, a dedicated Mac is a booking of the workgroup, not an allocation to a task or session; sections 2 and 5 then apply only where this section says nothing.
 
-- **Minimum:** a booking lasts at least `minimum_hours` (24, the leasing minimum of the macOS licence, section 3A(ii); a price list may set more with `runtime.mac_minimum_hours`).
+- **Minimum:** a booking lasts at least `minimum_hours` (24, the leasing minimum of the macOS licence, section 3A(ii); a price list may set more with `mac_minimum_hours` of ADR-1085).
   Its end `ends_at` is the request's duration from the start, never before the minimum period ends.
-- **Hub:** `hub.mac_booking` (one live booking per workgroup, `pending` until its `mac.request` succeeded, then `active`, `ended` or `void`) and `hub.mac_booking_holder` (who holds it, one row per hold, ended with `moved`, `released` or `ended`); migration `20261214091252_mac_booking`.
-- **Registration:** the runner names the duration in plaintext (`mac_booking: {duration_minutes}`); the hub answers the order `mac_booking: {booking_id, ends_at, minimum_hours}` for `mac.request` and `{booking_id}` for the holder's `mac.release` (`agent_hub.macbooking.registration`).
+- **Hub:** `hub.mac_booking` (one live booking per workgroup, made by a `mac.request` or by a member, `booked_by`; `pending` until its box is assigned, then `active`, `ended` or `void`); migration `20261214091252_mac_booking`.
+  `hub.mac_booking_holder` records who holds it: one row per hold with its number `seq`, given by a `mac.request` or by a member (`assigned_by`), ended with `moved`, `released` or `ended`.
+- **Registration:** the runner names the duration in plaintext (`mac_booking: {duration_minutes}`); the hub answers the order `mac_booking: {booking_id, ends_at, minimum_hours, holder_seq}` for `mac.request` and `{booking_id}` for the holder's `mac.release` (`agent_hub.macbooking.registration`).
   A `mac.request` of a session on another device than the box's controller is `rejected` `workvm_unavailable`.
-- **Runner:** the allocation has scope `workgroup` with `booking_id`, `minimum_until` and the holder (`holder_session_id`, `holder_task_id`); migration `20261214091253_mac_booking`.
+- **Placement:** while a workgroup has a live booking, the scheduler prefers the booking's device for the workgroup's new and resumed sessions (`agent_hub.scheduler.load.inputs`), so each of its agents can take the Mac; an operator's chosen device still wins.
+- **Runner:** the allocation has scope `workgroup` with `booking_id`, `minimum_until`, the holder (`holder_session_id`, `holder_task_id`) and the number of the hold it carried out (`holder_seq`); migration `20261214091253_mac_booking`.
+  The device state's `mac_bookings` entry of a member's booking without a box here books a free box for its holder (`Macs.follow`); a holder with a number above `holder_seq` gets the Mac as by a request; a stale number, a holder of another workgroup or a session not on this device changes nothing.
+  A guest from before ADR-1106 gets the scope `task` in `workvm_status`, because it knows no scope `workgroup`.
   A request of another session of the workgroup moves the Mac: the previous holder's running jobs are ended and recorded, `mac.state` `released` with reason `moved` for it and `assigned` with reason `moved` for the new holder; the box keeps its account and files and is not erased.
   `mac.release`, the end of the holder's session and the close of its task only end the hold.
   The tool calls reach the Mac only from its holder.
@@ -61,8 +65,14 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
   Idleness does not end a booking; used-up credit ends it only after the minimum period; a lost box ends it (`failed`), and the next request of the workgroup books a box for the same booking.
   The box is erased (section 6) only then.
 - **Never another workgroup:** the hub reads a booking by the session's workgroup only; the runner's `records.set_holder` matches the workgroup and an order for a Mac of another workgroup fails `rights_denied`.
-- **Members:** `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`) shows the live booking with its holders; `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`) ends it once the minimum period passed (`409 conflict` `minimum_not_passed` before), audited `mac_booking.end`.
-- **Billing:** section 9 with ADR-1106 §4: the minimum period is charged once at the start (`minimum_hours` Mac hours, the Mac hour `mac_packages` × `per_package_hour`), the meter's items inside it are not charged again, the time after it is charged as runtime; all on the booking's organization, never while no price list is in force or on an organization's own device.
+- **Members:** in the workgroup settings of the web client (`MacBookingSection`) and with `agent-platform wg mac-booking`:
+  `GET /v1/workgroups/{wg}/mac-booking` (`wg:read`) shows the live booking with its holders, the agents that can take it, the bounds of the hours and the prices;
+  `POST /v1/workgroups/{wg}/mac-booking` (`wg:write`) books it for an agent for 24 to 168 hours (`409 conflict` `exists` or `no_mac`), audited `mac_booking.book`;
+  `PUT /v1/workgroups/{wg}/mac-booking/holder` (`wg:write`) gives it to another agent (`409 conflict` `other_device`), audited `mac_booking.assign`;
+  `POST /v1/workgroups/{wg}/mac-booking/end` (`wg:write`) ends it once the minimum period passed (`409 conflict` `minimum_not_passed` before), audited `mac_booking.end`.
+- **Billing:** section 9 with ADR-1106 §4 (`agent_hub.billing.mac`): the minimum period is charged once at the start (`minimum_hours` Mac hours, the Mac hour `mac_packages` × `per_package_hour`, else `per_hour.mac`).
+  The meter's items inside it are not charged again, the time after it is charged at the Mac hour; all on the booking's organization, never while no price list is in force or on an organization's own device.
+  A member's booking starts with the first runtime item of its Mac.
 
 ## 3. Working on the Mac (03-api.md §8.1)
 - `workvm_exec`, `workvm_output`, `workvm_kill`, `workvm_status`, `workvm_sync` take the optional `target`
@@ -242,7 +252,7 @@ While the hub switch `mac_booking` is on and the runner announced `mac.booking`,
 
 ## 7. Data (runner migrations 0052_dedicated_mac and 0074_mac_erase_confirmed)
 `runner.mac_box`, `runner.mac`, `runner.mac_mirror`, `runner.mac_erase` (see the migrations).
-The booking of section 2a adds to `runner.mac` the scope `workgroup` with `booking_id`, `minimum_until`, `holder_session_id` and `holder_task_id` (runner migration `20261214091253_mac_booking`).
+The booking of section 2a adds to `runner.mac` the scope `workgroup` with `booking_id`, `minimum_until`, `holder_session_id`, `holder_task_id` and `holder_seq` (runner migration `20261214091253_mac_booking`).
 Runtime of a dedicated Mac
 = `released_at − created_at`.
 

@@ -12,10 +12,13 @@ and the chat item `mac.state`).
 - `mac restore --device --box`: the device request `mac.restore` (the emergency path, ADR-325 section 6b); the device
   answers `done` with the box's state (`erasing`, or `failed` with the reason) or `failed` (`forbidden` for anyone
   who is not an operator of the device's dedicated Macs).
-- `wg mac-booking --wg [--end BOOKING]` (ADR-1106): the workgroup's booking of a dedicated Mac as the hub serves it
-  (`GET /v1/workgroups/{wg}/mac-booking`: state, minimum period, end, holders), or its end by a member once the minimum
-  period passed (`POST .../mac-booking/end`). A booked Mac's `mac.state` events carry scope `workgroup` and, for a move
-  between the workgroup's sessions, reason `moved`.
+- `wg mac-booking --wg [--book SESSION [--hours N] | --assign SESSION | --end BOOKING]` (ADR-1106, the twin of the web
+  client's `MacBookingSection`): the workgroup's booking of a dedicated Mac as the hub serves it (`GET
+  /v1/workgroups/{wg}/mac-booking`: state, minimum period, end, holders, the agents that can take it, the hours and the
+  prices), a member's booking for an agent (`POST .../mac-booking`), the move to another agent (`PUT
+  .../mac-booking/holder` with the live booking's ID), or its end once the minimum period passed (`POST
+  .../mac-booking/end`). A booked Mac's `mac.state` events carry scope `workgroup` and, for a move between the
+  workgroup's sessions, reason `moved`.
 """
 
 from __future__ import annotations
@@ -160,6 +163,7 @@ BOOKING_KEYS = frozenset(
         "booking_id",
         "state",
         "device_id",
+        "booked_by",
         "minimum_hours",
         "created_at",
         "started_at",
@@ -173,30 +177,67 @@ BOOKING_KEYS = frozenset(
 )
 
 
-def _booking(answer: object) -> dict[str, Any]:
-    """`{booking}` as the hub serves it (`workgroup-mac-booking.response`), else `response_invalid`."""
-    if not isinstance(answer, dict) or set(answer) != {"booking"}:
-        raise unverified("response_invalid")
-    booking = answer["booking"]
+VIEW_KEYS = frozenset({"booking", "agents", "hours", "mac_hour_micro_usd", "minimum_charge_micro_usd"})
+MIN_HOURS, MAX_HOURS = 24, 168
+"""The hours a member books at once (`agent_hub.macbooking.routes`; the hub checks them again)."""
+
+
+def _checked_booking(booking: object) -> None:
     if booking is not None and (
         not isinstance(booking, dict) or set(booking) != BOOKING_KEYS or not isinstance(booking["holders"], list)
     ):
         raise unverified("response_invalid")
+
+
+def _booking(answer: object) -> dict[str, Any]:
+    """`{booking}` of the end as the hub serves it (`workgroup-mac-booking-end.response`), else `response_invalid`."""
+    if not isinstance(answer, dict) or set(answer) != {"booking"}:
+        raise unverified("response_invalid")
+    _checked_booking(answer["booking"])
     return dict(answer)
 
 
-def wg_mac_booking(account: Account, wg: str, end: str | None = None) -> dict[str, Any]:
-    """The workgroup's booking of a dedicated Mac, or its end by a member (module docstring)."""
-    if not is_uuid7(wg) or (end is not None and not is_uuid7(end)):
+def _view(answer: object) -> dict[str, Any]:
+    """The booking with the agents, the hours and the prices as the hub serves them (`workgroup-mac-booking.response`),
+    else `response_invalid`."""
+    if not isinstance(answer, dict) or set(answer) != VIEW_KEYS or not isinstance(answer["agents"], list):
+        raise unverified("response_invalid")
+    _checked_booking(answer["booking"])
+    return dict(answer)
+
+
+def wg_mac_booking(
+    account: Account,
+    wg: str,
+    end: str | None = None,
+    *,
+    book: str | None = None,
+    hours: int = MIN_HOURS,
+    assign: str | None = None,
+) -> dict[str, Any]:
+    """The workgroup's booking of a dedicated Mac (module docstring): read it; `book` it for an agent (a session of the
+    workgroup) for `hours`; `assign` it to another agent; or `end` it."""
+    chosen = [value for value in (end, book, assign) if value is not None]
+    if not is_uuid7(wg) or len(chosen) > 1 or not all(is_uuid7(value) for value in chosen):
+        raise PlatformError("invalid_argument")
+    if not MIN_HOURS <= hours <= MAX_HOURS:
         raise PlatformError("invalid_argument")
     target = f"/v1/workgroups/{segment(wg)}/mac-booking"
-    if end is None:
-        return {"wg_id": wg, **_booking(account.call("GET", target))}
-    return {"wg_id": wg, **_booking(account.call("POST", f"{target}/end", {"booking_id": end}))}
+    if end is not None:
+        return {"wg_id": wg, **_booking(account.call("POST", f"{target}/end", {"booking_id": end}))}
+    if book is not None:
+        return {"wg_id": wg, **_view(account.call("POST", target, {"session_id": book, "hours": hours}))}
+    found = _view(account.call("GET", target))
+    if assign is None:
+        return {"wg_id": wg, **found}
+    if found["booking"] is None:
+        raise PlatformError("not_found")
+    body = {"booking_id": found["booking"]["booking_id"], "session_id": assign}
+    return {"wg_id": wg, **_view(account.call("PUT", f"{target}/holder", body))}
 
 
 def _wg_booking(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return wg_mac_booking(account, args.wg, args.end)
+    return wg_mac_booking(account, args.wg, args.end, book=args.book, hours=args.hours, assign=args.assign)
 
 
 def _restore(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -235,11 +276,16 @@ def register(tree: Tree) -> None:
         group,
         "mac-booking",
         _wg_booking,
-        "the workgroup's booking of a whole Mac mini (at least 24 hours): state, end, the agent that holds it; --end"
-        " ends it once the 24 hours passed (members with write access)",
+        "the workgroup's booking of a whole Mac mini (at least 24 hours): state, end, the agent that holds it, the"
+        " agents that can take it and the prices; --book books it for an agent, --assign gives it to another agent,"
+        " --end ends it once the 24 hours passed (members with write access)",
         writes=True,
-        example="agent-platform wg mac-booking --wg <wg_id>",
-        words="mac macmini buchung 24 stunden mindestdauer arbeitsgruppe workspace beenden booking minimum end",
+        example="agent-platform wg mac-booking --wg <wg_id> --book <session_id> --hours 48",
+        words="mac macmini buchung buchen 24 stunden mindestdauer arbeitsgruppe workspace zuweisen agent beenden"
+        " booking book assign minimum end",
     )
     sub.add_argument("--wg", required=True)
+    sub.add_argument("--book", metavar="SESSION_ID", help="book the Mac for this agent of the workgroup")
+    sub.add_argument("--hours", type=int, default=MIN_HOURS, help="hours of a new booking (24 to 168, default 24)")
+    sub.add_argument("--assign", metavar="SESSION_ID", help="give the booked Mac to this agent of the workgroup now")
     sub.add_argument("--end", metavar="BOOKING_ID", help="end this booking now (only after its minimum period)")

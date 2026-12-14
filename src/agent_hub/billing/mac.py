@@ -1,25 +1,69 @@
-"""The runtime charge of a booked dedicated Mac (ADR-1106 section 4; 12-billing.md section 4).
+"""The price and the runtime charge of a booked dedicated Mac (ADR-1106 section 4; 12-billing.md section 4).
+
+The Mac's price comes from the price list in force and is never a second number of it:
+
+- `mac_hourly`: one hour of a dedicated Mac. A list of the package form of ADR-1085 names `per_package_hour` and
+  `mac_packages` (`agent_hub.billing.prices.PriceList` of that change): the hour is their product, 12 x 0.072 = 0.864
+  USD. A list without them (the size form, also every list stored before) prices it by its `per_hour.mac`, as ADR-325
+  did. The fields are read by name, so this module needs no change when ADR-1085 adds them to the parser.
+- `minimum_hours`: the hours a booking is charged at least - the list's `mac_minimum_hours`, never fewer than
+  `LICENCE_MINIMUM_HOURS`, the leasing minimum of Apple's macOS licence (section 3A(ii): "each lease period must be for
+  a minimum period of twenty-four (24) consecutive hours"), which holds also while a list names none.
+- `mac_charge`: micro-USD of a runtime of the Mac, rounded once, half-even.
 
 A booking is charged at least its minimum period, whoever of the workgroup holds the Mac and whether anyone holds it.
 The charge of the minimum period is booked once, when the booking starts (`agent_hub.macbooking.outbox`). The runtime
 items of the Mac (`vm_kind` `mac`, the runner's meter) inside the minimum period are covered by it: `uncovered_ms`
-gives the part of an item after the minimum period, which `agent_hub.billing.outbox.book_runtime` charges as runtime at
-the Mac hour (`prices.mac_charge`). The part inside is still recorded for the USD equivalent
+gives the part of an item after the minimum period, which `charged_as_booking` charges at the Mac hour on the booking's
+organization - for the runtime handler (`agent_hub.billing.outbox.book_runtime`), before its own pricing, so a Mac of a
+booking is priced here and every other VM there. The part inside is still recorded for the USD equivalent
 (`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was held.
 
 So a booking ended after one hour costs the minimum period, and one held 30 hours the minimum period plus six hours.
+Nothing is charged on an organization's own device or while no price list is in force (the gating of every charge).
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.billing import prices
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.outbox.base import ItemContext
+from agent_hub.outbox.bodies import RuntimeBody
+
 Connection = psycopg.Connection[Any]
 MICROSECOND = timedelta(microseconds=1)
+HOUR = 3_600_000
+"""Milliseconds of one hour."""
+LICENCE_MINIMUM_HOURS = 24
+"""The leasing minimum of Apple's macOS licence (module docstring): no booking of a dedicated Mac is shorter."""
+MAC = "mac"
+
+
+def mac_hourly(price_list: Any) -> Decimal:
+    """USD of one hour of a dedicated Mac under the price list (module docstring)."""
+    per_package = getattr(price_list, "per_package_hour", None)
+    packages = getattr(price_list, "mac_packages", None)
+    if per_package is not None and packages is not None:
+        return Decimal(per_package) * Decimal(packages)
+    return Decimal(price_list.hourly(MAC))
+
+
+def minimum_hours(price_list: Any) -> int:
+    """The hours a booking is charged at least under the price list (module docstring)."""
+    return max(LICENCE_MINIMUM_HOURS, int(getattr(price_list, "mac_minimum_hours", 0) or 0))
+
+
+def mac_charge(price_list: Any, runtime_ms: int) -> int:
+    """micro-USD of `runtime_ms` of a dedicated Mac."""
+    exact = Decimal(runtime_ms) * mac_hourly(price_list) / (Decimal(HOUR) / Decimal(1_000_000))
+    return int(exact.quantize(Decimal(1), rounding=ROUND_HALF_EVEN))
 
 
 def uncovered_ms(
@@ -42,3 +86,42 @@ def uncovered_ms(
     if whole <= 0:
         return 0, booking_id  # an empty interval carries no runtime (`runtime_ms` <= its length)
     return runtime_ms - (runtime_ms * covered + whole - 1) // whole, booking_id
+
+
+def charged_as_booking(item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], body: RuntimeBody) -> bool:
+    """Charge a runtime item of a Mac of a workgroup's booking (module docstring); False for every other item, which
+    the runtime handler prices as before. `ids` are the item's checked organization, workgroup, task and session."""
+    if body.vm_kind != MAC:
+        return False
+    from agent_hub.billing import outbox as billing  # noqa: PLC0415 - the runtime handler imports this module
+
+    start, end = parse_time(body.from_), parse_time(body.to)
+    runtime_ms, booking = uncovered_ms(
+        item.connection, ids[1], item.device, start=start, end=end, runtime_ms=body.runtime_ms
+    )
+    if booking is None:
+        return False
+    if runtime_ms == 0 or not billing.platform_device(item):
+        return True
+    at = min(end, item.now)
+    version = prices.in_force(item.connection, at)
+    if version is None:
+        return True
+    billing.book(
+        item,
+        ids,
+        kind="runtime",
+        at=at,
+        amount=mac_charge(version.prices, runtime_ms),
+        version=version.version,
+        quantity={
+            "runtime_ms": runtime_ms,
+            "vm_kind": MAC,
+            "size": MAC,
+            "vm_id": body.vm_id,
+            "booking_id": str(booking),
+        },
+        count=runtime_ms,
+        triggered_by=body.triggered_by,
+    )
+    return True

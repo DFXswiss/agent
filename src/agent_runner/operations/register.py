@@ -390,7 +390,7 @@ later - as every `github.update_pull_request` of the runners without ADR-983 did
 
 def parse_booking(value: object) -> dict[str, Any] | None:
     """The hub's booking order (`api/device-operations.response.json` `mac_booking`): `{booking_id}` for a release,
-    with `ends_at` and `minimum_hours` for a request; ValueError for any other form."""
+    with `ends_at`, `minimum_hours` and `holder_seq` for a request; ValueError for any other form."""
     if value is None:
         return None
     if not isinstance(value, Mapping) or not isinstance(value.get("booking_id"), str):
@@ -399,12 +399,14 @@ def parse_booking(value: object) -> dict[str, Any] | None:
         raise ValueError("decision")
     if set(value) == {"booking_id"}:
         return {"booking_id": value["booking_id"]}
-    hours, ends = value.get("minimum_hours"), value.get("ends_at")
-    if set(value) != {"booking_id", "ends_at", "minimum_hours"} or not isinstance(ends, str):
+    hours, ends, seq = value.get("minimum_hours"), value.get("ends_at"), value.get("holder_seq")
+    if set(value) != {"booking_id", "ends_at", "minimum_hours", "holder_seq"} or not isinstance(ends, str):
         raise ValueError("decision")
     if not TIME_RE.fullmatch(ends) or type(hours) is not int or not 24 <= hours <= 10080:
         raise ValueError("decision")
-    return {"booking_id": value["booking_id"], "ends_at": ends, "minimum_hours": hours}
+    if type(seq) is not int or seq < 1:
+        raise ValueError("decision")
+    return {"booking_id": value["booking_id"], "ends_at": ends, "minimum_hours": hours, "holder_seq": seq}
 
 
 def parse_decision(data: Mapping[str, object]) -> Decision:

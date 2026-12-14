@@ -3224,6 +3224,44 @@
     },
     {
       "method": "POST",
+      "path": "/v1/workgroups/{wg}/mac-booking",
+      "name": "workgroup-mac-booking-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-mac-booking-post.request.json",
+      "response": "api/workgroup-mac-booking-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1106"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/workgroups/{wg}/mac-booking/holder",
+      "name": "workgroup-mac-booking-holder",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:write"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-mac-booking-holder.request.json",
+      "response": "api/workgroup-mac-booking-holder.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1106"
+    },
+    {
+      "method": "POST",
       "path": "/v1/workgroups/{wg}/mac-booking/end",
       "name": "workgroup-mac-booking-end",
       "section": "4.5",

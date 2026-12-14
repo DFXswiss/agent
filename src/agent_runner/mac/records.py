@@ -35,7 +35,7 @@ MAC_COLUMNS = (
     " org_id::text AS org_id, wg_id::text AS wg_id, owner_id::text AS owner_id, triggered_by::text AS triggered_by,"
     " purpose, account, state, created_at, last_used_at, until, released_at, release_reason,"
     " booking_id::text AS booking_id, minimum_until, holder_session_id::text AS holder_session_id,"
-    " holder_task_id::text AS holder_task_id"
+    " holder_task_id::text AS holder_task_id, holder_seq"
 )
 
 
@@ -89,6 +89,8 @@ class Mac:
     holder_session_id: str | None = None
     """Scope `workgroup`: the session of the workgroup that holds the Mac now (None: nobody)."""
     holder_task_id: str | None = None
+    holder_seq: int = 0
+    """Scope `workgroup`: the hub's number of the last assignment carried out (0: none)."""
 
     @property
     def booked(self) -> bool:
@@ -199,8 +201,8 @@ async def allocate(db: Any, build: Callable[[Box], Mac]) -> tuple[Box, Mac] | No
             await cursor.execute(
                 "INSERT INTO runner.mac (id, box_id, scope, task_id, session_id, requested_by, org_id, wg_id,"
                 " owner_id, triggered_by, purpose, account, state, created_at, last_used_at, until, booking_id,"
-                " minimum_until, holder_session_id, holder_task_id)"
-                f" VALUES ({', '.join(['%s'] * 20)}) RETURNING {MAC_COLUMNS}",
+                " minimum_until, holder_session_id, holder_task_id, holder_seq)"
+                f" VALUES ({', '.join(['%s'] * 21)}) RETURNING {MAC_COLUMNS}",
                 (
                     mac.id,
                     chosen.id,
@@ -222,6 +224,7 @@ async def allocate(db: Any, build: Callable[[Box], Mac]) -> tuple[Box, Mac] | No
                     mac.minimum_until,
                     mac.holder_session_id,
                     mac.holder_task_id,
+                    mac.holder_seq,
                 ),
             )
             row = await cursor.fetchone()
@@ -274,17 +277,26 @@ async def held_by(db: Any, session_id: str) -> Mac | None:
 
 
 async def set_holder(
-    db: Any, mac_id: str, *, wg_id: str, session_id: str | None, task_id: str | None, at: datetime
+    db: Any,
+    mac_id: str,
+    *,
+    wg_id: str,
+    session_id: str | None,
+    task_id: str | None,
+    at: datetime,
+    seq: int | None = None,
 ) -> Mac | None:
-    """Give the assigned booked Mac to a session of its own workgroup, or to nobody (`session_id` None); None when the
-    Mac is not assigned or belongs to another workgroup - a booked Mac never goes to another workgroup (ADR-1106
-    section 3). A session that holds another booked Mac raises `mac_exists` (`mac_holder_live`)."""
+    """Give the assigned booked Mac to a session of its own workgroup, or to nobody (`session_id` None), and keep the
+    hub's number of the assignment (`seq`, unchanged when None); None when the Mac is not assigned or belongs to another
+    workgroup - a booked Mac never goes to another workgroup (ADR-1106 section 3). A session that holds another booked
+    Mac raises `mac_exists` (`mac_holder_live`)."""
     try:
         rows = await _rows(
             db,
-            "UPDATE runner.mac SET holder_session_id = %s, holder_task_id = %s, last_used_at = %s"
+            "UPDATE runner.mac SET holder_session_id = %s, holder_task_id = %s, last_used_at = %s,"
+            " holder_seq = COALESCE(%s, holder_seq)"
             f" WHERE id = %s AND scope = 'workgroup' AND wg_id = %s AND state = 'assigned' RETURNING {MAC_COLUMNS}",
-            (session_id, task_id, at, mac_id, wg_id),
+            (session_id, task_id, at, seq, mac_id, wg_id),
         )
     except psycopg.errors.UniqueViolation:
         raise RunnerError("mac_exists") from None

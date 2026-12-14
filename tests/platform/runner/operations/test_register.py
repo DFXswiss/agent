@@ -185,7 +185,7 @@ def test_an_unknown_type_with_a_well_formed_name_is_sent_as_is() -> None:
 
 
 UUID = "01930005-0000-7000-8000-000000000001"
-BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_hours": 24}
+BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_hours": 24, "holder_seq": 1}
 
 
 @pytest.mark.parametrize(
@@ -252,6 +252,9 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "accepted", "mac_booking": {**BOOKED, "ends_at": "tomorrow"}},
         {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": 23}},
         {"state": "accepted", "mac_booking": {**BOOKED, "minimum_hours": True}},
+        {"state": "accepted", "mac_booking": {key: value for key, value in BOOKED.items() if key != "holder_seq"}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": 0}},
+        {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": True}},
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:

@@ -32,6 +32,8 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import dataclasses
 import secrets
 import tempfile
 import time
@@ -49,7 +51,9 @@ from agent_runner.mac.erase import Eraser, Status
 from agent_runner.mac.records import Box, Mac
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import OperationFailed
+from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
+from agent_runner.subagents import guest_features
 from agent_runner.workvm import jobs, sync
 from agent_runner.workvm import records as workvm_records
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
@@ -98,6 +102,26 @@ PREPARE_FAILED = "The dedicated Mac could not be prepared; it is erased. Request
 OTHER_WORKGROUP = "This dedicated Mac is booked by another workgroup; nothing changed."
 BOOKED = "workgroup"
 """The scope of a Mac that carries out a workgroup's booking (ADR-1106)."""
+MEMBER_PURPOSE = "Booked for the workgroup by a member"
+"""The purpose of a Mac a member booked in the web client (no request names one)."""
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """What a booked Mac is allocated with: the booking, its end, its minimum period, the assignment's number and the
+    purpose."""
+
+    booking_id: str
+    ends: datetime
+    minimum: timedelta
+    seq: int
+    purpose: str
+
+
+def _time(value: Any) -> datetime:
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
 WAIT_REASONS = ("all_assigned", "erasing", "no_stock")
 SET_UP = (
     "set the box up, read its host key's fingerprint on the box (ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub),"
@@ -263,45 +287,28 @@ class Macs:
         booking with the session as its holder. A Mac of the booking held by another workgroup is never handed over
         (the hub is not trusted: `records.set_holder` checks the workgroup as well)."""
         booking_id = str(order["booking_id"])
-        ends = datetime.fromisoformat(str(order["ends_at"]).replace("Z", "+00:00"))
+        ends = _time(order["ends_at"])
+        seq = int(order["holder_seq"])
         started = self.deps.now()
         existing = await records.for_booking(self.deps.db, booking_id)
         if existing is not None:
             async with self._lock(existing.id):
-                return await self._take(session, existing.id, ends, started)
+                return await self._take(session, existing.id, ends, started, seq)
         if self.deps.exhausted(session.org_id):
             raise OperationFailed("credit_exhausted", message=NO_CREDIT)
         counts = await records.stock(self.deps.db)
         if sum(counts.values()) - counts["retired"] == 0:
             raise OperationFailed("workvm_unavailable", message=NO_STOCK)
-        hours = timedelta(hours=int(order["minimum_hours"]))
+        plan = _Plan(booking_id, ends, timedelta(hours=int(order["minimum_hours"])), seq, str(params["purpose"]))
+        waiting, build = self._booked_mac(session, plan, triggered_by, started)
+        box, mac = await self._wait_for_box(waiting, build)
+        return await self._prepare(box, mac, started)
+
+    def _booked_mac(
+        self, session: LocalSession, plan: _Plan, triggered_by: str | None, started: datetime
+    ) -> tuple[Mac, Callable[[Box], Mac]]:
+        """The waiting allocation of a booking with the session as its holder, and its builder for a free box."""
         mac_id = new_mac_id()
-
-        def build(box: Box) -> Mac:
-            now = self.deps.now()
-            return Mac(
-                id=mac_id,
-                box_id=box.id,
-                scope=BOOKED,
-                task_id=session.task_id,
-                session_id=None,
-                requested_by=session.id,
-                org_id=session.org_id,
-                wg_id=session.wg_id,
-                owner_id=session.owner_id,
-                triggered_by=triggered_by,
-                purpose=str(params["purpose"]),
-                account=new_account(),
-                state="assigned",
-                created_at=now,
-                last_used_at=now,
-                until=max(ends, now + hours),
-                booking_id=booking_id,
-                minimum_until=now + hours,
-                holder_session_id=session.id,
-                holder_task_id=session.task_id,
-            )
-
         waiting = Mac(
             id=mac_id,
             box_id="",
@@ -313,22 +320,69 @@ class Macs:
             wg_id=session.wg_id,
             owner_id=session.owner_id,
             triggered_by=triggered_by,
-            purpose=str(params["purpose"]),
+            purpose=plan.purpose,
             account="",
             state="waiting",
             created_at=started,
             last_used_at=started,
-            until=max(ends, started + hours),
-            booking_id=booking_id,
-            minimum_until=started + hours,
+            until=max(plan.ends, started + plan.minimum),
+            booking_id=plan.booking_id,
+            minimum_until=started + plan.minimum,
             holder_session_id=session.id,
             holder_task_id=session.task_id,
+            holder_seq=plan.seq,
         )
-        box, mac = await self._wait_for_box(waiting, build)
-        return await self._prepare(box, mac, started)
 
-    async def _take(self, session: LocalSession, mac_id: str, ends: datetime, started: datetime) -> dict[str, Any]:
-        """Hand the booking's live Mac to the session (`_booked`), under the Mac's lock."""
+        def build(box: Box) -> Mac:
+            now = self.deps.now()
+            return dataclasses.replace(
+                waiting,
+                box_id=box.id,
+                account=new_account(),
+                state="assigned",
+                created_at=now,
+                last_used_at=now,
+                until=max(plan.ends, now + plan.minimum),
+                minimum_until=now + plan.minimum,
+            )
+
+        return waiting, build
+
+    async def follow(self, entry: Mapping[str, Any]) -> None:
+        """Carry out what the device state names of a booking (ADR-1106; reconcile step `mac`): a member's booking that
+        has no box here yet gets one now if a box is free (else at the next desired state; it never waits), and a
+        holder a member assigned (`holder_seq` above the one carried out) gets the Mac. Only for a holder that is an
+        active session of the booking's workgroup on this device: the hub is not trusted with another one."""
+        holder, seq = entry.get("holder_session_id"), entry.get("holder_seq")
+        if not isinstance(holder, str) or not isinstance(seq, int):
+            return
+        async with self.deps.db.connection() as conn:
+            session = await session_records.get(conn, holder)
+        if session is None or session.state in ("stopped", "failed") or session.wg_id != entry.get("wg_id"):
+            return
+        booking_id, ends, started = str(entry["booking_id"]), _time(entry["ends_at"]), self.deps.now()
+        existing = await records.for_booking(self.deps.db, booking_id)
+        if existing is not None:
+            if seq > existing.holder_seq:
+                async with self._lock(existing.id):
+                    with contextlib.suppress(OperationFailed):  # being released or held by another workgroup
+                        await self._take(session, existing.id, ends, started, seq)
+            return
+        if self.deps.exhausted(session.org_id):
+            return
+        plan = _Plan(booking_id, ends, timedelta(hours=int(entry["minimum_hours"])), seq, MEMBER_PURPOSE)
+        _waiting, build = self._booked_mac(session, plan, None, started)
+        try:
+            found = await records.allocate(self.deps.db, build)
+        except RunnerError:
+            return  # the booking or the holder got a Mac meanwhile (a request of the session)
+        if found is not None:
+            await self._prepare(found[0], found[1], started)
+
+    async def _take(
+        self, session: LocalSession, mac_id: str, ends: datetime, started: datetime, seq: int
+    ) -> dict[str, Any]:
+        """Hand the booking's live Mac to the session (`_booked`, `follow`), under the Mac's lock."""
         existing = await records.mac(self.deps.db, mac_id)
         assert existing is not None  # rows of dedicated Macs are never deleted
         if existing.wg_id != session.wg_id:
@@ -340,7 +394,13 @@ class Macs:
         if existing.holder_session_id not in (None, session.id):
             await self._hand_over(box, existing, reason="moved")
         held = await records.set_holder(
-            self.deps.db, existing.id, wg_id=session.wg_id, session_id=session.id, task_id=session.task_id, at=started
+            self.deps.db,
+            existing.id,
+            wg_id=session.wg_id,
+            session_id=session.id,
+            task_id=session.task_id,
+            at=started,
+            seq=max(seq, existing.holder_seq),
         )
         if held is None:
             raise OperationFailed("timeout", retryable=True, message=RELEASING)
@@ -955,7 +1015,14 @@ class Macs:
         """The result of one tool call with `target: "mac"` (raises `CallFailed` for a tool error). Vault items reach
         only work and test VMs (ADR-904 stage S1c): a dedicated Mac runs no job helper that masks them (`NO_VAULT`)."""
         if tool == "workvm_status":
-            return await self.status(session)
+            found = await self.status(session)
+            booked = found["mac"] is not None and found["mac"]["scope"] == BOOKED
+            if booked and not await guest_features.current_guest(
+                self.deps.db, session.vm_id, guest_features.MAC_BOOKING
+            ):
+                # a guest before ADR-1106 knows no scope `workgroup` and would refuse the whole answer
+                found = {**found, "mac": {**found["mac"], "scope": "task"}}
+            return found
         if arguments.get("vault"):
             raise CallFailed("params_invalid", NO_VAULT)
         if arguments.get("ssh_keys"):

@@ -7,7 +7,7 @@
   "properties": {
     "booking": {
       "type": "object",
-      "description": "a booking of a dedicated Mac by the workgroup (ADR-1106)",
+      "description": "a booking of a dedicated Mac by the workgroup (ADR-1106); booked_by: the member who booked it in the web client, null when an agent's mac.request booked it",
       "properties": {
         "booking_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -23,6 +23,16 @@
         },
         "device_id": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "booked_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "minimum_hours": {
           "type": "integer",
@@ -83,6 +93,16 @@
               "task_id": {
                 "$ref": "../common.json#/$defs/uuid"
               },
+              "assigned_by": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "assigned_at": {
                 "$ref": "../common.json#/$defs/time"
               },
@@ -115,6 +135,7 @@
             "required": [
               "session_id",
               "task_id",
+              "assigned_by",
               "assigned_at",
               "unassigned_at",
               "reason"
@@ -129,6 +150,7 @@
         "booking_id",
         "state",
         "device_id",
+        "booked_by",
         "minimum_hours",
         "created_at",
         "started_at",

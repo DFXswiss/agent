@@ -17,9 +17,7 @@
   recorded by the extension `agent_hub.consumption.outbox` for the USD equivalent. `runtime_ms` may not exceed the
   interval `to - from`, the interval may not be longer than one hour (`MAX_INTERVAL`), and `to` may not lie after the
   receive time by more than the clock skew allowance; an item that breaks one of them is refused (`request_invalid`)
-  before the extension records anything. A dedicated Mac (`vm_kind` `mac`) costs the Mac hour of the list
-  (`prices.mac_charge`, derived from the package price); of an item inside the minimum period of a workgroup's booking
-  only the part after it is charged (`agent_hub.billing.mac.uncovered_ms`, ADR-1106 section 4), and nothing when none.
+  before the extension records anything.
 
 Each charge is one row of `hub.charge` (unique per device, `origin_seq` and `part`: an outbox replay runs no handler,
 and the key refuses a second row should one ever run twice; an item that books several rows - the split of a
@@ -46,7 +44,8 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.agents.store import acting_user
-from agent_hub.billing import credit, fx, mac, prices
+from agent_hub.billing import credit, fx, prices
+from agent_hub.billing import mac as booked_mac
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -222,6 +221,8 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     too_long = end - start > MAX_INTERVAL
     if body.runtime_ms > (end - start) / timedelta(milliseconds=1) or too_long or end > item.now + SKEW:
         raise HubError("request_invalid")
+    if booked_mac.charged_as_booking(item, ids, body):
+        return  # a Mac of a workgroup's booking (ADR-1106): `agent_hub.billing.mac`
     if not platform_device(item):
         # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
         return
@@ -230,20 +231,8 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     if version is None:
         return
     size = "session" if body.vm_kind == "session" else body.size
-    runtime_ms, booking = body.runtime_ms, None
-    if body.vm_kind == "mac":
-        # ADR-1106 section 4: the minimum period of a booking is charged once, at its start (`agent_hub.billing.mac`)
-        runtime_ms, booking = mac.uncovered_ms(
-            item.connection, ids[1], item.device, start=start, end=end, runtime_ms=body.runtime_ms
-        )
-        if runtime_ms == 0:
-            return
-        amount = prices.mac_charge(version.prices, runtime_ms)
-    else:
-        amount = prices.runtime_charge(version.prices, size, runtime_ms)
-    quantity: dict[str, Any] = {"runtime_ms": runtime_ms, "vm_kind": body.vm_kind, "size": size, "vm_id": body.vm_id}
-    if booking is not None:
-        quantity["booking_id"] = str(booking)
+    amount = prices.runtime_charge(version.prices, size, body.runtime_ms)
+    quantity = {"runtime_ms": body.runtime_ms, "vm_kind": body.vm_kind, "size": size, "vm_id": body.vm_id}
     book(
         item,
         ids,
@@ -252,7 +241,7 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
         amount=amount,
         version=version.version,
         quantity=quantity,
-        count=runtime_ms,
+        count=body.runtime_ms,
         triggered_by=body.triggered_by,
     )
 

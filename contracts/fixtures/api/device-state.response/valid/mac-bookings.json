@@ -100,7 +100,18 @@
       "wg_id": "0193000a-0000-7000-8000-0000000000c6",
       "minimum_until": "2026-12-15T10:00:00.000Z",
       "ends_at": "2026-12-16T10:00:00.000Z",
-      "holder_session_id": null
+      "holder_session_id": null,
+      "minimum_hours": 24,
+      "holder_seq": null
+    },
+    {
+      "booking_id": "0193000a-0000-7000-8000-0000000000c5",
+      "wg_id": "0193000a-0000-7000-8000-0000000000c6",
+      "minimum_until": "2026-12-15T10:00:00.000Z",
+      "ends_at": "2026-12-16T10:00:00.000Z",
+      "holder_session_id": "0193000a-0000-7000-8000-0000000000c3",
+      "minimum_hours": 48,
+      "holder_seq": 3
     }
   ]
 }

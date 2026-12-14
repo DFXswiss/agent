@@ -1,11 +1,17 @@
 """Reconcile step `mac` (order 46, after the work VMs; ADR-325 section 5, ADR-1106 section 3): on every desired state of
 the hub the Macs of the tasks it names closed are released (`task_closed`) and those of organizations whose credit is
 used up on a platform device (`credit_exhausted`; a booked Mac only after its minimum period, which is paid). The hub is
-untrusted: it can only make the device give up a Mac early.
+untrusted: it can only make the device give up a Mac early, and give a booked Mac only to an active session of the
+booking's workgroup on this device.
 
-While the desired state carries `mac_bookings` (the hub decides bookings, ADR-1106), a booked Mac ends at its
-booking's `ends_at` there - also earlier than its own `until`, when a member ended the booking -, never before the end
-of its minimum period; a booked Mac whose booking the section no longer lists ends once its minimum period passed.
+While the desired state carries `mac_bookings` (the hub decides bookings, ADR-1106):
+
+- every entry is carried out (`Macs.follow`): a member's booking that has no box here yet gets a free one for its
+  holder, and a holder a member assigned gets the Mac (its `holder_seq` above the one carried out);
+- a booked Mac ends at its booking's `ends_at` there - also earlier than its own `until`, when a member ended the
+  booking -, never before the end of its minimum period; a booked Mac whose booking the section no longer lists ends
+  once its minimum period passed.
+
 Entries that are not well formed are ignored."""
 
 from __future__ import annotations
@@ -21,25 +27,32 @@ from agent_runner.registry import ReconcileStep
 from agent_runner.workvm.reconcile import closed_tasks
 
 FIELD = "mac_bookings"
+ENTRY = {"booking_id": str, "wg_id": str, "ends_at": str, "minimum_hours": int}
+"""The fields an entry needs to be carried out (`holder_session_id` and `holder_seq` may be null)."""
+
+
+def entries(desired: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """The well-formed entries of the section `mac_bookings` (none without the section)."""
+    section = desired.get(FIELD)
+    found: list[Mapping[str, Any]] = []
+    for item in section if isinstance(section, list) else []:
+        if isinstance(item, Mapping) and all(isinstance(item.get(name), kind) for name, kind in ENTRY.items()):
+            try:
+                datetime.fromisoformat(str(item["ends_at"]).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            found.append(item)
+    return found
 
 
 def booking_ends(desired: Mapping[str, Any]) -> dict[str, datetime] | None:
     """`booking_id` -> `ends_at` of the section `mac_bookings`; None when the desired state has no such section."""
-    section = desired.get(FIELD)
-    if not isinstance(section, list):
+    if not isinstance(desired.get(FIELD), list):
         return None
-    found: dict[str, datetime] = {}
-    for item in section:
-        if not isinstance(item, Mapping):
-            continue
-        booking, ends = item.get("booking_id"), item.get("ends_at")
-        if not isinstance(booking, str) or not isinstance(ends, str):
-            continue
-        try:
-            found[booking] = datetime.fromisoformat(ends.replace("Z", "+00:00"))
-        except ValueError:
-            continue
-    return found
+    return {
+        str(item["booking_id"]): datetime.fromisoformat(str(item["ends_at"]).replace("Z", "+00:00"))
+        for item in entries(desired)
+    }
 
 
 async def step(run: Run) -> None:
@@ -56,6 +69,8 @@ async def step(run: Run) -> None:
     ends = booking_ends(run.desired)
     if ends is None:
         return
+    for entry in entries(run.desired):
+        await macs.follow(entry)
     for mac in await records.live(macs.deps.db, "assigned"):
         if mac.booking_id is None or mac.minimum_until is None:
             continue

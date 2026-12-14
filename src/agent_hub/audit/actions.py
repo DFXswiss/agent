@@ -98,6 +98,8 @@ AUDIT_ACTIONS = frozenset(
         "host.release",
         "read.me.host",
         "workgroup.auto_merge",
+        "mac_booking.book",
+        "mac_booking.assign",
         "mac_booking.end",
         "workgroup.agent_default",
         "pr.auto_merge_setting",

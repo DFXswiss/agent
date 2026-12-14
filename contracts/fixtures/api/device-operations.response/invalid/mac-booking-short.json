@@ -3,6 +3,7 @@
   "mac_booking": {
     "booking_id": "0193000a-0000-7000-8000-0000000000c1",
     "ends_at": "2026-12-15T10:00:00.000Z",
-    "minimum_hours": 1
+    "minimum_hours": 1,
+    "holder_seq": 1
   }
 }

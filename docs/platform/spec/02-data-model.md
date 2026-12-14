@@ -927,11 +927,13 @@ The history triggers `issue_type_history`, `topic_type_history`, `task_key_histo
     The same `usage` item also writes `token_usage` (ADR-896 §8), a different job: per five-minute slot and person by access kind, its slot clamped to the receive time only, its history before its migration only the subscription-served requests without value - so `cost_hour` keeps its own token rows (ADR-1010, Alternatives considered).
     Read by the cost monitoring (03-api.md §4.11b)
 - Table: `mac_booking`
-  - Columns: `id` PK, `org_id`, `wg_id`, `device_id` uuid, `operation_id` uuid UNIQUE, `state` CHECK in (`pending`,`active`,`ended`,`void`), `minimum_hours` int (24–10080), `created_at`, `started_at` NULL, `minimum_until`, `ends_at` (≥ `minimum_until`), `ended_at` NULL, `ended_by` uuid NULL, `minimum_charged` bool;
+  - Columns: `id` PK, `org_id`, `wg_id`, `device_id` uuid, `operation_id` uuid UNIQUE NULL (the `mac.request` that booked it), `booked_by` uuid NULL (the member who booked it; exactly one of the two),
+    `state` CHECK in (`pending`,`active`,`ended`,`void`), `minimum_hours` int (24–10080), `created_at`, `started_at` NULL, `minimum_until`, `ends_at` (≥ `minimum_until`), `ended_at` NULL, `ended_by` uuid NULL, `minimum_charged` bool;
     one live booking per workgroup (`mac_booking_live`); writer: select, insert, update (no delete, E-66; the history of `state`, `minimum_until`, `ends_at`, `ended_at`, `ended_by` is kept)
   - Notes: a dedicated Mac booked by a workgroup for at least 24 hours (ADR-1106, hub migration `20261214091252_mac_booking`, `agent_hub.macbooking.store`)
 - Table: `mac_booking_holder`
-  - Columns: `operation_id` PK (the `mac.request` that took the Mac), `booking_id` FK, `seq` int (UNIQUE with `booking_id`), `session_id`, `task_id` uuid, `assigned_at`, `unassigned_at` NULL, `reason` CHECK in (`moved`,`released`,`ended`) NULL, `release_operation_id` uuid UNIQUE NULL; at most one open row per booking; writer: select, insert, update (no delete, E-66)
+  - Columns: `id` PK, `booking_id` FK, `seq` int (UNIQUE with `booking_id`; the runner carries out only a higher one), `session_id`, `task_id` uuid, `operation_id` uuid UNIQUE NULL (the `mac.request` that took the Mac), `assigned_by` uuid NULL (the member who gave it; exactly one of the two),
+    `assigned_at`, `unassigned_at` NULL, `reason` CHECK in (`moved`,`released`,`ended`) NULL, `release_operation_id` uuid UNIQUE NULL; at most one open row per booking; writer: select, insert, update (no delete, E-66)
   - Notes: the sessions of the workgroup that held the booked Mac, in order (ADR-1106 §3)
 - Table: `quota_snapshot`
   - Columns: (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id`

@@ -1759,7 +1759,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-85](../KONZEPT.md#e-85)
   - Rule (short): A whole Mac mini is booked by a workgroup for at least 24 hours (Apple's macOS licence, section 3A(ii)) and charged for at least 24 hours to its organization; inside the booking one session of the workgroup holds it and any other session of the workgroup takes it at any time, without a new minimum and without an erase; it never goes to another workgroup during the booking.
   - Status: teilweise
-  - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_runner.mac.manager`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`); open: a web page of the booking and the placement of the workgroup's sessions on the box's controller
+  - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_hub.scheduler.load`, `agent_runner.mac.manager`, `web/src/ui/screens/wg-settings/MacBookingSection.tsx`, `agent-platform wg mac-booking`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`).
+    Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

@@ -10,9 +10,9 @@ registration decides as before and the runner orders a Mac per task or session (
   another device is `rejected` with `workvm_unavailable` - the box is steered by the runner of the device whose stock
   holds it, so only a session on that device can work on it.
 - `order` (after an accepted decision is written): for `mac.request` the workgroup's live booking, taken by the session
-  (`store.take`), or a new one (`store.book`): `{booking_id, ends_at, minimum_hours}`; for `mac.release` of the
-  session that holds the booked Mac `{booking_id}` (`store.release`), else none. The answer names it as `mac_booking`;
-  the runner carries it out (`agent_runner.mac.manager.Macs.request`, `.release`).
+  (`store.take`), or a new one (`store.book`): `{booking_id, ends_at, minimum_hours, holder_seq}`; for `mac.release` of
+  the session that holds the booked Mac `{booking_id}` (`store.release`), else none. The answer names it as
+  `mac_booking`; the runner carries it out (`agent_runner.mac.manager.Macs.request`, `.release`).
 - `replayed`: a repeated registration answers the order its first registration wrote, from the stored rows.
 """
 
@@ -61,12 +61,19 @@ def refusal(connection: Connection, session: store.Session, operation_type: str,
     return ELSEWHERE if booking is not None and booking.device_id != session.device_id else None
 
 
-def _request_answer(booking: store.Booking) -> dict[str, Any]:
+def _request_answer(connection: Connection, booking: store.Booking, seq: int) -> dict[str, Any]:
     return {
         "booking_id": str(booking.id),
         "ends_at": format_time(booking.ends_at),
         "minimum_hours": booking.minimum_hours,
+        "holder_seq": seq,
     }
+
+
+def _holder_seq(connection: Connection, booking: store.Booking) -> int:
+    found = store.holder(connection, booking.id)
+    assert found is not None  # the request just assigned it
+    return found.seq
 
 
 def order(
@@ -87,8 +94,10 @@ def order(
     minutes = DEFAULT_MINUTES if facts is None or facts.duration_minutes is None else facts.duration_minutes
     duration = timedelta(minutes=minutes)
     if booking is None:
-        return _request_answer(store.book(connection, session, operation, duration, now))
-    return _request_answer(store.take(connection, booking, session, operation=operation, duration=duration, now=now))
+        booked = store.book(connection, session, duration=duration, now=now, operation=operation)
+    else:
+        booked = store.take(connection, booking, session, operation=operation, duration=duration, now=now)
+    return _request_answer(connection, booked, _holder_seq(connection, booked))
 
 
 def replayed(connection: Connection, operation_type: str, operation: UUID) -> dict[str, Any] | None:
@@ -97,5 +106,7 @@ def replayed(connection: Connection, operation_type: str, operation: UUID) -> di
         released = store.released_by(connection, operation)
         return None if released is None else {"booking_id": str(released)}
     held = store.holder_of_operation(connection, operation)
-    found = None if held is None else store.by_id(connection, held[0])
-    return None if found is None else _request_answer(found)
+    if held is None:
+        return None
+    found = store.by_id(connection, store.booking_of_holder(connection, held.id))
+    return None if found is None else _request_answer(connection, found, held.seq)

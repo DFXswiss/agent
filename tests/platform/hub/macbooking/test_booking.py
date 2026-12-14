@@ -5,7 +5,7 @@ the switch, the runner's feature and billing, and the device-state section."""
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -19,22 +19,36 @@ from agent_hub.device.access import DeviceView
 from agent_hub.device.state import OMIT, StateRequest
 from agent_hub.features import MAC_BOOKING, Switches
 from agent_hub.macbooking import device_state, registration, store
+from agent_hub.scheduler import load
 from tests.platform.hub.billing.support import Bill, price_list
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 
-PACKAGES = {"per_hour": {"default": 1.44}, "per_package_hour": 0.072, "mac_packages": 12, "mac_minimum_hours": 24}
-"""The price list of ADR-1085 with the minimum of ADR-1106: the Mac hour is 12 x 0.072 = 0.864 USD."""
+SIZES = {"per_hour": {"default": 1.44, "mac": 0.864}}
+"""A price list of the size form: the Mac hour is 0.864 USD, as the package form of ADR-1085 makes it (12 x 0.072)."""
 MINIMUM = 20_736_000
 """24 Mac hours at 0.864 USD, in micro-USD (20.736 USD)."""
 HOUR = 864_000
 """One Mac hour, in micro-USD."""
 
 
+@dataclass(frozen=True)
+class Packages:
+    """A price list of the package form of ADR-1085 as `agent_hub.billing.mac` reads it (by the fields' names)."""
+
+    per_package_hour: Decimal = Decimal("0.072")
+    mac_packages: int = 12
+    mac_minimum_hours: int = 0
+
+    def hourly(self, size: str) -> Decimal:
+        raise AssertionError(size)  # the package form never reads the size form
+
+
 def announce(bill: Bill, device: Actor | None = None) -> None:
     bill.execute(
-        "UPDATE hub.device SET features = array_append(features, 'mac.booking') WHERE id = %s",
+        "UPDATE hub.device SET features = array_append(features, 'mac.booking'),"
+        " capacity = capacity || '{\"macs_total\": 2}'::jsonb WHERE id = %s",
         (device or bill.device).id,
     )
 
@@ -43,7 +57,7 @@ def scene(bill: Bill, *, prices: bool = True, platform: bool = True) -> None:
     if platform:
         bill.platform()
     if prices:
-        bill.add_prices(price_list(runtime=PACKAGES))
+        bill.add_prices(price_list(runtime=SIZES))
     announce(bill)
 
 
@@ -99,7 +113,8 @@ def test_the_first_request_books_the_mac_for_the_workgroup(bill: Bill, ops: Ops)
     operation, answer = ask(ops, session, 60)
     order = answer["mac_booking"]
     assert answer["state"] == "accepted"
-    assert set(order) == {"booking_id", "ends_at", "minimum_hours"}
+    assert set(order) == {"booking_id", "ends_at", "minimum_hours", "holder_seq"}
+    assert order["holder_seq"] == 1
     # the request asked for one hour; the booking lasts its minimum period of 24 hours
     assert (order["minimum_hours"], order["ends_at"]) == (24, format_time(now + timedelta(hours=24)))
     assert bookings(bill) == [("pending", 24, False, False, None)]
@@ -193,6 +208,7 @@ def test_a_move_between_sessions_of_the_workgroup_needs_no_new_minimum(bill: Bil
     moved_op, moved = ask(ops, second, 60)
     ops.finish(moved_op)
     assert moved["mac_booking"]["booking_id"] == booked["mac_booking"]["booking_id"]
+    assert (booked["mac_booking"]["holder_seq"], moved["mac_booking"]["holder_seq"]) == (1, 2)
     # no new minimum period and no new end: one hour from now lies before the end of the first minimum
     assert bill.rows("SELECT minimum_until, ends_at FROM hub.mac_booking") == before
     assert moved["mac_booking"]["ends_at"] == format_time(before[0][1])
@@ -243,7 +259,7 @@ def test_a_booked_mac_never_goes_to_another_workgroup(bill: Bill, ops: Ops) -> N
         with pytest.raises(store.OtherWorkgroup):
             store.take(connection, booking, foreign, operation=UUID(new_id()), duration=timedelta(hours=1), now=now)
         with pytest.raises(store.OtherWorkgroup):
-            store._assign(connection, booking, foreign, UUID(new_id()), now)
+            store._assign(connection, booking, foreign, now, operation=None, user=UUID(new_id()))
         # the other workgroup sees no booking and gets one of its own, never this one
         assert store.live(connection, foreign.wg_id, now) is None
         own = registration.order(
@@ -384,8 +400,10 @@ def test_the_device_state_lists_the_live_bookings_of_its_stock(bill: Bill, ops: 
     [listed] = bill.meter.state(bill.device)["mac_bookings"]
     assert listed["booking_id"] == answer["mac_booking"]["booking_id"]
     assert (listed["wg_id"], listed["holder_session_id"]) == (bill.meter.desk.wg, session)
+    assert (listed["minimum_hours"], listed["holder_seq"]) == (24, 1)
     ops.decide(session, "mac.release")
-    assert bill.meter.state(bill.device)["mac_bookings"][0]["holder_session_id"] is None
+    released = bill.meter.state(bill.device)["mac_bookings"][0]
+    assert (released["holder_session_id"], released["holder_seq"]) == (None, None)
     assert bill.meter.state(bill.scene.other_device)["mac_bookings"] == []
     bill.hub.clock.advance(25 * 3600)
     assert bill.meter.state(bill.device)["mac_bookings"] == []
@@ -423,7 +441,7 @@ def test_members_read_the_booking_and_end_it_only_after_the_minimum(bill: Bill, 
     wg = bill.meter.desk.wg
     path = f"/v1/workgroups/{wg}/mac-booking"
     writer, reader = bill.scene.writer.browser, bill.scene.reader.browser
-    assert writer.get(path).json() == {"booking": None}
+    assert writer.get(path).json()["booking"] is None
     _task, session = bill.meter.session()
     operation, answer = ask(ops, session)
     ops.finish(operation)
@@ -442,7 +460,7 @@ def test_members_read_the_booking_and_end_it_only_after_the_minimum(bill: Bill, 
     ended = writer.post(f"{path}/end", json={"booking_id": booking_id})
     assert ended.status_code == 200, ended.text
     assert (ended.json()["booking"]["state"], ended.json()["booking"]["ended_by"]) == ("ended", bill.scene.writer.id)
-    assert writer.get(path).json() == {"booking": None}
+    assert writer.get(path).json()["booking"] is None
     assert writer.post(f"{path}/end", json={"booking_id": booking_id}).status_code == 404
     [(detail,)] = bill.rows("SELECT detail FROM hub.audit WHERE action = 'mac_booking.end'")
     assert detail["booking_id"] == booking_id
@@ -466,32 +484,158 @@ def test_licence_minimum_without_a_price_list(bill: Bill) -> None:
         assert store.minimum_hours(connection, datetime(2026, 12, 14, tzinfo=UTC)) == 24
 
 
-def test_the_mac_hour_is_derived_from_the_package_price() -> None:
-    packages = prices.parse(price_list(runtime=PACKAGES))
-    assert (packages.mac_hourly(), packages.minimum_hours()) == (Decimal("0.864"), 24)
-    assert prices.mac_minimum_charge(packages) == MINIMUM
-    assert prices.mac_charge(packages, 3_600_000) == HOUR
-    # a list stored before prices the Mac by its size, and its minimum is the licence minimum
-    older = prices.parse(price_list(runtime={"per_hour": {"mac": 1.44, "default": 1.44}}))
-    assert (older.mac_hourly(), older.minimum_hours()) == (Decimal("1.44"), 24)
-    assert prices.parse(price_list(runtime={**PACKAGES, "mac_minimum_hours": 48})).minimum_hours() == 48
+def test_the_mac_hour_comes_from_the_price_list() -> None:
+    # the package form of ADR-1085: the hour is the product of the package price and the Mac's packages
+    assert (mac.mac_hourly(Packages()), mac.minimum_hours(Packages())) == (Decimal("0.864"), 24)
+    assert mac.mac_charge(Packages(), 24 * mac.HOUR) == MINIMUM
+    assert mac.mac_charge(Packages(), mac.HOUR) == HOUR
+    # a longer minimum of the list counts, a shorter one never undercuts the licence minimum
+    assert mac.minimum_hours(Packages(mac_minimum_hours=48)) == 48
+    assert mac.minimum_hours(Packages(mac_minimum_hours=1)) == 24
+    # the size form, also every list stored before: the Mac's size price
+    sized = prices.parse(price_list(runtime=SIZES))
+    assert (mac.mac_hourly(sized), mac.minimum_hours(sized), mac.mac_charge(sized, mac.HOUR)) == (
+        Decimal("0.864"),
+        24,
+        HOUR,
+    )
+    assert mac.mac_hourly(prices.parse(price_list(runtime={"per_hour": {"default": 1.44}}))) == Decimal("1.44")
 
 
-@pytest.mark.parametrize(
-    ("change", "message"),
-    [
-        ({"mac_minimum_hours": 23}, "runtime.mac_minimum_hours must be a whole number from 24 to 10080"),
-        ({"mac_minimum_hours": 24.5}, "runtime.mac_minimum_hours must be a whole number from 24 to 10080"),
-        ({"mac_minimum_hours": True}, "runtime.mac_minimum_hours must be a whole number from 24 to 10080"),
-        ({"mac_packages": 0}, "runtime.mac_packages must be a whole number from 1 to 64"),
-        ({"per_package_hour": -1}, "runtime.per_package_hour must be a number from 0 to 1000"),
-        ({"per_day": 1}, "runtime has the unknown key per_day"),
-    ],
-)
-def test_the_price_list_refuses_a_wrong_mac_key(change: Json, message: str) -> None:
-    with pytest.raises(prices.PriceListInvalid) as caught:
-        prices.parse(price_list(runtime={**PACKAGES, **change}))
-    assert str(caught.value) == message
+def member_scene(bill: Bill) -> tuple[str, str, str]:
+    """A workgroup on a platform device that carries bookings, with a price list; its path, a session and its task."""
+    scene(bill)
+    task, session = bill.meter.session()
+    return f"/v1/workgroups/{bill.meter.desk.wg}/mac-booking", session, task
+
+
+def test_a_member_books_the_mac_for_an_agent(bill: Bill) -> None:
+    path, session, _task = member_scene(bill)
+    writer, reader = bill.scene.writer.browser, bill.scene.reader.browser
+    found = reader.get(path).json()
+    assert (found["booking"], found["hours"]) == (None, {"minimum": 24, "maximum": 168})
+    assert (found["mac_hour_micro_usd"], found["minimum_charge_micro_usd"]) == (HOUR, MINIMUM)
+    [agent] = found["agents"]
+    assert (agent["session_id"], agent["takes_mac"], agent["subagent"]) == (session, True, False)
+    # the hours are at least the minimum period and at most a week
+    for hours in (23, 169):
+        wrong = writer.post(path, json={"session_id": session, "hours": hours}, extensions={"contract": False})
+        assert wrong.status_code == 400
+    assert reader.post(path, json={"session_id": session, "hours": 24}).status_code == 403
+    assert writer.post(path, json={"session_id": new_id(), "hours": 24}).status_code == 400
+    now = bill.hub.clock()
+    booked = writer.post(path, json={"session_id": session, "hours": 48})
+    assert booked.status_code == 200, booked.text
+    booking = booked.json()["booking"]
+    assert (booking["state"], booking["booked_by"], booking["minimum_hours"]) == ("pending", bill.scene.writer.id, 24)
+    assert booking["ends_at"] == format_time(now + timedelta(hours=48))
+    assert [(holder["session_id"], holder["assigned_by"]) for holder in booking["holders"]] == [
+        (session, bill.scene.writer.id)
+    ]
+    again = writer.post(path, json={"session_id": session, "hours": 24})
+    assert (again.status_code, again.json()["detail"]) == (409, {"reason": "exists"})
+    [(detail,)] = bill.rows("SELECT detail FROM hub.audit WHERE action = 'mac_booking.book'")
+    assert (detail["session_id"], detail["hours"]) == (session, 48)
+    # the device books a box at its next desired state, for that agent
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert (listed["booking_id"], listed["holder_session_id"], listed["holder_seq"]) == (
+        booking["booking_id"],
+        session,
+        1,
+    )
+
+
+def test_a_member_booking_starts_and_is_charged_with_the_first_runtime_of_its_mac(bill: Bill) -> None:
+    path, session, _task = member_scene(bill)
+    writer = bill.scene.writer.browser
+    assert writer.post(path, json={"session_id": session, "hours": 24}).status_code == 200
+    assert bookings(bill) == [("pending", 24, False, False, None)]
+    # a runtime item of another kind starts nothing
+    bill.hub.clock.advance(600)
+    assert bill.runtime(session, 600_000) == ("ok", None)
+    assert bookings(bill)[0][0] == "pending"
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000) == ("ok", None)
+    assert bookings(bill) == [("active", 24, True, True, None)]
+    [(amount, quantity)] = charges(bill)[-1:]
+    assert (amount, quantity["minimum"]) == (MINIMUM, True)
+    # charged to the agent the member booked it for (a person only where ADR-082 attributes one)
+    [(charged_session,)] = bill.rows("SELECT session_id::text FROM hub.charge WHERE quantity ? 'minimum'")
+    assert charged_session == session
+    # the minimum period runs from the start, not from the booking
+    [(started, minimum_until)] = bill.rows("SELECT started_at, minimum_until FROM hub.mac_booking")
+    assert minimum_until - started == timedelta(hours=24)
+    # the next item inside the minimum period costs nothing more
+    bill.hub.clock.advance(3600)
+    assert mac_item(bill, session, 3_600_000) == ("ok", None)
+    assert [amount for amount, quantity in charges(bill) if quantity.get("vm_kind") == "mac"] == [MINIMUM]
+
+
+def test_a_member_gives_the_mac_to_another_agent_of_the_device(bill: Bill, ops: Ops) -> None:
+    path, first, _task = member_scene(bill)
+    _task_b, second = bill.meter.session()
+    other = bill.scene.other_device
+    announce(bill, other)
+    _task_c, elsewhere = bill.meter.session(device=other)
+    writer, reader = bill.scene.writer.browser, bill.scene.reader.browser
+    booking_id = writer.post(path, json={"session_id": first, "hours": 24}).json()["booking"]["booking_id"]
+    found = reader.get(path).json()
+    takes = {agent["session_id"]: agent["takes_mac"] for agent in found["agents"]}
+    assert takes == {first: True, second: True, elsewhere: False}
+    holder = f"{path}/holder"
+    assert reader.put(holder, json={"booking_id": booking_id, "session_id": second}).status_code == 403
+    assert writer.put(holder, json={"booking_id": new_id(), "session_id": second}).status_code == 404
+    refused = writer.put(holder, json={"booking_id": booking_id, "session_id": elsewhere})
+    assert (refused.status_code, refused.json()["detail"]) == (409, {"reason": "other_device"})
+    moved = writer.put(holder, json={"booking_id": booking_id, "session_id": second})
+    assert moved.status_code == 200, moved.text
+    assert [(h["session_id"], h["reason"]) for h in moved.json()["booking"]["holders"]] == [
+        (first, "moved"),
+        (second, None),
+    ]
+    # the same agent again changes nothing but is audited like every write
+    same = writer.put(holder, json={"booking_id": booking_id, "session_id": second})
+    assert len(same.json()["booking"]["holders"]) == 2
+    assert len(bill.rows("SELECT 1 FROM hub.audit WHERE action = 'mac_booking.assign'")) == 2
+    [listed] = bill.meter.state(bill.device)["mac_bookings"]
+    assert (listed["holder_session_id"], listed["holder_seq"]) == (second, 2)
+    # an agent's own mac.request takes it back with the next number
+    _operation, taken = ask(ops, first)
+    assert (taken["mac_booking"]["booking_id"], taken["mac_booking"]["holder_seq"]) == (booking_id, 3)
+
+
+def test_a_member_books_only_on_a_device_that_carries_bookings(bill: Bill) -> None:
+    bill.platform()
+    bill.add_prices(price_list(runtime=SIZES))
+    _task, session = bill.meter.session()
+    path = f"/v1/workgroups/{bill.meter.desk.wg}/mac-booking"
+    writer = bill.scene.writer.browser
+    assert writer.get(path).json()["agents"][0]["takes_mac"] is False
+    refused = writer.post(path, json={"session_id": session, "hours": 24})
+    assert (refused.status_code, refused.json()["detail"]) == (409, {"reason": "no_mac"})
+    assert bookings(bill) == []
+
+
+def test_the_scheduler_prefers_the_device_of_the_workgroups_booking(bill: Bill, ops: Ops) -> None:
+    scene(bill)
+    _task, session = bill.meter.session()
+    wg = bill.meter.desk.wg
+    now = bill.hub.clock()
+    with bill.hub.pool.connection() as connection:
+        assert store.device_of_live(connection, wg, now) is None
+        before = load.inputs(connection, wg, now, 3600)
+    ask(ops, session)
+    with bill.hub.pool.connection() as connection:
+        assert store.device_of_live(connection, wg, now) == bill.device.id
+        assert store.device_of_live(connection, new_id(), now) is None
+        assert store.device_of_live(connection, wg, now + timedelta(days=2)) is None
+        after = load.inputs(connection, wg, now, 3600)
+        # an operator's chosen device stays the preference
+        chosen = load.inputs(connection, wg, now, 3600, pin=load.Pin(bill.scene.other_device.id, None))
+    assert bill.device.id in {candidate.device_id for candidate in after.candidates}
+    assert before.preferred is None
+    assert after.preferred == bill.device.id
+    assert chosen.preferred != bill.device.id
 
 
 def test_an_empty_interval_carries_no_mac_runtime(bill: Bill, ops: Ops) -> None:

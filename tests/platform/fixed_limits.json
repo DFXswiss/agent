@@ -337,8 +337,6 @@
   },
   "src/agent_hub/billing/prices.py": {
    "MAX_FACTOR": "integer",
-   "MAX_MAC_PACKAGES": "integer",
-   "MAX_MINIMUM_HOURS": "integer",
    "MAX_MODELS": "answer",
    "MAX_NOTE": "size",
    "MAX_PRICE": "integer"
@@ -2070,6 +2068,9 @@
   "src/agent_runner/crypto/central_credential.py": {
    "MAX_CT_BYTES": "size",
    "MAX_RECIPIENTS": "answer"
+  },
+  "src/agent_hub/macbooking/routes.py": {
+   "MAX_HOURS": "setting"
   }
  },
  "slices": {
@@ -2225,7 +2226,11 @@
    "self.pointers[:32]": "answer"
   }
  },
- "sql": {},
+ "sql": {
+  "src/agent_hub/macbooking/store.py": {
+   "LIMIT 200": "answer"
+  }
+ },
  "contracts": {
   "contracts/api/device-loki-query.request.json": {
    "/properties/attempt/maximum": "retry"
@@ -2334,7 +2339,8 @@
    "/oneOf/0/properties/workspace_copy/properties/memory_mib/maximum": "integer"
   },
   "contracts/api/device-operations.response.json": {
-   "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting"
+   "/oneOf/0/properties/mac_booking/oneOf/0/properties/minimum_hours/maximum": "setting",
+   "/oneOf/0/properties/mac_booking/oneOf/0/properties/holder_seq/maximum": "integer"
   },
   "contracts/api/workgroup-mac-booking-end.response.json": {
    "/properties/booking/properties/holders/maxItems": "answer",
@@ -2342,7 +2348,13 @@
   },
   "contracts/api/workgroup-mac-booking.response.json": {
    "/properties/booking/anyOf/0/properties/holders/maxItems": "answer",
-   "/properties/booking/anyOf/0/properties/minimum_hours/maximum": "setting"
+   "/properties/booking/anyOf/0/properties/minimum_hours/maximum": "setting",
+   "/properties/agents/items/properties/task_number/anyOf/0/maximum": "integer",
+   "/properties/agents/maxItems": "answer",
+   "/properties/hours/properties/maximum/maximum": "setting",
+   "/properties/hours/properties/minimum/maximum": "setting",
+   "/properties/mac_hour_micro_usd/anyOf/0/maximum": "integer",
+   "/properties/minimum_charge_micro_usd/anyOf/0/maximum": "integer"
   },
   "contracts/api/device-outbox.request.json": {
    "/properties/items/maxItems": "answer"
@@ -2430,7 +2442,9 @@
    "/oneOf/1/properties/central/properties/relay/properties/sessions/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/disabled_tools/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/models_allowed/maxItems": "answer",
-   "/oneOf/1/properties/sessions/items/properties/program/properties/permitted_kinds/maxItems": "answer"
+   "/oneOf/1/properties/sessions/items/properties/program/properties/permitted_kinds/maxItems": "answer",
+   "/oneOf/1/properties/mac_bookings/items/properties/holder_seq/anyOf/0/maximum": "integer",
+   "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
@@ -3980,6 +3994,32 @@
   "contracts/guest/session-context-export.request.json": {
    "/properties/trees/maxItems": "answer",
    "/properties/trees/items/properties/files/maxProperties": "answer"
+  },
+  "contracts/api/workgroup-mac-booking-holder.response.json": {
+   "/properties/agents/items/properties/task_number/anyOf/0/maximum": "integer",
+   "/properties/agents/maxItems": "answer",
+   "/properties/booking/anyOf/0/properties/holders/maxItems": "answer",
+   "/properties/booking/anyOf/0/properties/minimum_hours/maximum": "setting",
+   "/properties/hours/properties/maximum/maximum": "setting",
+   "/properties/hours/properties/minimum/maximum": "setting",
+   "/properties/mac_hour_micro_usd/anyOf/0/maximum": "integer",
+   "/properties/minimum_charge_micro_usd/anyOf/0/maximum": "integer"
+  },
+  "contracts/api/workgroup-mac-booking-post.request.json": {
+   "/properties/hours/maximum": "setting"
+  },
+  "contracts/api/workgroup-mac-booking-post.response.json": {
+   "/properties/agents/items/properties/task_number/anyOf/0/maximum": "integer",
+   "/properties/agents/maxItems": "answer",
+   "/properties/booking/anyOf/0/properties/holders/maxItems": "answer",
+   "/properties/booking/anyOf/0/properties/minimum_hours/maximum": "setting",
+   "/properties/hours/properties/maximum/maximum": "setting",
+   "/properties/hours/properties/minimum/maximum": "setting",
+   "/properties/mac_hour_micro_usd/anyOf/0/maximum": "integer",
+   "/properties/minimum_charge_micro_usd/anyOf/0/maximum": "integer"
+  },
+  "contracts/audit/mac_booking.book.json": {
+   "/properties/hours/maximum": "setting"
   }
  }
 }
