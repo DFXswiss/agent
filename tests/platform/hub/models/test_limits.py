@@ -729,6 +729,10 @@ def test_a_stale_token_of_an_older_order_does_not_confirm_a_block(keys: Keys) ->
     _wait(keys, 600)
     assert _observe(keys, second, "401", seq=1, device=keys.issuer) == ("ok", None)
     assert _held(keys, record)[-1] == ("blocked", None, None)
+    # a new order of the second session after its block is not the one it was refused under
+    assert _decide(keys, second, _wait(keys, 30)) is not None
+    [(newest,)] = keys.rows("SELECT max(decided_at) FROM hub.access_decision WHERE session_id = %s", second)
+    assert newest > ended
     # it is no confirmed block: the next reading ends it
     fetched = _wait(keys, 60)
     _record_reading(keys, record, fetched)
