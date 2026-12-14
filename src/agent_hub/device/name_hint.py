@@ -17,6 +17,8 @@ from urllib.parse import unquote
 
 import psycopg
 
+from agent_hub import vm_size
+
 Connection = psycopg.Connection[Any]
 HEADER = "agent-device-name"
 NAME_MAX = 100
@@ -40,9 +42,13 @@ def parse_name(value: str | None) -> str | None:
 
 
 def record_name(connection: Connection, device_id: object, name: str | None) -> None:
-    """Keep the newest proposal of a device (nothing changes without one)."""
+    """Keep the newest proposal of a device (nothing changes without one). The first name a device ever reports also
+    decides its class once, when it has none yet (ADR-1085 D15, `agent_hub.vm_size.class_of_name`: the class of the
+    chip the name names, NULL for none): enrolment carries no hardware name, so this is the class of a new device. A
+    later name never changes the class; the operator sets another one (`agent_hub.platform.vm_class`)."""
     if name is not None:
         connection.execute(
-            "UPDATE hub.device SET name_hint = %s WHERE id = %s AND name_hint IS DISTINCT FROM %s",
-            (name, device_id, name),
+            "UPDATE hub.device SET vm_class = CASE WHEN name_hint IS NULL AND vm_class IS NULL THEN %s ELSE vm_class"
+            " END, name_hint = %s WHERE id = %s AND name_hint IS DISTINCT FROM %s",
+            (vm_size.class_of_name(name), name, device_id, name),
         )

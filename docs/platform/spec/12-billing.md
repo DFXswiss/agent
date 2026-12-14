@@ -34,7 +34,7 @@ field says USD.
     "models": {"deepseek/deepseek-v4.1-flash-1017": {"input": 0.15, "output": 0.6, "cache_read": 0.003, "cache_write": 0.15}},
     "default": {"input": 4.0, "output": 20.0, "cache_read": 0.2, "cache_write": 5.0}
   },
-  "runtime": {"per_hour": {"session": 0.2, "standard": 0.2, "large": 0.4, "xlarge": 0.8, "default": 0.8}},
+  "runtime": {"per_package_hour": 0.072, "mac_packages": 12, "mac_minimum_hours": 24},
   "note": "free text"
 }
 ```
@@ -44,30 +44,54 @@ field says USD.
   Thinking tokens are part of
   `output_tokens` and have no own price.
   A model without entry uses `default`.
-- Runtime prices are USD per VM hour (≥ 0, at most 1000) per size; `session` is the workgroup VM, `standard`, `large`,
-  `xlarge` the work VM sizes, `mac` the hour of a dedicated Mac (ADR-325); an unknown size uses `default`.
+- Runtime prices are USD per hour (≥ 0, at most 1000), in exactly one of two forms.
+- The package form (rule E-84, [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) D11): a Lima VM of class M6 is 1, 2, 4, 8 or 12 packages of 1 CPU core, 2 GiB RAM and 15 GiB disk (the size table of M6 in `contracts/vm/packages.json`, owner decision of 2026-12-14).
+  It costs 0.072 USD per core and hour, every kind alike (session, work, test, browser, subagent and CI VMs); the disk has no price of its own.
+  On class M6 a VM of 12 cores is to get all the memory its device makes available to VMs (`device_budget` in the table; the runner gives it 24 GiB until that is built, ADR-1085 "What stays open") and is billed as 12 packages.
+  `per_package_hour` is keyed by device class (`{"M6": 0.072}`; a bare number is the price of M6, as written before the classes) and names only a class sold.
+  A Lima VM of a platform device is charged unless the device's stored class is not sold: one of class M5 (the operator's own workspace devices) is never charged, while its reserved capacity is still recorded for the USD equivalent; one of a device without a class is charged as before the classes.
+  `mac_packages` the package hours one hour of a dedicated Mac (ADR-325, a whole Mac mini) costs, so its price is derived and never a second number (12 packages: what a VM of 12 packages costs).
+  `mac_minimum_hours` (optional, 0 to 744, 0 when absent) the hours a dedicated Mac costs at least; the minimum charge is derived as well (24 h × 0.864 = 20.736 USD) and shown by the public offers (`03-api.md` §4.1).
+  The first Mac `runtime` item of an assignment (the task's latest succeeded `mac.request` up to the item's end) books the minimum once (a `runtime` charge with `mac_request` and `mac_minimum_hours`), and the share of every Mac item inside those hours after the assignment is covered by it; only Mac time beyond them is charged (`agent_hub.billing.outbox.mac_minimum`).
+  A Mac of a workgroup's booking (ADR-1106) is charged by its booking only: the runtime handler hands its items to `agent_hub.billing.mac.charged_as_booking` before this minimum is asked, so a booked Mac never pays two minimums (test `test_a_booked_mac_is_never_charged_a_second_minimum_by_the_package_list`).
+  `per_hour` (also `per_hour.mac`) belongs to the size form only, so a list of the package form that names it is refused.
+  The packages of a VM are its cores; a VM of an older size with more RAM than twice its cores counts max(cores, ⌈memory_mib / 2048⌉), and an item of an older runner that names only its size counts the capacity that size had (`standard` 4, `large` 8, `xlarge` 16, a session VM 4).
+- The size form of the lists stored before (`per_hour` per size: `session` the workgroup VM, `standard`, `large`, `xlarge` the work VM sizes, `mac`, and `default` for an unknown size) stays valid and is charged as before.
+  An item of a runner of the packages names no size; under the size form it takes the smallest old size with at least its cores (`standard` up to 4, `large` up to 8, `xlarge` up to 12).
+- A list with both forms (a key of the package form next to `per_hour`), with only one of the two keys of the package form, or with neither form is refused (`price_list_invalid`).
 - Unknown keys are refused (`price_list_invalid`), so a typo never silently prices 0.
 - Token charge = round_half_even(Σ count_k × price_k × factor) micro-USD (USD per Mtok = micro-USD per token).
-  Runtime charge = round_half_even(runtime_ms × per_hour / 3.6) micro-USD.
+  Runtime charge = round_half_even(runtime_ms × hourly price / 3.6) micro-USD; under the package form the hourly price of a Lima VM is packages × `per_package_hour`, that of a dedicated Mac `mac_packages` × `per_package_hour`.
+- The list of the packages is `docs/platform/billing/price-list-2026-12-14.json`: 0.072 USD per package hour, a dedicated Mac at 12 packages (0.864 USD per hour) and at least 24 hours (20.736 USD), tokens and factors unchanged.
+  The price (ADR-1085 D11): a Mac mini M6 (CHF 1299 = USD 1511.78 at 1.1638) and a year of electricity (613.2 kWh at CHF 0.265 = CHF 162.50 = USD 189.12) cost USD 1700.89; over the 26280 package-hours of a year at 25 % utilisation that is 0.0647, divided by 0.9 for the 10 % referral 0.0719, rounded up to 0.072 (check: 26280 × 0.072 × 0.9 = 1702.94).
+  It names no `valid_from`: no hub puts it in force, which stays a separate order.
+- Real cost and computed cost stay apart (owner decision of 2026-12-14): not charged never means not computed.
+  The real cost is the charge against the credit above (an M6 Lima VM: packages × `per_package_hour`; a dedicated Mac: `mac_packages` × `per_package_hour`; an M5 Lima VM and every org device: 0).
+  The computed cost is the USD equivalent at the market prices (`hub.market_price`, ADR-477 section 7) that `agent_hub.consumption.outbox` records for every valid `runtime` item of every device, class and VM kind, charged or not.
+  A VM no session held consumes all the same: its `runtime` item names its bearer (`bearer_kind`, `contracts/outbox/objects.json` `body_runtime`), and the hub records it by that bearer in `hub.unheld_cost_hour` with its USD equivalent and charges nothing.
+  The bearers are `workgroup` with `wg_id` (its VM idle before its stop), `device` with `device_id` (the pushing device: the warm pool) and `mac` with `mac_id` (a dedicated Mac between tasks); `session` with `session_id` is the default of an older runner.
+  An item that names no capacity still records one: the capacity of its former size, the largest for an unknown size, and for a workgroup VM 4 cores, 8 GiB and 20 GiB; a part it leaves out follows from its cores and the class of the device.
+  At the market prices of 2026-12-02 one M6 package hour computes to about 0.0311 USD (vCPU 0.0229 + 2 GiB RAM 0.0061 + 15 GiB disk 0.0021) against its price 0.072; an M5 VM computes by the RAM and disk of its row of the M5 table (16 cores and 48 GiB about 0.514 USD per hour before disk), never charged; a Mac hour to 0.65 USD against 0.864.
 - Version in force at time t: the row of `hub.price_list` with the greatest `valid_from` ≤ t (ties: highest version).
 - `price-list add` refuses a list without an entry for a model the hub's model catalog offers through DFX access
   (`access.platform.allowed`, `access.subscription.allowed`), so a DFX model is never priced by `default` by accident.
 
 ## 3. Data (hub, migration 0014)
 - Table: `hub.price_list` [AO]
-  - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `body` jsonb, `created_at`
+  - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `document` jsonb, `created_at`
   - Notes: append-only
 - Table: `hub.credit_account`
   - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now()
   - Notes: balance may be negative
 - Table: `hub.credit_entry` [AO]
-  - Columns: `id` bigserial PK, `org_id`, `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`; the last two: section 11), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
+  - Columns: PK (`org_id` uuid, `n` integer ≥ 1, numbered per org), `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
   - Notes: history of credits
+  - Kinds `purchase` and `referral`: section 11
 - Table: `hub.charge` [AO]
-  - Columns: `id` bigserial PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + size + vm_id)
+  - Columns: `id` uuid PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + vm_id with size under a list of the size form, packages under one of the package form)
   - Notes: UNIQUE (`device_id`, `origin_seq`); indexes (`org_id`,`at`), (`task_id`), (`session_id`)
 - Table: `hub.charge_pending`
-  - Columns: `charge_id` bigint PK, `org_id`, `amount_micro_usd`
+  - Columns: `charge_id` uuid PK, `org_id`, `amount_micro_usd`
   - Notes: charges not yet settled into the balance
 - Table: `hub.charge_daily`
   - Columns: PK (`org_id`,`day`,`wg_id`,`device_id`,`kind`), `amount_micro_usd`, `quantity` bigint (tokens or runtime ms)
@@ -92,7 +116,7 @@ has no account).
   them the hub uses the session's `model_id`, DFX access = `model_access = platform` or (`model_access` unknown and
   `cost_basis = provider`), and its receive time.
 - Work and test VMs (KOR-43, ADR-080 §4): `workvm/billing_vms.py:VMS` gives every `running` work VM and run VM to the
-  meter as `vm_kind` `work` with its size (`standard`, `large`, `xlarge` of the price list); a task VM is split evenly
+  meter as `vm_kind` `work` with its cores, RAM and disk (an older runner: its size name); a task VM is split evenly
   between the task's sessions in a holding state on the device (its requester when none holds it), a session VM and
   a run VM go to their session.
   A stopped VM (paused session) costs nothing.
@@ -104,10 +128,10 @@ has no account).
   `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac
   goes to its session.
   The erase of a box afterwards is device overhead and not billed.
-- Browser VMs (KOR-44, ADR-085 §2): a browser VM (scope `browser`) is billed like a run VM – `vm_kind` `work`, size
-  `standard`, to its session – through the same extension point; without credit no browser opens and an open one is
+- Browser VMs (KOR-44, ADR-085 §2): a browser VM (scope `browser`) is billed like a run VM – `vm_kind` `work`, 4
+  packages, to its session – through the same extension point; without credit no browser opens and an open one is
   closed (`credit_exhausted`).
-- `runtime` (new): `{session_id, vm_id, vm_kind: "session"|"work", size, from, to, runtime_ms}` with `0 < runtime_ms ≤
+- `runtime` (new): `{session_id, vm_id, vm_kind: "session"|"work", size?, from, to, runtime_ms}` with `0 < runtime_ms ≤
   to − from` (ms), `runtime_ms ≤ 3 600 000` and `to − from ≤` one hour (ADR-1010 §4), `to` at most 300 s after the
   receive time.
   Scope: a session of an
@@ -118,6 +142,7 @@ has no account).
   From `billing.api` 2 (ADR-477 §7) the item carries the VM's `cpus`, `memory_mib` and `disk_gib` (none for a Mac),
   the meter runs on every device kind also while no price list is in force, and the hub records every item's reserved
   capacity in `reservation_counter` for the USD equivalent at market prices; the charge stays as above.
+  From `billing.api` 3 (the VM packages) the hub takes an item without `size`: a runner of the packages names the capacity only, and an item with neither `size` nor `cpus` is refused (`request_invalid`).
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
   unknown fields).
   The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
@@ -156,21 +181,23 @@ has no account).
   organization gets `disabled: true`; a device that leaves the organization or is removed gets `revoke: true`.
 
 ## 5. Device state (`GET /v1/device/state`)
-`billing`: `{"api": 1, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
+`billing`: `{"api": 3, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
 release; `active` = a price list is in force; `orgs` lists every organization with a workgroup assigned to the device.
 When an org's `exhausted` changes the hub sends `reconcile {}` to the devices assigned to it.
 
 ## 6. Hub API
 - `GET /v1/orgs/{org}/billing` (browser, `org:member`; read log `read.org.billing`):
   `{currency, balance_micro_usd, exhausted, billing_active, price_list: {version, valid_from, body, customer} | null,
-  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor, referral?: {invite_ids}}] (newest 100; `referral` only on an entry of kind `referral`, section 11), days: [{day,
+  credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor, referral?: {invite_ids}}] (newest 100), days: [{day,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 UTC days), workgroups: [{wg_id,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 days), credits_truncated?:
   true}` (`credits_truncated` when older credit entries exist, ADR-086 section 2).
+  `referral` is present only on a credit entry of kind `referral` (section 11).
   `customer` is computed by the hub
   from the list in force: `{tokens: [{model, input_usd_per_million, output_usd_per_million}], hourly: [{size,
-  usd_per_hour}]}` - per model of the list, in the order of its document, the purchase price times the factor
+  usd_per_hour}], per_package_hour?, mac_usd_per_hour?, mac_packages?}` - per model of the list, in the order of its document, the purchase price times the factor
   `platform`; per VM size the hourly price, without `default`.
+  Under a list of the package form `hourly` is empty, `per_package_hour` is the price per package (1 core, 2 GiB RAM, 15 GiB disk) and hour, `mac_packages` the package hours one hour of a dedicated Mac costs and `mac_usd_per_hour` that hour's price, computed by the hub.
   The clients show it and compute no price themselves.
 - Every consumption row of these answers (a day, a workgroup, a task, a session, a person) names `total_micro_usd`,
   its token plus its runtime charges, computed by the hub.
@@ -209,7 +236,8 @@ sessions on own access there are never touched.
 ## 8. Operator
 - `agent-hub billing price-list add --file F [--valid-from ISO] [--confirm]` (valid_from ≥ now; default now; names
   the orgs that would be exhausted and refuses without `--confirm` while there are any) and `price-list show`.
-- `agent-hub billing credit (--org ID | --all-orgs) (--add USD | --set USD | --purchase USD) --reason TEXT` (audit `credit.changed`); `--purchase` records credit one organization paid for (section 11).
+- `agent-hub billing credit (--org ID | --all-orgs) (--add USD | --set USD | --purchase USD) --reason TEXT` (audit `credit.changed`).
+  `--purchase` records credit one organization paid for (section 11).
 - `agent-hub billing show [--org ID]` (balances, exhausted, price version).
 - Setting `AGENT_HUB_BILLING_START_CREDIT_USD` (decimal ≥ 0, default 0): balance of a new account.
 - Direct database path: see ADR-062 §5 and the runbook `docs/platform/runbooks/credit.md`.

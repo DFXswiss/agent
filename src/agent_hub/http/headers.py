@@ -2,8 +2,8 @@
 
 The outermost hub middleware: it sets the headers on every response (API, errors, static files, the SPA page),
 replacing any value a route set, adds `Cache-Control: no-store` to API responses that set no caching and the hub's own
-time to every API response (`Server-Timing`, 06-web.md section 12.2a), and answers
-`503 unavailable` (never exception text) when anything below fails before a response started.
+time to every API response to a signed-in caller of a route that needs one (`Server-Timing`, 06-web.md section
+12.2a), and answers `503 unavailable` (never exception text) when anything below fails before a response started.
 """
 
 from __future__ import annotations
@@ -13,7 +13,9 @@ import time
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from agent_hub.auth.keys import Principal
 from agent_hub.errors import INTERNAL_ERROR, error_bytes
+from agent_hub.http.context import PRINCIPAL_KEY, ROUTE_AUTH_KEY
 
 LOG = logging.getLogger("agent_hub.http")
 CSP = (
@@ -35,10 +37,30 @@ SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 _NAMES = frozenset(name for name, _ in SECURITY_HEADERS)
 API_PREFIX = "/v1/"
 SERVER_TIMING = b"server-timing"
-"""The hub's own time of an API answer, from the request's arrival at this middleware until its response starts
-(06-web.md section 12.2a): the browser shows it beside the network time of the request (`PerformanceResourceTiming.
-serverTiming`, the developer tools), so a slow page tells the hub's share from the network's. Same origin only: no
-`Timing-Allow-Origin`."""
+"""The hub's own time of an API answer to a signed-in caller of a route that needs one (`signed_in`), from the
+request's arrival at this middleware until its response starts (06-web.md section 12.2a): the browser shows it beside
+the network time of the request (`PerformanceResourceTiming.serverTiming`, the developer tools), so a slow page tells
+the hub's share from the network's. Same origin only: no `Timing-Allow-Origin`."""
+
+
+SIGNED_ROUTES = frozenset({"browser", "device", "agent", "root"})
+"""The authentication classes of the routes that need a signed caller (`agent_hub.http.routing.Auth`); `anon`,
+`anon_or_browser` and `device_enroll` are open to an anonymous caller."""
+
+
+def signed_in(scope: Scope) -> bool:
+    """Whether the answer goes to a signed-in caller of a route that needs one: the pipeline authenticated a caller
+    other than an anonymous one (`PRINCIPAL_KEY`) and the matched route's class is one of `SIGNED_ROUTES`
+    (`ROUTE_AUTH_KEY`). Only such an answer names the hub's time. Every answer of a route open to anonymous callers -
+    the configuration, the sign-in and recovery ceremonies, the invite lookup, also to a signed caller - and an error
+    before the authentication never does, so its time stays in the noise of the network (ADR-563: an unknown handle
+    answers in the timing class of a real one)."""
+    principal = scope.get(PRINCIPAL_KEY)
+    return (
+        isinstance(principal, Principal)
+        and principal.kind != "anonymous"
+        and scope.get(ROUTE_AUTH_KEY) in SIGNED_ROUTES
+    )
 
 
 def server_timing(seconds: float) -> tuple[bytes, bytes]:
@@ -85,7 +107,8 @@ class SecurityHeaders:
                     headers.append((b"cache-control", b"no-store"))
                 if api:
                     headers = [(name, value) for name, value in headers if name.lower() != SERVER_TIMING]
-                    headers.append(server_timing(time.perf_counter() - begun))
+                    if signed_in(scope):
+                        headers.append(server_timing(time.perf_counter() - begun))
                 message = {**message, "headers": [*headers, *SECURITY_HEADERS]}
             await send(message)
 

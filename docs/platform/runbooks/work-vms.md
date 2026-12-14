@@ -67,7 +67,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    It creates:
    - the APFS volume of the slot homes (quota `q`) and its `/etc/fstab` entry by volume UUID, so it hangs at
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
-   - the slot accounts `<prefix>wvm00 …` and their group: as many standard work VMs as the device's admission could
+   - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 4 cores as the device's admission could
      admit - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (ADR-059 addendum 4, amended
      2026-12-03);
    - the `limactl` wrapper and the sudoers rule;
@@ -139,7 +139,12 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    It refuses (`name=lima_config`) when `lima/` or `_config`
    is a symbolic link; remove the link by hand and run it again.
 
-Sizing: a standard work VM holds 8 GiB RAM and up to 50 GiB disk, `large` 16 GiB/100 GiB.
+Sizing: a work VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 (every request names N as `cpus`, or a resource declaration does).
+`AGENT_RUNNER_WORKVM_MAX_CPUS` (1-12, default 8) caps the cores of one work VM on the device.
+An older device configuration with `AGENT_RUNNER_WORKVM_MAX_SIZE` keeps starting (translated: `standard` 4, `large` 8, `xlarge` 12) and logs `runner.config_translated` at every start: rename the setting to `AGENT_RUNNER_WORKVM_MAX_CPUS` in the device configuration.
+`AGENT_RUNNER_VM_CPUS` / `AGENT_RUNNER_VM_MEMORY_MIB` become `AGENT_RUNNER_VM_POOL_CPUS` the same way when cores and RAM are one row of a class table.
+Otherwise (for example 12 cores with 8 GiB) the runner still starts with a pool of 4 cores and logs `runner.config_size_replaced` at every start: set `AGENT_RUNNER_VM_POOL_CPUS` and remove the two former settings.
+`AGENT_RUNNER_VM_DISK_GIB` is no longer read (`runner.config_ignored`): every VM has 15 GiB disk per core, and a golden built from now on has the disk of one package, which each clone grows.
 Work VMs share the RAM
 budget with the workgroup VMs through the device's one admission (05-runner.md §3.8): the kind with the fewest active
 instances goes first (sessions or work VMs; `agent-runner status`: `runner.status.admission`), and idle work VMs are

@@ -41,11 +41,12 @@ from agent_runner.host import cli_program
 from agent_runner.metrics.device import lima_home
 from agent_runner.registry import TaskSpec
 from agent_runner.sync.runtime import runtime
-from agent_runner.vm import lima, records, room
+from agent_runner.vm import device_class, lima, records, room
 from agent_runner.vm.capacity import (
     NO_USAGE,
     Usage,
     disk_free_mib,
+    disk_total_gib,
     fresh_used_mib,
     measured_used_mib,
     physical_memory_mib,
@@ -129,6 +130,7 @@ def build_manager(context: Any) -> VmManager:
         admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),
+        disk_total_gib=functools.partial(disk_total_gib, home),
         measured_used_mib=measured_used_mib,
         measured_now_mib=fresh_used_mib,
         host_load=HostLoad().measure,
@@ -224,4 +226,4 @@ async def run_idle(context: Any) -> None:
         await sleep(HEALTH_INTERVAL_S)
 
 
-TASKS = [TaskSpec("vm-pool", run_pool), TaskSpec("vm-idle", run_idle)]
+TASKS = [TaskSpec("vm-pool", run_pool), TaskSpec("vm-idle", run_idle), TaskSpec("vm-class", device_class.run)]

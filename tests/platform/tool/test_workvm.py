@@ -230,6 +230,32 @@ def test_contract_checks_of_the_bodies() -> None:
         assert workvm.parse_run({**measured, **bad}) is None, bad
 
 
+def test_the_size_of_the_vm_packages_and_the_old_names_as_history() -> None:
+    """VM packages (owner rule of 2026-12-14): a state written since names its cores, memory and disk and no size
+    name; one written before keeps its old size name (history); a size name that never existed is refused."""
+    packaged = {k: v for k, v in state_body(cpus=12, memory_mib=24576, disk_gib=200).items() if k != "size"}
+    assert workvm.parse_state(packaged) == packaged
+    for name in ("standard", "large", "xlarge"):
+        assert workvm.parse_state(state_body(size=name)) is not None, name
+    for wrong in ("session", "huge", 4):
+        assert workvm.parse_state(state_body(size=wrong)) is None, wrong
+    declared = {"cpus": 8, "memory_mib": 16384, "disk_gib": None, "sources": ["ci.sh:2"]}
+    new = {"declared": declared, "reason": "declared", "message": "Declared in ci.sh:2.", "cpus": 8}
+    new |= {"memory_mib": 16384, "disk_gib": 100}
+    old = {"declared": None, "reason": "not_declared", "message": "No declaration.", "size": "standard"}
+    for resources in (new, old):
+        assert workvm.parse_run({**run_body(), "resources": resources}) is not None, resources
+    for resources in (
+        {k: v for k, v in new.items() if k != "cpus"} | {"memory_mib": 16384},
+        {**new, "cpus": 13},
+        {**new, "cpus": 0},
+        {**old, "size": "session"},
+        {k: v for k, v in old.items() if k != "size"},
+    ):
+        body = {**run_body(), "resources": resources}
+        assert workvm.parse_run(body) is None, resources
+
+
 def test_panel_and_runtime_rules() -> None:
     newer = state_body("wvm-0000000a", started_at=at(10), state="deleted", reason="released", runtime_ms=5000)
     older = state_body("wvm-0000000b", started_at=at(60), state="deleted", reason=None, runtime_ms=1000)

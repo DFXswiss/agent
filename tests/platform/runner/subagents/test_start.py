@@ -256,7 +256,8 @@ def test_a_stalled_child_is_set_up_again_on_its_requested_model(rig: Rig) -> Non
         for child in (flash, plain):
             stored = await found.stored(child)
             assert stored.state == "agent_starting"
-            entries.append(wire(replace(desired_of(senv, stored), model_id_pref=task_model, model_required=True)))
+            listed = replace(desired_of(senv, stored), vm_cpus=4, model_id_pref=task_model, model_required=True)
+            entries.append(wire(listed))  # the hub's entry names the size of the workgroup's VMs (`vm_cpus`)
         senv.desired = {"sessions": entries}  # the hub lists both children with the task's model
         service = SessionService(senv)
         restarts: list[Desired] = []

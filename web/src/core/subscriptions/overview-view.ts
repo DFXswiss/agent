@@ -1,7 +1,7 @@
 // How the landing page of "My subscriptions" presents the hub's figures (`summary.ts`, ADR-091) as a calm page
 // (ADR-796): every subscription once in the hub's order "least free first", what one says in a word about whether it
-// can be used, and the figures the page opens with. Only presentation: every share, count and time is the hub's; the
-// one thing the browser counts is how many subscriptions ask their owner to act, which only it knows (their status).
+// can be used, and the figures the page opens with. Only presentation: every share, count and time is the hub's, also
+// which subscriptions ask their owner to act (`waiting`, the hub's `owner_requests`).
 import { asksOwner, type SubscriptionRow, unverifiable } from './subscriptions';
 import { type Entry, type Section, sorted, type Variant } from './summary';
 
@@ -10,16 +10,35 @@ export function leastFreeFirst(entries: ReadonlyMap<string, Entry>, variant: Var
   return sorted(entries, [...entries.keys()], 'least-free', variant.orders);
 }
 
+/** The subscriptions that ask their owner to act, the least free first (`leastFreeFirst`): the entries of the page
+ *  whose key the hub names in `asking` (`Summary.asking`, its `owner_requests`) – a key of a record the page has not
+ *  listed (yet) is left out, as `entries` leaves it out. The figure "Action needed" counts them and the list "Waiting for
+ *  your login or check" shows them. An older hub names none (`asking` null): then the entries whose status asks
+ *  (`asksOwner`). */
+export function waiting(
+  entries: ReadonlyMap<string, Entry>,
+  variant: Variant,
+  asking: readonly string[] | null,
+): Entry[] {
+  const named = asking === null ? null : new Set(asking);
+  return leastFreeFirst(entries, variant).filter((entry) =>
+    named === null ? asksOwner(entry.row.status) : named.has(entry.account.key),
+  );
+}
+
 /**
- * What a subscription says about its use in one word: `unverifiable` (never usable, ADR-082 section 9.14), `view`
- * (only to look at: never "usable", it shows what is left), `needs` (no figure, and it needs a login, a check or the
- * platform's renewal), `no-data` or `not-measured` (no figure otherwise: with counted windows, or none yet), else
- * `usable` or `unusable` by the hub's figure.
+ * What a subscription says about its use in one word: `unverifiable` (never usable, ADR-082 section 9.14), `needs`
+ * (it asks its owner for a login or a check – by its status (the hub's `need`; a token file's from its
+ * readability), also with a figure: one the provider refused has the figure 0 % until a new login, the own
+ * subscription only once it has a reading –, or it has no figure and the platform renews its login), `view` (only to
+ * look at: never "usable", it shows what is left), `no-data` or `not-measured` (no figure otherwise: with counted
+ * windows, or none yet), else `usable` or `unusable` by the hub's figure.
  */
 export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'not-measured' | 'usable' | 'unusable';
 
 export function rowState({ row, account }: Entry): RowState {
   if (unverifiable(row)) return 'unverifiable';
+  if (asksOwner(row.status)) return 'needs';
   if (account.figure === null) {
     if (row.need !== null) return 'needs';
     return account.factors.length > 0 ? 'no-data' : 'not-measured';
@@ -44,17 +63,21 @@ export interface OverviewCounts {
   readonly workspace: Section | null;
   /** How many subscriptions are only to look at. */
   readonly view: number;
-  /** How many ask their owner to act (a login or a check for humans). */
+  /** How many ask their owner to act (a login or a check for humans): the entries of `waiting`. */
   readonly asking: number;
 }
 
-export function overviewCounts(entries: ReadonlyMap<string, Entry>, variant: Variant): OverviewCounts {
+export function overviewCounts(
+  entries: ReadonlyMap<string, Entry>,
+  variant: Variant,
+  asking: readonly string[] | null,
+): OverviewCounts {
   const listed = (section: Section) => section.parts.filter((part) => entries.has(part.key)).length;
   const view = variant.sections.find((section) => section.category === 'view');
   return {
     all: entries.size,
     workspace: variant.sections.find((section) => section.category === 'workspace') ?? null,
     view: view === undefined ? 0 : listed(view),
-    asking: [...entries.values()].filter((entry) => asksOwner(entry.row.status)).length,
+    asking: waiting(entries, variant, asking).length,
   };
 }

@@ -834,7 +834,7 @@ def test_the_total_deadline_ends_a_slow_answer(app: GitHubApp, github: GitHub, m
 
     async def slow(_: httpx.Request) -> httpx.Response:
         await asyncio.sleep(5)
-        return ok(rate())  # pragma: no cover - the deadline ends it first
+        return ok(rate())
 
     github.token()
     github.queue("/graphql", slow)

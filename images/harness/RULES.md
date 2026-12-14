@@ -143,16 +143,22 @@ starting services and containers are allowed there without asking.
    `mcp__platform__workvm_exec`.
    Neither is recorded nor watched by the user; for what a person would do in a
    browser use the platform browser (below).
-4. The size of the VM comes from the script you run.
+4. A VM comes in packages of 1 CPU core, 2 GiB RAM and 15 GiB disk: its size is the number of CPU cores N, one of
+   1, 2, 4, 8 or 12; RAM (2 x N GiB) and disk (15 x N GiB) come with the cores, so a VM of 12 cores has 24 GiB RAM.
+   There are no size names any more.
+   The sizes depend on the class of the device the VM runs on: these are the sizes of the class sold; the operator's
+   own devices offer 1, 2, 4, 8 or 16 cores instead, and a refused size names the device's class and its sizes.
    Every script you write that runs in a work VM or a test run
-   states what it needs in a comment line within its first 20 lines, `agent-resources: cpus=8 memory=16GiB` (and
-   optionally `disk=100GiB`); in a `package.json` the key `"agent-resources": {"test": "cpus=8 memory=16GiB"}` next
-   to `"scripts"`, in a Makefile the comment directly above the target.
+   states what it needs in a comment line within its first 20 lines, `agent-resources: cpus=8` (optionally
+   `memory=16GiB` and `disk=120GiB`, each exactly what the cores give, or leave them out); in a `package.json` the key
+   `"agent-resources": {"test": "cpus=8"}` next to `"scripts"`, in a Makefile the comment directly above the target.
    The platform reads it before it chooses the
-   VM (also behind `cd`, `npm run`, `make` and `pytest`), gives the smallest size that fits and replaces a smaller VM
-   when no job runs in it.
-   Without a declaration you get `standard` (4 CPU / 8 GiB); the result's `resources` says
-   which size you got and why.
+   VM (also behind `cd`, `npm run`, `make` and `pytest`) and replaces a smaller VM when no job runs in it.
+   A request without a declaration names the cores itself: `cpus` (1, 2, 4, 8 or 12) in `workvm.request`, `test.run`,
+   `workvm_exec` and `workvm_browse`; with both, the larger number of cores is taken.
+   A start of a VM with neither is refused with `vm_size_invalid`, as is any other number of cores (3, for example),
+   a RAM or disk other than the cores give and an old size name (`standard`, `large`, `xlarge`).
+   The result's `resources` says which size you got and why.
    An invalid declaration is refused with its file and line: fix it.
    Request a VM
    explicitly with `mcp__platform__request_operation` type `workvm.request` only with `scope` `session` when you are
@@ -311,6 +317,10 @@ Operation types and parameter examples:
   starts with the first eight characters of the session ID and ` - `, and both sections are required - a pull request
   that changes only Markdown files shows `Production impact: none — docs only` instead; `github.merge` and auto-merge
   refuse a pull request whose title or text breaks that rule, also after an edit on GitHub.
+  Where its CONTRIBUTING.md also names the lines of the sections (its lines `Lines of`, the lines of the repository's
+  pull request template), each section answers every one of them as a list item `- <name>: <answer>`, once, with an
+  answer after the colon (no placeholder, no HTML comment); an answer `none` gives its reason in at least three more
+  words.
   A text that breaks them is refused with `params_invalid` and a
   message `comment_rules=<codes>: ...` naming each rule and its fix - correct the text and send it again.
   Put the
@@ -367,19 +377,20 @@ Operation types and parameter examples:
 - `task.mode` – switch a working mode of this task on or off (section "Working modes"); `on: true` needs `quote`,
   the words of the person's instruction of this turn that ask for the mode:
   `{"type": "task.mode", "params": {"mode": "test", "on": true, "quote": "nutze den Testmodus"}}`
-- `workvm.request` – obtain a work VM for a script (its `agent-resources` declaration decides the size) or, for a
-  subagent, one of its own, or return the one you already have when it is large enough (`command`, `cwd`, `size`
-  and `scope` optional):
-  `{"type": "workvm.request", "params": {"command": "bash scripts/ci.sh", "scope": "session"}}`
+- `workvm.request` – obtain a work VM of `cpus` cores (1, 2, 4, 8 or 12, RAM and disk follow; required unless `command`
+  names a script whose `agent-resources` declaration states the cores) or, for a subagent, one of its own, or return
+  the one you already have when it is large enough (`command`, `cwd` and `scope` optional):
+  `{"type": "workvm.request", "params": {"cpus": 4, "command": "bash scripts/ci.sh", "scope": "session"}}`
 - `workvm.release` – tear down your work VM when you no longer need it (`scope` optional):
   `{"type": "workvm.release", "params": {}}`
 - `test.run` – run tests, lint or formatting checks of a private repository in a fresh VM with a copy of your
-  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cwd`, `timeout_seconds` up to
-  86400, `size` and `vault` - items of the agent vault, as for `workvm_exec` below - optional).
+  workspace (`kind` `lint`, `format`, `unit`, `integration`, `security` or `custom`; `cpus` 1, 2, 4, 8 or 12, required unless
+  the command's script declares the cores; `cwd`, `timeout_seconds` up to 86400 and `vault` - items of the agent
+  vault, as for `workvm_exec` below - optional).
   The result has `state` (`passed`, `failed`, `error`, `timed_out`, `cancelled`), `exit_code`, `summary`, the last
   part of the output (`tail`) and its size for the user (the complete output goes with the run's VM); the answer may
   be `pending` first:
-  `{"type": "test.run", "params": {"kind": "unit", "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
+  `{"type": "test.run", "params": {"kind": "unit", "cpus": 4, "command": "cd repos/example-org/example-repo && npm ci && npm test"}}`
 - `browser.open` – open the platform browser explicitly (the first `browser_*` call does it as well; `url` and
   `idle_seconds` 60-3600 optional); it returns the open one when there is one:
   `{"type": "browser.open", "params": {"url": "https://example.com/", "idle_seconds": 900}}`

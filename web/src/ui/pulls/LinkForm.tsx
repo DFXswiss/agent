@@ -15,6 +15,7 @@ import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useTitle, useTitles } from '../screens/tasks/hooks';
 import { useTaskTitle } from './hooks';
+import { useKeyedText } from '../work/TaskName';
 
 type Status =
   | { kind: 'idle' }
@@ -36,8 +37,10 @@ function TaskOption({
   const { t, locale } = useI18n();
   const title = useTitle(row);
   const text = title.status === 'verified' ? title.text : t('pulls.task.untitled');
+  // work management on: the task's key (or handle) before its title (ADR-906 section 2; WM-06)
+  const named = useKeyedText(row.task_id, text);
   if (row.task_id !== chosen && !searchMatches(text, query, locale)) return null;
-  return <option value={row.task_id}>{text}</option>;
+  return <option value={row.task_id}>{named}</option>;
 }
 
 /**
@@ -97,13 +100,14 @@ function TaskChoice({
 function ExistingTask({ org, task }: { readonly org: string; readonly task: string }) {
   const { t } = useI18n();
   const title = useTaskTitle(task);
+  const named = useKeyedText(task, title.status === 'verified' ? title.text : t('pulls.task.untitled'));
   return (
     <Link
       className="inline-flex min-h-11 items-center text-blue-800 underline"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.link.exists.task"
     >
-      {title.status === 'verified' ? title.text : t('pulls.task.untitled')}
+      {named}
     </Link>
   );
 }
