@@ -1,6 +1,7 @@
 # KOR-75 – contract changes
 
-Two packages carry the key KOR-75: working modes (ADR-098) and the subscription usage per person (ADR-103). Both
+Two packages carry the key KOR-75: working modes (ADR-098) and the subscription usage per person (ADR-103).
+Both
 are additive (ADR-027 section 3); their changes are listed apart.
 
 ## Working modes
@@ -11,7 +12,8 @@ Decision: ADR-098 (working modes), step 1 of its §9.
 - New directory: `modes/INDEX.json` (the catalogue, one data file per mode), `modes/mode.json` (schema of an entry:
   `name, version, title{de,en}, summary{de,en}, brief, operations, drivers, settings, needs{modes, prerequisites},
   accesses, passes_on, test`), `modes/test.json` (the only mode of catalogue v1, listed only by a hub configured for
-  tests). `settings` admits only the empty closed object until the first mode with settings.
+  tests).
+  `settings` admits only the empty closed object until the first mode with settings.
 
 ### Common (`common.json`)
 - New `mode_name` (`^[a-z][a-z0-9_]{0,31}$`), `mode_way` (`web`, `tool`, `sentence`, `inherited`), `task_mode {mode,
@@ -44,11 +46,11 @@ Decision: ADR-098 (working modes), step 1 of its §9.
 Decision: ADR-103 (who used how much of my subscriptions).
 
 ### API (`api/INDEX.json`)
-| Endpoint | Purpose |
-|---|---|
-| `GET /v1/me/subscriptions/usage` | tokens, sessions and the estimated share of the quota per person and subscription for the running 5-hour window, the week or a chosen span |
+- Endpoint: `GET /v1/me/subscriptions/usage`
+  - Purpose: tokens, sessions and the estimated share of the quota per person and subscription for the running 5-hour window, the week or a chosen span
 
-New `api/subscriptions-usage.request.json` and `api/subscriptions-usage.response.json`. `GET /v1/device/state`:
+New `api/subscriptions-usage.request.json` and `api/subscriptions-usage.response.json`.
+`GET /v1/device/state`:
 `subscriptions.api` 2 announces `usage.subscription_id`.
 
 ### Outbox

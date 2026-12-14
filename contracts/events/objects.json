@@ -1183,6 +1183,44 @@
       ],
       "additionalProperties": false
     },
+    "body_milestone_profile": {
+      "type": "object",
+      "description": "The title and goal of a milestone (ADR-1049 section 2); header ref = the milestone ID, in the org scope for a milestone of the organization, in its workgroup's scope otherwise. The newest verified event of a ref wins. The hub stores it and never opens it.",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "1-120 characters on one line",
+          "pattern": "^[^\\r\\n]{1,120}$"
+        },
+        "goal": {
+          "type": "string",
+          "description": "1-500 characters",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "title",
+        "goal"
+      ],
+      "additionalProperties": false
+    },
+    "body_milestone_item": {
+      "type": "object",
+      "description": "The text of a checklist item of a milestone (ADR-1049 section 2); header ref = the item ID, in the scope of its milestone. The newest verified event of a ref wins.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "1-300 characters",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false
+    },
     "body_prompt": {
       "type": "object",
       "properties": {
@@ -2853,6 +2891,102 @@
             },
             "type": {
               "type": "string",
+              "const": "monitor.set_check"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_monitor_set_check"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "monitor.result"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_monitor_result"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "monitor.mute"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_monitor_mute"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "monitor.configure"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_monitor_configure"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
               "const": "mail.draft"
             },
             "params": {
@@ -2989,6 +3123,198 @@
             },
             "type": {
               "type": "string",
+              "const": "host.applescript"
+            },
+            "params": {
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_applescript"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_applescript"
+                }
+              ]
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.browser.navigate"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_host_browser_navigate"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.browser.snapshot"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_host_browser_snapshot"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.browser.click"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_host_browser_click"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.browser.type"
+            },
+            "params": {
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_browser_type"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_browser_type"
+                }
+              ]
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.browser.evaluate"
+            },
+            "params": {
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_browser_evaluate"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_browser_evaluate"
+                }
+              ]
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "host.browser.screenshot"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_host_browser_screenshot"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
               "const": "telegram.find"
             },
             "params": {
@@ -3017,6 +3343,102 @@
             },
             "params": {
               "$ref": "../ops/objects.json#/$defs/params_telegram_send"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "milestone.list"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_milestone_list"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "milestone.show"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_milestone_show"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "milestone.link_pr"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_milestone_link_pr"
+            },
+            "idempotency_key": {
+              "$ref": "#/$defs/idempotency_key"
+            }
+          },
+          "required": [
+            "operation_id",
+            "type",
+            "params"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "type": {
+              "type": "string",
+              "const": "milestone.link_task"
+            },
+            "params": {
+              "$ref": "../ops/objects.json#/$defs/params_milestone_link_task"
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -3868,7 +4290,7 @@
     },
     "body_browser_action": {
       "type": "object",
-      "description": "one tool call of a platform browser session with the picture after it (13-work-vm.md section 13.5, ADR-085); text of a password field is ••••",
+      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field is ••••",
       "properties": {
         "browser_id": {
           "$ref": "../ops/objects.json#/$defs/browser_id"
@@ -3966,60 +4388,6 @@
         },
         "duration_ms": {
           "$ref": "../common.json#/$defs/count"
-        },
-        "image": {
-          "anyOf": [
-            {
-              "type": "object",
-              "description": "the viewport after the action: JPEG, at most 960 px wide and 100 KiB decoded",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "image/jpeg"
-                },
-                "width": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 960
-                },
-                "height": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 16384
-                },
-                "data": {
-                  "type": "string",
-                  "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
-                  "minLength": 1,
-                  "maxLength": 136534
-                }
-              },
-              "required": [
-                "type",
-                "width",
-                "height",
-                "data"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "image_omitted": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "too_large",
-                "unavailable"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
@@ -4036,9 +4404,7 @@
         "error",
         "notice",
         "at",
-        "duration_ms",
-        "image",
-        "image_omitted"
+        "duration_ms"
       ],
       "additionalProperties": false
     },
@@ -4512,6 +4878,47 @@
       },
       "required": [
         "name"
+      ],
+      "additionalProperties": false
+    },
+    "body_type_profile": {
+      "type": "object",
+      "description": "The name of an own issue type of the organization (ADR-906 section 2); header ref = the type ID, the newest verified event of a ref wins. A built-in type has no event: its name is the client's.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "1-60 characters, single line",
+          "pattern": "^[^\r\n]{1,60}$"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "body_topic_key": {
+      "type": "object",
+      "description": "The key prefix of a topic and its former prefixes (ADR-906 section 2); header ref = the topic ID, the newest verified event of a ref wins. The key of a task is <prefix>-<number>, the number the hub's (task_row.key). The client that seals the event checks the form of every prefix (the key of the query grammar, ADR-906 section 6) and that no other topic of the organization holds it as its prefix or a former one; a former prefix keeps old keys in old texts resolving. A topic whose keys were started but that has no readable event shows the handle #<number>.",
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "an upper-case letter, then up to 9 upper-case letters or digits",
+          "pattern": "^[A-Z][A-Z0-9]{0,9}$"
+        },
+        "former_keys": {
+          "type": "array",
+          "description": "the earlier prefixes of the topic, newest first, each once and none equal to key",
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9]{0,9}$"
+          }
+        }
+      },
+      "required": [
+        "key",
+        "former_keys"
       ],
       "additionalProperties": false
     }

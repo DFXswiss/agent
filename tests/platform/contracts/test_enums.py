@@ -61,7 +61,11 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
     " mode_needs"
     # ADR-455 section 4 (contracts/changes/TICKETS.md): the same link of two tasks under another ID
-    " conflict",
+    " conflict"
+    # ADR-1027 (contracts/changes/ADR-1027.md): a model outside the combination a task is pinned to
+    " combination_fixed"
+    # ADR-1027 section 8: a combination of another program named while the switch `multi_agent` is off
+    " combination_unavailable",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -83,7 +87,9 @@ SPEC_OPERATION_ERRORS = (
     "unknown_type params_invalid repo_not_allowed repo_not_accessible branch_protected branch_exists non_fast_forward"
     " path_invalid secret_detected size_exceeded github_not_connected not_found limit_exceeded budget_exceeded"
     " credit_exhausted"  # 12-billing.md section 6 (contracts/changes/KOR-31.md)
-    " rights_denied hub_unreachable upstream_error timeout model_not_allowed tree_mismatch no_changes"
+    " rights_denied hub_unreachable upstream_error timeout model_not_allowed"
+    " combination_unavailable"  # ADR-1027 section 13: a subagent of a task pinned to a further program
+    " tree_mismatch no_changes"
     " workvm_unavailable"  # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
     " identity_forbidden identity_unavailable"  # ADR-078 (contracts/changes/KOR-47.md)
     " conflict_markers conflicts_unresolved merge_outdated merge_pending merge_unsupported"
@@ -127,6 +133,8 @@ SPEC_SESSION_FAILURES = (
     # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md): a start queued on a device without
     # `task.model` ended by the hub when the task's model was chosen
     " model_outdated"
+    # ADR-1027 (contracts/changes/ADR-1027.md): the task's pinned combination cannot run, nothing falls back
+    " combination_unavailable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -139,6 +147,7 @@ SPEC_OUTBOX_KINDS = (
     " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
     " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
+    " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -256,8 +265,15 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
-# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
-ADR538_AUDIT = "platform_central.put"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
+ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
+# ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
+# stored or hidden
+ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
+ADR538_P3_AUDIT = (
+    "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
+)
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
@@ -268,6 +284,9 @@ WM02_AUDIT = (
     "workflow.put workflow.archive workflow.unarchive resolution.put resolution.archive resolution.unarchive"
     " topic.workflow"
 )
+# ADR-906 section 2 (contracts/changes/WM-03.md): an admin wrote, archived or restored an own issue type, changed the
+# types a topic offers or started the keys of a topic; the reads come from INDEX.json.
+WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types topic.keys_start"
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
 # ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
@@ -277,6 +296,8 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
+MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
+MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
@@ -360,7 +381,8 @@ SPEC_ATTENTION = {
         " limit_reached"  # ADR-088
         " vm_set_aside"  # HOT-34
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
-        " skills_unavailable",  # ADR-433 section 5
+        " skills_unavailable"  # ADR-433 section 5
+        " conflict_untold",  # ADR-608 amendment of 2026-12-12
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -380,6 +402,14 @@ SPEC_EVENT_MATRIX = [
     # ADR-906 section 1 (contracts/changes/WM-02.md)
     ("workflow.profile", "org", "user", "org_admin"),
     ("resolution.profile", "org", "user", "org_admin"),
+    # ADR-906 section 2 (contracts/changes/WM-03.md)
+    ("type.profile", "org", "user", "org_admin"),
+    ("topic.key", "org", "user", "org_admin"),
+    # ADR-1049 section 2 (contracts/changes/MILESTONES.md): in the scope of their milestone
+    ("milestone.profile", "org", "user", "org_member"),
+    ("milestone.profile", "wg", "user", "wg_write"),
+    ("milestone.item", "org", "user", "org_member"),
+    ("milestone.item", "wg", "user", "wg_write"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -440,6 +470,8 @@ SPEC_EVENT_KINDS = (
     " ci.check"  # ADR-691
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
     " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
+    " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
+    " milestone.profile milestone.item"  # ADR-1049 section 2 (contracts/changes/MILESTONES.md)
 )
 
 
@@ -505,8 +537,23 @@ def test_outbox_audit_actions() -> None:
 
 DEVICE_RETIRE_AUDIT = "device.retire"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
+DIRECT_MESSAGES_AUDIT = "direct_message.send"
+"""ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): a direct message between two members was stored."""
+MILESTONES_AUDIT = (
+    "milestone.create milestone.edit milestone.cancel milestone.pr_link milestone.pr_unlink milestone.task_link"
+    " milestone.task_unlink milestone.item_add milestone.item_remove milestone.item_done milestone.item_undone"
+    " milestone.state"
+)
+"""ADR-1049 section 6 (contracts/changes/MILESTONES.md): every change of a milestone and every transition the hub
+recorded; the reads come from INDEX.json."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
+# ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
+ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+ADR1012_AUDIT = "task.handling org.task_handling"
+"""ADR-1012 (contracts/changes/ADR-1012.md): a task's handling and the organization's setting changed."""
+REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
+"""ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
@@ -695,6 +742,7 @@ def test_enum_files_are_described() -> None:
         "auto-merge-reasons.json",
         "error-codes.json",
         "event-kinds.json",
+        "milestone-reasons.json",
         "operation-error-codes.json",
         "outbox-audit-actions.json",
         "outbox-item-kinds.json",
@@ -713,6 +761,16 @@ SPEC_AUTO_MERGE_REASONS = (
     " refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
+
+
+def test_milestone_reasons(contracts: Contracts) -> None:
+    """ADR-1049 section 3: the reason codes in their order, the enum of the API and the codes of the audit detail."""
+    document = enum_file("milestone-reasons.json")
+    assert set(document) == {"description", "reasons"}
+    assert document["reasons"] == ["due_soon", "pr_closed", "pr_missing", "empty", "prs_open", "items_open"]
+    assert common_enum(contracts, "milestone_reason") == document["reasons"]
+    pattern = contracts.schemas["audit/milestone.state.json"]["properties"]["reasons"]["pattern"]
+    assert all(reason in pattern for reason in document["reasons"])
 
 
 def test_auto_merge_reasons(contracts: Contracts) -> None:

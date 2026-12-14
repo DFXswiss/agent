@@ -156,7 +156,8 @@ def shown(name: AgentName, number: object) -> str | None:
 
 
 def agent_fields(names: Mapping[str, AgentName], row: Mapping[str, Any]) -> dict[str, Any]:
-    """The fields a printed task row gets: `number`, `agent` (`<name> #<number>`) and `name_source`."""
+    """The fields a printed task row gets: `number`, `agent` (`<name> #<number>`) and `name_source`. The key beside
+    the handle is `agent_platform.taskkeys.Keys.of` (ADR-906 section 2), which every object of a task adds."""
     name = names.get(str(row.get("task_id")), AUTOMATIC_EMPTY)
     number = row.get("number")
     return {

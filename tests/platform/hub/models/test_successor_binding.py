@@ -8,6 +8,7 @@ is free."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
@@ -28,6 +29,19 @@ ON_DFX = ("platform", None, None)
 """`(kind, source, key)` of an order for DFX access."""
 
 
+def _session_model(keys: Keys, model: str) -> None:
+    """The organization's model of a session that works alone (ADR-1012 section 4): the hub stores it on a new task as
+    its role model, which precedes the owner's default model."""
+    keys.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5', %s, 'session', %s,"
+        " now()) ON CONFLICT (org_id) DO UPDATE SET session_model = EXCLUDED.session_model",
+        keys.org,
+        model,
+        keys.bill.scene.writer.id,
+    )
+
+
 def _scene(keys: Keys) -> tuple[Desk, str]:
     """The scene's org device carries the hub's orders out, DFX access is ready, and a subscription of the
     organization is free: `(desk, the subscription's record)`."""
@@ -43,11 +57,27 @@ def _working_on_dfx(keys: Keys, desk: Desk) -> tuple[str, str]:
     """A task whose main session works on the org device, bound to DFX access and `PRO` by its first order; then the
     owner prefers nothing any more, so a session without a binding takes the free subscription."""
     _settings(keys, "platform", PRO)
-    task, session = desk.started()
+    _session_model(keys, PRO)
+    with _on_dfx_by_default(keys):
+        task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     assert _bound(keys, session) == (OPENROUTER, PRO)
     _settings(keys)
     return task, session
+
+
+@contextmanager
+def _on_dfx_by_default(keys: Keys) -> Iterator[None]:
+    """While the feature `multi_agent` is on a new task keeps its workgroup's default combination (ADR-1027): the
+    tasks created inside take DFX access by default, those after it the workgroup's derived default again."""
+    upsert = (
+        "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, model_id,"
+        " set_by, set_at) VALUES (%s, %s, 'claude-code', %s, %s, NULL, NULL, now()) ON CONFLICT (wg_id) DO UPDATE"
+        " SET provider_family = EXCLUDED.provider_family, access_kind = EXCLUDED.access_kind"
+    )
+    keys.execute(upsert, keys.bill.scene.wg, keys.org, "openrouter", "platform")
+    yield
+    keys.execute(upsert, keys.bill.scene.wg, keys.org, "claude", "subscription")
 
 
 def _order(keys: Keys, session: str) -> tuple[Any, ...]:
@@ -128,7 +158,9 @@ def test_the_next_session_after_a_cut_move_takes_the_binding_over(keys: Keys, mo
     desk, _pooled = _scene(keys)
     moves.room = _further_device(keys, desk, ROOM)
     _settings(keys, "platform", PRO)
-    task, session, prompt = _cut_scene(moves)
+    _session_model(keys, PRO)
+    with _on_dfx_by_default(keys):
+        task, session, prompt = _cut_scene(moves)
     assert _bound(keys, session) == (OPENROUTER, PRO)
     _settings(keys)
     desk.offline(keys.issuer)  # the platform device is away: the further org device is the only one with room

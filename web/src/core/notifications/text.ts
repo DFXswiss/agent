@@ -33,6 +33,9 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+// | `host.waiting` | "A session of task Y wants your laptop – switch the laptop bridge on" (ADR-904 stage S4b) |
+//   `{operation}` |
+// | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -43,9 +46,12 @@ import { isRecord } from '../registry';
 import { reasonKey } from '../attention/view';
 import { selectDirectory, selectTitle } from '../tasks/directory';
 import { agentName } from '../store/slices/agents';
+import { newestByRef } from '../tasks/org-events';
+import { MILESTONE_PROFILE } from '../work/kinds';
 import {
   ACCOUNT_KIND,
   detailText,
+  MILESTONE_KINDS,
   OPERATOR_KIND,
   type NotificationRow,
   SUBSCRIPTION_KIND,
@@ -53,6 +59,7 @@ import {
 import { ASSIGNED } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
 import { boardPath } from '../whiteboards/location';
+import { DIRECT_MESSAGES } from '../work/features';
 
 export interface Names {
   readonly org: string | null;
@@ -63,6 +70,9 @@ export interface Names {
   readonly subject: string | null;
   /** The name of the agent of an `agent.account_change`. */
   readonly agent: string | null;
+  /** The sealed title of the milestone of a `milestone.*` row (ADR-1049 section 4), null while it is not read; absent
+   *  for every other kind. */
+  readonly milestone?: string | null;
 }
 
 /** The account-changing actions of an agent the hub reports (`agents/notify.py`). */
@@ -132,6 +142,13 @@ export const REPLY_KIND = 'task.reply';
  *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
 
+/** A session waits for the owner's laptop bridge (ADR-904 stage S4b); the hub's detail is `{operation}` and its target
+ *  the task. */
+export const HOST_WAITING_KIND = 'host.waiting';
+
+/** A direct message from another member of the organization (ADR-1050 C5); the hub's detail is `{from, message}`. */
+export const DIRECT_KIND = 'message.direct';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -181,6 +198,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'prompt.waiting_for_device':
       return { key: 'notifications.text.prompt.waiting_for_device', params: { task, org } };
+    case HOST_WAITING_KIND:
+      return { key: 'notifications.text.host.waiting', params: { task, org } };
     case REPLY_KIND:
       return {
         key:
@@ -210,6 +229,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'support.access':
       return { key: 'notifications.text.support.access', params: { subject, wg, org } };
+    case DIRECT_KIND:
+      return { key: 'notifications.text.message.direct', params: { subject, org } };
     case 'support.people':
       return { key: `notifications.text.support.people.${peopleChange(row) ?? 'unknown'}`, params: { org } };
     case SUBSCRIPTION_KIND: {
@@ -222,6 +243,14 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const key =
         switched.until === null ? 'notifications.text.model.switched.to' : 'notifications.text.model.switched.until';
       return { key, params: { task, org }, switched };
+    }
+    case 'milestone.at_risk':
+    case 'milestone.overdue':
+    case 'milestone.reached': {
+      // the sentence of the kind with the milestone's sealed title; while it is not read, the sentence without it
+      const key = `milestones.notification.${row.kind.slice('milestone.'.length)}`;
+      const title = names.milestone ?? null;
+      return title === null ? { key: `${key}.unnamed`, params: { org } } : { key, params: { title, org } };
     }
     default:
       return { key: 'notifications.text.unknown', params: { org } };
@@ -238,6 +267,15 @@ export function notificationOrg(row: NotificationRow, member = true): string | n
 }
 
 /**
+ * The hub feature (ADR-906 section 11) whose route a row's target is, null for a target of no feature: the
+ * conversation of a `message.direct` (`messages`) is a route of `direct_messages`. While the hub has that feature off
+ * the route does not exist, so the row is shown without a way there (a click only marks it read, `useOpen`).
+ */
+export function targetFeature(row: Pick<NotificationRow, 'target'>): string | null {
+  return row.target.kind === 'messages' ? DIRECT_MESSAGES : null;
+}
+
+/**
  * Where a click leads (06-web.md section 6.2: "click marks read and navigates"): the route of the hub's `target`.
  * `member`: the user is a member of the row's organization, as the client verified it from the signed log – a support
  * person, who is told of releases of organizations it does not belong to, opens the support area instead; this check of
@@ -246,7 +284,7 @@ export function notificationOrg(row: NotificationRow, member = true): string | n
 export function notificationTarget(row: NotificationRow, member = true): string {
   if (!member && row.org_id !== null && row.kind.startsWith('support.')) return '/support';
   const { target } = row;
-  const id = (name: 'org' | 'wg' | 'task' | 'subscription') => encodeURIComponent(target[name]!);
+  const id = (name: 'org' | 'wg' | 'task' | 'subscription' | 'milestone') => encodeURIComponent(target[name]!);
   switch (target.kind) {
     case 'subscriptions':
       // one click opens the subscription's login (and with it a new check for humans) on "My subscriptions"
@@ -267,6 +305,13 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       return `/o/${id('org')}/${target.kind}`;
     case 'workgroup_settings':
       return `/o/${id('org')}/w/${id('wg')}/settings`;
+    case 'messages':
+      // the conversation with the sender (ADR-1050 C5); no quote inside the template, so the one-place check reads the
+      // path (web/tests/ui/one-place.test.tsx)
+      return `/o/${encodeURIComponent(target.org!)}/messages/${encodeURIComponent(target.with!)}`;
+    case 'milestone':
+      // the page of the milestone (ADR-1049 section 9)
+      return `/o/${id('org')}/milestones/${id('milestone')}`;
     default:
       return `/o/${id('org')}`;
   }
@@ -323,6 +368,7 @@ function readNames(state: StoreState, row: NotificationRow): Names {
   const invited = detailText(row, 'subject');
   const admin = detailText(row, 'admin');
   const person = detailText(row, 'person');
+  const sender = detailText(row, 'from');
   const subject =
     row.kind === 'invite.accepted' && invited !== ''
       ? (directory.members.get(invited) ?? deviceLabel(state, row.org_id, invited))
@@ -330,12 +376,28 @@ function readNames(state: StoreState, row: NotificationRow): Names {
         ? (directory.members.get(admin) ?? null)
         : row.kind === 'support.access' && person !== ''
           ? (state.support.orgs[row.org_id]?.people[person] ?? null)
-          : null;
+          : row.kind === DIRECT_KIND && sender !== ''
+            ? (directory.members.get(sender) ?? null)
+            : null;
   return {
     org: directory.orgName,
     wg: row.wg_id === null ? null : (directory.workgroups.get(row.wg_id) ?? null),
     task: title?.status === 'verified' ? title.text : null,
     subject,
     agent: null,
+    ...(MILESTONE_KINDS.includes(row.kind) && { milestone: milestoneTitle(state, row) }),
   };
+}
+
+/**
+ * The title of the milestone of a `milestone.*` row: the newest verified `milestone.profile` of the milestone (the
+ * detail's `milestone`) in its scope - its workgroup's (the row's `wg_id`) or the organization's - null while it is not
+ * read or cannot be opened.
+ */
+function milestoneTitle(state: StoreState, row: NotificationRow): string | null {
+  const milestone = detailText(row, 'milestone');
+  const scope = state.events[row.wg_id ?? row.org_id!];
+  if (milestone === '' || scope === undefined) return null;
+  const body = newestByRef(scope, MILESTONE_PROFILE).get(milestone)?.body;
+  return isRecord(body) && typeof body.title === 'string' ? body.title : null;
 }

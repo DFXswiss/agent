@@ -186,8 +186,40 @@ def _row(table: str) -> dict[str, Any]:
             "before_wake": None,
             "told_at": NOW,
         },
+        # every state a milestone took (ADR-1049 section 4, migration 20261212151830_milestones)
+        "milestone_transition": {
+            "milestone_id": new(),
+            "seq": 1,
+            "state": "open",
+            "reasons": ["prs_open"],
+            "at": NOW,
+            "cause": "write",
+            "notified": None,
+        },
+        # the kept answer of a session's link to a milestone (ADR-1049 section 8)
+        "milestone_operation": {
+            "operation_id": new(),
+            "milestone_id": new(),
+            "link_id": new(),
+            "created": True,
+            "state": "open",
+            "error": None,
+            "reason": None,
+            "at": NOW,
+        },
     }
     return rows[table]
+
+
+def _milestone(connection: psycopg.Connection[Any]) -> uuid.UUID:
+    """A milestone row: what a transition refers to (ADR-1049, foreign key)."""
+    milestone = uuid.uuid4()
+    connection.execute(
+        "INSERT INTO hub.milestone (id, org_id, responsible_id, target_day, target_zone, due_at, created_at,"
+        " created_by, updated_at, updated_by) VALUES (%s, %s, %s, '2026-12-31', 'UTC', %s, %s, %s, %s, %s)",
+        (milestone, uuid.uuid4(), uuid.uuid4(), NOW, NOW, uuid.uuid4(), NOW, uuid.uuid4()),
+    )
+    return milestone
 
 
 def _device(connection: psycopg.Connection[Any]) -> uuid.UUID:
@@ -206,6 +238,8 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     row = _row(table)
     if table == "device_load":
         row["device_id"] = _device(connection)
+    if table == "milestone_transition":
+        row["milestone_id"] = _milestone(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             sql.Identifier("hub", table),
@@ -251,6 +285,13 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # cleared, the resolution cleared outside completed, status_at set) before every insert and update (ADR-906
     # section 1, migration 20261211180655_workflows)
     expected.append(("task", "task_workflow_status", "O", 1 | 2 | 4 | 16, "task_workflow_status"))
+    # and the hierarchy and keys of a task (ADR-906 section 2, migration 20261212172315_issue_types): the guard of its
+    # tree before an insert and an update (a sub-task takes its parent's topic, a colour stays only on an epic), the
+    # topic of its sub-tasks after an update, and the end of its key and the next one of its topic after an insert and
+    # an update
+    expected.append(("task", "task_key_assign", "O", 1 | 4 | 16, "task_key_assign"))
+    expected.append(("task", "task_subtask_topic", "O", 1 | 16, "task_subtask_topic"))
+    expected.append(("task", "task_tree", "O", 1 | 2 | 4 | 16, "task_tree"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...
@@ -272,9 +313,19 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
     # 0101_session_model_binding; 16 = update)
     expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
+    # and the combination of a task that never changes, before every update (ADR-1027, migration
+    # 20261212110500_agent_combinations)
+    expected.append(("task_combination", "task_combination_fixed", "O", 1 | 2 | 16, "task_combination_fixed"))
     # and the subject of the one hold of a send before its insert, also for an insert of the previous hub code (ADR-904
     # stages S2a and S2b, migration 20261212090949_hold_subjects)
     expected.append(("vault_send", "vault_send_subject", "O", 1 | 2 | 4, "vault_send_subject"))
+    # and the retirement of a device that stays final before every update, enabled always (ADR-1006, migration
+    # 20261212091414_device_retirement)
+    expected.append(("device", "device_retired_final", "A", 1 | 2 | 16, "device_retired_final"))
+    # rule E-66: a direct message is never deleted or changed but for its read time, set once, before every update and
+    # delete and before a truncate, also by the previous hub code (ADR-1050, migration 20261212154500_direct_messages)
+    expected.append(("direct_message", "direct_message_kept", "A", 1 | 2 | 8 | 16, "direct_message_kept"))
+    expected.append(("direct_message", "direct_message_no_truncate", "A", 2 | 32, "direct_message_kept"))
     assert sorted(rows) == sorted(expected)
 
 

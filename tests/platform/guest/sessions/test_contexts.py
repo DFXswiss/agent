@@ -9,6 +9,7 @@ resume run in the Linux suite (``guest_linux/test_contexts_linux.py``).
 from __future__ import annotations
 
 import errno
+import hashlib
 import io
 import json
 import os
@@ -18,11 +19,11 @@ import tarfile
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
-from agent_guest import contexts, files, sessions, transcript
+from agent_guest import contexts, files, screenshots, sessions, transcript
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import context as context_route
 from agent_guest.files import FilesError
@@ -30,6 +31,7 @@ from agent_guest.sandbox import unit
 from agent_guest.scanner import WorkspaceScanner
 from agent_guest.state import Session
 from agent_guest.transcript import TranscriptFollower, cwd_key
+from agent_hub.contexts.device_state import EXCLUDE
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import SESSION, TASK, VERSION, FakeSystem, request
 
@@ -37,7 +39,12 @@ OLD = "01a1ee56-5e00-7003-8f1b-340691d99fa0"
 CID = "5d0c9a3e-7f61-4b6e-9a42-3c1d2e4f5a6b"
 OBJECT = "01a1ee56-5e00-7009-8f1b-340691d99f09"
 OLD_KEY = cwd_key(f"/srv/sessions/{OLD}/work")
-LIMITS = {"workspace_max_bytes": 1 << 30, "transcript_max_bytes": 1 << 30}
+RULE: dict[str, Any] = {key: list(value) if isinstance(value, list) else value for key, value in EXCLUDE.items()}
+"""The hub's rule of what a checkpoint leaves out (``contexts.exclude`` of the desired state), as the runner sends
+it."""
+PLACEHOLDER = str(RULE["image_placeholder"])
+RULED = contexts.exclude_of(RULE)
+LIMITS = {"workspace_max_bytes": 1 << 30, "transcript_max_bytes": 1 << 30, "exclude": RULE}
 
 
 @pytest.fixture(autouse=True)
@@ -213,33 +220,63 @@ def context_json(**changes: Any) -> bytes:
 # -- export --------------------------------------------------------------------------------------------------------
 
 
-def test_export_holds_context_transcript_and_workspace(
+REPO_DIR = "repos/o/r"
+
+
+def blob(data: bytes, algorithm: str = "sha1") -> str:
+    digest = hashlib.new(algorithm)
+    digest.update(b"blob %d\0" % len(data) + data)
+    return digest.hexdigest()
+
+
+def with_repo(base: Path) -> list[dict[str, Any]]:
+    """A checked-out repository in the workspace of ``base`` and the ``trees`` of the export request: README.md as
+    committed, src/x.py changed, new.txt untracked, gone.txt deleted, an untracked node_modules, and a bundle of
+    ``github.bundle`` outside the repository."""
+    repo = base / "work" / REPO_DIR
+    (repo / "src").mkdir(parents=True)
+    (repo / "README.md").write_bytes(b"# r\n")
+    (repo / "src" / "x.py").write_bytes(b"x = 2\n")
+    (repo / "new.txt").write_bytes(b"new\n")
+    (repo / "node_modules" / "m").mkdir(parents=True)
+    (repo / "node_modules" / "m" / "index.js").write_bytes(b"js\n")
+    bundle = base / "work" / "bundles" / "o" / "r"
+    bundle.mkdir(parents=True)
+    (bundle / "git.bundle").write_bytes(b"PACK")
+    files = {"README.md": blob(b"# r\n"), "src/x.py": blob(b"x = 1\n"), "gone.txt": blob(b"gone\n")}
+    return [{"dir": REPO_DIR, "files": files}]
+
+
+def tar_names(raw: bytes) -> list[str]:
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        return archive.getnames()
+
+
+def test_export_holds_context_and_transcript_never_the_workspace(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:
+    """ADR-072 addendum 2026-12-12 (rule E-67, the hub stores no copies of code): the archive holds no member of the
+    workspace - no file, no directory, no link - and nothing of a workspace file's content; ``context.json`` names
+    the workspace's counts and, against the request's trees, the paths and counts of what git does not hold."""
     base = build_session(manager, context)
-    reply = export(control_client)
+    trees = with_repo(base)
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees})
     assert reply.status == 200
     assert reply.headers["Content-Type"] == "application/x-tar"
+    names = tar_names(reply.body)
+    assert not [name for name in names if name == "work" or name.startswith("work/")]
     found = members(reply.body)
-    names = list(found)
     key = cwd_key(str(base / "work"))
-    assert names[0] == "context.json"
     transcript_files = [
         f"projects/{key}/{CID}.jsonl",
         f"projects/{key}/{CID}/subagents/agent-1.jsonl",
         f"projects/{key}/{CID}/tool-results/r1.txt",
         f"todos/{CID}-agent-{CID}.json",
     ]
-    assert names[1:] == [
-        f"transcript/projects/{key}/{CID}.jsonl",
-        f"transcript/projects/{key}/{CID}/subagents/agent-1.jsonl",
-        f"transcript/projects/{key}/{CID}/tool-results/r1.txt",
-        f"transcript/todos/{CID}-agent-{CID}.json",
-        "work/a.txt",
-        "work/run.sh",
-        "work/src/b.py",
-    ]
-    assert json.loads(found["context.json"]) == {
+    assert list(found) == ["context.json", *(f"transcript/{name}" for name in transcript_files)]
+    head = json.loads(found["context.json"])
+    contents = [b"alpha\n", b"x = 1\n", b"#!/bin/sh\n", b"# r\n", b"x = 2\n", b"new\n", b"js\n", b"PACK"]
+    assert head == {
         "v": 1,
         "agent_kind": "claude-code",
         "agent_version": context.info.claude_version,
@@ -247,31 +284,77 @@ def test_export_holds_context_transcript_and_workspace(
         "session_id": OLD,
         "task_id": TASK,
         "cwd": str(base / "work"),
-        "created_at": json.loads(found["context.json"])["created_at"],
+        "created_at": head["created_at"],
         "transcript_files": transcript_files,
-        "workspace": "included",
-        "workspace_files": 3,
-        "workspace_bytes": 22,
-        "workspace_omitted": 4,  # AGENTS.md, .git, the link to /etc/passwd, the FIFO
+        "workspace": "none",
+        "workspace_files": len(contents),
+        "workspace_bytes": sum(map(len, contents)),
+        "unsaved": {
+            "changed": 2,
+            "deleted": 1,
+            "outside": 7,  # the three files and the four links outside the repository
+            "unread": 1,  # the FIFO
+            "paths": sorted(
+                [
+                    *("a.txt", "run.sh", "src/b.py", "abs", "inside", "link", "srclink", "pipe"),
+                    *(f"{REPO_DIR}/src/x.py", f"{REPO_DIR}/new.txt", f"{REPO_DIR}/gone.txt"),
+                ]
+            ),
+        },
     }
-    # review no. 5: execute bits, empty directories and links inside the workspace are kept
-    with tarfile.open(fileobj=io.BytesIO(reply.body)) as archive:
-        modes = {member.name: member.mode for member in archive.getmembers() if member.isreg()}
-    assert (modes["work/run.sh"], modes["work/a.txt"]) == (0o755, 0o644)
-    assert others(reply.body) == {
-        "work/abs": ("src/b.py", 0o777),
-        "work/empty": ("dir", 0o755),
-        "work/inside": ("a.txt", 0o777),
-        "work/src": ("dir", 0o755),
-        "work/srclink": ("src", 0o777),
-    }
+    for data in (b"alpha", b"x = 2", b"#!/bin/sh", b"PACK", b"js\n"):
+        assert data not in reply.body
     # review no. 13: the incomplete last line of every transcript file is cut, everything else is verbatim
     conversation = found[f"transcript/projects/{key}/{CID}.jsonl"]
     assert conversation.endswith(b"\n")
-    assert b"assist" not in conversation.split(b"\n")[-1]
     assert len(conversation.splitlines()) == 2
     assert found[f"transcript/projects/{key}/{CID}/subagents/agent-1.jsonl"] == b'{"type":"user"}\n'
     assert not [p for p in base.iterdir() if p.name.startswith(".files-")]
+    # the runner's check takes it: no workspace, the unsaved files counted
+    from agent_runner.contexts import archive as runner_archive  # noqa: PLC0415
+
+    checked = runner_archive.inspect(io.BytesIO(reply.body), runner_archive.limits_for(1 << 30, 1 << 30))
+    assert (checked.workspace_state, checked.unsaved is not None and checked.unsaved.files) == ("git_unsaved", 11)
+
+
+def test_export_for_a_runner_without_trees_names_the_workspace_not_counted(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """Review 2 of #1042: a runner before ``CONTEXT-NO-WORKSPACE`` (or one with too many repositories) sends no
+    trees: it gets ``workspace: "omitted_too_large"`` - an older runner names the workspace as not restored and holds a
+    golden switch, never the complete ``empty`` - and still no member of the workspace; ``workspace_max_bytes``
+    changes nothing."""
+    build_session(manager, context)
+    for limit in (0, 1 << 30):
+        raw = export(control_client, workspace_max_bytes=limit).body
+        assert not [name for name in tar_names(raw) if name == "work" or name.startswith("work/")]
+        head = json.loads(members(raw)["context.json"])
+        assert (head["workspace"], head["workspace_files"], head["workspace_bytes"]) == ("omitted_too_large", 0, 0)
+        assert "unsaved" not in head
+        assert "workspace_omitted" not in head
+
+
+def test_a_clean_repository_and_a_missing_workspace_leave_nothing_unsaved(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    base = build_session(manager, context, state="stopped")
+    for path in sorted((base / "work").rglob("*"), reverse=True):
+        path.unlink() if not path.is_dir() or path.is_symlink() else path.rmdir()
+    repo = base / "work" / REPO_DIR
+    repo.mkdir(parents=True)
+    (repo / "README.md").write_bytes(b"# r\n")
+    trees = [{"dir": REPO_DIR, "files": {"README.md": blob(b"# r\n")}}]
+    body = {**LIMITS, "trees": trees}
+    head = json.loads(
+        members(control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body).body)["context.json"]
+    )
+    assert head["unsaved"] == {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}
+    assert (head["workspace"], head["workspace_files"]) == ("none", 1)
+    shutil.rmtree(base / "work")
+    head = json.loads(
+        members(control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body).body)["context.json"]
+    )
+    assert (head["workspace"], head["workspace_files"], head["unsaved"]["changed"]) == ("none", 0, 0)
 
 
 def test_two_exports_of_an_unchanged_session_have_the_same_content_hash(
@@ -280,65 +363,381 @@ def test_two_exports_of_an_unchanged_session_have_the_same_content_hash(
     control_client: ControlClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review no. 11 with the real export: only `created_at` differs, and the runner's hash ignores it."""
+    """Review no. 11 with the real export: only `created_at` differs, and the runner's hash ignores it; what git does
+    not hold is part of the hash, the content of a workspace file is not (it is not in the archive)."""
     from agent_runner.contexts import archive as runner_archive  # noqa: PLC0415
 
-    build_session(manager, context)
+    base = build_session(manager, context)
+    trees = with_repo(base)
     limits = runner_archive.limits_for(1 << 30, 1 << 30)
-    first = export(control_client).body
+
+    def exported() -> bytes:
+        body = {**LIMITS, "trees": trees}
+        raw: bytes = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body).body
+        return raw
+
+    first = exported()
     monkeypatch.setattr(context.journal.clock, "now", lambda: 1_900_000_000.0)
-    second = export(control_client).body
+    second = exported()
     assert (
         json.loads(members(first)["context.json"])["created_at"]
         != json.loads(members(second)["context.json"])["created_at"]
     )
     found = [runner_archive.inspect(io.BytesIO(raw), limits) for raw in (first, second)]
     assert found[0].content_sha256 == found[1].content_sha256
-    assert (found[0].workspace_state, found[0].workspace_omitted) == ("partial", 4)
-    base = Path(manager.paths.sessions_root, OLD)
-    (base / "work" / "run.sh").chmod(0o644)
-    third = runner_archive.inspect(io.BytesIO(export(control_client).body), limits)
-    assert third.content_sha256 != found[0].content_sha256
+    (base / "work" / "a.txt").write_text("changed again\n")  # still one unsaved file: the same checkpoint
+    assert runner_archive.inspect(io.BytesIO(exported()), limits).content_sha256 == found[0].content_sha256
+    (base / "work" / "more.txt").write_text("more\n")
+    assert runner_archive.inspect(io.BytesIO(exported()), limits).content_sha256 != found[0].content_sha256
 
 
-def test_an_unreadable_link_and_a_too_deep_directory_are_counted(
+def test_a_workspace_over_the_entry_limit_is_not_counted(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Above ``files.MAX_ENTRIES`` the walk stops: ``unsaved`` is absent (not counted, the runner's state
+    ``git_unsaved``), the transcript is still exported."""
+    base = build_session(manager, context)
+    trees = with_repo(base)
+
+    def count(self: files._Export, more: int = 1) -> None:
+        raise FilesError("size_exceeded")  # the workspace walk is over its entry limit (`files.MAX_ENTRIES`)
+
+    monkeypatch.setattr(contexts._UnsavedWalk, "count", count)
+    raw = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees}).body
+    head = json.loads(members(raw)["context.json"])
+    assert head["workspace"] == "none"
+    assert "unsaved" not in head
+    assert head["transcript_files"]
+
+
+def test_the_export_request_refuses_malformed_trees(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    build_session(manager, context)
+    for trees in (
+        [{"dir": "../x", "files": {}}],
+        [{"dir": "d", "files": {"../up": "1" * 40}}],
+        [{"dir": "d", "files": {"a": "nosha"}}],
+        [{"dir": "d", "files": {}, "format": "md5"}],
+        [{"dir": "d", "files": {}, "extra": 1}],
+    ):
+        reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees})
+        assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+
+
+def test_a_companion_file_over_the_limit_and_missing_todos(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """The transcript limit counts every exported file, the companion directory's too (``size_exceeded``); a session
+    without ``todos`` exports its conversation all the same."""
+    base = build_session(manager, context)
+    project = base / "home" / ".claude" / "projects" / cwd_key(str(base / "work"))
+    (project / CID / "tool-results" / "big.txt").write_bytes(b"x" * 4096)
+    reply = export(control_client, transcript_max_bytes=1024)
+    assert (reply.status, reply.json()["error"]) == (413, "size_exceeded")
+    (project / CID / "tool-results" / "big.txt").unlink()
+    shutil.rmtree(base / "home" / ".claude" / "todos")
+    head = json.loads(members(export(control_client).body)["context.json"])
+    assert not [name for name in head["transcript_files"] if name.startswith("todos/")]
+
+
+def test_the_unsaved_walk_counts_what_changes_while_it_is_read(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory where a file was seen and a file of another owner are left out; a file that is shorter than its
+    size while it is read counts as changed (its blob is not known)."""
+    base = build_session(manager, context)
+    trees = contexts.trees_of(with_repo(base))
+    session = context.state.session(OLD)
+    assert session is not None
+    walk = contexts._UnsavedWalk(session, str(tmp_path), cast(tarfile.TarFile, None), counter=contexts.Unsaved(trees))
+    directory = os.open(base / "work" / "src", os.O_RDONLY)
+    try:
+        walk.add_file(directory, "src")
+    finally:
+        os.close(directory)
+    foreign = contexts._UnsavedWalk(
+        replace(session, uid=session.uid + 1),
+        str(tmp_path),
+        cast(tarfile.TarFile, None),
+        counter=contexts.Unsaved(trees),
+    )
+    handle = os.open(base / "work" / REPO_DIR / "README.md", os.O_RDONLY)
+    try:
+        foreign.add_file(handle, f"{REPO_DIR}/README.md")
+        real = os.read
+        calls: list[int] = []
+
+        def shrinking(fd: int, size: int) -> bytes:
+            calls.append(size)
+            return real(fd, 1) if len(calls) == 1 else b""  # the file was cut after its first byte
+
+        monkeypatch.setattr(os, "read", shrinking)
+        walk.add_file(handle, f"{REPO_DIR}/README.md")
+        monkeypatch.setattr(os, "read", real)
+    finally:
+        os.close(handle)
+    assert [item["path"] for item in walk.skipped] == ["src"]
+    assert [item["path"] for item in foreign.skipped] == [f"{REPO_DIR}/README.md"]
+    assert walk.counter is not None
+    found = walk.counter.result()
+    assert found["paths"] == [f"{REPO_DIR}/README.md", f"{REPO_DIR}/gone.txt", f"{REPO_DIR}/src/x.py", "src"]
+    assert found["unread"] == 1  # the directory where a file was seen: counted, never silent
+
+
+def refuse_directories(monkeypatch: pytest.MonkeyPatch, names: set[str], error: int = errno.EACCES) -> None:
+    """The kernel refuses to open the directories `names` (the tests run as root, for which `chmod 000` changes
+    nothing): `os.open` raises the plain OSError, so the real `files.open_dir` re-raises it as it does for EACCES,
+    EIO or ENOKEY (Review 1 of #1042 at fa374418: a double raising `FilesError` hid that path)."""
+    real_open = os.open
+
+    def refusing(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path in names and flags == files.DIR_FLAGS:
+            raise OSError(error, os.strerror(error), path)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refusing)
+
+
+@pytest.mark.parametrize("error", [errno.EACCES, errno.EIO, errno.ENOKEY])
+def test_an_unreadable_repository_directory_is_unread_never_deleted(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: int,
+) -> None:
+    """Review 1 of #1042 at fa374418: a repository directory that does not open is `unread` with its path - the
+    checkpoint goes on (before, the plain OSError of `open_dir` failed the export with 503 on every retry) - and none
+    of its tracked paths is reported deleted (before, it was `present` before the open)."""
+    base = build_session(manager, context)
+    repo = base / "work" / REPO_DIR
+    (repo / "src").mkdir(parents=True, exist_ok=True)
+    (repo / "src" / "a.py").write_bytes(b"a\n")
+    tree = {"src/a.py": blob(b"a\n"), "README.md": blob(b"# r\n")}
+    session = context.state.session(OLD)
+    assert session is not None
+    refuse_directories(monkeypatch, {REPO_DIR.rsplit("/", 1)[-1]}, error)
+    found, _count, _size = contexts.unsaved(
+        session, str(tmp_path), contexts.trees_of([{"dir": REPO_DIR, "files": tree}])
+    )
+    assert found is not None
+    assert found["deleted"] == 0
+    assert REPO_DIR in found["paths"]
+    assert not [path for path in found["paths"] if path.startswith(f"{REPO_DIR}/")]
+
+
+def test_a_walk_the_kernel_breaks_off_is_not_counted(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OSError of the walk itself (a listing that fails after its directory opened) leaves the count out - the
+    checkpoint is still taken, uncounted - instead of failing the export."""
+    build_session(manager, context)
+    session = context.state.session(OLD)
+    assert session is not None
+
+    def broken(self: Any, fd: int, prefix: str, depth: int) -> None:
+        raise OSError(errno.EIO, "listing failed")
+
+    monkeypatch.setattr(contexts._UnsavedWalk, "children", broken)
+    found, count, size = contexts.unsaved(session, str(tmp_path), [])
+    assert (found, count, size) == (None, 0, 0)
+
+
+def test_links_unreadable_files_and_directories_are_counted(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1042: a link counts like a file whose content is its target - a tracked link git holds is saved,
+    never deleted; a link that changed is changed -, and a file that cannot be read or a directory that does not open
+    is `unread` with its path: the checkpoint goes on, nothing is lost silently."""
+    base = build_session(manager, context)
+    repo = base / "work" / REPO_DIR
+    (repo / "docs").mkdir(parents=True)
+    (repo / "README.md").write_bytes(b"# r\n")
+    os.symlink("README.md", repo / "latest")
+    os.symlink("README.md", repo / "moved")
+    (repo / "locked").mkdir()
+    (repo / "locked" / "inner.txt").write_bytes(b"inner\n")
+    tree = {
+        "README.md": blob(b"# r\n"),
+        "latest": blob(b"README.md"),  # git keeps a link as the blob of its target
+        "moved": blob(b"elsewhere.md"),
+        "docs/guide.md": blob(b"guide\n"),
+        "locked/inner.txt": blob(b"inner\n"),
+    }
+    session = context.state.session(OLD)
+    assert session is not None
+    real_read = os.read
+
+    def read(fd: int, size: int) -> bytes:
+        if os.fstat(fd).st_size == len(b"# r\n"):
+            raise OSError(errno.EIO, "unreadable")
+        return real_read(fd, size)
+
+    monkeypatch.setattr(os, "read", read)
+    refuse_directories(monkeypatch, {"locked"})
+    found, _count, _size = contexts.unsaved(
+        session, str(tmp_path), contexts.trees_of([{"dir": REPO_DIR, "files": tree}])
+    )
+    assert found is not None
+    unread = [f"{REPO_DIR}/README.md", f"{REPO_DIR}/locked"]
+    assert (found["changed"], found["deleted"], found["unread"]) == (1, 1, 3)  # and the FIFO of the session
+    assert f"{REPO_DIR}/latest" not in found["paths"]  # a tracked link git holds: saved
+    assert {f"{REPO_DIR}/moved", f"{REPO_DIR}/docs/guide.md", *unread} <= set(found["paths"])
+    assert f"{REPO_DIR}/locked/inner.txt" not in found["paths"]  # below an unread directory: not deleted
+    monkeypatch.setattr(os, "readlink", lambda *args, **kwargs: (_ for _ in ()).throw(OSError(errno.EIO, "x")))
+    again, _count, _size = contexts.unsaved(
+        session, str(tmp_path), contexts.trees_of([{"dir": REPO_DIR, "files": tree}])
+    )
+    assert again is not None
+    assert f"{REPO_DIR}/latest" in again["paths"]  # a link that cannot be read: unread, not deleted
+    assert again["deleted"] == 1
+
+
+@pytest.mark.parametrize("where", ["", REPO_DIR])
+def test_names_the_path_rules_refuse_are_counted_without_their_path(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, where: str
+) -> None:
+    """Review 1 of #1042 at a524d39a: a file or directory whose name ``files.path_ok`` refuses (a backslash, a name
+    that is no UTF-8) is neither read nor entered, but counted as ``unread`` - without its path, which the contract's
+    ``rel_path`` cannot carry - so the state is never ``git`` over it; a protected name is not counted."""
+    base = build_session(manager, context)
+    work = base / "work" / where if where else base / "work"
+    work.mkdir(parents=True, exist_ok=True)
+    session = context.state.session(OLD)
+    assert session is not None
+    trees = contexts.trees_of([{"dir": REPO_DIR, "files": {}}])
+    before, _count, _size = contexts.unsaved(session, str(tmp_path), trees)
+    assert before is not None
+    raw = os.fsencode(str(work))
+    (work / "back\\slash.txt").write_bytes(b"a\n")
+    (work / "back\\dir").mkdir()
+    (work / "back\\dir" / "inner.txt").write_bytes(b"b\n")
+    with open(raw + b"/latin\xff.txt", "wb") as handle:
+        handle.write(b"c\n")
+    os.mkdir(raw + b"/latin\xffdir")
+    with open(raw + b"/latin\xffdir/inner.txt", "wb") as handle:
+        handle.write(b"d\n")
+    protected = sorted(files.PROTECTED)[0]
+    os.mkdir(raw + b"/" + os.fsencode(protected))
+    with open(raw + b"/" + os.fsencode(protected) + b"/inner\\x.txt", "wb") as handle:
+        handle.write(b"e\n")
+    found, _count, _size = contexts.unsaved(session, str(tmp_path), trees)
+    assert found is not None
+    assert found["unread"] == before["unread"] + 4  # two files, two directories; the protected name is not counted
+    assert found["paths"] == before["paths"]  # no path the contract cannot carry
+    assert all(files.path_ok(path) for path in found["paths"])
+    json.dumps(found).encode("utf-8")  # the export can write it
+    os.symlink("back\\slash.txt", work / "seen")
+    walk = contexts._UnsavedWalk(session, str(tmp_path), cast(tarfile.TarFile, None), counter=contexts.Unsaved(trees))
+    walk.added.add("seen")
+    parent = os.open(work, os.O_RDONLY)
+    try:
+        walk.entry(parent, "seen", "seen", 0)  # an entry the walk has already counted is not counted twice
+    finally:
+        os.close(parent)
+    assert walk.counter is not None
+    assert (walk.counter.unread, walk.counter.outside, walk.counter.paths) == (0, 0, [])
+
+
+def test_an_entry_that_vanishes_and_a_directory_too_deep(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entry removed between the listing and its check is not counted (it is gone); a directory deeper than
+    ``files.MAX_DEPTH`` is ``unread`` with its path, not entered."""
+    base = build_session(manager, context)
+    (base / "work" / "deep" / "er").mkdir(parents=True)
+    session = context.state.session(OLD)
+    assert session is not None
+    real_stat = os.stat
+
+    def stat_(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == "a.txt":
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", stat_)
+    monkeypatch.setattr(files, "MAX_DEPTH", 1)
+    found, _count, _size = contexts.unsaved(session, str(tmp_path), [])
+    assert found is not None
+    assert "a.txt" not in found["paths"]
+    assert "deep/er" in found["paths"]
+
+
+def test_the_rules_of_unsaved() -> None:
+    """What counts as unsaved (the rules of the runner's ``gitpart.UnsavedCount``): a tracked ``node_modules`` counts,
+    an untracked one and one outside the repositories do not, nor does a bundle of ``github.bundle``; a deleted path
+    counts only in a directory the workspace has; at most ``UNSAVED_PATHS`` paths, sorted, the counts complete."""
+    tree = contexts.Tree("r", {"vendor/node_modules/a.js": blob(b"a"), "b.txt": blob(b"b")}, "sha1")
+    other = contexts.Tree("s", {"c.txt": blob(b"c")}, "sha1")
+    count = contexts.Unsaved([tree, other])
+    count.present("r")
+    count.present("not-a-repository")
+    count.file("r/vendor/node_modules/a.js", blob(b"changed"))
+    count.file("r/vendor/node_modules/new.js", None)
+    count.file("r/node_modules/x/y.js", None)
+    count.file("node_modules/z.js", None)
+    count.file("bundles/o/n/git.bundle", None)
+    count.file("bundles/o/n/notes.txt", None)
+    count.file("r/b.txt", blob(b"b"))
+    for index in range(contexts.UNSAVED_PATHS + 5):
+        count.file(f"notes/{index:03d}.md", None)
+    found = count.result()
+    assert (found["changed"], found["deleted"], found["outside"]) == (2, 0, contexts.UNSAVED_PATHS + 6)
+    assert found["unread"] == 0
+    assert len(found["paths"]) == contexts.UNSAVED_PATHS
+    assert found["paths"] == sorted(found["paths"])
+    assert found["paths"][0] == "bundles/o/n/notes.txt"
+    assert contexts.Unsaved([other]).result()["deleted"] == 0  # `s` is not in the workspace
+    assert contexts.trees_of([{"dir": "d", "files": {}, "format": "sha256"}]) == [contexts.Tree("d", {}, "sha256")]
+    assert contexts.trees_of([{"dir": "d", "files": {}}])[0].algorithm == "sha1"
+    tracked = contexts.trees_of([{"dir": "d", "files": {"AGENTS.md": blob(b"a"), "a.txt": blob(b"b")}}])
+    assert tracked[0].files == {"a.txt": blob(b"b")}  # a protected name is never read: not in the tree
+    for bad in ({"dir": ".git", "files": {}}, {"dir": "d", "files": {"x/../y": blob(b"c")}}):
+        with pytest.raises(FilesError):
+            contexts.trees_of([bad])
+
+
+def test_a_failing_workspace_walk_fails_the_export(
     manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base = build_session(manager, context)
-    deep = base / "work" / "deep"
-    (deep / "a" / "b").mkdir(parents=True)
-    monkeypatch.setattr(files, "MAX_DEPTH", 2)
-    real = os.readlink
 
-    def readlink(path: Any, *args: Any, **kwargs: Any) -> str:
-        if str(path) == "inside":
-            raise PermissionError(path)
-        return str(real(path, *args, **kwargs))
+    def broken(self: files._Export, fd: int, prefix: str, depth: int) -> None:
+        raise FilesError("unavailable")
 
-    monkeypatch.setattr(os, "readlink", readlink)
+    monkeypatch.setattr(contexts._UnsavedWalk, "children", broken)
     session = context.state.session(OLD)
     assert session is not None
-    stream = contexts.export_context(
-        session, task_id=TASK, agent_version=VERSION, created_at="x", workspace_max=1 << 20, transcript_max=1 << 20
-    )
-    raw = b"".join(stream)
-    head = json.loads(members(raw)["context.json"])
-    assert head["workspace_omitted"] == 4 + 1 + 1  # the unreadable link and `deep/a/b` (too deep)
-    assert "work/inside" not in others(raw)
-    assert others(raw)["work/deep/a"] == ("dir", 0o755)
-    assert "work/deep/a/b" not in others(raw)
+    with pytest.raises(FilesError):
+        contexts.export_context(
+            session,
+            task_id=TASK,
+            agent_version=VERSION,
+            created_at="x",
+            workspace_max=1,
+            transcript_max=1 << 20,
+            exclude=RULED,
+            trees=[],
+        )
+    assert not [p for p in base.iterdir() if p.name.startswith(".files-")]
 
 
 def test_entries_that_change_while_they_are_read_are_counted(
     manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The transcript walk: a directory where a file was seen, a file that cannot be read and a protected name are left
+    out and counted; an entry already handled is not read again."""
     base = build_session(manager, context)
     session = context.state.session(OLD)
     assert session is not None
     stage = tmp_path / "stage"
     stage.mkdir()
     with tarfile.open(tmp_path / "t.tar", mode="w", format=tarfile.PAX_FORMAT) as archive:
-        part = contexts._ContextExport(session, str(stage), archive, workspace=session.workspace)
+        part = contexts._ContextExport(session, str(stage), archive, exclude=RULED)
         directory = os.open(base / "work" / "src", os.O_RDONLY)
         try:
             part.add_file(directory, "src")  # a directory where a file was seen
@@ -359,9 +758,10 @@ def test_entries_that_change_while_they_are_read_are_counted(
         root = os.open(base / "work", os.O_RDONLY)
         try:
             part.entry(root, "a.txt", "a.txt", 0)  # already handled: not again
+            part.entry(root, "AGENTS.md", "AGENTS.md", 0)  # a protected name: counted
         finally:
             os.close(root)
-    assert part.omitted == 2
+    assert part.omitted == 3
     assert part.files == []
 
 
@@ -379,27 +779,516 @@ def test_link_targets_inside_the_workspace() -> None:
     assert not contexts.staged_link_ok("work/link", "../x")
 
 
-def test_export_leaves_out_a_workspace_over_the_limit(
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+"""The start of a PNG in base64: what no member of a checkpoint may hold (ADR-072 addendum 2026-12-12)."""
+
+
+def picture_lines(cwd: str) -> list[dict[str, Any]]:
+    """Transcript records with pictures in every place Claude Code writes them: a pasted image, a ``Read`` of an image
+    (tool result block and ``toolUseResult``), an MCP screenshot (``toolUseResult`` as a list of MCP blocks)."""
+    source = {"type": "base64", "media_type": "image/png", "data": PNG}
+    return [
+        {
+            "type": "user",
+            "uuid": "u-paste",
+            "cwd": cwd,
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": "look"}, {"type": "image", "source": source}],
+            },
+        },
+        {
+            "type": "user",
+            "uuid": "u-read",
+            "cwd": cwd,
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "image", "source": source}]}
+                ],
+            },
+            "toolUseResult": {
+                "type": "image",
+                "file": {"base64": PNG, "type": "image/png", "originalSize": 70, "dimensions": {"width": 1}},
+            },
+        },
+        {
+            "type": "user",
+            "uuid": "u-shot",
+            "cwd": cwd,
+            "message": {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "ok"}]}],
+            },
+            "toolUseResult": [{"type": "image", "data": PNG, "mimeType": "image/png"}, {"type": "text", "text": "ok"}],
+        },
+    ]
+
+
+def test_a_checkpoint_holds_no_picture_of_the_browser_or_the_screen(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """Owner decision of 2026-12-12 (the hub stores no pictures): the real export through the control route holds no
+    picture - no workspace at all (the hub stores no copies of code, the same day), so the screenshots and picture
+    downloads are only named in ``unsaved`` like every file git does not hold, and every picture of the conversation
+    files becomes the placeholder; the archive is still staged (a resumed session loads it)."""
+    base = build_session(manager, context)
+    work = base / "work"
+    cwd = str(work)
+    project = base / "home" / ".claude" / "projects" / cwd_key(cwd)
+    conversation = project / f"{CID}.jsonl"
+    keep = b'{"type":"user","uuid":"u-key","image":"a key named image, no picture"}\n'
+    damaged = b'{"type":"image","source":{"data":"' + PNG.encode() + b'"\n'
+    complete = conversation.read_bytes().rsplit(b"\n", 1)[0] + b"\n"
+    conversation.write_bytes(
+        complete + b"".join(line(record) for record in picture_lines(cwd)) + keep + damaged + b'{"type":"assi'
+    )
+    (project / CID / "subagents" / "agent-1.jsonl").write_bytes(line(picture_lines(cwd)[0]))
+    for path, data in [
+        (".browser/screenshots/br-0123456789ab-1.png", b"\x89PNG"),
+        (".browser/screenshots/br-0123456789ab-2.png", b"\x89PNG"),
+        (".workvm/screenshots/j-0123456789ab.png", b"\x89PNG"),
+        (".browser/downloads/photo.JPG", b"\xff\xd8"),
+        (".browser/downloads/report.pdf", b"%PDF"),
+        ("notes.jsonl", line(picture_lines(cwd)[0])),
+    ]:
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_bytes(data)
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": []})
+    assert reply.status == 200
+    found = members(reply.body)
+    key = cwd_key(cwd)
+    assert not [name for name in found if name == "work" or name.startswith("work/")]
+    assert b"\x89PNG" not in reply.body
+    assert b"\xff\xd8" not in reply.body
+    head = json.loads(found["context.json"])
+    assert head["workspace"] == "none"
+    # what git does not hold is named, never silently lost: the pictures as well (paths only, no content)
+    for path in (".browser/screenshots/br-0123456789ab-1.png", ".browser/downloads/photo.JPG", "notes.jsonl"):
+        assert path in head["unsaved"]["paths"], path
+    exported = found[f"transcript/projects/{key}/{CID}.jsonl"]
+    assert PNG.encode() not in exported
+    records = [json.loads(item) for item in exported.splitlines()]
+    assert [record.get("uuid") for record in records] == ["u-hello", "msg_1", "u-paste", "u-read", "u-shot", "u-key"]
+    placeholder = {"type": "text", "text": PLACEHOLDER}
+    assert records[2]["message"]["content"] == [{"type": "text", "text": "look"}, placeholder]
+    assert records[3]["message"]["content"][0]["content"] == [placeholder]
+    assert records[3]["toolUseResult"]["file"] == {
+        "base64": PLACEHOLDER,
+        "type": "image/png",
+        "originalSize": 70,
+        "dimensions": {"width": 1},
+    }
+    assert records[4]["toolUseResult"][0] == {"type": "image", "data": PLACEHOLDER, "mimeType": "image/png"}
+    # lines without a picture keep their bytes
+    assert exported.startswith(complete)
+    assert exported.endswith(keep)
+    subagent = found[f"transcript/projects/{key}/{CID}/subagents/agent-1.jsonl"]
+    assert PNG.encode() not in subagent
+    assert json.loads(subagent)["message"]["content"][1] == placeholder
+    # the archive is still a context archive: the stage takes it and the baseline reads the cleaned conversation
+    assert stage_raw(control_client, reply.body).status == 200
+
+
+def test_the_conversations_other_files_hold_no_picture(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #1041: a tool result Claude Code saved in the companion directory because it was too large for its
+    line (``tool-results/``) is exported without its pictures too - picture objects of a JSON file and picture data
+    URLs of a text become the placeholder (also across two reads), a picture file is left out, and so is a file that
+    names a picture above ``COMPANION_CLEAN_MAX``; a file without a picture keeps its bytes."""
+    monkeypatch.setattr(files, "CHUNK", 64)  # small reads: marks across two reads
+    monkeypatch.setattr(transcript, "COMPANION_CLEAN_MAX", 4096)
+    base = build_session(manager, context)
+    results = base / "home" / ".claude" / "projects" / cwd_key(str(base / "work")) / CID / "tool-results"
+    results.mkdir(parents=True, exist_ok=True)
+    blocks = [{"type": "text", "text": "page"}, {"type": "image", "source": {"type": "base64", "data": PNG}}]
+    url = f"data:image/png;base64,{PNG}"
+    plain = b'a text that says "image" and data:image but holds no picture\n' * 3
+    files_written = {
+        "blocks.json": json.dumps(blocks).encode(),
+        "page.txt": b"x" * 100 + f'<img src="{url}"> and "image"'.encode() + b"\n",
+        "shot.png": b"\x89PNG",
+        "shot.JPEG": b"\xff\xd8",
+        "plain.txt": plain,
+        "large.txt": b"y" * 5000 + url.encode(),
+        "large-plain.txt": b"z" * 5000,
+    }
+    for name, data in files_written.items():
+        (results / name).write_bytes(data)
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": []})
+    assert reply.status == 200, reply.body
+    found = members(reply.body)
+    prefix = f"transcript/projects/{cwd_key(str(base / 'work'))}/{CID}/tool-results"
+    assert PNG.encode() not in reply.body
+    assert json.loads(found[f"{prefix}/blocks.json"]) == [blocks[0], {"type": "text", "text": PLACEHOLDER}]
+    assert found[f"{prefix}/page.txt"] == b"x" * 100 + f'<img src="{PLACEHOLDER}"> and "image"'.encode() + b"\n"
+    for name in ("shot.png", "shot.JPEG", "large.txt"):
+        assert f"{prefix}/{name}" not in found, name
+    assert found[f"{prefix}/plain.txt"] == plain
+    assert found[f"{prefix}/large-plain.txt"] == b"z" * 5000
+    head = json.loads(found["context.json"])
+    assert f"projects/{cwd_key(str(base / 'work'))}/{CID}/tool-results/shot.png" not in head["transcript_files"]
+    # the limit counts what the checkpoint holds: the file without its picture
+    session = context.state.session(OLD)
+    assert session is not None
+    exact = len(b"".join(found[name] or b"" for name in found if name.startswith("transcript/")))
+
+    def exported(limit: int) -> bytes:
+        stream = contexts.export_context(
+            session,
+            task_id=TASK,
+            agent_version=VERSION,
+            created_at="x",
+            workspace_max=1,
+            transcript_max=limit,
+            exclude=RULED,
+        )
+        return b"".join(stream)
+
+    assert PNG.encode() not in exported(exact)
+    with pytest.raises(FilesError) as error:
+        exported(exact - 1)
+    assert error.value.code == "size_exceeded"
+
+
+def test_a_cleaned_file_over_the_limit_is_refused(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file that names a picture is not bound by the limit while it is read (its picture may leave); the file
+    without its picture is, and a file without a picture above ``COMPANION_CLEAN_MAX`` is refused while it is read."""
+    build_session(manager, context)
+    session = context.state.session(OLD)
+    assert session is not None
+    source = tmp_path / "result.txt"
+    source.write_bytes(b"x" * 40 + f"data:image/png;base64,{PNG}".encode())
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    with tarfile.open(tmp_path / "t.tar", mode="w", format=tarfile.PAX_FORMAT) as archive:
+        part = contexts._ContextExport(session, str(stage), archive, exclude=RULED, limit=40 + len(PLACEHOLDER))
+        handle = os.open(source, os.O_RDONLY)
+        try:
+            part.add_file(handle, "result.txt")  # read beyond the limit, cleaned exactly to it
+            assert part.bytes == 40 + len(PLACEHOLDER)
+            part.limit = part.bytes + 40 + len(PLACEHOLDER) - 1
+            os.lseek(handle, 0, os.SEEK_SET)
+            with pytest.raises(FilesError) as error:
+                part.add_file(handle, "again.txt")
+        finally:
+            os.close(handle)
+        assert error.value.code == "size_exceeded"
+        monkeypatch.setattr(files, "CHUNK", 8)
+        monkeypatch.setattr(transcript, "COMPANION_CLEAN_MAX", 16)
+        (tmp_path / "plain.txt").write_bytes(b"p" * 64)
+        part.limit = part.bytes + 32
+        handle = os.open(tmp_path / "plain.txt", os.O_RDONLY)
+        try:
+            with pytest.raises(FilesError) as plain:
+                part.add_file(handle, "plain.txt")  # no picture, above the clean limit and the transcript limit
+        finally:
+            os.close(handle)
+    assert plain.value.code == "size_exceeded"
+
+
+def test_companion_without_pictures() -> None:
+    assert transcript.companion_without_pictures(b"no picture", PLACEHOLDER) == b"no picture"
+    named = b'{"image": "a key named image, no picture object"}'
+    assert transcript.companion_without_pictures(named, PLACEHOLDER) == named  # JSON without a picture object
+    listed = json.dumps({"items": [{"type": "image", "data": PNG}]}).encode()
+    assert json.loads(transcript.companion_without_pictures(listed, PLACEHOLDER)) == {
+        "items": [{"type": "image", "data": PLACEHOLDER}]
+    }
+    text = f'"image" in a text, then data:image/jpeg;base64,{PNG} after'.encode()
+    cleaned = transcript.companion_without_pictures(text, PLACEHOLDER)
+    assert cleaned == f'"image" in a text, then {PLACEHOLDER} after'.encode()
+    assert transcript.companion_marked(b'..."image"...')
+    assert transcript.companion_marked(b"data:image/png")
+    assert not transcript.companion_marked(b"an image")
+
+
+def test_without_pictures_of_single_lines() -> None:
+    plain = b'{"type":"user","message":{"content":"no picture"}}\n'
+    assert transcript.without_pictures(plain, PLACEHOLDER) is plain
+    named = b'{"type":"user","note":"image","image":{"type":"text"}}\n'
+    assert transcript.without_pictures(named, PLACEHOLDER) is named
+    assert transcript.without_pictures(b'{"type":"image","source"\n', PLACEHOLDER) == b""
+    assert transcript.without_pictures(b"[" * 100_000 + b'"image"\n', PLACEHOLDER) == b""
+    nested = json.dumps([{"type": "image", "url": "x", "list": [{"data": PNG}, PNG]}, "image"]).encode() + b"\n"
+    assert json.loads(transcript.without_pictures(nested, PLACEHOLDER)) == [
+        {"type": "image", "url": "x", "list": [{"data": PLACEHOLDER}, PNG]},
+        "image",
+    ]
+    escaped = json.dumps({"type": "user", "t": "ä \ud800", "c": [{"type": "image", "source": {}}]}).encode() + b"\n"
+    cleaned = transcript.without_pictures(escaped, PLACEHOLDER)
+    assert cleaned.isascii()
+    assert json.loads(cleaned) == {
+        "type": "user",
+        "t": "ä \ud800",
+        "c": [{"type": "text", "text": PLACEHOLDER}],
+    }
+
+
+def test_picture_paths() -> None:
+    for path in [
+        ".browser/screenshots",
+        ".browser/screenshots/a.png",
+        ".workvm/screenshots",
+        ".workvm/screenshots/deep/x.txt",
+        ".browser/downloads/a.PNG",
+        ".browser/downloads/sub/b.webp",
+    ]:
+        assert RULED.picture_path(path), path
+    for path in [
+        ".browser",
+        ".browser/downloads",
+        ".browser/downloads/a.pdf",
+        ".browser/downloads/png",
+        ".browser/screenshotsx/a.png",
+        "screenshots/a.png",
+        "src/logo.png",
+    ]:
+        assert not RULED.picture_path(path), path
+
+
+def test_the_guest_applies_only_the_rule_of_the_order() -> None:
+    """ADR-072 addendum 2026-12-12, ADR-820: what stays out is the order's rule, the guest keeps none of its own; the
+    files a screenshot tool wrote count only for the tools the rule lists."""
+    other = {**RULE, "screenshot_dirs": [], "picture_suffixes": [".PNG"], "screenshot_tools": ["workvm_browse"]}
+    written = [("browser_screenshot", "shots/a.png"), ("workvm_browse", "docs/page.png"), ("workvm_browse", "x")]
+    rule = contexts.exclude_of(other, written)
+    assert rule.screenshot_files == frozenset({"docs/page.png", "x"})
+    assert rule.picture_suffixes == frozenset({".png"})
+    assert rule.image_placeholder == PLACEHOLDER
+    assert rule.picture_path("docs/page.png")
+    assert not rule.picture_path("shots/a.png")  # browser_screenshot is not listed by this rule
+    assert not rule.picture_path(".browser/screenshots/a.png")  # no screenshot directory in this rule
+    assert rule.picture_path(".browser/downloads/b.png")
+    assert not rule.picture_path(".browser/downloads/b.jpg")
+    assert contexts.exclude_of(RULE).screenshot_files == frozenset()
+
+
+def test_an_export_order_without_the_rule_is_refused(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:
     build_session(manager, context)
-    found = members(export(control_client, workspace_max_bytes=5).body)
-    assert not [name for name in found if name.startswith("work/")]
-    head = json.loads(found["context.json"])
-    assert (head["workspace"], head["workspace_files"], head["workspace_bytes"]) == ("omitted_too_large", 0, 0)
-    assert head["transcript_files"]
+    limits = {"workspace_max_bytes": 1 << 30, "transcript_max_bytes": 1 << 30}
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", limits)
+    assert (reply.status, reply.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/exclude"], "cause": "decision_missing"}},
+    )
 
 
-def test_export_of_an_empty_or_missing_workspace(
+def _screenshot(context: ControlContext, tool: str, result: dict[str, Any], status: str = "ok") -> None:
+    """A forwarded call of ``tool`` and the runner's answer, as the control process stores them."""
+    arguments = {"workvm_browse": {"url": "https://example.com/"}, "browser_click": {"target": "e1"}}.get(tool, {})
+    pending_id = context.pending.create(OLD, "workvm", {"tool": tool, "arguments": arguments})
+    answer: dict[str, Any] = {"status": status, "result": result} if status == "ok" else {"status": status}
+    context.pending.answer(pending_id, answer)
+
+
+def test_files_a_screenshot_tool_wrote_at_a_chosen_path_stay_out(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:
-    base = build_session(manager, context, state="stopped")
-    shutil.rmtree(base / "home" / ".claude" / "todos")
-    for path in sorted((base / "work").rglob("*"), reverse=True):
-        path.unlink() if not path.is_dir() or path.is_symlink() else path.rmdir()
-    assert json.loads(members(export(control_client).body)["context.json"])["workspace"] == "empty"
-    (base / "work").rmdir()
-    assert json.loads(members(export(control_client).body)["context.json"])["workspace"] == "empty"
+    """The guest records the path each answer of ``browser_screenshot`` and ``workvm_browse`` names
+    (``screenshots``); an export into the hub's storage with the rule (the files export of a handed-over run's copy -
+    a checkpoint holds no workspace) leaves those files out when the order's rule lists the tool."""
+    base = build_session(manager, context)
+    work = base / "work"
+    for name in ("docs/shot.png", "pics/page.png", "pics/kept.png", "notes.txt"):
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_bytes(b"\x89PNG" if name.endswith(".png") else b"text")
+    _screenshot(context, "browser_screenshot", {"file": {"path": "docs/shot.png", "name": "shot.png", "bytes": 4}})
+    _screenshot(context, "workvm_browse", {"screenshot": "pics/page.png"})
+    _screenshot(context, "workvm_browse", {"screenshot": None})  # a read: no file
+    _screenshot(context, "browser_click", {"file": {"path": "pics/kept.png"}})  # no screenshot tool
+    _screenshot(context, "browser_screenshot", {}, status="error")  # a failed call wrote nothing
+    _screenshot(context, "browser_screenshot", {"file": {"path": "docs/shot.png", "name": "shot.png", "bytes": 4}})
+    with context.journal.transaction() as db:
+        assert screenshots.recorded(db, context.journal.sealer, OLD) == {
+            ("browser_screenshot", "docs/shot.png"),
+            ("workvm_browse", "pics/page.png"),
+        }
+
+    def sent(rule: dict[str, Any]) -> dict[str, bytes]:
+        reply = control_client.request("POST", f"/v1/sessions/{OLD}/files/export", {"dir": ".", "exclude": rule})
+        assert reply.status == 200, reply.body
+        with tarfile.open(fileobj=io.BytesIO(reply.body)) as archive:
+            return {
+                item.name: cast(io.BufferedReader, archive.extractfile(item)).read()
+                for item in archive.getmembers()
+                if item.isfile() and item.name != files.MANIFEST
+            }
+
+    found = sent(RULE)
+    assert "docs/shot.png" not in found
+    assert "pics/page.png" not in found
+    assert found["pics/kept.png"] == b"\x89PNG"
+    assert found["notes.txt"] == b"text"
+    # a rule that lists no screenshot tool keeps them
+    kept = sent({**RULE, "screenshot_tools": []})
+    assert kept["docs/shot.png"] == b"\x89PNG"
+    assert kept["pics/page.png"] == b"\x89PNG"
+
+
+def test_a_files_export_into_the_hubs_storage_leaves_out_what_the_rule_names(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """ADR-072 addendum 2026-12-12, point 5: the workspace copy of a handed-over run names the hub's rule; the entries
+    it names - also the file a listed screenshot tool wrote at a chosen path - are neither sent nor listed, also for an
+    export of a directory below the workspace. Without the rule the export is the plain one."""
+    base = build_session(manager, context)
+    work = base / "work"
+    for name, data in [
+        (".browser/screenshots/s.png", b"\x89PNG"),
+        (".browser/downloads/photo.jpg", b"\xff\xd8"),
+        (".browser/downloads/report.pdf", b"%PDF"),
+        ("docs/shot.png", b"\x89PNG"),
+        ("docs/logo.png", b"\x89PNG"),
+    ]:
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_bytes(data)
+    _screenshot(context, "browser_screenshot", {"file": {"path": "docs/shot.png", "name": "shot.png", "bytes": 4}})
+
+    def exported(directory: str, **rule: Any) -> tuple[set[str], set[str]]:
+        reply = control_client.request("POST", f"/v1/sessions/{OLD}/files/export", {"dir": directory, **rule})
+        assert reply.status == 200, reply.body
+        with tarfile.open(fileobj=io.BytesIO(reply.body)) as archive:
+            found = {
+                item.name: cast(io.BufferedReader, archive.extractfile(item)).read()
+                for item in archive.getmembers()
+                if item.isfile()
+            }
+        manifest = json.loads(found.pop(files.MANIFEST))
+        counted.append(manifest.get("excluded"))
+        listed = {item["path"] for item in manifest["files"]} | {item["path"] for item in manifest["skipped"]}
+        return set(found), listed
+
+    counted: list[int | None] = []
+    sent, listed = exported(".", exclude=RULE)
+    assert {"docs/logo.png", ".browser/downloads/report.pdf"} <= sent
+    left = {".browser/screenshots/s.png", ".browser/downloads/photo.jpg", "docs/shot.png"}
+    assert not (sent | listed) & left
+    sent, listed = exported("docs", exclude=RULE)  # the rule names workspace paths, the export's paths are below
+    assert (sent, "shot.png" in listed) == ({"logo.png"}, False)
+    sent, _listed = exported("docs")  # an export that stays on the device: everything
+    assert sent == {"logo.png", "shot.png"}
+    # the manifest names how many entries the rule left out (the screenshot directory counts once), only with the rule
+    assert counted == [3, 1, None]
+
+
+def test_an_export_whose_screenshot_record_does_not_open_fails(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A record of the screenshot files that exists but does not open: the files it names are unknown, so neither the
+    checkpoint nor a copy for the hub's storage goes out (``503 unavailable``, cause ``screenshots_unreadable``)."""
+    build_session(manager, context)
+    with context.journal.transaction() as db:
+        screenshots.record(db, None, OLD, "workvm_browse", "a.png")
+
+    class Shut:
+        def opened(self, _session_id: str, _purpose: str, _stored: str) -> None:
+            return None
+
+    monkeypatch.setattr(context.journal, "sealer", Shut())
+    expected = (503, {"error": "unavailable", "detail": {"cause": "screenshots_unreadable"}})
+    reply = export(control_client)
+    assert (reply.status, reply.json()) == expected
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/files/export", {"dir": ".", "exclude": RULE})
+    assert (reply.status, reply.json()) == expected
+
+
+def test_the_screenshot_record_is_sealed_and_goes_with_the_purge(context: ControlContext) -> None:
+    """The record is a ``guest_meta`` row sealed like a pending answer; one that does not open counts as none."""
+    journal = context.journal
+
+    class Sealing:
+        """A sealer that marks what it seals; ``shut`` makes nothing open any more (a locked folder)."""
+
+        shut = False
+
+        def column(self, session_id: str, purpose: str, text: str) -> str:
+            assert (session_id, purpose) == (OLD, screenshots.PURPOSE)
+            return "S:" + text
+
+        def opened(self, session_id: str, purpose: str, stored: str) -> str | None:
+            assert (session_id, purpose) == (OLD, screenshots.PURPOSE)
+            return None if self.shut else stored[2:]
+
+    sealer: Any = Sealing()
+    with journal.transaction() as db:
+        screenshots.record(db, sealer, OLD, "workvm_browse", "a.png")
+        screenshots.record(db, sealer, OLD, "browser_screenshot", "b.png")
+        stored = db.execute("SELECT value FROM guest_meta WHERE key = ?", (screenshots.key(OLD),)).fetchone()[0]
+        assert stored == 'S:[["browser_screenshot","b.png"],["workvm_browse","a.png"]]'
+        assert screenshots.recorded(db, sealer, OLD) == {("workvm_browse", "a.png"), ("browser_screenshot", "b.png")}
+        sealer.shut = True
+        with pytest.raises(screenshots.Unreadable):  # a record that does not open is no empty record
+            screenshots.recorded(db, sealer, OLD)
+        screenshots.record(db, sealer, OLD, "workvm_browse", "c.png")  # and it is never overwritten
+        again = db.execute("SELECT value FROM guest_meta WHERE key = ?", (screenshots.key(OLD),)).fetchone()[0]
+        assert again == stored
+        screenshots.forget(db, OLD)
+        screenshots.record(db, None, OLD, "workvm_browse", "a.png")  # a session without a journal key: in clear
+        assert screenshots.recorded(db, None, OLD) == {("workvm_browse", "a.png")}
+        screenshots.forget(db, OLD)
+        assert screenshots.recorded(db, None, OLD) == set()
+    assert screenshots.written("workvm_browse", {"status": "ok", "result": "x"}) is None
+    assert screenshots.written(None, {"status": "ok", "result": {}}) is None
+    assert screenshots.written("browser_screenshot", {"status": "ok", "result": {"file": None}}) is None
+    assert screenshots.written("browser_screenshot", {"status": "ok", "result": {"file": {"path": ""}}}) is None
+
+
+def test_complete_lines_across_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(files, "CHUNK", 3)
+    path = tmp_path / "t"
+    path.write_bytes(b"abcd\n\nefg\nhi")
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        assert list(contexts.complete_lines(contexts._Reader(fd, 10))) == [b"abcd\n", b"\n", b"efg\n"]
+        assert list(contexts.complete_lines(contexts._Reader(fd, 0))) == []
+    finally:
+        os.close(fd)
+
+
+def test_a_conversation_over_the_limit_after_its_pictures_left_is_refused(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """The limit applies to what the checkpoint holds: the conversation without its pictures."""
+    base = build_session(manager, context)
+    cwd = str(base / "work")
+    project = base / "home" / ".claude" / "projects" / cwd_key(cwd)
+    turn = line(prompt("hello", cwd)) + line(assistant("msg_1", "seen", cwd))
+    (project / f"{CID}.jsonl").write_bytes(turn + line(picture_lines(cwd)[0]))
+    cleaned = turn + transcript.without_pictures(line(picture_lines(cwd)[0]), PLACEHOLDER)
+    companions = len(b'{"type":"user"}\n') + len(f"result in {cwd}/a.txt") + len(b"[]")
+    exact = len(cleaned) + companions
+    assert len((project / f"{CID}.jsonl").read_bytes()) + companions > exact
+    session = context.state.session(OLD)
+    assert session is not None
+
+    def head(limit: int) -> dict[str, Any]:
+        stream = contexts.export_context(
+            session,
+            task_id=TASK,
+            agent_version=VERSION,
+            created_at="x",
+            workspace_max=1 << 20,
+            transcript_max=limit,
+            exclude=RULED,
+        )
+        return dict(json.loads(members(b"".join(stream))["context.json"]))
+
+    assert len(head(exact)["transcript_files"]) == 4
+    with pytest.raises(FilesError) as error:
+        head(len(cleaned) - 1)
+    assert error.value.code == "size_exceeded"
 
 
 @pytest.mark.parametrize("extra", [-1, 1])
@@ -534,28 +1423,6 @@ def test_a_file_that_shrinks_while_it_is_read_is_unavailable(tmp_path: Path) -> 
         os.close(fd)
 
 
-def test_a_failing_workspace_walk_fails_the_export(
-    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    base = build_session(manager, context)
-
-    original = files._Export.children
-
-    def broken(self: files._Export, fd: int, prefix: str, depth: int) -> None:
-        if self.prefix == "work/":
-            raise FilesError("unavailable")
-        original(self, fd, prefix, depth)
-
-    monkeypatch.setattr(files._Export, "children", broken)
-    session = context.state.session(OLD)
-    assert session is not None
-    with pytest.raises(FilesError):
-        contexts.export_context(
-            session, task_id=TASK, agent_version=VERSION, created_at="x", workspace_max=1, transcript_max=1 << 20
-        )
-    assert not [p for p in base.iterdir() if p.name.startswith(".files-")]
-
-
 def test_a_stream_part_shorter_than_its_length_ends_early(tmp_path: Path) -> None:
     stage = tmp_path / "stage"
     stage.mkdir()
@@ -568,12 +1435,41 @@ def test_a_stream_part_shorter_than_its_length_ends_early(tmp_path: Path) -> Non
 # -- staging ---------------------------------------------------------------------------------------------------------
 
 
+def with_older_workspace(raw: bytes) -> bytes:
+    """The export ``raw`` with the workspace a checkpoint sealed before 2026-12-12 still holds (``work/``: files with
+    their execute bit, directories, links inside it): the stage and the restore take such a checkpoint as before."""
+    out = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(raw)) as source,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as target,
+    ):
+        for member in source.getmembers():
+            target.addfile(member, source.extractfile(member) if member.isfile() else None)
+        for name in ("work", "work/src", "work/empty"):
+            folder = tarfile.TarInfo(name)
+            folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+            target.addfile(folder)
+        for name, data, mode in (
+            ("work/a.txt", b"alpha\n", 0o644),
+            ("work/src/b.py", b"x = 1\n", 0o644),
+            ("work/run.sh", b"#!/bin/sh\n", 0o755),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), mode
+            target.addfile(info, io.BytesIO(data))
+        for name, linked in (("work/inside", "a.txt"), ("work/abs", "src/b.py"), ("work/srclink", "src")):
+            link = tarfile.TarInfo(name)
+            link.type, link.linkname = tarfile.SYMTYPE, linked
+            target.addfile(link)
+    return out.getvalue()
+
+
 def exported_archive(manager: sessions.SessionManager, context: ControlContext, client: ControlClient) -> bytes:
+    """An export of today with the workspace of a checkpoint sealed before 2026-12-12 (``with_older_workspace``)."""
     build_session(manager, context)
     reply = export(client)
     assert reply.status == 200
-    body: bytes = reply.body
-    return body
+    return with_older_workspace(reply.body)
 
 
 def test_stage_takes_an_exported_archive(
@@ -780,7 +1676,7 @@ def staged_from_export(
     manager: sessions.SessionManager, context: ControlContext, client: ControlClient
 ) -> tuple[Path, Path]:
     old = build_session(manager, context)
-    reply = stage_raw(client, export(client).body)
+    reply = stage_raw(client, with_older_workspace(export(client).body))
     assert reply.status == 200, reply.body
     return old, Path(manager.paths.sessions_root, SESSION)
 
@@ -1206,6 +2102,39 @@ def test_a_suspended_session_restored_under_its_own_id_gets_the_staged_state(
     assert fake_system.users[unit.user_name(SESSION)] == session.uid
 
 
+def test_a_suspended_session_restored_from_a_checkpoint_without_workspace_starts_empty(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """Review 2 of #1042 at f6342778 (A -> B -> A): a checkpoint without workspace that names no repository - as the
+    runner stages it, with an empty `work/` (`gitpart.unreferenced`) - replaces the workspace the sandbox still has:
+    the note says the workspace starts empty, and no stale file stays. Without the `work/` member the old workspace
+    would stay (the guest replaces it only when the staged context has one)."""
+    staged_from_export(manager, context, control_client)
+    assert control_client.request("POST", "/v1/sessions", restore_request()).status == 200
+    manager.stop(SESSION)
+    session = context.state.session(SESSION)
+    assert session is not None
+    suspended = Session(SESSION, session.uid, "0" * 64, "suspended", session.workspace, CID, "x")
+    context.state.save_session(suspended)
+    work = Path(manager.paths.sessions_root, SESSION) / "work"
+    (work / "stale.txt").write_text("from before the move\n")
+    (work / "sub").mkdir(exist_ok=True)
+    (work / "sub" / "old.txt").write_text("old\n")
+    transcript = (f"transcript/projects/{cwd_key(str(work))}/{CID}.jsonl", line(prompt("elsewhere", str(work))))
+    head = ("context.json", context_json(session_id=SESSION, cwd=str(work), workspace="none"))
+    assert stage_raw(control_client, tar_of(head, transcript, ("work", None))).status == 200
+    reply = control_client.request("POST", "/v1/sessions", restore_request())
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
+    assert list(work.iterdir()) == []  # the code comes back from git; nothing of the old workspace stays
+    # the defect the runner's empty `work/` closes: an archive without it leaves the old workspace in place
+    manager.stop(SESSION)
+    context.state.save_session(suspended)
+    (work / "stale.txt").write_text("from before the move\n")
+    assert stage_raw(control_client, tar_of(head, transcript)).status == 200
+    assert control_client.request("POST", "/v1/sessions", restore_request()).status == 200
+    assert (work / "stale.txt").exists()
+
+
 def test_a_suspended_session_whose_claude_directory_is_a_link_is_not_restored(
     manager: sessions.SessionManager,
     context: ControlContext,
@@ -1286,3 +2215,18 @@ def test_route_module_lists_both_endpoints() -> None:
         ("POST", "/v1/sessions/{id}/context/export"),
         ("POST", "/v1/contexts/{id}/stage"),
     ]
+
+
+def test_the_references_file_of_a_restore_is_never_unsaved() -> None:
+    """Review 1 of #1042 at 039410c8: the runner's restore writes ``restore-references.txt`` into the workspace
+    (references only); the guest never counts it as a file outside repositories."""
+    count = contexts.Unsaved([])
+    count.file(contexts.RESTORE_REFERENCES, None)
+    count.file(f"notes/{contexts.RESTORE_REFERENCES}", None)
+    assert count.result() == {
+        "changed": 0,
+        "deleted": 0,
+        "outside": 1,
+        "unread": 0,
+        "paths": [f"notes/{contexts.RESTORE_REFERENCES}"],
+    }

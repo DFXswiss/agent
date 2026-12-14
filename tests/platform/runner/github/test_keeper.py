@@ -1362,7 +1362,9 @@ def test_the_daemon_task_runs_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
         "github_operator_users",
         "github_branch_keeper",
         "github_events",
+        "github_budgets",
         "github_approval_gate",
+        "github_repo_overview",
     ]
 
 

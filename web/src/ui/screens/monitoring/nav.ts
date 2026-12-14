@@ -7,7 +7,7 @@ export const nav: NavEntry[] = [
     id: 'monitoring',
     order: 70,
     to: '/o/:org/monitoring',
-    labelKey: 'monitoring.nav',
+    labelKey: 'shell.page.monitoring',
     category: 'watch',
     nested: true,
   },

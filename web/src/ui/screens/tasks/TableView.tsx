@@ -20,10 +20,14 @@
 //   scrolls sideways inside its frame, never the page.
 // - Grouped (ADR-455 section 5a, `Grouping.tsx`): one `<tbody>` per group with its header (name, count; a click
 //   collapses or expands it); the rows keep the table's order inside their group.
+// - The column "Handling" (ADR-1012) while the hub has the feature `task_handling` on: the hub's handling of each row,
+//   filtered in its header by the overview's handling filter (`HandlingFilter.tsx`); read-only (the task page changes
+//   it) and never part of a saved view (`handling.ts` `viewColumns`).
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { relativeTime } from '../../../core/calm/time';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber, localTimeZone } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
 import {
   type FieldDef,
@@ -41,6 +45,7 @@ import {
   withValue,
 } from '../../../core/tasks/fields';
 import { groupRows, openRows, selectGroupKeys, ungrouped } from '../../../core/tasks/grouping';
+import { HANDLING_COLUMN, taskHandlingOn } from '../../../core/tasks/handling';
 import type { Label } from '../../../core/tasks/labels';
 import { PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
@@ -109,7 +114,9 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import { HandlingSelect } from './HandlingFilter';
 import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
@@ -267,6 +274,8 @@ function cellText(t: (key: string) => string, names: Names, row: TaskRow, column
     case 'created':
     case 'activity':
       return names.time(value as string);
+    case HANDLING_COLUMN:
+      return t(`handling.value.${value as string}`);
     default:
       return String(value);
   }
@@ -633,6 +642,18 @@ function ColumnFilterInput({
     );
   }
   const field = names.field(column);
+  if (column === HANDLING_COLUMN) {
+    // the overview's filter of the handling (ADR-1012), the same one as in its "More filters"
+    return (
+      <HandlingSelect
+        filters={config.filters}
+        onFilters={(filters) => onConfig({ ...config, filters: [...filters] })}
+        className={INPUT}
+        label={t('ticketing.table.filter-named', { name })}
+        testId={testId}
+      />
+    );
+  }
   if (column === 'labels') {
     // the dashboard's label filter (every chosen label), shared with the list
     return <LabelFilter label={name} labels={labels} values={labelFilter} onChange={onLabelFilter} testId={testId} />;
@@ -980,6 +1001,7 @@ export function TableView(props: TableViewProps) {
     app.store,
   );
   const userId = useStore((state) => state.me.userId, app.store);
+  const handlingOn = useStore(taskHandlingOn, app.store);
   const now = useNow(true, 30_000);
   const [editing, setEditing] = useState<{ readonly task: string; readonly column: string } | null>(null);
   // the dashboard's own filters stand in their headers (hub filters, the search of the title column, the chosen
@@ -1072,7 +1094,7 @@ export function TableView(props: TableViewProps) {
           )
           .join(', '),
       workgroup: (row) => directories.get(row.org_id)!.workgroups.get(row.wg_id) ?? t('tasks.wg.unnamed'),
-      time: (value) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
+      time: (value) => relativeTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
       field: (column) => defs.get(column) ?? null,
     };
   }, [defs, t, directories, topicsBy, props.labels, locale, now, displayNames]);
@@ -1155,6 +1177,8 @@ export function TableView(props: TableViewProps) {
   const available = [
     ...new Set([
       ...BUILTIN_COLUMNS,
+      // the handling (ADR-1012) while the hub has the feature on: a column of the overview, never of a saved view
+      ...(handlingOn ? [HANDLING_COLUMN] : []),
       ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id)),
       ...config.columns,
     ]),
@@ -1244,6 +1268,9 @@ export function TableView(props: TableViewProps) {
                     >
                       {text}
                     </Link>
+                  ) : (column === 'created' || column === 'activity') && value !== null ? (
+                    // a time for people (ADR-796 C7): relative, the exact local time on request
+                    <TimeLabel at={parseTime(value as string)} now={now} testId="table.value" />
                   ) : (
                     <span
                       data-testid="table.value"

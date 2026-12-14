@@ -36,12 +36,23 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import customfields, labels, querydays, queryplan, sessions, taskquery, tickets, work, workflows
+from agent_platform import (
+    customfields,
+    issuetypes,
+    labels,
+    querydays,
+    queryplan,
+    sessions,
+    taskquery,
+    tickets,
+    work,
+    workflows,
+)
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import invalid, new_kind_events, posted
@@ -99,8 +110,9 @@ class _OnDemand(Mapping[str, Mapping[str, str]]):
         return len({**self._later, **self._tables})
 
 
-def names_of(account: Account, org: str) -> queryplan.Names:
-    """The names of the organization a query is resolved with, from its sealed profiles."""
+def names_of(account: Account, org: str, keys: Sequence[str] = ()) -> queryplan.Names:
+    """The names of the organization a query is resolved with, from its sealed profiles; `keys` are the keys the
+    query writes (`SEC-12`), resolved to their tasks only when a clause asks for them (ADR-906 section 2)."""
     tables = {
         "workgroups": account.names(org).workgroups,
         "topics": tickets.topics(account, org),
@@ -110,6 +122,8 @@ def names_of(account: Account, org: str) -> queryplan.Names:
     later = {
         "statuses": lambda: workflows.status_names(account, org),
         "resolutions": lambda: workflows.resolution_names(account, org),
+        "types": lambda: issuetypes.type_names(account, org),
+        "tasks": lambda: issuetypes.task_keys(account, org, keys),
     }
     return queryplan.Names(_OnDemand(tables, later), customfields.definitions(account, org))
 
@@ -118,9 +132,23 @@ def planned(account: Account, org: str, text: str) -> queryplan.Plan:
     """The split query of a text for the organization (`query_invalid` otherwise)."""
     tree = parsed(text)
     try:
-        return queryplan.split(queryplan.resolve(tree, names_of(account, org)))
+        return queryplan.split(queryplan.resolve(tree, names_of(account, org, written_keys(tree))))
     except queryplan.PlanError as error:
         raise query_error(error.code, field=error.name) from None
+
+
+def written_keys(node: object) -> list[str]:
+    """Every key a parsed tree writes (`{"key": "SEC-12"}`), each once, in their order."""
+    found: list[str] = []
+    if isinstance(node, Mapping):
+        if isinstance(node.get("key"), str) and set(node) == {"key"}:
+            found.append(str(node["key"]))
+        for value in node.values():
+            found += written_keys(value)
+    elif isinstance(node, list):
+        for value in node:
+            found += written_keys(value)
+    return list(dict.fromkeys(found))
 
 
 def tree_text(tree: Mapping[str, Any]) -> str:

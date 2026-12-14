@@ -1,0 +1,54 @@
+{
+  "pr": {
+    "id": "0193f1a0-0000-7000-8000-000000000104",
+    "wg_id": "0193f1a0-0000-7000-8000-000000000102",
+    "epoch": 1,
+    "tag": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "task_id": "0193f1a0-0000-7000-8000-000000000103",
+    "state": "missing",
+    "added_at": "2026-12-12T09:00:00.000Z",
+    "added_by": "0193f1a0-0000-7000-8000-000000000103",
+    "session_id": null,
+    "link": null
+  },
+  "milestone": {
+    "id": "0193f1a0-0000-7000-8000-000000000101",
+    "org_id": "0193f1a0-0000-7000-8000-000000000102",
+    "wg_id": null,
+    "responsible_id": "0193f1a0-0000-7000-8000-000000000103",
+    "target": {
+      "day": "2026-12-31",
+      "time": "17:00",
+      "zone": "Europe/Zurich"
+    },
+    "due_at": "2026-12-31T16:00:00.000Z",
+    "state": "at_risk",
+    "reasons": [
+      "prs_open",
+      "items_open"
+    ],
+    "figures": {
+      "prs": {
+        "total": 1,
+        "merged": 0,
+        "open": 1,
+        "closed": 0,
+        "missing": 0
+      },
+      "items": {
+        "total": 1,
+        "done": 0
+      },
+      "tasks": {
+        "total": 0
+      }
+    },
+    "reached_at": null,
+    "cancelled_at": null,
+    "cancelled_by": null,
+    "created_at": "2026-12-12T09:00:00.000Z",
+    "created_by": "0193f1a0-0000-7000-8000-000000000103",
+    "updated_at": "2026-12-12T09:00:00.000Z"
+  },
+  "unknown": 1
+}

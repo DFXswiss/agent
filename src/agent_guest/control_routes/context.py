@@ -1,12 +1,18 @@
 """Context checkpoints of a session on the control socket (ADR-072 sections 2 and 7, 03-api.md section 7.1;
 ``contexts.py``).
 
-* ``POST /v1/sessions/{id}/context/export {workspace_max_bytes, transcript_max_bytes}`` -> ``application/x-tar``:
-  the context archive (``context.json``, ``transcript/``, ``work/``) in any state of a session whose sandbox exists
-  (also ``suspended``, ``stopped`` and ``failed``: the directories are kept after the end). Unknown session ``404
-  not_found``; a session without conversation (or without a recorded task) ``409 state_conflict``; a transcript over
-  ``transcript_max_bytes`` ``413 size_exceeded``; a workspace over ``workspace_max_bytes`` is left out
-  (``context.json`` ``workspace: "omitted_too_large"``). The export first waits, bounded, for a quiet transcript -
+* ``POST /v1/sessions/{id}/context/export {workspace_max_bytes, transcript_max_bytes, trees?, exclude}`` ->
+  ``application/x-tar``: the context archive (``context.json``, ``transcript/``; never the workspace - the hub stores
+  no copies of code, ADR-072 addendum 2026-12-12) with its conversation without the pictures ``exclude`` names (the
+  hub's rule, the same day's addendum: the hub stores no pictures; an order without it is ``400 request_invalid``,
+  cause ``decision_missing``, ``exclude_of``) in any state of a session whose sandbox exists (also ``suspended``,
+  ``stopped`` and ``failed``: the directories are kept after the end). ``trees`` (``[{dir, files, format?}]``, the
+  session's repositories with the blobs of their newest commit): ``context.json`` names ``workspace: "none"`` and
+  ``unsaved``, what of the workspace git does not hold (``contexts.Unsaved``); without it
+  ``workspace: "omitted_too_large"`` (not counted, never ``empty``).
+  Unknown session ``404 not_found``; a session without conversation (or without a recorded task) ``409
+  state_conflict``; a transcript over ``transcript_max_bytes`` ``413 size_exceeded``. The export first waits, bounded,
+  for a quiet transcript -
   for an ``idle`` session until the turn's final answer is written - and a conversation without a complete turn
   (no ``user`` and ``assistant`` record) is ``409 state_conflict`` as well (``contexts.settle``, KOR-33 E2E). An
   export that fails otherwise is ``503 unavailable`` with ``detail.cause``: ``file_changed`` (a ``.jsonl`` file
@@ -33,12 +39,17 @@ import sys
 import time
 import traceback
 from collections.abc import Callable, Generator, Iterable
+from typing import Any
 
-from agent_guest import contexts, fscrypt, sessions
+from agent_guest import contexts, fscrypt, screenshots, sessions
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.files import FilesError
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
+
+EXPORT_REQUEST_BYTES = 64 * 1024 * 1024
+"""Body limit of the export request: room for the ``trees`` of large repositories (``files.MAX_ENTRIES`` paths of up to
+a few hundred bytes with their blob)."""
 
 
 def header_key(request: Request) -> bytes | None:
@@ -74,6 +85,7 @@ def export_context(context: ControlContext, request: Request) -> Response:
     task_id = manager.task_id(session.id)
     if task_id is None:
         raise HttpError("state_conflict")
+    exclude = exclude_of(context, session.id, request.data)
     began = context.journal.clock.now()
     try:
         stream = contexts.export_context(
@@ -83,7 +95,9 @@ def export_context(context: ControlContext, request: Request) -> Response:
             created_at=iso_ms(began),
             workspace_max=request.data["workspace_max_bytes"],
             transcript_max=request.data["transcript_max_bytes"],
+            exclude=exclude,
             clock=contexts.Settle(state=lambda: _state(context, session.id)),
+            trees=None if "trees" not in request.data else contexts.trees_of(request.data["trees"]),
         )
     except FilesError as error:
         if error.code == "state_conflict":
@@ -100,6 +114,26 @@ def export_context(context: ControlContext, request: Request) -> Response:
         raise HttpError("unavailable", cause="out_of_memory") from None
     body = _handed_out(stream, lambda: manager.saved(session.id, began))
     return Response(body=body, content_type="application/x-tar")
+
+
+def exclude_of(context: ControlContext, session_id: str, data: dict[str, Any]) -> contexts.Exclude:
+    """The order's ``exclude`` with the session's recorded screenshot files (``screenshots``); an order without it is
+    ``400 request_invalid`` with ``detail`` ``/exclude`` and cause ``decision_missing``: the guest keeps no rule of its
+    own of what a checkpoint leaves out (ADR-072 addendum 2026-12-12, ADR-820)."""
+    rule = data.get("exclude")
+    if rule is None:
+        raise HttpError("request_invalid", detail=["/exclude"], cause="decision_missing")
+    return contexts.exclude_of(rule, written_files(context, session_id))
+
+
+def written_files(context: ControlContext, session_id: str) -> set[tuple[str, str]]:
+    """The files the screenshot tools wrote for the session (``screenshots.recorded``); ``503 unavailable`` with cause
+    ``screenshots_unreadable`` when its record does not open - no export goes out as if there were none."""
+    try:
+        with context.journal.transaction() as db:
+            return screenshots.recorded(db, context.journal.sealer, session_id)
+    except screenshots.Unreadable:
+        raise HttpError("unavailable", cause="screenshots_unreadable") from None
 
 
 def os_cause(error: OSError) -> str:
@@ -143,6 +177,7 @@ ROUTES = [
         "/v1/sessions/{id}/context/export",
         export_context,
         request_schema="guest/session-context-export.request.json",
+        max_body=EXPORT_REQUEST_BYTES,
         path_params={"id": "common.json#/$defs/uuid"},
     ),
     Route(

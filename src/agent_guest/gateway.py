@@ -647,6 +647,13 @@ class Gateway:
             if relay is None:
                 slot.give_back()
 
+    def provisioned(self, session_id: str) -> tuple[Credential, float] | None:
+        """The session's current provisioning, after the wait for one the runner sends upon ``credential_missing``
+        (``_await_credential``); None when none came. For the relay routes of the further agent programs
+        (``relay_gateway.through_relay``), which use the same hand-off and store."""
+        found = self._credential(session_id)
+        return found if found is not None else self._await_credential(session_id)
+
     def unknown(self, request: Request) -> Response:
         try:
             session_id = authenticate(self.control, request, api_key=True, table=self.peer_table)

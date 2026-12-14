@@ -77,6 +77,24 @@ describe('the frontend shows what the database holds', () => {
     expect(Object.keys(ACCEPTED).filter((name) => !found.includes(name))).toEqual([]);
   });
 
+  it('lets the hub decide the state, the figures and the order of milestones (ADR-1049 section 3)', () => {
+    const api = readFileSync(join(ROOT, 'core/milestones/api.ts'), 'utf8');
+    // the list's query names only what the person chose: open or ended, a workgroup, a task, the page
+    expect([...api.matchAll(/params\.set\('(\w+)'/g)].map((match) => match[1])).toEqual([
+      'state',
+      'wg',
+      'task',
+      'limit',
+      'cursor',
+    ]);
+    // no module of milestones computes a state or keeps an answer: the state words come from the hub's `state`
+    for (const name of ['api.ts', 'model.ts', 'sealed.ts', 'rights.ts', 'target.ts']) {
+      const text = readFileSync(join(ROOT, 'core/milestones', name), 'utf8');
+      expect(text, name).not.toMatch(/=\s*new (?:Weak)?(?:Map|Set)\b/);
+      expect(text, name).not.toMatch(/state:\s*'(?:at_risk|overdue|reached)'/);
+    }
+  });
+
   it('sends no verdict of the browser to the figures of "My subscriptions" and reuses no record answer', () => {
     const summary = readFileSync(join(ROOT, 'core/subscriptions/summary.ts'), 'utf8');
     expect(summary).not.toMatch(/query\.set\(\s*'(skip|unloaded)'/);

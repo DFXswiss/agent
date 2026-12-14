@@ -1,6 +1,6 @@
 // Rights profiles in the web client (ADR-094 sections 2, 5-7): the profiles section and the merge rules of the
 // workgroup settings, the profile of a task and the role of every session; nothing is restricted by default.
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -147,6 +147,36 @@ describe('the profile of a task and the role of a session', () => {
     const select = await screen.findByTestId('task.profile.select');
     const offered = Array.from(select.querySelectorAll('option'), (option) => option.value);
     expect(offered).toEqual(['', 'review', 'triage', 'auditor']);
+  });
+
+  it('never offers a built-in role only the platform gives: orchestrator and task_orchestrator', async () => {
+    // the hub refuses both (`403 forbidden` reason `orchestrator` / `task_orchestrator`, ADR-320, ADR-1012)
+    const t = await task({});
+    const builtin = (name: string) => ({ name, operations: [], reads: 'all', scope: 'builtin', updated_at: null });
+    t.client.on(`GET /v1/workgroups/${t.wg}/agent-profiles`, () => ({
+      ...PROFILES,
+      profiles: [builtin('task_orchestrator'), ...PROFILES.profiles, builtin('orchestrator')],
+    }));
+    fireEvent.click(screen.getByTestId('task.profile.change'));
+    const select = await screen.findByTestId('task.profile.select');
+    const offered = Array.from(select.querySelectorAll('option'), (option) => option.value);
+    expect(offered).toEqual(['', 'review', 'triage', 'auditor']);
+  });
+
+  it('names the role of an orchestrator session in the catalog words', async () => {
+    for (const [locale, word] of [
+      ['en', 'Orchestrator session'],
+      ['de', 'Orchestrator-Session'],
+    ] as const) {
+      cleanup();
+      const t = await taskWorld();
+      const profile = { name: 'task_orchestrator', operations: ['subagent.request'], reads: 'all' };
+      putSession(t.store, sessionRow(t, { session_id: MAIN, effective_profile: profile }) as never, [], 0);
+      mount(t, [{ path: '/o/:org/t/:task', element: <RoleBadge session={MAIN} /> }], `/o/${t.org}/t/${TASK}`, locale);
+      const badge = screen.getByTestId('session.role');
+      expect(badge).toHaveAttribute('data-role', 'task_orchestrator');
+      expect(badge).toHaveTextContent(word);
+    }
   });
 
   it('shows no change button on the task of a hosted orchestrator', async () => {

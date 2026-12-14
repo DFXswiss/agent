@@ -8,19 +8,24 @@ the commits of a GitHub App company record (section 1).
 
 ## Context
 The specification is implemented by many agents working in parallel (up to four at a time) on the integration
-branches `ad5f2026-agent-platform` of `agent-core` and `agent` (ADR-001). Each agent sees only the board preamble and
-its package text. Without fixed conventions parallel packages would edit the same central files (router lists,
-migrations, route tables, message catalogs, fixtures) and collide. The specification also contains three small
+branches `ad5f2026-agent-platform` of `agent-core` and `agent` (ADR-001).
+Each agent sees only the board preamble and
+its package text.
+Without fixed conventions parallel packages would edit the same central files (router lists,
+migrations, route tables, message catalogs, fixtures) and collide.
+The specification also contains three small
 inconsistencies that a planner has to settle: the location of the Python reference crypto and vector generator
 (`04-crypto.md` header vs. §10 vs. `09-milestones.md` WP-M0-03), per-work-package pull requests (`00-overview.md` §6)
 vs. serial fast-forward merges, and contract changes only "through a dedicated contract WP" (`09-milestones.md`).
 
 **Amendment (INF-06, 2026-11-23):** the repositories are one since [ADR-061](061-one-repository.md): one
 integration branch (`ad5f2026-live` of `DFXswiss/agent`), one branch per package, no contract copy and no contract
-synchronisation (§3: the copy and its synchronised commits are gone; `VERSION` stays derived). The reference crypto
+synchronisation (§3: the copy and its synchronised commits are gone; `VERSION` stays derived).
+The reference crypto
 of §2 stays in `src/agent_hub/` and the runner's copy is checked against it in the same tree.
 
-**Amendment (2026-12-01):** `contracts/VERSION` is no longer committed. `scripts/contracts_version.py` computes the
+**Amendment (2026-12-01):** `contracts/VERSION` is no longer committed.
+`scripts/contracts_version.py` computes the
 value when it is needed, and a test fails while the file exists (`docs/platform/spec/07-testing.md` §4): a committed
 derived file conflicts with every other pull request that changes its inputs, like a shared list (§4).
 
@@ -30,53 +35,79 @@ derived file conflicts with every other pull request that changes its inputs, li
 - One branch per work package `ad5f2026-<package id in lower case>` (repository pattern `<8-hex>-<slug>`), created from
   `origin/ad5f2026-agent-platform` in a worktree under the workspace (`wt/<repo>/<id>`).
 - Commits: one English sentence ending with a period, signed (SSH signature of the committing GitHub identity), no ID
-  prefix. Small commits, pushed early. (Amended by [ADR-681](681-github-app-company-identity.md), 2026-12-05: a commit
+  prefix.
+  Small commits, pushed early.
+  (Amended by [ADR-681](681-github-app-company-identity.md), 2026-12-05: a commit
   of a company record that holds a GitHub App carries no SSH signature of its own; GitHub signs it.)
 - Work packages land by a **serial fast-forward merge** into the integration branch (script `tools/wp/merge.sh`: lock
-  per repository, rebase onto the current integration head, gates, push). There are **no per-package pull requests**;
+  per repository, rebase onto the current integration head, gates, push).
+  There are **no per-package pull requests**;
   instead every milestone acceptance package creates or updates one draft pull request per repository from the
   integration branch to `develop` (title `ad5f2026 - <sentence>`, `EN:` summary ≤ 4 sentences, `DE:` in `agent`,
-  Reused/Added lists, local CI report). Nothing is ever merged into `develop` in this work. This replaces the
+  Reused/Added lists, local CI report).
+  Nothing is ever merged into `develop` in this work.
+  This replaces the
   per-package draft PRs of `00-overview.md` §6.
 
 ### 2. Crypto reference and vectors
 - The Python reference implementation lives in `agent-core`: `src/agent_hub/crypto/` (primitives and formats) and
-  `src/agent_hub/log/` (membership log, platform log, rights projection, wrap and event rules). The vector generator is
+  `src/agent_hub/log/` (membership log, platform log, rights projection, wrap and event rules).
+  The vector generator is
   `contracts/tools/make_vectors.py` and imports `agent_hub.crypto`/`agent_hub.log`; vectors are written to
-  `contracts/vectors/`. This follows `04-crypto.md` (header) and `00-overview.md` §5.1 and supersedes the mention of
+  `contracts/vectors/`.
+  This follows `04-crypto.md` (header) and `00-overview.md` §5.1 and supersedes the mention of
   `agent_runner.crypto.vectors` in `04-crypto.md` §10 and the repository of WP-M0-03.
 - `agent_runner.crypto` is a copy of the reference (module docstrings name the origin) and is tested against the
   synchronised vectors; the TypeScript core is tested against the same vectors.
 
 ### 3. Contracts
 - `agent-core/contracts/` is authored in M0 by the contract packages CTR-01/CTR-02 from `03-api.md`, `04-crypto.md`,
-  `02-data-model.md`. Later packages MAY amend contracts only additively or to fix a defect, in a separate commit, with
+  `02-data-model.md`.
+  Later packages MAY amend contracts only additively or to fix a defect, in a separate commit, with
   updated fixtures and a note `contracts/changes/<package id>.md`; all implementations in both repositories must stay
-  green (the merge gates enforce it). This replaces the "dedicated contract WP" rule of `09-milestones.md`.
+  green (the merge gates enforce it).
+  This replaces the "dedicated contract WP" rule of `09-milestones.md`.
 - `contracts/VERSION` is a derived file (regenerated by `make contracts-version`, also by the merge script on rebase
-  conflicts). The copy in `agent/contracts/` is never edited by hand: the merge script syncs it after every
+  conflicts).
+  The copy in `agent/contracts/` is never edited by hand: the merge script syncs it after every
   agent-core merge that touches `contracts/` (signed commit `Sync the contracts from agent-core.`).
 
 ### 4. Registration without central lists
 Every extension point is discovered, so a package adds files and never edits a shared list:
 
-| Component | Extension point (discovered) |
-|---|---|
-| Hub | routers `agent_hub/<area>/routes.py:router`; background jobs `<area>/jobs.py:JOBS`; CLI `<area>/cli.py:register(subparsers)`; outbox item handlers `<area>/outbox.py:HANDLERS`; `GET /v1/device/state` sections `<area>/device_state.py:SECTION`; projection rebuilders `<area>/projections.py:REBUILDERS`; live publishing only through `agent_hub.stream.publish(...)`; internal signals between areas through `agent_hub.signals.emit(name, **ids)` with subscribers `<area>/signals.py:SUBSCRIBERS` (e.g. `event.appended` from events, `device.presence` from stream, `invite.accepted` from invites, `task.state` from tasks; emitted after commit, subscriber failures logged and never roll back the emitter); key resolvers of the signature gate `<area>/keys.py:RESOLVERS` (by key-ID prefix); read log through the route declaration `read_resource="<resource>"` |
-| Runner | daemon tasks `agent_runner/<area>/tasks.py:TASKS`; reconcile steps `<area>/reconcile.py:STEPS` (with order number); CLI `<area>/cli.py:register`; journal-kind handlers `<area>/journal.py:HANDLERS`; operation executors `<area>/executors.py:EXECUTORS`; device-request handlers `<area>/requests.py:HANDLERS`; WebSocket hint handlers `<area>/hints.py:HANDLERS` |
-| Guest | control endpoints `agent_guest/control_routes/<name>.py:ROUTES`; api routes `agent_guest/api_routes/<name>.py:ROUTES`; MCP tools `agent_guest/mcp_tools/<tool>.py:TOOL`; hook-response decorators `agent_guest/hook_addons/<name>.py:ADDON` |
-| Web | screens `web/src/ui/screens/<area>/routes.tsx` (Vite `import.meta.glob`); navigation entries `…/<area>/nav.ts`; message catalogs `web/src/core/i18n/catalog/<area>.<locale>.json`; settings sections `web/src/ui/settings/sections/<area>/`; task tabs `web/src/ui/task-tabs/<area>/`; chat items `web/src/ui/chat-items/<kind>.tsx`; header items `web/src/ui/shell/header/<area>.tsx`; store slices `web/src/core/store/slices/<area>.ts`; background jobs `web/src/core/jobs/<name>.ts` |
-| E2E | specs `e2e/platform/specs/e2e-NN-<slug>.spec.ts` (requirement tags `@R-x.y` in the test title); orchestrator control routes `e2e/platform/orchestrator/routes/<name>.py`; model-double scenarios `e2e/platform/scenarios/e2e-NN-<slug>.json` (lower case, like the specs); `e2e/platform/traceability.json` is created once from `01-requirements.md` and changed only by acceptance packages |
+- Component: Hub
+  - Extension point (discovered): routers `agent_hub/<area>/routes.py:router`; background jobs `<area>/jobs.py:JOBS`; CLI `<area>/cli.py:register(subparsers)`; outbox item handlers `<area>/outbox.py:HANDLERS`; `GET /v1/device/state` sections `<area>/device_state.py:SECTION`; projection rebuilders `<area>/projections.py:REBUILDERS`; live publishing only through `agent_hub.stream.publish(...)`;
+    internal signals between areas through `agent_hub.signals.emit(name, **ids)` with subscribers `<area>/signals.py:SUBSCRIBERS` (e.g. `event.appended` from events, `device.presence` from stream, `invite.accepted` from invites, `task.state` from tasks; emitted after commit, subscriber failures logged and never roll back the emitter);
+    key resolvers of the signature gate `<area>/keys.py:RESOLVERS` (by key-ID prefix); read log through the route declaration `read_resource="<resource>"`
+- Component: Runner
+  - Extension point (discovered): daemon tasks `agent_runner/<area>/tasks.py:TASKS`; reconcile steps `<area>/reconcile.py:STEPS` (with order number); CLI `<area>/cli.py:register`; journal-kind handlers `<area>/journal.py:HANDLERS`; operation executors `<area>/executors.py:EXECUTORS`; device-request handlers `<area>/requests.py:HANDLERS`; WebSocket hint handlers `<area>/hints.py:HANDLERS`
+- Component: Guest
+  - Extension point (discovered): control endpoints `agent_guest/control_routes/<name>.py:ROUTES`; api routes `agent_guest/api_routes/<name>.py:ROUTES`; MCP tools `agent_guest/mcp_tools/<tool>.py:TOOL`; hook-response decorators `agent_guest/hook_addons/<name>.py:ADDON`
+- Component: Web
+  - Extension point (discovered): screens `web/src/ui/screens/<area>/routes.tsx` (Vite `import.meta.glob`); navigation entries `…/<area>/nav.ts`; message catalogs `web/src/core/i18n/catalog/<area>.<locale>.json`; settings sections `web/src/ui/settings/sections/<area>/`; task tabs `web/src/ui/task-tabs/<area>/`; chat items `web/src/ui/chat-items/<kind>.tsx`;
+    header items `web/src/ui/shell/header/<area>.tsx`; store slices `web/src/core/store/slices/<area>.ts`; background jobs `web/src/core/jobs/<name>.ts`
+- Component: E2E
+  - Extension point (discovered): specs `e2e/platform/specs/e2e-NN-<slug>.spec.ts` (requirement tags `@R-x.y` in the test title); orchestrator control routes `e2e/platform/orchestrator/routes/<name>.py`; model-double scenarios `e2e/platform/scenarios/e2e-NN-<slug>.json` (lower case, like the specs);
+    `e2e/platform/traceability.json` is created once from `01-requirements.md` and changed only by acceptance packages
 
-**Amendment (DOC-01, 2026-11-22): extension points added by later packages.** The table above lists the points
-of the M0 plan. The implementation added further discovered points, each by the package or ADR named; they follow
+**Amendment (DOC-01, 2026-11-22): extension points added by later packages.**
+The table above lists the points
+of the M0 plan.
+The implementation added further discovered points, each by the package or ADR named; they follow
 the same rules (files are added, lists are never edited, areas in sorted order, duplicates refused):
 
-| Component | Added extension points (discovered) | Decided in |
-|---|---|---|
-| Hub | background jobs may be marked `at_start` (run once and awaited before the first request; a failure stops the start, KOR-06); budget check of operation registration `<area>/budget.py:CHECK`; outbox base kinds claimed by other areas `<area>/outbox.py:BASE_KINDS` (next to `HANDLERS`) | ADR-031, ADR-037, decisions KOR-06 |
-| Runner | SIGTERM hooks `<area>/shutdown.py:HOOKS` (awaited before tasks are cancelled); uninstall cleaners `<area>/uninstall.py:CLEANERS`; connect hooks `<area>/connect.py:HOOKS` and heartbeat sections `<area>/heartbeat.py:SECTIONS`; session extension points `<area>/session_prompt.py:FIRST_PROMPT`, `<area>/session_state.py:OBSERVERS`, `<area>/session_request.py:AMENDERS`; inbox consumers `<area>/consumers.py:CONSUMERS`; operation pre-checks `<area>/op_prechecks.py:PRECHECKS` and finish notifications `<area>/op_finished.py:NOTIFY`; subagent query tools `<area>/query_tools.py:TOOLS` and finish notifications `<area>/subagent_finished.py:NOTIFY`; capacity usage `<area>/capacity.py:USAGE` (ADR-075) (the RUN-04 point `<area>/model_access.py:STRATEGIES` of ADR-032 was removed again by RUN-12) | decisions RUN-01 item 18, ADR-028, ADR-032, ADR-039, ADR-041, ADR-038, ADR-075 |
-| Guest | operations on `api.sock` `agent_guest/control_routes/<name>.py:API_OPS` (a control-route module defines `ROUTES`, `API_OPS` or both); session events `control_routes/<name>.py:SESSION_EVENTS` (callbacks for `sandbox_ready`, `agent_starting`, …); control actions `control_routes/<name>.py:CONTROL_ACTIONS` (actions other than `stop`, e.g. `interrupt`, `suspend`); start-up hooks `control_routes/<name>.py:STARTUP` (run once in sorted module order after both sockets serve; a failing hook is logged, KOR-02) | decisions GST-01 item 3, GST-02 items 23–24, GST-06, KOR-02 item 7 |
+- Component: Hub
+  - Added extension points (discovered): background jobs may be marked `at_start` (run once and awaited before the first request; a failure stops the start, KOR-06); budget check of operation registration `<area>/budget.py:CHECK`; outbox base kinds claimed by other areas `<area>/outbox.py:BASE_KINDS` (next to `HANDLERS`)
+  - Decided in: ADR-031, ADR-037, decisions KOR-06
+- Component: Runner
+  - Added extension points (discovered): SIGTERM hooks `<area>/shutdown.py:HOOKS` (awaited before tasks are cancelled); uninstall cleaners `<area>/uninstall.py:CLEANERS`; connect hooks `<area>/connect.py:HOOKS` and heartbeat sections `<area>/heartbeat.py:SECTIONS`;
+    session extension points `<area>/session_prompt.py:FIRST_PROMPT`, `<area>/session_state.py:OBSERVERS`, `<area>/session_request.py:AMENDERS`; inbox consumers `<area>/consumers.py:CONSUMERS`; operation pre-checks `<area>/op_prechecks.py:PRECHECKS` and finish notifications `<area>/op_finished.py:NOTIFY`;
+    subagent query tools `<area>/query_tools.py:TOOLS` and finish notifications `<area>/subagent_finished.py:NOTIFY`; capacity usage `<area>/capacity.py:USAGE` (ADR-075) (the RUN-04 point `<area>/model_access.py:STRATEGIES` of ADR-032 was removed again by RUN-12)
+  - Decided in: decisions RUN-01 item 18, ADR-028, ADR-032, ADR-039, ADR-041, ADR-038, ADR-075
+- Component: Guest
+  - Added extension points (discovered): operations on `api.sock` `agent_guest/control_routes/<name>.py:API_OPS` (a control-route module defines `ROUTES`, `API_OPS` or both); session events `control_routes/<name>.py:SESSION_EVENTS` (callbacks for `sandbox_ready`, `agent_starting`, …);
+    control actions `control_routes/<name>.py:CONTROL_ACTIONS` (actions other than `stop`, e.g. `interrupt`, `suspend`); start-up hooks `control_routes/<name>.py:STARTUP` (run once in sorted module order after both sockets serve; a failing hook is logged, KOR-02)
+  - Decided in: decisions GST-01 item 3, GST-02 items 23–24, GST-06, KOR-02 item 7
 
 The registries themselves document their points: `agent_hub/registry.py`, `agent_runner/registry.py` and the
 `extensions.py` modules of the runner areas, `agent_guest/registry.py` and `agent_guest/sessions.py`.
@@ -85,7 +116,8 @@ The message catalog split per area deviates from `06-web.md` §2.5 (`<locale>.js
 area file pair and the error catalog (`errors.<locale>.json`, generated from `contracts/enums/`).
 
 ### 5. Schema migrations
-The complete hub schema (`02-data-model.md` §2) and runner schema (§4) are created in M0 (HUB-01, RUN-01). A later
+The complete hub schema (`02-data-model.md` §2) and runner schema (§4) are created in M0 (HUB-01, RUN-01).
+A later
 migration takes the next free number; the merge script refuses duplicate numbers and the rebasing package renumbers its
 own (unreleased) file.
 Amended by ADR-504 §7: a duplicate number that reached develop all the same is repaired by renaming the files no release
@@ -98,17 +130,20 @@ Superseded for ID series by ADR-504: a series that `.agent/migration-ids.json` n
 - Shared fixtures only in `tests/platform/<component>/conftest.py`, owned by the core package of the component (HUB-02,
   RUN-01, GST-01, DBL-01); areas add `tests/platform/<component>/<area>/conftest.py`.
 - Python dependencies (`pyproject.toml` extras `platform`, `platform-test`, `login`) are set completely by FND-00, web
-  dependencies (`web/package.json`) by WEB-01, from `00-overview.md` §4 and `06-web.md` §2.1. An addition is a separate
+  dependencies (`web/package.json`) by WEB-01, from `00-overview.md` §4 and `06-web.md` §2.1.
+  An addition is a separate
   commit with a decision note.
 - Lint and types for new Python packages: `ruff check`, `ruff format --check`, `mypy --strict` (makes "lint-free
-  build" of `07-testing.md` §7 concrete; legacy code is excluded). Web: ESLint `--max-warnings 0`, Prettier, `tsc
+  build" of `07-testing.md` §7 concrete; legacy code is excluded).
+  Web: ESLint `--max-warnings 0`, Prettier, `tsc
   --noEmit`.
 - `make platform-ci` and `make platform-ci-linux` (agent) are the binding local gates; GitHub workflows
   `platform-*.yml` run the same commands.
 
 ### 7. Shared work devices
 - Runner configuration `AGENT_RUNNER_VM_PREFIX` (default empty): prefix of every Lima instance the runner creates
-  (pool `arp-…`, goldens `golden-…`, builds `golden-build-…`); tests and E2E runs set `wp-<tag>-`. Each package uses
+  (pool `arp-…`, goldens `golden-…`, builds `golden-build-…`); tests and E2E runs set `wp-<tag>-`.
+  Each package uses
   ports `WP_PORT_BASE…+19` and homes under `~/wp/<tag>/` on remote devices.
 - Shared golden caches `cache-golden-<sha12>` (hash over `images/`, `src/agent_guest/` and, when present, `contracts/`
   and `src/agent_runner/vm/`: the inputs of the image build) may be cloned by every run; only acceptance packages
@@ -121,7 +156,8 @@ Superseded for ID series by ADR-504: a series that `.agent/migration-ids.json` n
 
 ### 8. Decisions and reports
 Small decisions: `docs/platform/decisions/<package id>.md` in the repository; acceptance evidence: `docs/platform/acceptance/<package or milestone id>.md` (one file per package); architecture decisions: next free ADR
-number in `docs/platform/adr/`. Workspace-internal reports (may name machines): `board/reports/<package id>.md`.
+number in `docs/platform/adr/`.
+Workspace-internal reports (may name machines): `board/reports/<package id>.md`.
 
 **Amendment (2026-12-01):** a new ADR takes the number of the pull request that adds it, and `docs/platform/adr/README.md`
 holds no table of the ADRs; each ADR carries its index lines below its status paragraph (`docs/platform/adr/README.md`).

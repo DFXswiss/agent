@@ -67,27 +67,31 @@ SPEC_GUEST = {
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
-        # contracts/changes/GUEST-FSCRYPT.md; boot_key of the answer:
-        # contracts/changes/ADR-538-P3-boot-key.md
-        "session_id task_id parent_session_id depth harness model resume_claude_session_id restore initial_prompt"
-        " limits profile fs_key",
+        # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
+        # boot_key of the answer: contracts/changes/ADR-538-P3-boot-key.md; tools: the hub's tool lists of a further
+        # program (src/agent_guest/contract_changes/ADR-1027-programs.json, rule E-76)
+        "session_id task_id agent_program parent_session_id depth harness model resume_claude_session_id restore"
+        " initial_prompt limits profile fs_key tools",
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
-        # access, models_allowed, budget: contracts/changes/GST-04.md
-        "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget",
-        "",
+        # access, models_allowed, budget: contracts/changes/GST-04.md; relay and the answer of the relay form:
+        # contracts/changes/ADR-538-P3-relay.md
+        "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget relay",
+        "grant boot_key",
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md
-    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head", "files skipped omitted"),
-    # context checkpoints: contracts/changes/KOR-33.md
+    # exclude: the hub's rule of what leaves into its storage (contracts/changes/BROWSER-NO-PICTURES.md)
+    ("POST", "/v1/sessions/{id}/files/export"): ("dir paths known head exclude", "files skipped omitted excluded"),
+    # context checkpoints: contracts/changes/KOR-33.md; trees and unsaved: contracts/changes/CONTEXT-NO-WORKSPACE.md;
+    # exclude: contracts/changes/BROWSER-NO-PICTURES.md
     ("POST", "/v1/sessions/{id}/context/export"): (
-        "workspace_max_bytes transcript_max_bytes",
+        "workspace_max_bytes transcript_max_bytes trees exclude",
         "v agent_kind agent_version claude_session_id session_id task_id cwd created_at transcript_files workspace"
-        " workspace_files workspace_bytes",
+        " workspace_files workspace_bytes workspace_omitted unsaved",
     ),
     ("POST", "/v1/contexts/{id}/stage"): ("", "files bytes"),
     ("POST", "/v1/sessions/{id}/pings"): ("ping_id kind level ref", ""),
@@ -104,6 +108,17 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     # a voice message, transcribed by the guest (ADR-835)
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/voice"): ("audio prompt_id", "event_id scope_seq session_id"),
+    # a picture or a file, handed to the tool as an attachment (ADR-908)
+    ("POST", "/v1/sessions/{id}/orchestrator/telegram/file"): (
+        "data name type caption album prompt_id",
+        "event_id scope_seq session_id",
+    ),
+    # a monitor's check (ADR-940 P2)
+    ("POST", "/v1/sessions/{id}/monitor/check"): ("path", "script size"),
+    ("POST", "/v1/sessions/{id}/monitor/run"): (
+        "run_id task_id interpreter script salt last_ok_at state timeout_s",
+        "outcome error_code started_at ended_at hits state note operations",
+    ),
     ("POST", "/v1/relay/{id}/answer"): ("status headers body error", ""),
     ("GET", "/v1/metrics"): ("", "vm sessions services"),  # services: optional, HOT-55 (#394)
     ("POST", "/v1/profile"): (
@@ -215,7 +230,8 @@ JOURNAL_ADDITIONS = {
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
     "usage": "provider_outside_allowlist refusal context_answered retry_after",
-    "operation.request": "local_check local_error",  # contracts/changes/GST-07.md (05-runner.md section 12 step 1)
+    # contracts/changes/GST-07.md (05-runner.md section 12 step 1); origin: a monitor's door (ADR-940 section 3)
+    "operation.request": "local_check local_error origin",
     "session.file": "files deleted bytes paths reason",  # contracts/changes/HOT-06.md (summary of many files)
 }
 SPEC_JOURNAL_RECORD = "seq ts session_id kind body"
@@ -729,6 +745,8 @@ def test_deny_reason_file_matches_the_schema(deny: dict[str, Any], contracts: Co
 # ---------------------------------------------------------------------------------------------- operations (03 9)
 # 03-api.md section 9: type -> params | result fields | dedupe fields (as normalised by 04-crypto.md section 4.10 and
 # agent_hub.crypto.dedupe) | window in seconds.
+HOST_PAGE = "ok error url title snapshot truncated value image"
+"""The result of every `host.browser.*` (ADR-904 stage S4b): the page after the action."""
 SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
     "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
@@ -928,6 +946,11 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-940 section 8 (P2): the operations of a monitor's session, no dedupe
+    "monitor.set_check": ("path interpreter", "version size sha256", "", None),
+    "monitor.result": ("run_id", "run_id outcome error_code hits note", "", None),
+    "monitor.mute": ("key hours ack", "acked muted_until", "", None),
+    "monitor.configure": ("interval_s", "interval_s", "", None),
     # ADR-904 stage S2a: writing to a mailbox released to the workgroup, no dedupe (mail.send: an idempotency key)
     "mail.draft": ("mailbox to cc bcc subject body", "mailbox message_id drafted", "", None),
     "mail.send": ("mailbox to cc bcc subject body", "mailbox message_id recipients refused sent_copy", "", None),
@@ -945,9 +968,27 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-904 stage S4b: AppleScript (the result of host.exec) and the owner's Chrome (the page after the action)
+    "host.applescript": (
+        "script timeout_seconds wait_seconds",
+        "exit_code stdout stderr stdout_bytes stderr_bytes truncated timed_out duration_ms",
+        "",
+        None,
+    ),
+    "host.browser.navigate": ("url wait_until snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.snapshot": ("wait_seconds", HOST_PAGE, "", None),
+    "host.browser.click": ("target snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.type": ("target text clear submit snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.evaluate": ("expression snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.screenshot": ("full_page snapshot wait_seconds", HOST_PAGE, "", None),
     # ADR-904 stage S2b: the owner's Telegram account from the vault, no dedupe (telegram.send: an idempotency key)
     "telegram.find": ("item chat query before_id limit", "chat chats messages truncated", "", None),
     "telegram.send": ("item chat text reply_to", "chat message_id date", "", None),
+    # ADR-1049 section 8: the hub does the work when it accepts the registration
+    "milestone.list": ("state", "milestones", "", None),
+    "milestone.show": ("milestone_id", "milestone prs items hidden", "", None),
+    "milestone.link_pr": ("milestone_id repo number", "milestone_id link_id created state", "", None),
+    "milestone.link_task": ("milestone_id", "milestone_id link_id created state", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

@@ -282,6 +282,10 @@ SHA256 = Change("SHA256-REPOS")
 """The guest change that knows the full object IDs of SHA-256 repositories (64 hex digits) in the `sha` fields of
 operation parameters and results, and in the expected blobs of an import of changes."""
 
+EXCLUDE = Change("CHECKPOINT-EXCLUDE")
+"""The guest change that takes the hub's rule of what a checkpoint leaves out with the export order (`exclude`,
+ADR-072 addendum 2026-12-12) and refuses an order without it (`contexts.checkpoint`)."""
+
 RELEASE_IN_USE = Change("WORKVM-RELEASE-IN-USE")
 """The guest change that knows `in_use` in the result of `workvm.release` (a task VM another session holds stays)."""
 
@@ -292,6 +296,12 @@ its restored context (`X-Folder-Key`), ADR-776 section 4 (`taskwipe.folders`).""
 APP_LOGINS = Change("ADR-681")
 """The guest change that knows the bot login `<slug>[bot]` of a company account's GitHub App in the result of
 `github.list_identities` (`contracts/changes/ADR-681.md`)."""
+
+NO_WORKSPACE = Change("CONTEXT-NO-WORKSPACE")
+"""The guest change whose context export carries no workspace and takes the repositories' `trees` to count what of
+the workspace git does not hold (`unsaved`, ADR-072 addendum 2026-12-12, `contexts.checkpoint`). An older guest gets
+the former request and still exports its workspace, which the runner leaves out before it seals anything
+(`contexts.gitpart.strip`)."""
 BOT_SUFFIX = "[bot]"
 
 

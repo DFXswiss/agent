@@ -6,9 +6,9 @@
 // `other`.
 
 export const VIEW_PATTERNS = {
-  home: ['/o/:org'],
-  tasks: ['/o/:org/w/:wg'],
-  'tasks.overview': ['/o/:org/tasks'],
+  home: ['/o/:org', '/o/:org/situation', '/o/:org/people'],
+  tasks: ['/o/:org/w/:wg', '/o/:org/w/:wg/all'],
+  'tasks.overview': ['/o/:org/tasks', '/o/:org/tasks/all'],
   'task.details': ['/o/:org/t/:task#details'],
   'task.terminal': ['/o/:org/t/:task#terminal'],
   'task.chat': ['/o/:org/t/:task#chat'],
@@ -36,6 +36,13 @@ export const VIEW_PATTERNS = {
   'wg-settings': ['/o/:org/w/:wg/settings'],
   monitoring: ['/o/:org/monitoring'],
   'monitoring.unassigned': ['/o/:org/monitoring/unassigned'],
+  // the cost monitoring (ADR-1010, 06-web.md section 9.3)
+  costs: ['/o/:org/costs'],
+  'costs.people': ['/o/:org/costs/people'],
+  'costs.person': ['/o/:org/costs/people/:user'],
+  'costs.tasks': ['/o/:org/costs/tasks'],
+  'costs.models': ['/o/:org/costs/models'],
+  'costs.person-models': ['/o/:org/costs/people/:user/models'],
   audit: ['/o/:org/audit'],
   settings: [
     '/settings',
@@ -53,6 +60,7 @@ export const VIEW_PATTERNS = {
     '/subscriptions/access',
     '/o/:org/billing',
     '/o/:org/skills',
+    '/o/:org/settings/task-handling',
   ],
   'platform-invites': ['/platform/invites'],
   'platform-fleet': ['/platform/fleet', '/platform/fleet/all', '/platform/fleet/:device'],
@@ -62,8 +70,21 @@ export const VIEW_PATTERNS = {
   recover: ['/recover'],
   connect: ['/connect'],
   // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
-  // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task
-  other: ['/', '*', '/support', '/support/:org/:wg', '/support/:org/:wg/:task', '/orchestrator', '/app'],
+  // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task, and so are the
+  // pages of the central repository overview (ADR-1035) until the hub knows a view type of their own
+  other: [
+    '/',
+    '*',
+    '/support',
+    '/support/:org/:wg',
+    '/support/:org/:wg/:task',
+    '/orchestrator',
+    '/app',
+    '/o/:org/repos',
+    '/o/:org/repos/all',
+    '/o/:org/repos/manage',
+    '/o/:org/repos/:watch',
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ViewName = keyof typeof VIEW_PATTERNS;

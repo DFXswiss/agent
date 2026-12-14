@@ -6,6 +6,7 @@
 // organization the next time it opens the app. The identity shown before the button is the proven one (checked
 // against the platform log in `core/org/admit.ts`), never the hub's word. The invited accounts (up to the hub's cap)
 // are a searchable picker that renders a bounded number of them (`lists/Picker.tsx`).
+import '../../../core/i18n/lazy/members';
 import { useEffect, useId, useState } from 'react';
 import { formatAccountCode } from '../../../core/crypto/identity';
 import { admitAccount, findAccount, type Invitee, loadInvitees, type ProvenIdentity } from '../../../core/org/admit';

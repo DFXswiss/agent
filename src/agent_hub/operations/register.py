@@ -37,9 +37,12 @@ registration runs in one transaction:
      never acts with another account than the chosen one;
    - H2b the rights profile (ADR-094 section 3; else `denied` with `rights_denied`): the type is allowed by the
      session's effective profile (`agent_hub.profiles.store.effective`: the task's and every snapshot along the chain
-     of parents; none = every type); for `subagent.request` a `child_profile` resolves in the task's workgroup and is
-     within the requesting session's effective profile, and is never the built-in `orchestrator` (only the creation
-     of a hosted orchestrator gives that profile, to its task, ADR-320 section 3);
+     of parents; none = every type; for the main session of a task handled by `orchestrator` also the computed
+     built-in `task_orchestrator`, ADR-1012 section 2); for `subagent.request` a `child_profile` resolves in the
+     task's workgroup and is within the requesting session's effective profile without that computed profile (the
+     ceiling of the children an orchestrator session starts), and is never the built-in `orchestrator` or
+     `task_orchestrator` (only the creation of a hosted orchestrator gives the one, to its task, ADR-320 section 3,
+     and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected`
      (`label_forbidden`) when its registration names no `label_ci` (fail closed: the hub never sees the parameters)
@@ -62,12 +65,22 @@ registration runs in one transaction:
    active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
    `github_identity` and `triggered_by`). An accepted `person.request` captures the task for the person
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
-   names nobody it may reach) and answers its ID (`request_task_id`). An accepted `subagent.request` creates the child
+   names nobody it may reach) and answers its ID (`request_task_id`). A `subagent.request` of a task pinned to a
+   combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
+   (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
+   further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
+   no subagent yet), before any child or device. An accepted
+   `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
-   section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
-   named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed
+   section 1, named `analysis` on an analysis task, ADR-097 section 2, its `requested_model` the registration's
+   `child_model`, else for a subagent of an orchestrator task at any depth the organization's executor model - a
+   subagent below one whose request named its own model follows that one, unless a person chose the task's model,
+   which it then runs on -, ADR-1012 section 4)
+   and answers its ID, and when the registration named a `child_profile`, or the requesting session is an
+   orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
+   effective profile (`child_profile`, null for every right); `child_elsewhere: true` when the hub placed
    the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
    The child's device is decided before the decision is written (`children.child_device`): when the task's model is
    chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
@@ -104,6 +117,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
+from agent_hub.agents import combinations, pinning
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -117,12 +131,22 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.features import OFF, Switches
 from agent_hub.github import identities
+from agent_hub.handling import settings as handling_settings
 from agent_hub.handover import runs
+from agent_hub.milestones import operations as milestone_ops
 from agent_hub.models import access
+from agent_hub.notifications.rules import Notification
 from agent_hub.operations import children, dedupe, labels, limits, remote
 from agent_hub.operations.children import Parent
 from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
-from agent_hub.operations.types import MAIN_ONLY, OPERATION_TYPES, PERSON_REQUEST, SUBAGENT_REQUEST, window
+from agent_hub.operations.types import (
+    FEATURE_TYPES,
+    MAIN_ONLY,
+    OPERATION_TYPES,
+    PERSON_REQUEST,
+    SUBAGENT_REQUEST,
+    window,
+)
 from agent_hub.orgs import rights
 from agent_hub.outbox.base import moment
 from agent_hub.outbox.bodies import OperationErrorCode, Time
@@ -130,6 +154,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import for_device
+from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -187,6 +212,10 @@ class RegistrationRequest(Strict):
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
     for it as a required model."""
     person_request: requests.PersonRequest | None = None
+    milestone_query: milestone_ops.MilestoneQuery | None = None
+    """For `milestone.list` and `milestone.show` (ADR-1049 section 8): the clear fields the hub answers from."""
+    milestone_link: milestone_ops.MilestoneLink | None = None
+    """For `milestone.link_pr` and `milestone.link_task` (ADR-1049 section 8): the milestone and the task's link row."""
     workspace_copy: WorkspaceCopy | None = None
     label_ci: labels.LabelFacts | None = None
     """For a type that sets labels and passed the local checks: the facts of the label `ci` (ADR-983, H3a)."""
@@ -208,6 +237,8 @@ class Outcome:
 
     body: dict[str, Any]
     effects: Effects = field(default_factory=Effects)
+    notices: list[Notification] = field(default_factory=list)
+    """Notification rows the registration wrote (a milestone's transition, ADR-1049), published after the commit."""
 
 
 @dataclass(frozen=True)
@@ -310,6 +341,34 @@ def _answer(
     return body
 
 
+def _requested(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> dict[str, Any]:
+    """The model a new child is started for, as the arguments of `children.create_child`: the request's own (required),
+    else for a subagent of an orchestrator task at any depth the organization's executor model - a preference the hub
+    chose (`requested_by_role`, ADR-1012 section 4); a subagent below one whose request named its own model gets none
+    and follows that one (`handling.settings.child_model`), unless a person chose the task's model, which it then runs
+    on (`access.CHOSEN_MODEL`)."""
+    # the executor model only where the task's combination allows it (ADR-1027 with ADR-1012 section 4)
+    known = settings.access()
+    model, by_role = handling_settings.child_model(
+        connection,
+        task.org_id,
+        parent.id,
+        request.child_model,
+        catalog=None if known is None else known.catalog,
+        switches=None if known is None else known.features,
+    )
+    return {"requested_model": model, "requested_by_role": by_role}
+
+
+def _with_profile(connection: Connection, request: RegistrationRequest) -> bool:
+    """Whether the answer names the child's effective profile: for a registration that named one, and always for an
+    orchestrator session's `subagent.request` (ADR-1012 section 2), so the runner starts the child with the child's own
+    rights and never with the parent's computed profile."""
+    return request.child_profile is not None or (
+        request.type == SUBAGENT_REQUEST and profiles.orchestrating(connection, request.session_id)
+    )
+
+
 def _executor(connection: Connection, operation: UUID) -> UUID | None:
     """The central executor the hub routed the operation to (routing, step 4), None when the session's device executes
     it."""
@@ -326,8 +385,12 @@ def _text(value: UUID | None) -> str | None:
     return None if value is None else str(value)
 
 
-def _replay(connection: Connection, request: RegistrationRequest, params_event_id: str) -> Outcome:
-    """The original decision of a repeated registration, or `409 id_conflict` for other content."""
+def _replay(
+    connection: Connection, request: RegistrationRequest, params_event_id: str, session: _Session, now: datetime
+) -> Outcome:
+    """The original decision of a repeated registration, or `409 id_conflict` for other content; an accepted
+    `milestone.link_pr` or `milestone.link_task` answers the answer kept with its decision and writes nothing, an
+    accepted `milestone.list` or `milestone.show` reads again (as of now, writing nothing)."""
     operation = UUID(request.operation_id)
     row = _one(
         connection,
@@ -382,7 +445,7 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
         decision[1],
         row[8],
         child,
-        with_profile=request.child_profile is not None,
+        with_profile=_with_profile(connection, request),
         with_access=announced(connection, row[11], MODEL_ACCESS_ORDER),
         lookups=announced(connection, row[11], ORCHESTRATOR_LOOKUPS),
     )
@@ -395,8 +458,18 @@ def _replay(connection: Connection, request: RegistrationRequest, params_event_i
     handed = runs.handed_to(connection, operation)
     if handed is not None:
         body["handed_to"] = str(handed)
+    notices: list[Notification] = []
+    if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
+        # a link is never made twice: the repetition answers what the first registration answered
+        body["milestone"] = milestone_ops.kept(connection, operation)
+    elif decision[0] == "accepted" and request.type in milestone_ops.TYPES:
+        task = cast(TaskRow, lock_task(connection, session.task_id))
+        person = on_behalf_of(connection, task.org_id, row[10])
+        body["milestone"], notices = _milestone_work(
+            connection, request, task, session=(UUID(request.session_id), session.depth), person=person, now=now
+        )
     unchanged()
-    return Outcome({**body, "replayed": True})
+    return Outcome({**body, "replayed": True}, notices=notices)
 
 
 def _limits(
@@ -447,15 +520,21 @@ def _profile_allowed(connection: Connection, request: RegistrationRequest, task:
         return False
     if request.type != SUBAGENT_REQUEST or request.child_profile is None:
         return True
-    if request.child_profile == profile_model.ORCHESTRATOR:  # only the creation of a hosted orchestrator gives it
-        return False
+    if request.child_profile in profile_model.ASSIGNED_ONLY_BY_THE_PLATFORM:
+        return False  # only a hosted orchestrator's creation or a task's handling gives them
     child = profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
-    return child is not None and profile_model.within(child, profile)
+    # an orchestrator session's children are bound by its ceiling, not by its own computed profile (ADR-1012 §2)
+    return child is not None and profile_model.within(
+        child, profiles.effective(connection, request.session_id, computed=False)
+    )
 
 
-def _type_refusal(request: RegistrationRequest) -> str | None:
-    """H3 and H3a (module docstring): `unknown_type`, `label_forbidden`, None when both pass."""
+def _type_refusal(request: RegistrationRequest, features: Switches) -> str | None:
+    """H3 and H3a (module docstring): `unknown_type` (also a type of a feature that is off here), `label_forbidden`,
+    None when both pass."""
     if request.type not in OPERATION_TYPES:
+        return "unknown_type"
+    if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
     if labels.refused(request.type, request.label_ci):
         return labels.CODE
@@ -471,6 +550,7 @@ def _refusal(
     parent: Parent,
     now: datetime,
     subagent_limits: SubagentLimits,
+    features: Switches,
 ) -> tuple[str, str | None] | None:
     """The refusal of checks H1-H4 (module docstring, step 4), None when they pass."""
     if session_state in FINAL or task.state == CLOSED:
@@ -481,7 +561,7 @@ def _refusal(
         return "denied", "rights_denied"
     if not (_identity_allowed(connection, request, task) and _profile_allowed(connection, request, task)):
         return "denied", "rights_denied"
-    refused_type = _type_refusal(request)
+    refused_type = _type_refusal(request, features)
     if refused_type is not None:
         return "rejected", refused_type
     exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
@@ -489,11 +569,110 @@ def _refusal(
 
 
 def _person_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
-    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351)."""
+    """H4a: a `person.request` without its request or for nobody it may reach is `rejected` (ADR-351); H4b: a
+    `milestone.*` type without its clear field, or with one of another type, is `rejected` `params_invalid`
+    (ADR-1049 section 8, `agent_hub.milestones.operations.refusal`)."""
+    refused_milestone = milestone_ops.refusal(request.type, request.milestone_query, request.milestone_link)
+    if refused_milestone is not None:
+        return "rejected", refused_milestone
     if request.type != PERSON_REQUEST:
         return None
     refused = requests.refusal(connection, request.person_request, task, _asker(task))
     return None if refused is None else ("rejected", refused)
+
+
+def _answer_person_request(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    accepted: bool,
+    parent: Parent,
+    now: datetime,
+    switches: Switches,
+) -> None:
+    """An accepted `person.request` captures its task for the person (ADR-351) and answers its ID."""
+    if accepted and request.type == PERSON_REQUEST:
+        captured = requests.create(
+            connection,
+            task,
+            cast(requests.PersonRequest, request.person_request),  # the refusal checks required it
+            operation=UUID(request.operation_id),
+            session=parent.id,
+            device=parent.device_id,
+            owner=_asker(task),
+            now=now,
+            effects=outcome.effects,
+            switches=switches,
+        )
+        outcome.body["request_task_id"] = str(captured)
+
+
+def _answer_milestone(
+    connection: Connection,
+    outcome: Outcome,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    accepted: bool,
+    parent: Parent,
+    person: UUID | None,
+    now: datetime,
+) -> None:
+    """An accepted `milestone.*` answers its work (`milestone`) and publishes its notifications after the commit; the
+    answer of a link is kept for a repetition (`agent_hub.milestones.operations.keep`)."""
+    if accepted and request.type in milestone_ops.TYPES:
+        outcome.body["milestone"], outcome.notices = _milestone_work(
+            connection, request, task, session=(parent.id, parent.depth), person=person, now=now
+        )
+        if request.type in milestone_ops.LINKS:
+            link = cast(milestone_ops.MilestoneLink, request.milestone_link)  # the refusal checks required it
+            milestone_ops.keep(connection, UUID(request.operation_id), link, outcome.body["milestone"], now)
+
+
+def _milestone_work(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    *,
+    session: tuple[UUID, int],
+    person: UUID | None,
+    now: datetime,
+) -> tuple[dict[str, Any], list[Notification]]:
+    """The work of an accepted `milestone.*` (ADR-1049 section 8, `agent_hub.milestones.operations`): as the task
+    owner, audited with the requesting session (`session`: its ID and depth) as actor on behalf of `person`."""
+    found = milestone_ops.Session(
+        org_id=task.org_id,
+        task_id=task.id,
+        owner_id=_asker(task),
+        session_id=session[0],
+        actor_kind=agent_kind(session[1]),
+        on_behalf_of=person,
+    )
+    return milestone_ops.perform(
+        connection, request.type, found, query=request.milestone_query, link=request.milestone_link, now=now
+    )
+
+
+def _combination_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
+    """H4b: a `subagent.request` of a task pinned to a combination (ADR-1027 section 6) that names a model outside the
+    combination is `rejected` `params_invalid` - the child runs the pinned program, family and access kind, only a
+    model of them (`combinations.model_allowed`); naming a program, family or kind is no parameter of the type at all
+    (the contract refuses it). None for every other request, a task without a pin and while the pin does not hold."""
+    known = settings.access()
+    if request.type != SUBAGENT_REQUEST or known is None:
+        return None
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
+        # ADR-1027 section 13 (detail `subagents`): a further program runs no subagent yet - refused before any device
+        # is asked, never a child that would fail at its guest
+        return "rejected", combinations.UNAVAILABLE
+    if held is None or request.child_model is None:
+        return None
+    if combinations.model_allowed(known.catalog, held, str(request.child_model)):
+        return None
+    return "rejected", "params_invalid"
 
 
 def _asker(task: TaskRow) -> UUID:
@@ -511,6 +690,7 @@ def _decide(
     parent: Parent,
     now: datetime,
     subagent_limits: SubagentLimits,
+    features: Switches,
 ) -> tuple[str, str | None, dedupe.Held | None]:
     """The decision of checks H1-H6 (module docstring, step 4)."""
     refused = _refusal(
@@ -521,9 +701,12 @@ def _decide(
         parent=parent,
         now=now,
         subagent_limits=subagent_limits,
+        features=features,
     )
     if refused is None:
         refused = _person_refusal(connection, request, task)
+    if refused is None:
+        refused = _combination_refusal(connection, request, task)
     if refused is not None:
         return refused[0], refused[1], None
     if request.dedupe is None:
@@ -622,8 +805,9 @@ def register(
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
     start on another device (`agent_hub.operations.children`); `handover` is the same gate with the scheduler's
     presence window, under which a `test.run` with `workspace_copy` may be handed to a device with room
-    (`agent_hub.handover.runs`). `switches` are the hub's features: with `work_management` on, the task an accepted
-    `person.request` captures gets its watchers (`agent_hub.tasks.requests.create`)."""
+    (`agent_hub.handover.runs`). `switches` are the hub's features: the types of a feature that is off are unknown (H3),
+    and with `work_management` on, the task an accepted `person.request` captures gets its watchers
+    (`agent_hub.tasks.requests.create`)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
@@ -674,7 +858,7 @@ def register(
         ),
     ).fetchone()
     if inserted is None:
-        return _replay(connection, request, stored.id)
+        return _replay(connection, request, stored.id, session, now)
     if copy is not None:
         # only a new operation checks its copy: a repeated registration finds it released once the run was decided
         # (`runs.hand`) or ended, and answers with the stored decision; a refusal here rolls the insert back
@@ -696,6 +880,7 @@ def register(
         parent=parent,
         now=now,
         subagent_limits=subagent_limits,
+        features=switches,
     )
     duplicate_of = None if held is None else held.operation_id
     state, error_code, device_of_child = _child_placement(
@@ -754,7 +939,7 @@ def register(
                     profile_model.Profile, profiles.resolve(connection, task.org_id, task.wg_id, request.child_profile)
                 ),
             ),
-            requested_model=request.child_model,
+            **_requested(connection, task, parent, request),
             device=device_of_child,
         )
         if device_of_child is not None
@@ -766,7 +951,7 @@ def register(
         error_code,
         duplicate_of,
         child,
-        with_profile=request.child_profile is not None,
+        with_profile=_with_profile(connection, request),
         with_access=announced(connection, device, MODEL_ACCESS_ORDER),
         lookups=announced(connection, device, ORCHESTRATOR_LOOKUPS),
     )
@@ -777,20 +962,12 @@ def register(
         )
         if handed is not None:
             outcome.body["handed_to"] = str(handed)
-    if state == "accepted" and request.type == PERSON_REQUEST:
-        captured = requests.create(
-            connection,
-            task,
-            cast(requests.PersonRequest, request.person_request),  # the refusal checks required it
-            operation=operation,
-            session=parent.id,
-            device=device,
-            owner=_asker(task),
-            now=now,
-            effects=outcome.effects,
-            switches=switches,
-        )
-        outcome.body["request_task_id"] = str(captured)
+    _answer_person_request(
+        connection, outcome, request, task, accepted=state == "accepted", parent=parent, now=now, switches=switches
+    )
+    _answer_milestone(
+        connection, outcome, request, task, accepted=state == "accepted", parent=parent, person=person, now=now
+    )
     outcome.effects.org_frame(task.org_id, "operation", operation_row(connection, operation))
     attention.refresh(connection, task.id, now, outcome.effects)
     return outcome

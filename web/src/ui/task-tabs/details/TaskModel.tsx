@@ -1,20 +1,31 @@
 // The model of a task on the tab "Details" (ADR-641 sections 1, 3 and 7; 06-web.md section 5.2b): the model chosen for
-// the task ("Default (settings)" when none is chosen) with its reason when no access offers it now. The model the
+// the task (when none is chosen the default entry of `ModelChoice`, `useDefaultModel`: "Default (settings)" while the hub
+// has `task_handling` off, else "Default" with the line that names what applies) with its reason when no access offers
+// it now. The model the
 // task's main session runs on is shown once, in the head of its conversation (`claude-items`, rule E-61 of ADR-642),
 // not here. Labels come from the hub's list of the organization (`GET /v1/orgs/{org}/models`); a model the list does
 // not name shows Claude Code's name of its ID. Only the task's owner (`task_row.owner_id`), while a writer of the workgroup and the task is open, may
 // "Change" it with the picker of the form "New task" (`ModelChoice`), saved with `PUT /v1/tasks/{task}/model`
-// ("Default (settings)" clears it): the list describes the caller's own accesses and default, and the task runs on its
+// (the default entry clears it): the list describes the caller's own accesses and default, and the task runs on its
 // owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the owner sees why the
 // chosen model is not offered now; everyone else sees the model read-only. The form says that a change applies to the
 // task's next session (a session keeps its model, ADR-791). A list that cannot be read is said with "Reload"; a refused change in the words of the error
-// catalog.
+// catalog. While the hub has `multi_agent` on, the picker offers only the models of the task's pinned provider family
+// (ADR-1027: the model changes only inside the family; the hub refuses anything else), and for a task without a pinned
+// combination - it runs the first program - only the models of the first program's families.
 import { useId, useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
+import {
+  FIRST_FAMILY,
+  familyModels,
+  LEGACY_FAMILIES,
+  multiAgentOn,
+  taskCombination,
+} from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
-import { DEFAULT_MODEL, ModelChoice, useModelText, useOrgModels } from '../../composer/ModelChoice';
+import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useModelText, useOrgModels } from '../../composer/ModelChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useReason } from '../../settings/sections/github/reason';
@@ -30,7 +41,22 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const heading = useId();
   const models = useOrgModels(row.org_id);
   const list = models.status === 'ready' ? models.list : null;
+  // with `multi_agent` on, the model changes only inside the task's pinned provider family (ADR-1027 section 4)
+  const multiAgent = useStore(multiAgentOn, app.store);
+  const pinned = multiAgent ? taskCombination(row) : null;
+  // a task without a pinned combination runs the first program: never a model of a relayed family (the hub refuses it)
+  const offered = list === null ? null : familyModels(list, pinned === null ? FIRST_FAMILY : pinned.provider_family);
   const text = useModelText();
+  const fallback = useDefaultModel();
+  // what a task of its own without a model runs on: a to-do takes the organization's model of its handling with its
+  // first agent; a task whose agent has started keeps the model of the settings (ADR-1012 section 4); a task pinned to
+  // another program runs that program's default model (ADR-1027)
+  const order =
+    fallback.order === null
+      ? null
+      : pinned !== null && !LEGACY_FAMILIES.includes(pinned.provider_family)
+        ? t('model.task.default.program')
+        : t(row.handling === 'todo' ? 'model.task.default.order.role' : 'model.task.default.started');
   const chosen = typeof row.model_id === 'string' ? row.model_id : null;
   // the list describes the caller's own accesses and the task runs on its owner's: only the owner changes the model
   // and sees why a model is not offered now (module comment)
@@ -67,13 +93,18 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
         <div className="flex min-w-0 flex-col">
           <dt className="text-xs text-gray-600">{t('model.task.chosen')}</dt>
           <dd className="break-words" data-testid="task.model.chosen" data-model={chosen ?? ''}>
-            {chosen === null ? t('model.task.default') : name(chosen)}
+            {chosen === null ? fallback.label : name(chosen)}
             {why !== null && (
               <span className="text-gray-600" data-testid="task.model.chosen.reason">
                 {` – ${why}`}
               </span>
             )}
           </dd>
+          {chosen === null && order !== null && (
+            <dd className="text-xs text-gray-600" data-testid="task.model.chosen.order">
+              {order}
+            </dd>
+          )}
         </div>
       </dl>
       {writer && owner && !editing && (
@@ -105,9 +136,16 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
           </button>
         </div>
       )}
-      {editing && list !== null && (
+      {editing && offered !== null && (
         <div className="flex flex-col gap-2">
-          <ModelChoice list={list} value={value} onChange={setValue} disabled={busy} testId="task.model.select" />
+          <ModelChoice
+            list={offered}
+            value={value}
+            onChange={setValue}
+            disabled={busy}
+            defaultOrder={order}
+            testId="task.model.select"
+          />
           <p className="text-xs text-gray-600" data-testid="task.model.next-turn">
             {t('model.task.next-turn')}
           </p>

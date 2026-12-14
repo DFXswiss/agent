@@ -20,6 +20,8 @@ Transport: the Unix socket `<lima instance dir>/sock/agent-guest.sock` that Lima
 | `journal(after, limit=, wait=)` | `GET /v1/journal` (long poll) -> `JournalPage` |
 | `ack(through)` | `POST /v1/journal/ack` |
 | `answer_pending(pending_id, answer)` | `POST /v1/pending/{id}/answer` |
+| `monitor_check(session_id, path)` | `POST /v1/sessions/{id}/monitor/check` (a check's file, ADR-940) |
+| `monitor_run(session_id, request, timeout_s)` | `POST /v1/sessions/{id}/monitor/run` (a monitor's run, ADR-940) |
 | `orchestrator_keys(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/keys` (05-runner.md section 17.3) |
 | `orchestrator_handover(session_id, request)` | `POST /v1/sessions/{id}/orchestrator/handover` |
 | `orchestrator_export(session_id)` | `POST /v1/sessions/{id}/orchestrator/export` (ADR-320 section 4) |
@@ -102,6 +104,9 @@ of the guest's answer, as `TELEGRAM_TIMEOUT_S` for a text."""
 PROFILE_MARGIN_S = profiler.GRACE_SECONDS + 30.0
 """Read limit of a profile beyond its duration: py-spy's grace (`profiler.GRACE_SECONDS`) and 30 s for packing and
 sending up to 64 MiB compressed."""
+MONITOR_MARGIN_S = 20.0
+"""What the read limit of a monitor's run adds to its time limit: the guest's start of the run's unit, its stop of a
+run past the limit and its answer (ADR-940 section 3)."""
 BASE_URL = "http://agent-guest"
 HEALTH_STATES = frozenset({"unassigned", "assigned", "broken"})
 CONTROL_ACTIONS = frozenset({"interrupt", "stop", "suspend", "end_turn", "purge"})
@@ -287,9 +292,11 @@ class GuestClient:
         extra = {"timeout": RESTORE_CREATE_TIMEOUT_S} if request.get("restore") is not None else {}
         return await self._json("sessions", "POST", "/v1/sessions", json=dict(request), **extra)
 
-    async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> None:
+    async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> dict[str, Any]:
+        """The answer: empty for the direct form, `{grant, boot_key}` for the relay form (ADR-538 section 3a)."""
         path = f"/v1/sessions/{_segment(session_id, 'credential')}/credential"
-        await self._json("credential", "PUT", path, json=dict(credential))
+        answer = await self._json("credential", "PUT", path, json=dict(credential))
+        return answer if isinstance(answer, dict) else {}
 
     async def register_prompt(
         self, session_id: str, prompt_id: str, text: str, speaker: str | None = None
@@ -356,10 +363,12 @@ class GuestClient:
         paths: Sequence[str] | None = None,
         known: Sequence[str] | None = None,
         head: int | None = None,
+        exclude: Mapping[str, Any] | None = None,
     ) -> str:
         """Stream the tar answer chunk by chunk to `await write`; returns the `X-Manifest-Sha256` header. `known` are
         the keys of files the caller already has (their content is left out, FIX-02); `head` sends only the first bytes
-        of each file (ADR-390)."""
+        of each file (ADR-390); `exclude` is the hub's rule of what an export into the hub's storage leaves out
+        (ADR-072 addendum 2026-12-12, a guest with `CHECKPOINT-EXCLUDE`)."""
         path = f"/v1/sessions/{_segment(session_id, 'files_export')}/files/export"
         body: dict[str, Any] = {"dir": directory}
         if paths is not None:
@@ -368,6 +377,8 @@ class GuestClient:
             body["known"] = list(known)
         if head is not None:
             body["head"] = head
+        if exclude is not None:
+            body["exclude"] = dict(exclude)
         try:
             async with self._client.stream("POST", path, json=body, timeout=FILES_TIMEOUT_S) as response:
                 await self._check("files_export", response)
@@ -387,17 +398,36 @@ class GuestClient:
         *,
         workspace_max_bytes: int,
         transcript_max_bytes: int,
+        exclude: Mapping[str, Any] | None = None,
         folder_key: str | None = None,
+        body: bytes | None = None,
     ) -> None:
         """Stream the context archive of the session (ADR-072 section 2) chunk by chunk to `await write`. `folder_key`
         (ADR-776 section 4, a guest with `GUEST-FSCRYPT`): the session folder's key, which the guest adds before it
-        reads - the folder of a session that ended with a restart of its VM is locked until then."""
+        reads - the folder of a session that ended with a restart of its VM is locked until then. `body` (a guest with
+        `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12): the whole JSON request body with the `trees` of the
+        session's repositories, against which the guest counts what of the workspace git does not hold (`unsaved`) -
+        built in a worker process (`contexts.offload.export_body`) and sent as these bytes, never encoded or copied on
+        the event loop; without it the request carries the two limits alone, and `exclude` - the hub's rule of what
+        the checkpoint leaves out (ADR-072 addendum 2026-12-12; a guest with `CHECKPOINT-EXCLUDE`, None for an older
+        one) - when given (a `body` carries the rule itself, `export_body`)."""
         path = f"/v1/sessions/{_segment(session_id, 'context_export')}/context/export"
-        body = {"workspace_max_bytes": workspace_max_bytes, "transcript_max_bytes": transcript_max_bytes}
         headers = {} if folder_key is None else {FOLDER_KEY_HEADER: folder_key}
+        sent: dict[str, Any]
+        if body is None:
+            plain: dict[str, Any] = {
+                "workspace_max_bytes": workspace_max_bytes,
+                "transcript_max_bytes": transcript_max_bytes,
+            }
+            if exclude is not None:
+                plain["exclude"] = dict(exclude)
+            sent = {"json": plain}
+        else:
+            sent = {"content": body}
+            headers["Content-Type"] = "application/json"
         try:
             async with self._client.stream(
-                "POST", path, json=body, headers=headers, timeout=CONTEXT_TIMEOUT_S
+                "POST", path, headers=headers, timeout=CONTEXT_TIMEOUT_S, **sent
             ) as response:
                 await self._check("context_export", response)
                 async for chunk in response.aiter_bytes():
@@ -448,6 +478,19 @@ class GuestClient:
         seconds = request.get("seconds", profiler.DEFAULT_SECONDS) if request.get("mode") == "record" else 0
         timeout = float(seconds) + PROFILE_MARGIN_S
         return await self._json("profile", "POST", "/v1/profile", json=dict(request), timeout=timeout)
+
+    async def monitor_check(self, session_id: str, path: str) -> dict[str, Any]:
+        """The file of a check in the session's workspace, at most 256 KiB: `{script (b64u), size}` (ADR-940
+        section 2)."""
+        target = f"/v1/sessions/{_segment(session_id, 'monitor')}/monitor/check"
+        return await self._json("monitor", "POST", target, json={"path": path})
+
+    async def monitor_run(self, session_id: str, request: Mapping[str, Any], timeout_s: int) -> dict[str, Any]:
+        """Run a monitor's check in the session's VM (ADR-940 section 3): the guest's report of the run; the read
+        limit is the run's time limit plus `MONITOR_MARGIN_S`."""
+        target = f"/v1/sessions/{_segment(session_id, 'monitor')}/monitor/run"
+        timeout = float(timeout_s) + MONITOR_MARGIN_S
+        return await self._json("monitor", "POST", target, json=dict(request), timeout=timeout)
 
     async def orchestrator_keys(self, session_id: str, request: Mapping[str, Any]) -> dict[str, Any]:
         path = f"/v1/sessions/{_segment(session_id, 'orchestrator')}/orchestrator/keys"

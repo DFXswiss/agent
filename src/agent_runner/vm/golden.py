@@ -12,8 +12,12 @@ section 4 `golden`; ADR-009; images/README.md build contract).
    05-runner.md section 17.4) copied in, stage-2 installer `images/provision/install.sh`, contracts to
    `/opt/agent-guest/contracts`.
 4. `exec_libs` (`ldd` of `/opt/claude/claude`, of the interpreter and of `_ctypes`; realpaths, sorted, unique)
-   -> `/opt/agent-guest/exec-paths.json`; Landlock ABI probe (< 4 fails the build) -> `/opt/agent-guest/build.json`
-   `{claude_version, guest_version, landlock_abi, exec_paths_sha256, source_sha256, built_at}`.
+   -> `/opt/agent-guest/exec-paths.json`; Landlock ABI probe (< 4 fails the build); the installed Codex record,
+   binary ownership/digest/version and `app-server --help` are probed -> `/opt/agent-guest/build.json`
+   `{claude_version, codex_app_server, antigravity_cli, guest_version, landlock_abi, exec_paths_sha256,
+   source_sha256, built_at, atk_passed}`; the two program entries only after their probe (`RUNTIMES`, ADR-1027),
+   `atk_passed` only with the programs whose attack-suite gate record (`images/atk-gate.json`) passed for exactly
+   their pins (`gate_passed`, ADR-021).
 5. Smoke: guest services healthy through the forwarded control socket (`GET /v1/health`, state `unassigned`, the
    versions and ABI of this build) and the API port, `claude --version`, no automatic package updates (step
    `updates`, `images/no-auto-updates-check.sh`, HOT-60), sandbox self-test (section 4.5), Claude TUI
@@ -66,6 +70,73 @@ GUEST_BUNDLE_DIR = "/tmp/agent-golden"
 GUEST_ROOT = "/opt/agent-guest"
 BUILD_FILE = f"{GUEST_ROOT}/build.json"
 EXEC_PATHS_FILE = f"{GUEST_ROOT}/exec-paths.json"
+CODEX_BINARY = "/opt/codex/codex"
+CODEX_INSTALL_FILE = "/opt/codex/install.json"
+
+
+@dataclass(frozen=True)
+class Runtime:
+    """A further agent program of the golden (ADR-1027): where `install.sh` puts it, how the probe recognises it and
+    the key of its attestation in `build.json` (`{capability: "<name>-<version>", sha256: <archive sha256>}`)."""
+
+    key: str
+    """The pin prefix in `images/versions.json` (`<key>`, `<key>_tarball_sha256`)."""
+    attestation: str
+    name: str
+    binary: str
+    record: str
+    version_line: str
+    subcommand: str
+
+
+RUNTIMES = (
+    Runtime(
+        "codex", "codex_app_server", "codex-app-server", CODEX_BINARY, CODEX_INSTALL_FILE, "codex-cli ", "app-server"
+    ),
+    Runtime("agy", "antigravity_cli", "antigravity-cli", "/opt/agy/agy", "/opt/agy/install.json", "", "acp"),
+)
+
+
+def attestation(runtime: Runtime, versions: Mapping[str, Any]) -> dict[str, str] | None:
+    """The `build.json` entry of a probed runtime for these pins; None when the pins are missing or malformed (a tree
+    whose pins name no such program attests nothing, and a build of it fails at the program's step)."""
+    pinned, sha256 = versions.get(runtime.key), versions.get(f"{runtime.key}_tarball_sha256")
+    if (
+        not isinstance(pinned, str)
+        or not isinstance(sha256, str)
+        or not _VERSION_PART_RE.fullmatch(pinned)
+        or not re.fullmatch(r"[0-9a-f]{64}", sha256)
+    ):
+        return None
+    return {"capability": f"{runtime.name}-{pinned}", "sha256": sha256}
+
+
+ATK_GATE_FILE = "images/atk-gate.json"
+"""The record of the attack-suite gate of the further agent programs (ADR-021 as amended by ADR-1027,
+`docs/platform/atk/PROGRAMS.md`): per program `{capability, sha256, passed, run}`, changed only by the acceptance run
+of exactly that pinned program. It is part of the build input (`source_sha256`), so a changed record is another
+golden."""
+ATK_PASSED = "atk_passed"
+"""The `build.json` key of the programs whose gate record says passed for exactly the probed pin: attestation key ->
+the program's attestation (`gate_passed`). The runner announces a program only from it (`sync.ws.attested_runtimes`)."""
+
+
+def gate_passed(runtime: Runtime, source: Source) -> dict[str, str] | None:
+    """The program's attestation when the tree's gate record (`ATK_GATE_FILE`) says its acceptance run passed for
+    exactly these pins (the same capability and archive digest, `passed` true); None otherwise - a missing, malformed,
+    stale or not passed record never enables the program."""
+    attested = attestation(runtime, source.versions)
+    entry = source.atk_gate.get(runtime.attestation)
+    if (
+        attested is None
+        or not isinstance(entry, dict)
+        or entry.get("passed") is not True
+        or {key: entry.get(key) for key in attested} != attested
+    ):
+        return None
+    return attested
+
+
 TOKEN_FILE = "/etc/agent-guest/control-token"
 NO_AUTO_UPDATES_CHECK = "images/no-auto-updates-check.sh"
 """The smoke step `updates` (HOT-60): no automatic package update is on in the built image."""
@@ -118,6 +189,58 @@ libc.syscall.restype = ctypes.c_long
 abi = libc.syscall(444, None, ctypes.c_size_t(0), ctypes.c_uint32(1))
 print(json.dumps({"exec_paths": listed, "exec_paths_sha256": hashlib.sha256(text.encode("ascii")).hexdigest(),
                   "landlock_abi": max(int(abi), 0), "kernel": os.uname().release}))
+"""
+
+# Runs as root inside the build VM with the binary, install record, version, archive digest, version line prefix and
+# subcommand as arguments (carried over from #431 by joshuakrueger-dfx, one probe for every further agent program of
+# ADR-1027). It verifies that the installed ordinary root-owned binary is the one recorded by the checksum-verified
+# installer, then exercises the program's server subcommand without credentials or network. Only a successful probe
+# may add the program's attestation to the controlled golden build record.
+RUNTIME_PROBE_SCRIPT = r"""
+import hashlib, json, os, stat, subprocess, sys
+binary, record_path, expected_version, expected_archive_sha256, version_line, subcommand = sys.argv[1:]
+answer = {"ok": False}
+try:
+    with open(record_path, encoding="utf-8") as handle:
+        record = json.load(handle)
+    if not isinstance(record, dict):
+        raise ValueError("runtime install record is not an object")
+    archive = record.get("archive")
+    found = os.lstat(binary)
+    record_found = os.lstat(record_path)
+    with open(binary, "rb") as handle:
+        binary_sha256 = hashlib.sha256(handle.read()).hexdigest()
+    clean_env = {"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"}
+    shown = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=10, env=clean_env)
+    app_server = subprocess.run(
+        [binary, subcommand, "--help"], capture_output=True, text=True, timeout=10, env=clean_env
+    )
+    answer = {
+        "archive_sha256": archive.get("sha256") if isinstance(archive, dict) else None,
+        "binary_sha256": binary_sha256,
+        "ok": (
+            stat.S_ISREG(found.st_mode)
+            and found.st_uid == 0
+            and found.st_gid == 0
+            and stat.S_IMODE(found.st_mode) == 0o755
+            and stat.S_ISREG(record_found.st_mode)
+            and record_found.st_uid == 0
+            and record_found.st_gid == 0
+            and stat.S_IMODE(record_found.st_mode) == 0o644
+            and record.get("path") == binary
+            and record.get("version") == expected_version
+            and isinstance(archive, dict)
+            and archive.get("sha256") == expected_archive_sha256
+            and record.get("binary_sha256") == binary_sha256
+            and shown.returncode == 0
+            and shown.stdout.strip() == version_line + expected_version
+            and app_server.returncode == 0
+        ),
+        "version": record.get("version"),
+    }
+except (OSError, ValueError, subprocess.SubprocessError):
+    pass
+print(json.dumps(answer, sort_keys=True))
 """
 
 # Runs as root inside the build VM from /opt/agent-guest: `python3 -E -s -c TUI_SCRIPT TIMEOUT`. Starts Claude Code
@@ -178,6 +301,9 @@ class Source:
     guest_changes: tuple[str, ...]
     """The names of the guest's contract changes (`agent_guest.contract_version`, ADR-491); none for a tree of the
     former rule, whose version stands in `__init__.py`."""
+    atk_gate: Mapping[str, Any] = field(default_factory=dict)
+    """The gate record of the further agent programs (`ATK_GATE_FILE`); empty for a tree without one or with an
+    unreadable one (then no program passed)."""
 
     @property
     def claude_version(self) -> str:
@@ -193,13 +319,16 @@ def default_root() -> Path:
     return Path(__file__).resolve().parents[3]
 
 
-def load_source(template: Path | None = None, *, root: Path | None = None) -> Source:
-    """Read and check the build input; `template` (GOLDEN_TEMPLATE) defaults to `<root>/images/golden.yaml`.
+def load_guest_source(template: Path | None = None, *, root: Path | None = None) -> Source:
+    """Read the guest parts of a source tree; `template` defaults to `<root>/images/golden.yaml`.
 
     The tree is the template's `images/..` directory, so a configured template brings its own provisioning
-    files and pins. The guest version is derived from the tree's `src/agent_guest/contract_changes/`
+    files, contracts and `images/versions.json`. The guest version is derived from the tree's
+    `src/agent_guest/contract_changes/`
     (`agent_guest.contract_version`, ADR-491); a tree of the former rule without that directory has it in the line
     `__version__ = "..."` of `src/agent_guest/__init__.py` and no named changes.
+
+    This is the reader of `scripts/guest_version.py`, which must read bases older than the current build pins.
     """
     path = template if template is not None else (root or default_root()) / "images" / "golden.yaml"
     tree = path.resolve().parent.parent
@@ -215,20 +344,48 @@ def load_source(template: Path | None = None, *, root: Path | None = None) -> So
             guest_changes, guest = (), None if match is None else match.group(1)
     except (OSError, ValueError):
         raise RunnerError("golden_source_missing") from None
-    claude = versions.get("claude_code") if isinstance(versions, dict) else None
-    digest = versions.get("ubuntu_image_digest") if isinstance(versions, dict) else None
+    versions = versions if isinstance(versions, dict) else {}
     if (
         not path.is_file()
         or not (tree / "images" / "provision" / "install.sh").is_file()
         or not (tree / "contracts").is_dir()
         or guest is None
-        or not isinstance(claude, str)
-        or not isinstance(digest, str)
-        or not _VERSION_PART_RE.fullmatch(claude)
         or not _VERSION_PART_RE.fullmatch(guest)
     ):
         raise RunnerError("golden_source_missing")
-    return Source(root=tree, template=path, versions=versions, guest_version=guest, guest_changes=guest_changes)
+    return Source(
+        root=tree,
+        template=path,
+        versions=versions,
+        guest_version=guest,
+        guest_changes=guest_changes,
+        atk_gate=_atk_gate(tree),
+    )
+
+
+def _atk_gate(tree: Path) -> dict[str, Any]:
+    try:
+        found = json.loads((tree / ATK_GATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def load_source(template: Path | None = None, *, root: Path | None = None) -> Source:
+    """Read and check the build input; `template` (GOLDEN_TEMPLATE) defaults to `<root>/images/golden.yaml`.
+
+    The tree is the template's `images/..` directory, so a configured template brings its own provisioning
+    files and pins. The guest version is derived from the tree's `src/agent_guest/contract_changes/`
+    (`agent_guest.contract_version`, ADR-491); a tree of the former rule without that directory has it in the line
+    `__version__ = "..."` of `src/agent_guest/__init__.py` and no named changes.
+    """
+    source = load_guest_source(template, root=root)
+    versions = source.versions
+    claude = versions.get("claude_code")
+    digest = versions.get("ubuntu_image_digest")
+    if not isinstance(claude, str) or not isinstance(digest, str) or not _VERSION_PART_RE.fullmatch(claude):
+        raise RunnerError("golden_source_missing")
+    return source
 
 
 def _bundle_members(source: Source) -> list[tuple[str, Path]]:
@@ -661,7 +818,9 @@ class Builder:
                 "landlock_abi": abi,
                 "source_sha256": source_sha256,
             }
-            self._write_build_file(name, info)
+        for runtime in RUNTIMES:
+            self._probe_runtime(name, source, runtime, info)
+        self._write_build_file(name, info)
         self._smoke(name, source, info)
         self._write_build_file(name, info)
         with self._step("seal"):
@@ -674,6 +833,47 @@ class Builder:
                 GUEST_BUNDLE_DIR,
             )
         return info
+
+    def _probe_runtime(self, name: str, source: Source, runtime: Runtime, info: dict[str, Any]) -> None:
+        """Step `<key>`: the probe of a further agent program (`RUNTIME_PROBE_SCRIPT`); only its success adds the
+        program's attestation to `build.json`, else the build fails (`golden_smoke_failed`, the key)."""
+        attested = attestation(runtime, source.versions)
+        if attested is None:
+            raise RunnerError("golden_source_missing", runtime.key)
+        version, sha256 = str(source.versions[runtime.key]), attested["sha256"]
+        with self._step(runtime.key):
+            result = self.lima.shell(
+                name,
+                [
+                    "sudo",
+                    "python3",
+                    "-I",
+                    "-c",
+                    RUNTIME_PROBE_SCRIPT,
+                    runtime.binary,
+                    runtime.record,
+                    version,
+                    sha256,
+                    runtime.version_line,
+                    runtime.subcommand,
+                ],
+                check=False,
+            )
+            probe = self._json(result.stdout or "{}", runtime.key) if result.stdout.strip() else {}
+            if (
+                result.returncode != 0
+                or probe.get("ok") is not True
+                or probe.get("version") != version
+                or probe.get("archive_sha256") != sha256
+                or not isinstance(probe.get("binary_sha256"), str)
+                or not re.fullmatch(r"[0-9a-f]{64}", probe["binary_sha256"])
+            ):
+                raise RunnerError("golden_smoke_failed", runtime.key)
+            info[runtime.attestation] = attested
+            passed = gate_passed(runtime, source)
+            gate: dict[str, Any] = info.setdefault(ATK_PASSED, {})
+            if passed is not None:
+                gate[runtime.attestation] = passed
 
     def _write_build_file(self, name: str, info: Mapping[str, Any]) -> None:
         text = json.dumps(dict(info), sort_keys=True, separators=(",", ":"))

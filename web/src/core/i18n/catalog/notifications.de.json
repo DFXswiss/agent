@@ -13,6 +13,7 @@
   "text.task.idle": "Task „{task}“ wartet auf dich",
   "text.task.failed": "Task „{task}“ ist fehlgeschlagen",
   "text.prompt.waiting_for_device": "Deine Anweisung in Task „{task}“ wartet auf das Gerät ihrer Session",
+  "text.host.waiting": "Eine Session von Task „{task}“ möchte deinen Laptop – schalte die Laptop-Brücke ein",
   "text.invite.accepted": "{subject} hat die Einladung zu „{org}“ angenommen",
   "text.rotation.required": "Der Zugriff in „{org}“ wird aktualisiert.",
   "text.org.admitted": "{subject} hat dich in „{org}“ aufgenommen",
@@ -61,5 +62,6 @@
   "text.support.access": "{subject} vom DFX-Support hat Workgroup „{wg}“ in „{org}“ zum ersten Mal geöffnet",
   "text.support.people.joined": "Eine Person ist neu im DFX-Support: Sie kann die freigegebenen Workgroups von „{org}“ lesen",
   "text.support.people.left": "Eine Person hat den DFX-Support verlassen: Die freigegebenen Workgroups von „{org}“ erhalten neue Schlüssel",
-  "text.support.people.unknown": "Die Personen des DFX-Supports haben sich geändert"
+  "text.support.people.unknown": "Die Personen des DFX-Supports haben sich geändert",
+  "text.message.direct": "Neue Nachricht von {subject} in „{org}“"
 }

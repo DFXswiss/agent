@@ -1039,10 +1039,14 @@ def test_the_links_of_a_round_run_at_the_same_time_within_the_bound(monkeypatch:
         reported.extend(items)
         return []
 
+    async def settled(_deliverer: Any) -> None:
+        return None  # step 8 asks the hub like `report`; this test has no hub
+
     patched = (("assignment", assignment), ("local_links", local_links), ("own_forks", own_forks), ("_one", one))
-    for name, value in (*patched, ("report", report)):
+    for name, value in (*patched, ("report", report), ("settled", settled)):
         monkeypatch.setattr(watch, name, value)
-    deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(), log=lambda _l: None))
+    # a device not enrolled (`identity` None): the round's step 8 (`settled`) asks no hub
+    deliverer = SimpleNamespace(env=SimpleNamespace(context=SimpleNamespace(identity=None), log=lambda _l: None))
     assert asyncio.run(watch.run_once(deliverer)) == count - 1
     assert peak[0] == watch.PARALLEL
     assert [item["number"] for item in reported] == list(range(2, count + 1))
@@ -1053,7 +1057,9 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
 ) -> None:
     """An unknown session, a repository outside the workgroup's list, a low quota, no GitHub connection: nothing is
     read; every failure of a round names only its link, whose report is `checking` (it keeps the stored state and
-    moves the link behind the others in the hub's order, defect 4 of review 1 round 3)."""
+    moves the link behind the others in the hub's order, defect 4 of review 1 round 3) - with the reason it was not
+    read (ADR-608 amendment 2026-12-12: before, every such report was a bare `checking`, and the hub could show nobody
+    why a link stayed unread)."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -1064,9 +1070,12 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
         await assign(r, hub, sid)
         [link] = (await watch.assignment(deliverer) or ([], []))[0]
         gone = watch.Link(**{**link.__dict__, "session_id": "01930005-0000-7000-8000-0000000000dd"})
-        assert await watch._link_round(deliverer, gone) is None  # a session this device does not hold
+        # a session this device does not hold
+        assert await watch._link_round(deliverer, gone) == watch.Found(watch.CHECKING, reason="unopened")
         other = watch.Link(**{**link.__dict__, "repo": "other-org/other"})
-        assert await watch._link_round(deliverer, other) is None  # not in the workgroup's repository list
+        with pytest.raises(keeper.Skip, match="repo_not_allowed"):  # not in the workgroup's repository list
+            await watch._link_round(deliverer, other)
+        assert (await watch._one(deliverer, other) or {}).get("reason") == "repo_not_allowed"
         monkeypatch.setattr(pulls, "read_pull", lambda *_a: _async({"state": "closed", "merged": False}))
         assert (await watch._link_round(deliverer, link) or watch.Found("")).state == watch.CLOSED
         # a conflicting pull request whose base ref no branch can have is refused as the keeper refuses it
@@ -1089,20 +1098,25 @@ def test_a_round_reads_nothing_it_may_not_or_cannot_read(
                 return None
 
         monkeypatch.setattr(ops, "identity_client", lambda *_a: Low())
-        assert await watch._link_round(deliverer, link) is None
+        assert await watch._link_round(deliverer, link) == watch.Found(watch.CHECKING, reason="quota")
         monkeypatch.setattr(ops, "identity_client", _raises(ops.NotConnected()))
-        assert await watch._link_round(deliverer, link) is None
-        for error, reason in (
-            (keeper.Skip("identity"), "reason=identity"),
-            (GitHubError("rate_limited"), "reason=github_rate_limited"),
-            (CheckFailed("github_not_connected"), "reason=github_check"),
-            (ValueError("x"), "error=ValueError"),
+        assert await watch._link_round(deliverer, link) == watch.Found(watch.CHECKING, reason="not_connected")
+        for error, line_reason, reported in (
+            (keeper.Skip("identity"), "reason=identity", "identity"),
+            (keeper.Skip("owner_gone"), "reason=owner_gone", "owner_gone"),
+            (keeper.Skip("quota_low"), "reason=quota_low", "quota"),
+            (keeper.Skip("vendor_names"), "reason=vendor_names", "failed"),
+            (GitHubError("rate_limited"), "reason=github_rate_limited", "github"),
+            (CheckFailed("github_not_connected"), "reason=github_check", "github"),
+            (ValueError("x"), "error=ValueError", "failed"),
         ):
             monkeypatch.setattr(watch, "_link_round", _raises(error))
-            assert (await watch._one(deliverer, link) or {}).get("state") == watch.CHECKING
-            assert any(reason in line for line in r.ok.lines), reason
-        monkeypatch.setattr(watch, "_link_round", lambda *_a: _async(None))  # nothing read, no failure
-        assert (await watch._one(deliverer, link) or {}).get("state") == watch.CHECKING
+            found = await watch._one(deliverer, link) or {}
+            assert (found.get("state"), found.get("reason")) == (watch.CHECKING, reported)
+            assert any(line_reason in line for line in r.ok.lines), line_reason
+        # nothing read and nothing to say why (an older form of a round): no reason
+        monkeypatch.setattr(watch, "_link_round", lambda *_a, **_k: _async(watch.Found(watch.CHECKING)))
+        assert "reason" not in (await watch._one(deliverer, link) or {"reason": "x"})
         assert await watch._one(deliverer, watch.Link(**{**link.__dict__, "local_only": True})) is None
         assert hub.reports == []
         assert files.prompts == []

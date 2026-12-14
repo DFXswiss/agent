@@ -1,0 +1,5 @@
+{
+  "agent_program": "codex-app-server",
+  "provider_family": "openai",
+  "access_kind": "subscription"
+}

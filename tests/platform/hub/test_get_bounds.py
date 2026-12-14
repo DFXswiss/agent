@@ -50,18 +50,28 @@ BOUNDS: dict[str, str] = {
         "structural: one chunk of an attachment (at most 1 MiB + 28 B)"
     ),
     "/v1/device/credentials/{owner}/{kind}": ONE,
+    "/v1/device/model-credentials/{owner}/{kind}": ONE,
     "/v1/device/github-identities": (
         "structural: the GitHub accounts of one owner, each one connected explicitly (an own one by a sign-in at"
         " GitHub, a company one by an admin: the organization's GitHub App registered with the agent tool, ADR-681, or"
         " the operator's account; administrative set, complete by design: the device needs every one of them)"
     ),
     "/v1/device/github-identities/{id}": ONE,
+    # ADR-1050: the direct messages of one organization, `before` and `limit` of the contract
+    "/v1/direct-messages": "paged",
+    "/v1/direct-messages/conversations": "paged",
+    "/v1/direct-messages/{id}": ONE,
     "/v1/device/subscriptions": "capped:200",  # agent_hub.credentials.records.MAX_SUBSCRIPTIONS
     "/v1/device/subscriptions/{id}": ONE,
     "/v1/vault/items": "paged",  # ADR-904 S1a: always paged, no cap (KONZEPT A5)
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
+    # ADR-1035: at most 50 watched repositories per organization (`repos.store.WATCH_MAX`), their open pull requests
+    # (one repository's with `pulls=1`, at most 500 per report) or at most 1000 changes (`CHANGES_MAX`, `more`)
+    "/v1/orgs/{org}/repo-watches": "capped:50",
+    "/v1/orgs/{org}/repo-overview": "capped:1000",
+    "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -71,6 +81,10 @@ BOUNDS: dict[str, str] = {
     "/v1/device/sessions/{session}/orchestrator": "structural: one session's owner, request and newest pairing",
     "/v1/device/state": "structural: the device's assignments, sessions and VMs, bounded by its capacity",
     "/v1/device/tasks/{task}": "capped:100",
+    # ADR-940 section 8 (P2): one sealed check version (at most agent_guest.monitor.SCRIPT_MAX, 256 KiB, before
+    # sealing) and one run's sealed result and state (agent_hub.monitor.routes.REPORT_BODY_MAX bounds what was stored)
+    "/v1/device/tasks/{task}/monitor/check/{version}": ONE,
+    "/v1/device/tasks/{task}/monitor/runs/{run}/sealed": ONE,
     "/v1/device/workgroups/{wg}/tasks": "paged",
     # KOR-53 (ADR-097 section 4): the analysis reads of one workgroup; `group_by` answers at most 200 groups
     "/v1/device/workgroups/{wg}/usage": "paged",
@@ -84,6 +98,12 @@ BOUNDS: dict[str, str] = {
     "/v1/device/platform-key": "capped:500",
     # ADR-538: the central certificates - one per central executor, complete by design like the certificates above
     "/v1/platform/central": KEYS,
+    # ADR-538 section 5: the newest version of every central secret, each stored by the operator (root) one by one
+    "/v1/platform/central-secrets": "structural: the operator's central secrets, metadata only (administrative set)",
+    "/v1/device/central-secrets": (
+        "structural: the newest version of each central secret sealed to the asking central executor (administrative"
+        " set of the operator)"
+    ),
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
     "/v1/mailboxes/{id}": ONE,
@@ -103,8 +123,15 @@ BOUNDS: dict[str, str] = {
     "/v1/me/bundles/recovery": ONE,
     # ADR-904 stage S4a: the user's switch of the laptop bridge and one release per workgroup it was ever released to
     "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
+    # ADR-904 stages S2a/S2b: the held sends waiting for the caller's decision, newest first
+    "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
+    # ADR-1027: one record per model credential kind (closed list) and every valid central executor
+    "/v1/me/model-credentials": (
+        "structural: one record per model credential kind (closed list) and the valid central executors a record is"
+        " sealed to (administrative set, complete by design: a record is sealed to every one of them)"
+    ),
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",
     "/v1/me/github-identities": (
         "structural: the GitHub accounts, each one connected explicitly (own ones by a sign-in at GitHub; company ones"
@@ -179,11 +206,25 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/resolutions": "capped:100",  # STORED_RESOLUTIONS, the query's LIMIT
     "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
     "/v1/orgs/{org}/topics/{topic}/work": ONE,
+    # ADR-906 section 2 (WM-03), agent_hub.workitems.store: the stored bound of own types, archived ones included
+    "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
+    "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
+    "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
+    # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
+    "/v1/orgs/{org}/milestones": "paged",
+    # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
+    "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
+    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
+    "/v1/orgs/{org}/costs": "capped:10000",
+    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
+    "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
+    # ADR-1012: the organization's task handling, its four values
+    "/v1/orgs/{org}/task-handling": ONE,
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",
@@ -194,6 +235,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
+    "/v1/platform/github-budgets": "structural: one row per GitHub identity and resource the executors report",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",
@@ -215,6 +257,8 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}": "structural: the members and devices of one workgroup (administrative actions)",
     "/v1/workgroups/{wg}/charges": "paged",
     "/v1/workgroups/{wg}/placement": "structural: the workgroup's one default device and VM",
+    # ADR-695 section 10: the workgroup's one switch (`hub.auto_merge_release`, keyed by the workgroup)
+    "/v1/workgroups/{wg}/auto-merge": "structural: the workgroup's one auto-merge switch and merge account",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag

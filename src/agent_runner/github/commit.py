@@ -111,7 +111,9 @@ as `Co-authored-by: <login> <email>` trailer lines after one blank line (a messa
 more, one that does not gets two) and the trailers end with a line feed (`full_message`). With `signing:"key"` the
 committer identity's seed signs exactly the commit object GitHub stores (`signing.commit_text`) and the armoured SSH
 signature is sent as `signature`; a key that is gone or not valid then is `identity_unavailable`. Result
-`{commit_sha, parent_sha, tree_sha, files_changed}`. The scratch directory is removed when the operation ends, kept
+`{commit_sha, parent_sha, tree_sha, files_changed}`. The commit's tree is recorded for checkpoints
+(`gittree.record_commit`; from the parent's listing at GitHub when the runner has no tree of the parent, else unknown,
+`_record`). The scratch directory is removed when the operation ends, kept
 after a retryable failure for the next attempt; the snapshot never leaves the device except as these blobs and inline
 texts.
 """
@@ -929,7 +931,7 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
             known = merge_prep.Known(digest, commit, str(ctx.params["branch"]), tracked)
             await merge_prep.remember(conn, ctx.session.id, directory, known)
         # the commit's tree, a base for checkpoints once it is pushed (HOT-37)
-        await gittree.record_commit(
+        recorded = await gittree.record_commit(
             conn,
             ctx.session.id,
             directory=directory,
@@ -939,11 +941,55 @@ async def _create(ctx: OperationContext, github: GitHubClient, scratch: Any) -> 
             commit=commit,
             entries=entries,
         )
+    if not recorded:
+        await _record(ctx, github, repo=repo, directory=directory, parent=parent, commit=commit, entries=entries)
     if merge is not None:
         result["merge_parent"] = merge
     if forked is not None:
         result["fork"] = forked
     return result
+
+
+async def _record(
+    ctx: OperationContext,
+    github: GitHubClient,
+    *,
+    repo: str,
+    directory: str,
+    parent: str,
+    commit: str,
+    entries: Sequence[Mapping[str, Any]],
+) -> None:
+    """The commit's tree when the runner has none of its parent - the parent is the branch head at GitHub (`_parent`),
+    which no checkout or commit of this session need have recorded (the base moved before the branch was made, a
+    branch of another ref, a push of another session or a rebase): the parent's leaf entries, read again as the
+    pre-check reads them (`_parent_files`, `gittree.checked_out`), with the commit's entries applied. When GitHub does
+    not list them now, the commit is recorded with an unknown tree (`gittree.record_unknown`): a checkpoint naming it
+    is uncounted, its reference still names the branch - never are pushed files reported as lost (log line
+    `commit_tree_unknown`)."""
+    branch = str(ctx.params["branch"])
+    try:
+        files: dict[str, str] | None = gittree.checked_out((await _parent_files(github, repo, parent))[1])
+    except Exception as error:  # the commit exists: no failure of its own, only its tree is not known
+        ctx.env.log(f"runner.github commit_tree_unknown operation_id={ctx.operation.id} error={type(error).__name__}")
+        files = None
+    async with store_session(ctx.context.pool) as conn:
+        if files is None:
+            await gittree.record_unknown(
+                conn, ctx.session.id, directory=directory, repo=repo, branch=branch, commit=commit
+            )
+        else:
+            await gittree.record_commit(
+                conn,
+                ctx.session.id,
+                directory=directory,
+                repo=repo,
+                branch=branch,
+                parent=parent,
+                commit=commit,
+                entries=entries,
+                parent_files=files,
+            )
 
 
 def full_message(message: str, co_authors: Sequence[Mapping[str, str]]) -> str:

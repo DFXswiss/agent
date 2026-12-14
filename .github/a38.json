@@ -156,6 +156,11 @@
       "reason": "Source branch of a release (ADR-758): fails a pull request into staging not from develop of this repository or into main not from staging, one the release automation did not open, and one whose head has more than one merge base with the base or, into main, whose main has a commit outside staging that is no release merge of staging (scripts/release-ancestry.sh); tests nothing of the change."
     },
     {
+      "workflow": ".github/workflows/platform-release-gate.yml",
+      "job": "gate",
+      "reason": "Release gate of A38 stage 3 (ADR-1065): on the release pull request staging to main, a release-record comment, a completed run of a judged workflow on staging or a person's dispatch on main, it reads the open release pull request, the workflow runs of its head and the release records through the API and posts the commit status a38/release-gate that main requires; checks out nothing, starts no suite and tests nothing of the change."
+    },
+    {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
       "reason": "Platform web suite (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner; 4 to 7 minutes, so a heavy suite under the CI start rule (ADR-889) that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; a GitHub check of this public repository (ADR-552), not part of the author report."

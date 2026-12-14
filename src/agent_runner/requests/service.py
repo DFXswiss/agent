@@ -40,7 +40,10 @@ A request is announced by the hint `request {request_id}` or listed in `requests
 4. **answers** with encrypted, signed responses (`Flow.respond`): HPKE to the requester's X25519 key, signed by
    the device, `seq` 1..n per request without a gap, `final:true` on the last. The next `seq` is stored before the
    response is sent and the same envelope is resent on transport errors (the hub accepts an identical retry); a number
-   used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`;
+   used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`.
+   Every body is checked against its kind's contract before it is sealed (`check_body`, reason `format`), so no
+   response carries a picture; the picture of a check for humans goes to the hub's unlogged relay instead
+   (`Flow.picture`, ADR-100 amendment of 2026-12-12);
 5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`, ten
    minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
    handler error or a handler that returns without a final response (`upstream_error`); the hub no longer listing
@@ -84,6 +87,7 @@ from agent_runner.orgs.db import session
 from agent_runner.reconcile import logs, state, wire
 from agent_runner.reconcile.engine import Run
 from agent_runner.reconcile.hints import wake
+from agent_runner.requests import shape
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import SyncRuntime, runtime
@@ -127,6 +131,28 @@ window replaces its former connection (ADR-544)."""
 def expiry(kind: str) -> float:
     """Seconds a request of `kind` lives after its header time (`EXPIRY_BY_KIND`, else `EXPIRY_S`)."""
     return EXPIRY_BY_KIND.get(kind, EXPIRY_S)
+
+
+class ResponseFormat(ValueError):
+    """A response body that breaks its kind's contract (`requests/<kind>.response.json`): never sealed (reason
+    `format`)."""
+
+    reason = "format"
+
+
+CHECKS: Mapping[str, Callable[[Mapping[str, object]], bool]] = {"claude.login": shape.login_response}
+"""The kinds whose response bodies are checked against their contract before they are sealed, each by a check in
+code (`requests.shape`; the daemon reads no file of the tree): `claude.login`, whose contract holds the owner's rule of
+2026-12-12 that a stored response carries no picture (ADR-100 amendment)."""
+
+
+def check_body(kind: str, body: Mapping[str, object]) -> None:
+    """`ResponseFormat` unless `body` follows `requests/<kind>.response.json` (kinds of `CHECKS`). The contract is the
+    rule: a stored `verify` of `claude.login` is `{step, frame}` and carries no picture since the owner's decision of
+    2026-12-12 (the picture goes through the hub's relay, `RequestService.picture`)."""
+    check = CHECKS.get(kind)
+    if check is not None and not check(body):
+        raise ResponseFormat(f"format: a {kind} response that breaks its contract")
 
 
 ACTIVE, ANSWERED, FAILED, ABANDONED, REJECTED = "active", "answered", "failed", "abandoned", "rejected"
@@ -253,6 +279,10 @@ class Flow:
         await self.service.respond(target, body, final=final)
         if final:
             self.finished = True
+
+    async def picture(self, body: Mapping[str, object], *, frame: int) -> None:
+        """Send the picture of a check for humans of this root to the hub's relay (`RequestService.picture`)."""
+        await self.service.picture(self.request, body, frame=frame)
 
     async def wait_follow_up(self, seconds: float) -> FollowUp | None:
         """The next follow-up within `seconds` (real time), None otherwise."""
@@ -657,7 +687,14 @@ class RequestService:
 
         The number is stored before sending. A number used up without reaching the hub (cancellation or a crash during
         the send) leaves a gap the hub answers with `409 seq_conflict` and `expected_seq`: the response is then sealed
-        once more with the number the hub expects (only a lower one: a number is never reused upwards)."""
+        once more with the number the hub expects (only a lower one: a number is never reused upwards).
+
+        The body is checked against its kind's contract before anything is sealed (`check_body`, `ResponseFormat`,
+        reason `format`): the hub cannot read a sealed response and keeps it for ever, so a body the contract does not
+        allow - such as a picture in a `verify` of `claude.login`, the owner's decision of 2026-12-12 - never leaves
+        the device; a picture goes through `picture`. The check is code of a few comparisons (`requests.shape`): it
+        reads no file and does not block the loop."""
+        check_body(request.kind, body)
         async with self.lock(request.id):
             async with session(self.context.pool) as conn:
                 await conn.execute(
@@ -705,8 +742,15 @@ class RequestService:
             header, request.user_kem, body_json(dict(body)), self.context.identity.keys.signing_key()
         )
 
-    async def send(self, request_id: str, envelope: Mapping[str, object]) -> None:
-        target = f"/v1/device/requests/{request_id}/responses"
+    async def picture(self, request: Incoming, body: Mapping[str, object], *, frame: int) -> None:
+        """Seal the picture of a check for humans to the requester like a response (`seq` = `frame`, never final) and
+        post it to the hub's unlogged relay (`POST /v1/device/requests/{id}/picture`, ADR-100 amendment of 2026-12-12):
+        the hub keeps only the newest one, never stores it, and drops it with the next response after its `verify` or
+        with the request's end. Its number counts no response (`last_seq` stays); `RequestClosed` as for `respond`."""
+        await self.send(request.id, self.seal(request, body, seq=frame, final=False), path="picture")
+
+    async def send(self, request_id: str, envelope: Mapping[str, object], *, path: str = "responses") -> None:
+        target = f"/v1/device/requests/{request_id}/{path}"
         attempt = 0
         while True:
             try:
@@ -775,6 +819,21 @@ def service_for(context: Any) -> RequestService | None:
     sync = runtime(context)
     if sync is None:
         return None
-    built = RequestService(context, sync, registry.request_handlers(context.host.package))
+    built = RequestService(context, sync, handlers_for(context))
     setattr(context, ATTRIBUTE, built)
     return built
+
+
+def handlers_for(context: Any) -> dict[str, Any]:
+    """The discovered handlers (`<area>/requests.py:HANDLERS`) and, on an installation with the relay's settings
+    (`agent_runner.relay.tasks.configured`, the only kind that can become a central executor), the central handlers
+    of ADR-1027 (`agent_runner.central_models.handlers.HANDLERS`), which no area discovers: each refuses with
+    `forbidden` while no central certificate names this device (`central_models.records.central`)."""
+    from agent_runner.relay import tasks  # noqa: PLC0415 - the relay's task imports the model area
+
+    found = dict(registry.request_handlers(context.host.package))
+    if tasks.configured(context):
+        from agent_runner.central_models import handlers  # noqa: PLC0415 - only on such an installation
+
+        found.update(handlers.HANDLERS)
+    return found

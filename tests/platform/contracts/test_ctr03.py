@@ -25,6 +25,7 @@ SPEC_HINTS = (
     " ping decertified"
     " browser"  # 13-work-vm.md section 13.6 (KOR-44)
     " github_events"  # ADR-798 addendum 1: GitHub's webhooks delivered something new (platform devices)
+    " repo_overview"  # ADR-1035: the watched list of the repository overview changed (its reader)
 )
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
@@ -33,7 +34,9 @@ SPEC_SSE_FRAMES = (
     "hello event task session operation log wraps notification device_response metrics community resync"
     " attention"
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
+    " repo_overview"  # ADR-1035: the repository overview of a workgroup changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
+    " direct_message"  # ADR-1050 C6: a new direct message of a conversation
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
@@ -53,6 +56,7 @@ SPEC_CREDENTIAL_KINDS = (
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
+    " model.check model.login"  # ADR-1027: offered only to a central executor
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -136,8 +140,15 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "LOKI-01",  # ADR-775: the hub runs a session's log query
         "LOKI-02",  # ADR-775 section 3: a device claims a start outside the permitted model access
         "ADR-904",  # stage S1a: a device asks for a vault item for one session's task and a tool
+        # step P2: a device hands a pending renewal to a central executor, which confirms it; sections 3a and 5: a
+        # central executor's grants of the model relay and its central secrets
+        "ADR-538",
+        "ADR-1027",  # a central executor reads and writes the model-access records sealed only to it
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
+        "BROWSER-NO-PICTURES",  # ADR-100 amendment of 2026-12-12: the relayed picture of a check for humans
+        "ADR-1035",  # the reader of the repository overview: its entries and its reports
         "ADR-940",  # the report of a monitor's run and of a delivered wake
+        "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -237,6 +248,12 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             # the names of workflows and resolutions (ADR-906 section 1): read by members, never pulled by a device
             "workflow.profile",
             "resolution.profile",
+            # the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
+            "type.profile",
+            "topic.key",
+            # ADR-1049 section 2: no device reads a milestone
+            "milestone.profile",
+            "milestone.item",
         }
         assert row["device_pull"] is (row["kind"] not in not_pulled), row
         assert row["body"] == f"events/{row['kind']}.json"
@@ -414,7 +431,11 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
     assert schema_names("credentials") == {f"credentials/{k}.json" for k in SPEC_CREDENTIAL_KINDS.split()}
     assert schema_names("requests") == {
         f"requests/{k}.{part}.json" for k in SPEC_REQUEST_KINDS.split() for part in ("request", "response")
-    } | {"requests/objects.json"}
+    } | {
+        "requests/objects.json",
+        # the relayed picture of a check for humans, no response (ADR-100 amendment of 2026-12-12)
+        "requests/claude.login.picture.json",
+    }
     client_only = [row["code"] for row in enum_file("error-codes.json")["codes"] if row["origin"] != "hub"]
     assert not set(defs(contracts, "requests/objects.json")["failure_code"]["enum"]) & set(client_only)
 

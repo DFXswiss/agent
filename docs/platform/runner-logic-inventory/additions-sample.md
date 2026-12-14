@@ -1,7 +1,9 @@
 # Runner logic inventory: additions of the sample check
 
 A second reading of 55 modules the inventory marked `none`: 45 drawn at random (seed 20261208) and 10 chosen because
-they looked most likely to hide a decision. Each was read completely. The items below are decisions no existing item
+they looked most likely to hide a decision.
+Each was read completely.
+The items below are decisions no existing item
 covers; decisions the inventory names in its notes as kept on purpose (for example `sync/resync.py`,
 `metrics/loopwatch.py`, `store/tasks.py`, the wait limits of `mcp_tools/_forward`) are not repeated here.
 
@@ -22,7 +24,9 @@ covers; decisions the inventory names in its notes as kept on purpose (for examp
 - hub knows today: nothing (the text is read from sealed drafts and handed to the parent as the answer of `get_subagent_result` and of the subagent operations; the hub stores the sealed events but applies no such rule).
 - two devices differ: a device of another release hands the parent another message as the result of the same instruction (the rule changed on 2026-12-04 for text a person types into the child's pane), or an empty text where another device finds one.
 - verdict: moves
-- why: which message is "the result" is a rule on content, not a property of the device; it belongs to the one party that answers the session reads with plaintext, so every device gives the same result. Unsure about the place: only a party that can open the events can apply it. The note in the sessions group names only that the text comes from the local outbox, not the selection rule.
+- why: which message is "the result" is a rule on content, not a property of the device; it belongs to the one party that answers the session reads with plaintext, so every device gives the same result.
+  Unsure about the place: only a party that can open the events can apply it.
+  The note in the sessions group names only that the text comes from the local outbox, not the selection rule.
 - adr538: P7
 - risk: medium
 
@@ -35,7 +39,8 @@ covers; decisions the inventory names in its notes as kept on purpose (for examp
 - hub knows today: the outcome (the transitions `stopping` and `stopped`); not whether the guest confirmed the stop or the device concluded it from its VM row, and not why a session stays `stopping`.
 - two devices differ: no different end state; a device with a stale VM row reports `stopped` for a session whose agent may still run, and a session on a device whose guest never answers stays `stopping` without a time limit.
 - verdict: moves
-- why: the device carries out the stop and reports the fact it saw (`confirmed by guest`, `guest does not know the session`, `VM absent`, `guest refused`, `guest unreachable`) in the transition; the hub derives `stopped` from it with the table of SE-16 and bounds `stopping` with its own time limit and what follows it. Changed from `stays` by Review 2.
+- why: the device carries out the stop and reports the fact it saw (`confirmed by guest`, `guest does not know the session`, `VM absent`, `guest refused`, `guest unreachable`) in the transition; the hub derives `stopped` from it with the table of SE-16 and bounds `stopping` with its own time limit and what follows it.
+  Changed from `stays` by Review 2.
 - adr538: none
 - risk: low
 
@@ -48,6 +53,7 @@ covers; decisions the inventory names in its notes as kept on purpose (for examp
 - hub knows today: the outcome for read tools (the audit rows); nothing about the refusals the device only logs.
 - two devices differ: no different result for the session; an audit of the same refusals differs when the lists differ between releases, and the refusals without a row are visible on one device's log only.
 - verdict: moves
-- why: what is recorded in the audit is the organization's rule; the device should pass every refusal on as a fact and the hub should decide which of them is an audit row. The guest's own rule that only the first refused read of a rate-limited stretch is journaled is a separate, existing item of the guest group.
+- why: what is recorded in the audit is the organization's rule; the device should pass every refusal on as a fact and the hub should decide which of them is an audit row.
+  The guest's own rule that only the first refused read of a rate-limited stretch is journaled is a separate, existing item of the guest group.
 - adr538: P7
 - risk: low

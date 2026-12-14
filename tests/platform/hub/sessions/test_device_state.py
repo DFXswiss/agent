@@ -53,17 +53,21 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "depth": 0,
             "owner_id": desk.scene.writer.id,
             "model_access_pref": "auto",
-            "model_id_pref": None,
+            # the role model the hub stored on the new task, DFX's model of a session (ADR-1012 section 4)
+            "model_id_pref": "claude-opus-5-5",
             "github_identity": None,
             "task_github_identity": None,
             "fallback": {"own_to_dfx": False, "operator_to_platform": True},
             "model_consent": False,
-            # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access
+            # the program the task is pinned to (ADR-1027 owner decision 6): the runner names it to the guest
+            "agent_program": "claude-code",
+            # the access order the hub made when it placed the session (ADR-818 section 5): the owner has no access -
+            # of the access kind the task is pinned to (its workgroup's default, ADR-1027), and no other is tried
             "access": {
                 "seq": 1,
                 "kind": None,
                 "wait": None,
-                "cause": {"trigger": "start", "reason": "model_access_unavailable"},
+                "cause": {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"},
             },
         }
     ]
@@ -81,6 +85,15 @@ def test_delivery_follows_the_working_transitions(world: World, fleet: Fleet) ->
     desk.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
         " VALUES (%s, 'platform', 'deepseek/deepseek-v4.1-flash-1017', 'de', %s)",
+        desk.scene.writer.id,
+        desk.hub.clock(),
+    )
+    # the organization's model of a session, which the hub stores on the new task as its role model (ADR-1012)
+    desk.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
+        " 'deepseek/deepseek-v4.1-flash-1017', 'session', %s, %s)",
+        desk.org,
         desk.scene.writer.id,
         desk.hub.clock(),
     )

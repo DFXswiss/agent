@@ -192,6 +192,21 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the models of the catalog and of the withheld ones (the hub lists at most 256 each, ADR-641)',
   },
+  // how a task is handled (ADR-1012)
+  'src/ui/composer/HandlingChoice.tsx': {
+    count: 1,
+    reason: 'the three ways a task is handled (to-do, one session, orchestrator session: a closed list)',
+  },
+  'src/ui/screens/tasks/HandlingFilter.tsx': {
+    count: 1,
+    reason: 'native <option>s of the three ways a task is handled',
+  },
+  'src/ui/screens/task-handling/TaskHandlingScreen.tsx': {
+    count: 2,
+    reason:
+      "the three model fields of the organization's setting and the native <option>s of the models of the catalog " +
+      '(the hub lists at most 256, ADR-641)',
+  },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
     count: 2,
     reason:
@@ -387,6 +402,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
+  'src/ui/screens/messages/MessagesScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
+  },
   'src/ui/analysis/AnalysisButton.tsx': {
     count: 2,
     reason: 'native <option>s of the writable workgroups and of the four period presets (ADR-097 section 6)',
@@ -416,22 +435,19 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/home/Overview.tsx': {
     count: 2,
     reason:
-      'the three tiles of the open tasks (closed list) and the other organisations of the user with tasks in the ' +
-      'shown tile (a handful); the two groupings are a ToggleGroup',
+      'the four situations behind "More situations" (closed list; the six of the summary are figures of the calm ' +
+      'overview) and the other organisations of the user with tasks in the shown tile (a handful, behind a ' +
+      'disclosure); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,
     reason: 'native <option>s of the writable workgroups',
   },
-  'src/ui/screens/home/AttentionGroup.tsx': {
-    count: 1,
-    reason: 'a group of the situation view renders its own window of at most WINDOW entries, paged by the hub (HOT-05)',
-  },
   'src/ui/screens/home/people/PeopleView.tsx': {
-    count: 2,
+    count: 1,
     reason:
-      'the person rows render their own window of at most WINDOW rows, paged by the hub (ADR-095 section 5, like ' +
-      'AttentionGroup), and the five counters of one person row (closed list)',
+      'the five counters of one person row (closed list); the first ten rows of the start page are the calm ' +
+      'overview list (`OverviewList`), the full list of the sub-page the shared WindowedList',
   },
   'src/ui/screens/home/people/AgentList.tsx': {
     count: 1,
@@ -448,12 +464,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 5,
+    count: 2,
     reason:
-      'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the three modes ' +
-      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: ' +
-      'the twelve built-ins and the fields of one topic, at most 50)',
+      'native <option>s of the dashboard filters: the organizations of the user and the readable workgroups – the ' +
+      'situations, "My tasks" and the orders are choices of the sub-page shell (the calm filter bar and its order), ' +
+      'the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
@@ -478,6 +493,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/task-tabs/operations/OperationsTab.tsx': {
     count: 1,
     reason: 'transitions of one operation (at most 100, hub operations/read.py)',
+  },
+  // the cost monitoring (ADR-1010): its people, tasks and models are OverviewLists and WindowedLists
+  'src/ui/screens/costs/parts.tsx': {
+    count: 1,
+    reason: 'the cost types of one kind (a closed list: at most six computed, two real)',
   },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
@@ -519,6 +539,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
+  // milestones (ADR-1049 section 9)
+  'src/ui/milestones/TaskMilestones.tsx': {
+    count: 1,
+    reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',
+  },
+  'src/ui/screens/milestones/MilestoneForm.tsx': {
+    count: 3,
+    reason:
+      'native <option>s of the form: the scopes the person may create in (the organization and the workgroups they ' +
+      'write), the zones of the zone database (a closed list) and the responsible candidates (the org members, ' +
+      'complete by design, ADR-086 section 2)',
+  },
+  'src/ui/screens/milestones/MilestoneScreen.tsx': {
+    count: 2,
+    reason:
+      'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
+      'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
+  },
   'src/ui/screens/pulls/PullsScreen.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
@@ -553,10 +591,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/FreePreview.tsx': {
-    count: 2,
+    count: 3,
     reason:
       'the milestones of the preview (ADR-091 section 3d): one table per line of the chart – the two categories by ' +
-      'provider (a closed set) – with its three marks (50, 75 and 100 % free)',
+      'provider (a closed set) – with its three marks (50, 75 and 100 % free), and one sentence per line of the ' +
+      'chart on the subscriptions held out of it (`PreviewHeld`)',
   },
   'src/ui/subscriptions/UsageParts.tsx': {
     count: 1,
@@ -590,14 +629,33 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'and the cells of its columns (a closed list of its caller) and the rows',
   },
   'src/ui/calm/FilterBar.tsx': {
-    count: 3,
+    count: 4,
     reason:
       'the filters of one sub-page (a closed list of its caller): the visible selects (at most three) and those of ' +
-      'the sheet "More filters", the chips of the active ones, and the native <option>s of one filter',
+      'the sheet "More filters", the chips of the active ones (the same four lists as before: the chips are one ' +
+      'component per chip now, which the scan counts), and the native <option>s of one filter',
   },
   'src/ui/calm/FullListPage.tsx': {
     count: 1,
     reason: 'native <option>s of the orders of one sub-page (a closed list of its caller); the rows are a WindowedList',
+  },
+  'src/ui/composer/AgentChoice.tsx': {
+    count: 2,
+    reason:
+      "native <option>s of the allowed combinations (the hub's one table, at most 64, ADR-1027) and one note per " +
+      'distinct reason a combination is held (a closed list of the hub)',
+  },
+  'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
+    count: 1,
+    reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
+  },
+  'src/ui/screens/repos/ManageScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the writable workgroups (administrative grants); the watches are a FullListPage',
+  },
+  'src/ui/screens/repos/parts.tsx': {
+    count: 1,
+    reason: 'the three fixed branches of a repository row (develop, staging, main: BRANCHES, ADR-1035)',
   },
 };
 

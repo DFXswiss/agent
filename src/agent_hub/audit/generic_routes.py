@@ -10,18 +10,26 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `PUT /v1/device/contexts/{object}/chunks/{index}` (sealed chunks of a context checkpoint, possibly thousands per
   checkpoint; the commit writes `session.context_saved`, a quota refusal `session.context_refused`, ADR-072),
   `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}` (sealed chunks of a file attached to a prompt, up to
-  32 per file; the commit writes `attachment.stored`, ADR-109), and
+  32 per file; the commit writes `attachment.stored`, ADR-109),
   `POST /v1/device/sessions/{session}/browser/live` (the latest live frame of a watched platform browser, up to five
-  per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44);
+  per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44), and
+  `POST /v1/device/requests/{id}/picture` (the newest picture of a check for humans of a login, relayed only and
+  replaced by the next, at most 80 per login; the `verify` response that follows and the request's transitions are the
+  trace, ADR-100 amendment of 2026-12-12);
 * it only marks the caller: joining the community and its read position (`POST /v1/community/join`,
-  `PUT /v1/community/read`, KOR-26); the posts, deletions, keys and moderation write their own `community.*` rows; the
+  `PUT /v1/community/read`, KOR-26), and the read time of direct messages (`PUT /v1/direct-messages/read`, ADR-1050;
+  a send writes its own `direct_message.send` row); the posts, deletions, keys and moderation write their own
+  `community.*` rows; the
   laptop bridge's long poll (`POST /v1/me/host/poll`, ADR-904 stage S4a), which marks the bridge seen about every 20
   seconds while it runs - a request it takes writes its own `host.use` row;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
   section 5); a row of its own would add nothing but a trace of the sender;
 * it is a GitHub webhook delivery: `POST /v1/github/webhooks` stores the verified delivery's routed fields in
   `hub.github_delivery` (its own record, append-only) and counts it; GitHub sends one for every job of every CI run
-  (ADR-798 A1), so an audit row each would only repeat that table.
+  (ADR-798 A1), so an audit row each would only repeat that table;
+* it is a central executor's report of its GitHub budgets: `POST /v1/device/github-budgets` stores the report in
+  `hub.github_budget_word`, `hub.github_budget_count` and `hub.github_budget_window` (its own record) and answers the
+  shared view; every executor reports every ten seconds (ADR-1051), so an audit row each would only repeat them.
 
 An idempotent repeat of any other route is declared by its handler (`agent_hub.audit.recorder.unchanged`). For every
 other successful write a request without a row of its own is a defect (`agent_hub.http.writelog`); the pipeline's
@@ -39,11 +47,14 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/requests/{id}/responses"),
         ("POST", "/v1/community/join"),
         ("PUT", "/v1/community/read"),
+        ("PUT", "/v1/direct-messages/read"),
         ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),
+        ("POST", "/v1/device/requests/{id}/picture"),
         ("POST", "/v1/telemetry/ui"),
         ("POST", "/v1/github/webhooks"),
+        ("POST", "/v1/device/github-budgets"),
         ("POST", "/v1/me/host/poll"),
     }
 )

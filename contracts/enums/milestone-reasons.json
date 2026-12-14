@@ -1,0 +1,11 @@
+{
+  "description": "The reason codes of a milestone's state (ADR-1049 section 3), in their order: every code that holds is answered, in this order; reached and cancelled carry none. due_soon: the hub clock is at or past 72 hours before the due time; pr_closed: a live pull request was closed without a merge; pr_missing: the link row of a live pull request is gone; empty: no live pull request and no live checklist item; prs_open: a live pull request is open; items_open: a live checklist item is not done. The order and the list equal agent_hub.milestones.state.REASONS.",
+  "reasons": [
+    "due_soon",
+    "pr_closed",
+    "pr_missing",
+    "empty",
+    "prs_open",
+    "items_open"
+  ]
+}

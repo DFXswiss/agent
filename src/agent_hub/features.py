@@ -50,14 +50,49 @@ ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
 DEVICE_RETIREMENT = "device_retirement"
 """A platform operator retires a device that will not return (ADR-1006): the route of `agent_hub.platform.retire`."""
+REPO_OVERVIEW = "repo_overview"
+"""The central repository overview (ADR-1035)."""
 WORKSPACE_USAGE = "workspace_usage"
 """The token use per hour of a whole workspace (ADR-896 section 8): the route `GET /v1/orgs/{org}/usage/hours` and the
 bar chart that reads it. The recording of `hub.token_usage` is not behind it: it only adds rows, and a period switched
 on later must already have its history."""
-FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, WORKSPACE_USAGE)
+COST_MONITORING = "cost_monitoring"
+"""The cost monitoring of an organization (ADR-1010 section 6): its two routes `GET /v1/orgs/{org}/costs` and
+`GET /v1/orgs/{org}/costs/people/{user}`. The recording of `hub.cost_hour` is not behind it."""
+MULTI_AGENT = "multi_agent"
+"""The agent programs, provider families and access kinds of a task (ADR-1027, `agent_hub.agents.combinations`): while
+it is off every task runs as before - no combination is stored or answered, its routes do not exist, no device is
+asked for a program's runtime and its request fields are refused (another program than the first one with
+`409 combination_unavailable`, `agent_hub.agents.pinning.refused_fields`)."""
+TASK_HANDLING = "task_handling"
+"""The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
+DIRECT_MESSAGES = "direct_messages"
+"""Members write to each other end-to-end encrypted (ADR-1050): the routes of `agent_hub.directmessages`."""
+MILESTONES = "milestones"
+"""Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
+the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+FEATURES = (
+    WORK_MANAGEMENT,
+    DEVICE_RETIREMENT,
+    REPO_OVERVIEW,
+    WORKSPACE_USAGE,
+    COST_MONITORING,
+    MULTI_AGENT,
+    TASK_HANDLING,
+    DIRECT_MESSAGES,
+    MILESTONES,
+)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
-    {"filter.profile": WORK_MANAGEMENT, "workflow.profile": WORK_MANAGEMENT, "resolution.profile": WORK_MANAGEMENT}
+    {
+        "filter.profile": WORK_MANAGEMENT,
+        "workflow.profile": WORK_MANAGEMENT,
+        "resolution.profile": WORK_MANAGEMENT,
+        "type.profile": WORK_MANAGEMENT,
+        "topic.key": WORK_MANAGEMENT,
+        "milestone.profile": MILESTONES,
+        "milestone.item": MILESTONES,
+    }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in
 the hub's environment the hub takes no new event of the kind and no read names it (`Switches.off_kinds`,

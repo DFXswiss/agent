@@ -297,6 +297,30 @@
       "dedupe": false
     },
     {
+      "type": "monitor.set_check",
+      "params": "ops/monitor.set_check.params.json",
+      "result": "ops/monitor.set_check.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.result",
+      "params": "ops/monitor.result.params.json",
+      "result": "ops/monitor.result.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.mute",
+      "params": "ops/monitor.mute.params.json",
+      "result": "ops/monitor.mute.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "monitor.configure",
+      "params": "ops/monitor.configure.params.json",
+      "result": "ops/monitor.configure.result.json",
+      "dedupe": false
+    },
+    {
       "type": "mail.draft",
       "params": "ops/mail.draft.params.json",
       "result": "ops/mail.draft.result.json",
@@ -327,6 +351,48 @@
       "dedupe": false
     },
     {
+      "type": "host.applescript",
+      "params": "ops/host.applescript.params.json",
+      "result": "ops/host.applescript.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.navigate",
+      "params": "ops/host.browser.navigate.params.json",
+      "result": "ops/host.browser.navigate.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.snapshot",
+      "params": "ops/host.browser.snapshot.params.json",
+      "result": "ops/host.browser.snapshot.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.click",
+      "params": "ops/host.browser.click.params.json",
+      "result": "ops/host.browser.click.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.type",
+      "params": "ops/host.browser.type.params.json",
+      "result": "ops/host.browser.type.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.evaluate",
+      "params": "ops/host.browser.evaluate.params.json",
+      "result": "ops/host.browser.evaluate.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.screenshot",
+      "params": "ops/host.browser.screenshot.params.json",
+      "result": "ops/host.browser.screenshot.result.json",
+      "dedupe": false
+    },
+    {
       "type": "telegram.find",
       "params": "ops/telegram.find.params.json",
       "result": "ops/telegram.find.result.json",
@@ -336,6 +402,30 @@
       "type": "telegram.send",
       "params": "ops/telegram.send.params.json",
       "result": "ops/telegram.send.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.list",
+      "params": "ops/milestone.list.params.json",
+      "result": "ops/milestone.list.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.show",
+      "params": "ops/milestone.show.params.json",
+      "result": "ops/milestone.show.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.link_pr",
+      "params": "ops/milestone.link_pr.params.json",
+      "result": "ops/milestone.link_pr.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "milestone.link_task",
+      "params": "ops/milestone.link_task.params.json",
+      "result": "ops/milestone.link_task.result.json",
       "dedupe": false
     }
   ]

@@ -7,13 +7,25 @@ commit the files came from and which blob each path had there:
 
 - `record_checkout`: the imported commit (`pushed`: GitHub has it under the ref it was resolved from); the earlier
   rows of the directory go (the directory was replaced).
-- `record_commit`: a commit made from the directory, its tree = the parent's row with the commit's entries applied
-  (only when the parent's tree is known); `pushed` false - the object is on GitHub, no branch names it yet.
+- `record_commit`: a commit made from the directory, its tree = the parent's tree with the commit's entries applied -
+  the parent's row, else the parent's tree as GitHub lists it (`parent_files`: the parent is the head of the branch at
+  GitHub, which the runner need not have recorded - the base moved before the branch was made, a branch of another
+  ref, a push of another session); `pushed` false - the object is on GitHub, no branch names it yet. When neither is
+  known, `record_unknown` records the commit with `UNKNOWN` as its tree: it is the directory's reference all the same,
+  and a checkpoint naming it counts nothing (`Tip.known`) - never every file of the directory as changed.
 - `record_push`: the pushed commit becomes the directory's base, with its branch.
-- `bases`: the newest pushed row of every directory of a session (the base a checkpoint leaves out); `adopt` writes
-  bases for a restored session (`agent_runner.contexts.restore`), `prune` drops rows untouched for `KEEP_DAYS`.
+- `bases`: the newest pushed row of every directory of a session; `tips` adds the newest unpushed commit after it: the
+  reference a checkpoint carries instead of the workspace (`gitpart.Reference`, ADR-072 addendum 2026-12-12) and the
+  tree its unsaved files are counted against (`gitpart.UnsavedCount`). `adopt_references` writes the references of a
+  restored session, `adopt` the bases of one restored from a checkpoint before 2026-12-12
+  (`agent_runner.contexts.restore`); `touch` refreshes the rows each checkpoint names, and `prune` drops rows untouched
+  for `KEEP_DAYS` only of sessions that ended or that the runner no longer has - never the rows of a session that has
+  not ended, however long it is idle or suspended. Should the rows of a session still be gone, its next checkpoint
+  adopts the references its newest checkpoint carried (`context_session.checkpoint_refs`,
+  `agent_runner.contexts.checkpoint`).
 
-Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON.
+Paths are relative to the repository directory; `files` is stored as gzip of canonical JSON (`encode`), or as
+`UNKNOWN` for a commit whose tree the runner could not learn.
 """
 
 from __future__ import annotations
@@ -21,24 +33,36 @@ from __future__ import annotations
 import gzip
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.github import tarsafe
+from agent_runner.sessions import records
+
 KEEP_DAYS = 30
 PRUNE_BATCH = 500
+UNKNOWN = b""
+"""The stored `files` of a commit whose tree the runner could not learn (`record_unknown`); never a gzip."""
+REGULAR_MODES = frozenset({"100644", "100755"})
+"""The modes of the files a checkout writes (`tarsafe.repack`: regular files only, no links or submodules)."""
 
 
 @dataclass(frozen=True)
 class Base:
-    """A repository directory of the workspace at a commit: `files` maps each path to its blob SHA."""
+    """A repository directory of the workspace at a commit: `files` maps each path to its blob SHA. Read with
+    `decoded=False` (`tips`), `files` is empty and `packed` holds the stored form (`encode`) - decoding up to 100 000
+    paths is left to a worker process (`offload.export_body`, `offload.strip`), never the daemon's event loop.
+    `known` False: the commit's tree is `UNKNOWN` (`files` empty, nothing can be counted against it)."""
 
     dir: str
     repo: str
     commit: str
     branch: str | None
     files: Mapping[str, str]
+    packed: bytes | None = field(default=None, compare=False, repr=False)
+    known: bool = True
 
 
 def encode(files: Mapping[str, str]) -> bytes:
@@ -55,13 +79,20 @@ def decode(data: bytes) -> dict[str, str]:
 
 
 async def _insert(conn: AsyncConnection[Any], session_id: str, base: Base, *, pushed: bool) -> None:
+    files = encode(base.files) if base.known else UNKNOWN
     await conn.execute(
         "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, dir, commit_sha) DO UPDATE SET"
         " repo = EXCLUDED.repo, branch = COALESCE(EXCLUDED.branch, runner.git_tree.branch), files = EXCLUDED.files,"
         " pushed = runner.git_tree.pushed OR EXCLUDED.pushed, updated_at = now()",
-        (session_id, base.dir, base.commit, base.repo, base.branch, encode(base.files), pushed),
+        (session_id, base.dir, base.commit, base.repo, base.branch, files, pushed),
     )
+
+
+def checked_out(listing: Mapping[str, tuple[str, str]]) -> dict[str, str]:
+    """The `{path: blob}` a checkout records of a commit's leaf entries (`gitobj.flatten`: `{path: (mode, sha)}`):
+    its regular files without protected names, as `tarsafe.repack` writes them - no link, no submodule."""
+    return {path: sha for path, (mode, sha) in listing.items() if mode in REGULAR_MODES and not tarsafe.protected(path)}
 
 
 async def record_checkout(conn: AsyncConnection[Any], session_id: str, base: Base) -> None:
@@ -80,16 +111,22 @@ async def record_commit(
     parent: str,
     commit: str,
     entries: Iterable[Mapping[str, Any]],
+    parent_files: Mapping[str, str] | None = None,
 ) -> bool:
-    """A commit of the directory (`github.commit`); False when the parent's tree is unknown (nothing recorded)."""
-    cur = await conn.execute(
-        "SELECT files FROM runner.git_tree WHERE session_id = %s AND dir = %s AND commit_sha = %s",
-        (session_id, directory, parent),
-    )
-    row = await cur.fetchone()
-    if row is None:
-        return False
-    files = decode(row[0])
+    """A commit of the directory (`github.commit`): the parent's tree - `parent_files` (`checked_out` of GitHub's
+    listing), else the parent's row - with the commit's entries applied; False when neither is given nor recorded with
+    its tree (nothing recorded: the caller asks GitHub, `commit._record`)."""
+    if parent_files is None:
+        cur = await conn.execute(
+            "SELECT files FROM runner.git_tree WHERE session_id = %s AND dir = %s AND commit_sha = %s",
+            (session_id, directory, parent),
+        )
+        row = await cur.fetchone()
+        if row is None or bytes(row[0]) == UNKNOWN:
+            return False
+        files = decode(row[0])
+    else:
+        files = dict(parent_files)
     for entry in entries:
         path, sha = str(entry["path"]), entry.get("sha")
         if sha is None:
@@ -98,6 +135,14 @@ async def record_commit(
             files[path] = str(sha)
     await _insert(conn, session_id, Base(directory, repo, commit, branch, files), pushed=False)
     return True
+
+
+async def record_unknown(
+    conn: AsyncConnection[Any], session_id: str, *, directory: str, repo: str, branch: str, commit: str
+) -> None:
+    """A commit of the directory whose tree the runner could not learn (neither recorded nor listed by GitHub): the
+    directory's reference all the same (`record_push` makes it the base), with `UNKNOWN` as its tree."""
+    await _insert(conn, session_id, Base(directory, repo, commit, branch, {}, known=False), pushed=False)
 
 
 async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, commit: str) -> int:
@@ -110,37 +155,114 @@ async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, 
     return cur.rowcount
 
 
-async def bases(conn: AsyncConnection[Any], session_id: str) -> list[Base]:
-    """The newest pushed row of every directory of the session, by directory."""
+async def bases(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Base]:
+    """The newest pushed row of every directory of the session, by directory (`decoded` False: `Base.packed`)."""
     cur = await conn.execute(
         "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files FROM runner.git_tree"
         " WHERE session_id = %s AND pushed ORDER BY dir, updated_at DESC, commit_sha",
         (session_id,),
     )
-    return [Base(row[0], row[1], row[2], row[3], decode(row[4])) for row in await cur.fetchall()]
+    return [_base(row[0], row[1], row[2], row[3], row[4], decoded=decoded) for row in await cur.fetchall()]
 
 
-async def record_blobs(conn: AsyncConnection[Any], task_id: str, found: Iterable[Base]) -> None:
-    """Note that the task's checkpoint leaves out the blobs of `found` (`runner.context_blob_use`, before the reduction
-    puts them into the blob store): the wipe of another task keeps them (ADR-776 section 4)."""
-    shas = sorted({sha for base in found for sha in base.files.values()})
-    await conn.execute(
-        "INSERT INTO runner.context_blob_use (sha, task_id) SELECT unnest(%s::text[]), %s::uuid ON CONFLICT DO NOTHING",
-        (shas, task_id),
+def _base(directory: str, repo: str, commit: str, branch: str | None, data: bytes, *, decoded: bool) -> Base:
+    if bytes(data) == UNKNOWN:
+        return Base(directory, repo, commit, branch, {}, None if decoded else UNKNOWN, known=False)
+    if decoded:
+        return Base(directory, repo, commit, branch, decode(data))
+    return Base(directory, repo, commit, branch, {}, bytes(data))
+
+
+@dataclass(frozen=True)
+class Tip:
+    """A repository directory of a session: its base (the newest pushed commit) and, when a commit made from the
+    directory after it was not pushed yet, that commit (`head`, with its tree, or `UNKNOWN`: `known`)."""
+
+    base: Base
+    head: Base | None = None
+
+    @property
+    def tree(self) -> Mapping[str, str]:
+        """The `{path: blob}` the directory's unsaved files are counted against: the head's, else the base's."""
+        return (self.head or self.base).files
+
+    @property
+    def known(self) -> bool:
+        """Whether that tree is known: False for a commit recorded with `record_unknown` - a checkpoint naming it
+        counts nothing (`Checkpointer._trees`)."""
+        return (self.head or self.base).known
+
+    @property
+    def packed(self) -> bytes:
+        """That tree in its stored form (`encode`): as read with `decoded=False`, else encoded from `tree`."""
+        found = (self.head or self.base).packed
+        return found if found is not None else encode(self.tree)
+
+
+async def tips(conn: AsyncConnection[Any], session_id: str, *, decoded: bool = True) -> list[Tip]:
+    """Per directory of the session with a pushed commit: its base and the newest unpushed commit recorded after it
+    (`Tip`; the reference a checkpoint carries, `gitpart.Reference`), by directory; `decoded` False leaves the trees
+    packed (`Base.packed`) for a worker process."""
+    found = await bases(conn, session_id, decoded=decoded)
+    cur = await conn.execute(
+        "SELECT DISTINCT ON (dir) dir, repo, commit_sha, branch, files, updated_at FROM runner.git_tree"
+        " WHERE session_id = %s ORDER BY dir, updated_at DESC, pushed, commit_sha",
+        (session_id,),
     )
+    newest = {row[0]: row for row in await cur.fetchall()}
+    result: list[Tip] = []
+    for base in found:
+        row = newest.get(base.dir)
+        if row is None or row[2] == base.commit:
+            result.append(Tip(base))
+            continue
+        result.append(Tip(base, _base(row[0], row[1], row[2], row[3] or base.branch, row[4], decoded=decoded)))
+    return result
 
 
 async def adopt(conn: AsyncConnection[Any], session_id: str, found: Iterable[Base]) -> None:
-    """The bases of a restored session (the ones its checkpoint names)."""
+    """The bases of a session restored from a checkpoint before 2026-12-12 (the ones its `git.json` v1 names)."""
     for base in found:
         await record_checkout(conn, session_id, base)
 
 
-async def prune(conn: AsyncConnection[Any]) -> int:
-    """One batch of rows untouched for `KEEP_DAYS` days (in the transaction of the daemon's retention)."""
+async def adopt_references(
+    conn: AsyncConnection[Any], session_id: str, found: Iterable[tuple[str, str, str | None, str, str | None]]
+) -> None:
+    """The references of a restored session (`git.json` v2: `(dir, repo, branch, commit, head)`), without trees - a
+    checkpoint holds none: each directory's commit as its base and an unpushed `head` after it, so the session's next
+    checkpoint names them again until it checks the repository out (`record_checkout` then replaces them). A directory
+    with such a base and no tree counts every file it has as changed (`gitpart.UnsavedCount`): the restored workspace
+    starts without it."""
+    for directory, repo, branch, commit, head in found:
+        await record_checkout(conn, session_id, Base(directory, repo, commit, branch, {}))
+        if head is not None:
+            await _insert(conn, session_id, Base(directory, repo, head, branch, {}), pushed=False)
+
+
+async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip]) -> int:
+    """Refresh the rows a checkpoint names (each tip's base and unpushed head), so `prune` never drops the reference
+    of a living session that made no git operation for `KEEP_DAYS` days. Both rows of a tip get the same time; `tips`
+    still takes the unpushed head first."""
+    pairs = [(tip.base.dir, base.commit) for tip in found for base in (tip.base, tip.head) if base is not None]
+    if not pairs:
+        return 0
     cur = await conn.execute(
-        "DELETE FROM runner.git_tree WHERE ctid IN (SELECT ctid FROM runner.git_tree"
-        " WHERE updated_at < now() - make_interval(days => %s) LIMIT %s)",
-        (KEEP_DAYS, PRUNE_BATCH),
+        "UPDATE runner.git_tree SET updated_at = now() WHERE session_id = %s"
+        " AND (dir, commit_sha) IN (SELECT * FROM unnest(%s::text[], %s::text[]))",
+        (session_id, [pair[0] for pair in pairs], [pair[1] for pair in pairs]),
+    )
+    return cur.rowcount
+
+
+async def prune(conn: AsyncConnection[Any]) -> int:
+    """One batch of rows untouched for `KEEP_DAYS` days of sessions that ended (`records.FINAL`) or that this runner
+    no longer has (in the transaction of the daemon's retention). A session that has not ended keeps its rows however
+    long it is idle or suspended: its reference is never pruned."""
+    cur = await conn.execute(
+        "DELETE FROM runner.git_tree WHERE ctid IN (SELECT tree.ctid FROM runner.git_tree tree"
+        " WHERE tree.updated_at < now() - make_interval(days => %s) AND NOT EXISTS (SELECT 1 FROM runner.session s"
+        " WHERE s.id = tree.session_id AND s.state <> ALL(%s)) LIMIT %s)",
+        (KEEP_DAYS, sorted(records.FINAL), PRUNE_BATCH),
     )
     return cur.rowcount

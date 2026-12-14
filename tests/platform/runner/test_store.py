@@ -150,7 +150,7 @@ TABLES = {
         "boot_key",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
-    # 0026 (KOR-46, ADR-083) adds via_agent
+    # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
     "prompt_delivery": [
         "event_id",
         "session_id",
@@ -161,6 +161,7 @@ TABLES = {
         "channel",
         "attempts",
         "via_agent",
+        "ended_at",
     ],
     "operation": [
         "id",
@@ -338,7 +339,16 @@ TABLES = {
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
     # 20261210131328_continuation_actor_typed (ADR-636): whether that turn was typed
-    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
+    "platform_prompt": [
+        "prompt_id",
+        "session_id",
+        "actor_id",
+        "cause",
+        "created_at",
+        "accepted_at",
+        "actor_typed",
+        "ended_at",  # 20261212065927_monitor_turn_end
+    ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [
         "session_id",
@@ -383,7 +393,10 @@ TABLES = {
         "reported_at",
     ],
     # 0049 (ADR-320 section 4): the sealed state of a claimed orchestrator, kept for its move to another VM
-    "orchestrator_state": ["session_id", "pairing_id", "owner_id", "epoch", "ct", "vm_id", "saved_at"],
+    "orchestrator_state": [
+        *("session_id", "pairing_id", "owner_id", "epoch", "ct", "vm_id", "saved_at"),
+        "state_sha256",  # 20261212103501_orchestrator_claim (ADR-320 section 4)
+    ],
     # 0023 (KOR-50, ADR-081 section 7): the sealed DFX key envelopes of an org device, the requests an issuer answered
     "dfx_key": ["org_id", "key_ref", "issuer_device_id", "envelope", "accepted_at"],
     "dfx_key_issued": ["request_id", "org_id", "device_id", "key_ref", "issued_at"],
@@ -408,9 +421,14 @@ TABLES = {
         "impossible_reason",  # 0037 (HOT-24, ADR-093 addendum)
         "impossible_turns",
         "impossible_vm_id",
+        "checkpoint_refs",  # 20261212201800_checkpoint_references (ADR-072 addendum 2026-12-12)
+        "archive_state",
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
-    "orchestrator": ["session_id", "pairing_id", "state", "registered_at", "handed_over_at"],
+    "orchestrator": [
+        *("session_id", "pairing_id", "state", "registered_at", "handed_over_at"),
+        *("claim", "claim_outcome"),  # 20261212103501_orchestrator_claim: the measured claim in the VM
+    ],
     # 0034 (KOR-70, ADR-093): the switch of workgroup VMs to the newest golden
     "golden_switch": ["old_vm_id", "new_vm_id", "golden_version", "switched_at"],
     "golden_switch_hold": ["vm_id", "reason", "session_key", "since", "reported_at"],  # reported_at: 0037
@@ -508,6 +526,24 @@ TABLES = {
     "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "owed", "updated_at"],
     "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
     "telegram_notice": ["owner_id", "user_id", "sent_at"],
+    # the questions the Telegram bridge sent as a poll or as answer buttons (ADR-993, 20261211193735_telegram_question)
+    "telegram_question": [
+        "owner_id",
+        "chat_id",
+        "message_id",
+        "session_id",
+        "draft_id",
+        "bot_id",
+        "kind",
+        "poll_id",
+        "sent_date",
+        "texts_ct",
+        "answer_update",
+        "closed",
+        "close_attempts",
+        "created_at",
+        "updated_at",
+    ],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)
@@ -666,6 +702,8 @@ TABLES = {
         *("seq", "wg_id", "kind", "session_tag", "repo", "number", "head_sha", "outcome", "profile", "sha"),
         "created_at",
     ],
+    # 20261212130515_relay_grant (ADR-538 section 3a): the session grants a central executor issued for the relay
+    "relay_grant": ["grant_id", "session_id", "boot_key", "token_digest", "issued_at", "ended_at"],
     "schema_version": ["version", "name", "checksum", "applied_at"],
 }
 OUTBOX_KINDS = [

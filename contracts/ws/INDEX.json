@@ -67,8 +67,16 @@
           "data": "ws/sse/browser_live.json"
         },
         {
+          "type": "repo_overview",
+          "data": "ws/sse/repo_overview.json"
+        },
+        {
           "type": "pr_watch",
           "data": "ws/sse/pr_watch.json"
+        },
+        {
+          "type": "direct_message",
+          "data": "ws/sse/direct_message.json"
         }
       ],
       "from_client": []
@@ -137,6 +145,10 @@
         {
           "type": "github_events",
           "data": "ws/device/github_events.json"
+        },
+        {
+          "type": "repo_overview",
+          "data": "ws/device/repo_overview.json"
         }
       ],
       "from_client": [

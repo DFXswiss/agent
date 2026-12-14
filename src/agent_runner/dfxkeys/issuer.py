@@ -83,9 +83,9 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.keys import RAW_KEY_BYTES
 from agent_runner.dfxkeys.openrouter import MICRO, KeyMeta, Management, ManagementError, to_micro, to_usd
 from agent_runner.model.dfxkey import KEY_REF_RE, UUID_RE, EnvelopeRefused, seal_envelope
-from agent_runner.model.provision import read_platform_key
 from agent_runner.orgs.db import session
 from agent_runner.quota.subscription import ClientFactory, default_client
+from agent_runner.relay import keys
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import get_state, set_state
 from agent_runner.sync.runtime import runtime
@@ -572,7 +572,9 @@ def issuer_for(context: Any) -> Issuer | None:
         signer=identity.keys.signing_key(),
         management=Management(
             upstream=getattr(config, "model_upstream_openrouter", DEFAULT_UPSTREAM),
-            key=lambda: read_platform_key(path),
+            # on the central executor the operator's central secret; a runner device stops once the hub says the
+            # secrets are central (ADR-538 section 7 item 4, `relay.keys`)
+            key=lambda: keys.management_key(context, path),
             client=options.client if isinstance(options, IssuerOptions) else default_client,
         ),
         cap_micro=getattr(config, "dfx_key_max_headroom_micro_usd", DEFAULT_DFX_KEY_MAX_HEADROOM_MICRO_USD),

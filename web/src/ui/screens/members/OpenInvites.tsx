@@ -2,6 +2,8 @@
 // member screen shows the user invitations with their status, `InviteSection`). The hub's list is checked against the verified log (`openInvites`), newest
 // first; open ones can be revoked. The rows are a `WindowedList` (ADR-086 section 1) over the hub's list read page by
 // page ("Load more", `usePagedList`); a capped answer of an old hub says so.
+import '../../../core/i18n/lazy/devices';
+import '../../../core/i18n/lazy/members';
 import { useCallback, useMemo, useState } from 'react';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
@@ -127,13 +129,7 @@ export function OpenInvites({ org, version }: { readonly org: string; readonly v
           {t(`${prefix}.empty`)}
         </p>
       )}
-      <PagedNotes
-        list={list}
-        shown={rows.length}
-        note={`${prefix}.truncated`}
-        rows={`${prefix}.rows`}
-        testId={prefix}
-      />
+      <PagedNotes list={list} note={`${prefix}.truncated`} testId={prefix} />
       <InviteList prefix={prefix} rows={rows} busy={revoking} onRevoke={revoke} paging={list.paging} />
     </section>
   );

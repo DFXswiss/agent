@@ -3,7 +3,11 @@ for a captured task and for a start without a first prompt), `PUT /v1/tasks/{tas
 task row and the `task` frame carry it, and the device state names it as the required model of every session of the
 task (`model_id_pref` with `model_required`), the owner's default otherwise. A device that has not announced
 `task.model` refuses no choice; the hub places, moves and resumes a task with a model only on a device that announced
-it, and the task waits `device_outdated` while none does (ADR-641 section 2 as amended 2026-12-12)."""
+it, and the task waits `device_outdated` while none does (ADR-641 section 2 as amended 2026-12-12).
+
+These tests run against a hub with the feature `task_handling` off: there a task without a chosen model keeps the
+owner's default, as ADR-641 says. With the feature on, the organization's role model is stored on such a task when its
+first main session starts (ADR-1012 section 4, tests/platform/hub/tasks/test_handling.py)."""
 
 from __future__ import annotations
 
@@ -16,12 +20,14 @@ import pytest
 
 from agent_hub.capacity import room
 from agent_hub.failover import sweep
+from agent_hub.features import Switches
 from agent_hub.scheduler import health, jobs, load
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import prompts
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.sessions.transitions import TransitionRefused
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import SWITCHED_OFF
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.failover.test_sweep import context_object
 from tests.platform.hub.failover.test_sweep import fail as failover_fail
@@ -39,6 +45,13 @@ OPUS_48 = "claude-opus-4-8"
 FABLE = "claude-fable-5-2"
 NO_CONTRACT = {"extensions": {"contract": False}}
 TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+
+
+@pytest.fixture
+def switches() -> Switches:
+    """The hub of these tests runs with every feature off (module docstring): the fixture `switches` of the hub, so
+    also the tests that need no hub run."""
+    return SWITCHED_OFF
 
 
 def _announce(desk: Desk, *devices: Actor) -> None:
@@ -417,6 +430,56 @@ def test_taken_back_starts_are_no_start_failures_of_the_device(desk: Desk) -> No
     assert desk.session(session)["device_id"] == old.id
 
 
+def test_an_interrupted_start_with_a_waiting_prompt_continues_by_itself(desk: Desk) -> None:
+    """Review 2 of #1059: an interrupt does not hold a waiting start that has an undelivered prompt - choosing a model
+    ends it `failed`/`model_outdated` and its successor, placed on the device that runs the model, takes the prompt
+    (`failover.successor` returns None for an interrupt only when nothing is taken)."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+    task, session = desk.started()  # with its first prompt
+    assert desk.session(session)["device_id"] == old.id
+    control = writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "interrupt"}, **NO_CONTRACT)
+    assert control.status_code == 200, control.text
+    assert desk.session(session)["state"] == "requested"  # an interrupt leaves a waiting start where it is
+    assert _put(writer, task, OPUS_48).status_code == 200
+    ended = desk.session(session)
+    assert (ended["state"], ended["state_reason"]) == ("failed", "model_outdated")
+    successor, device = _newest_main(desk, task)
+    assert (successor != session, device) == (True, current.id)
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])
+    taken = [prompt.event_id for prompt in routed[session].pending]
+    assert (len(taken), [prompt.event_id for prompt in routed[successor].pending]) == (1, taken)
+
+
+def test_a_stopped_start_is_not_ended_for_the_model(desk: Desk) -> None:
+    """Review 2 of #1059: a person's stop makes a waiting start with a device `stopping` at once
+    (`agent_hub.tasks.service.control`), and only a `requested` start is ended for the model (`OUTDATED_STARTS`):
+    choosing a model leaves it `stopping`, no `model_outdated`, and no successor follows."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+    alone = new_id()
+    response = writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": alone, "wg_id": desk.wg, "events": desk.task_events(writer, alone)[:1], "start": True},
+    )
+    assert response.status_code == 200, response.text
+    bare = response.json()["session"]["session_id"]
+    assert desk.session(bare)["device_id"] == old.id
+    control = writer.browser.post(f"/v1/sessions/{bare}/control", json={"action": "stop"}, **NO_CONTRACT)
+    assert control.status_code == 200, control.text
+    assert desk.session(bare)["state"] == "stopping"
+    assert _put(writer, alone, OPUS_48).status_code == 200
+    kept = desk.session(bare)
+    assert (kept["state"], kept["state_reason"]) == ("stopping", None)
+    assert _newest_main(desk, alone) == (bare, old.id)
+    assert desk.rows("SELECT count(*) FROM hub.session_transition WHERE reason = 'model_outdated'") == [(0,)]
+
+
 def test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows(desk: Desk) -> None:
     """A start without a first prompt (`start: true`) that a person interrupted carries nothing over: choosing a model
     ends it on the outdated device, no successor follows (`failover.successor`), and the task is derived."""
@@ -504,13 +567,33 @@ def test_an_operators_choice_of_an_outdated_device_is_left_for_one_that_runs_the
 
 
 def test_the_texts_of_model_outdated_name_both_outcomes() -> None:
-    """The ended start's text promises no successor that may not come (`failover.successor` creates none when nothing
-    waited): the task goes on by itself when an instruction waited, otherwise with the next prompt - in both
-    languages, and the web catalogs are generated from the source texts."""
+    """The ended start's text says what `failover.successor` does: the task goes on by itself in a new session - also
+    after a start without a prompt (`test_a_start_without_a_prompt_on_an_outdated_device_continues_for_its_person`) -
+    and with the next prompt only after a person interrupted the waiting start while no instruction was waiting
+    (`test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows`; with a waiting prompt it goes on by itself,
+    `test_an_interrupted_start_with_a_waiting_prompt_continues_by_itself`; a stopped start is never ended for the
+    model, `test_a_stopped_start_is_not_ended_for_the_model`). An ended subagent has two outcomes: on
+    its parent's device it is stopped there and read ended (`tests/platform/runner/subagents/test_reconcile.py`), on
+    another device the parent's request fails and the child reads failed
+    (`tests/platform/runner/subagents/test_remote.py`). In both languages; the web catalogs are generated from the
+    source texts."""
     root = Path(__file__).resolve().parents[4]
     source = json.loads((root / "web" / "scripts" / "error-texts.json").read_text(encoding="utf-8"))["model_outdated"]
-    assert "by itself when an instruction was waiting, otherwise with your next prompt" in source["en"]["body"]
-    assert "von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt" in source["de"]["body"]
+    english, german = source["en"]["body"], source["de"]["body"]
+    assert "The task continues by itself in a new session" in english
+    assert "only if someone interrupted the waiting start while no instruction was waiting does it continue" in english
+    assert "If it waited on the device of its main agent, that device stops it" in english
+    assert "the main agent then sees it ended" in english
+    assert "if it waited on another device, the main agent's request for it fails" in english
+    assert "and the main agent sees it failed" in english
+    assert "Die Aufgabe geht von selbst in einer neuen Session" in german
+    assert "nur wenn jemand den wartenden Start unterbrochen hat, während keine Anweisung wartete" in german
+    assert "Wartete er auf dem Gerät seines Hauptagenten, stoppt ihn dieses Gerät" in german
+    assert "sieht ihn dann als beendet" in german
+    assert "wartete er auf einem anderen Gerät, schlägt die Anforderung des Hauptagenten fehl" in german
+    assert "als fehlgeschlagen" in german
+    wrong = ("otherwise with your next prompt", "sonst mit deinem nächsten Prompt", "stopped or", "gestoppt oder")
+    assert [text for text in wrong if text in english + german] == []
     for locale in ("en", "de"):
         catalog = json.loads((root / "web" / "src" / "core" / "i18n" / f"errors.{locale}.json").read_text("utf-8"))
         assert catalog["model_outdated"] == source[locale]

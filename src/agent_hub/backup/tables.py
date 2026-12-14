@@ -15,8 +15,9 @@ by every export as well.
 
 Values are written by their column type (`encode`/`decode`): `uuid` and text as JSON strings, integers and booleans as
 JSON literals, `timestamptz` as `YYYY-MM-DDTHH:MM:SS.ffffffZ` (microseconds: the stored precision), `date` as
-`YYYY-MM-DD`, `bytea` as b64u, `jsonb` as its JSON value, `real` as a JSON number, `text[]` as a JSON array of strings.
-A column of any other type stops the export (`ValueUnwritable`), so a new type needs a new rule here.
+`YYYY-MM-DD`, `time` (without a zone) as `HH:MM:SS` (`.ffffff` only for a value with fractions), `bytea` as b64u,
+`jsonb` as its JSON value, `real` as a JSON number, `text[]` as a JSON array of strings. A column of any other type
+stops the export (`ValueUnwritable`), so a new type needs a new rule here.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from typing import Any, cast
 from uuid import UUID
 
@@ -53,6 +54,8 @@ GITHUB_APP_ROWS = "identity_id IN (SELECT id FROM hub.credential WHERE owner_id 
 # Rule E-66: an archived chunk belongs to an archived object of the org (the hub removes chunks only with their object)
 REMOVED_CONTEXT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.context_object_removed WHERE org_id = %(org)s)"
 REMOVED_ATTACHMENT_CHUNK_ROWS = "object_id IN (SELECT id FROM hub.attachment_object_removed WHERE org_id = %(org)s)"
+MILESTONE_ROWS = "milestone_id IN (SELECT id FROM hub.milestone WHERE org_id = %(org)s)"
+"""The recorded states of the org's milestones (ADR-1049 section 4), selected by their milestone."""
 OWNED_DEVICE_ROWS = "device_id IN (SELECT id FROM hub.device WHERE owner_org = %(org)s)"
 """The devices the org owns: a VM start queue names the tasks a device waits for, of every org on a platform device,
 so only the owner's export carries it (and only the entries of its own tasks, `QUEUE_ENTRIES`)."""
@@ -69,6 +72,7 @@ OWN_ORG_ROWS = frozenset(
         REMOVED_CONTEXT_CHUNK_ROWS,
         REMOVED_ATTACHMENT_CHUNK_ROWS,
         OWNED_DEVICE_ROWS,
+        MILESTONE_ROWS,
     }
 )
 """Conditions only the export of the org that owns the rows selects (its org, workgroups, tasks, sessions, operations,
@@ -209,6 +213,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_device", ORG_ROWS),
     TableRule("wg_placement", WG_ROWS),
     TableRule("wg_vm_policy", WG_ROWS),
+    TableRule("wg_agent_default", WG_ROWS),  # the default combination of new tasks (ADR-1027)
     TableRule("platform_role", ALL_ROWS),
     TableRule("platform_policy", ALL_ROWS),  # the switches of the platform log (ADR-079)
     # support (ADR-096): the roster with its names is hub-wide like the platform roles; releases belong to the org
@@ -238,9 +243,19 @@ RULES: tuple[TableRule, ...] = (
     TableRule("workflow_transition", ORG_ROWS),
     TableRule("resolution", ORG_ROWS),
     TableRule("topic_workflow", ORG_ROWS),
+    # the own issue types of the org and the types each topic offers (ADR-906 section 2): before the task rows, whose
+    # own type refers to them
+    TableRule("issue_type", ORG_ROWS),
+    TableRule("topic_type", ORG_ROWS),
     TableRule("task", ORG_ROWS),
+    # the keys of the org's topics (ADR-906 section 2): after the task rows they name; exported keys keep their
+    # numbers, so each topic's counter continues
+    TableRule("topic_key_counter", ORG_ROWS),
+    TableRule("task_key", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
+    # the combination each task of the org was created with (ADR-1027): it stays the task's for its whole life
+    TableRule("task_combination", TASK_ROWS),
     # the hosted orchestrator of a user whose task is one of the org's (ADR-320): it stays the user's one orchestrator
     TableRule("hosted_orchestrator", TASK_ROWS),
     # the user's hosted orchestrators with their numbers whose tasks are the org's (ADR-432 section 7)
@@ -259,13 +274,31 @@ RULES: tuple[TableRule, ...] = (
     TableRule("monitor_hit", TASK_ROWS),
     TableRule("monitor_wake", TASK_ROWS),
     TableRule("monitor_tell", TASK_ROWS, append_only=True),
+    # the notices of the org's monitors to their owner's hosted orchestrator (ADR-940 section 7, migration
+    # 20261211195311_monitor_notice)
+    TableRule("monitor_notice", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
     TableRule("task_pin", ORG_ROWS),
+    # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
+    TableRule("repo_watch", ORG_ROWS),
+    TableRule("repo_snapshot", ORG_ROWS),
+    TableRule("repo_item", ORG_ROWS),
+    TableRule("repo_change", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
+    # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
+    # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
+    # links and removed items are rows too (E-66).
+    TableRule("milestone", ORG_ROWS),
+    TableRule("milestone_pr", WG_ROWS),
+    TableRule("milestone_task", TASK_ROWS),
+    TableRule("milestone_item", ORG_ROWS),
+    TableRule("milestone_transition", MILESTONE_ROWS, append_only=True),
+    # the kept answer of a session's link to a milestone (ADR-1049 section 8), by its operation
+    TableRule("milestone_operation", OPERATION_ROWS, append_only=True),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -273,6 +306,10 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
+    # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
+    # 3a): appended, never changed (E-66)
+    TableRule("relay_key", SESSION_ROWS, append_only=True),
+    TableRule("relay_grant", SESSION_ROWS, append_only=True),
     TableRule("access_decision", ORG_ROWS, append_only=True),
     # what the org's sessions observed of their model accesses and the limits the hub keeps from it (ADR-818 section
     # 6): the append-only record of the observations, and the limits with their ends
@@ -289,6 +326,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
+    # the sealed direct messages between members of the org (ADR-1050)
+    TableRule("direct_message", ORG_ROWS),
     TableRule("session_ping", SESSION_ROWS),
     # the org's notifications and the account notifications of its users (`agent.account_change`, no org; ADR-056)
     TableRule("notification", "org_id = %(org)s OR (org_id IS NULL AND recipient_id = ANY(%(users)s))"),
@@ -311,6 +350,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("github_app", GITHUB_APP_ROWS),
     # the own rights profiles of the org and its workgroups (ADR-094)
     TableRule("agent_profile", "org_id = %(org)s"),
+    # the org's role models and preselected task handling (ADR-1012 section 4)
+    TableRule("org_task_handling", "org_id = %(org)s"),
     TableRule("credential_notice", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("device_request", USER_ROWS),
     TableRule("device_response", "request_id IN (SELECT id FROM hub.device_request WHERE user_id = ANY(%(users)s))"),
@@ -335,6 +376,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
+    # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
+    TableRule("cost_hour", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)
@@ -355,6 +398,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("vault_send", ORG_ROWS),
     # the bot of a user's hosted orchestrator and its status (metadata only; the token stays in the sealed record)
     TableRule("telegram_bot_use", "owner_id = ANY(%(users)s)"),
+    # the model-access records of the org's users sealed only to the central executor (ADR-1027): ciphertext and
+    # metadata, removed ones kept (E-66)
+    TableRule("central_credential", "owner_id = ANY(%(users)s)"),
     # the browsers of the org's users that get push notifications (ADR-456)
     TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,
@@ -394,6 +440,13 @@ RULES: tuple[TableRule, ...] = (
     # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
     # certificate is kept and none changes (E-66), so the writer may only insert.
     TableRule("central_certificate", ALL_ROWS, append_only=True),
+    # the operator's secrets sealed to the central executors (ADR-538 section 5): hub-wide ciphertext, every version
+    # kept (E-66), the writer may only insert
+    TableRule("central_secret", ALL_ROWS, append_only=True),
+    # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
+    # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
+    # row is kept, its confirmation is set once (E-66).
+    TableRule("renewal_handover", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),
@@ -431,6 +484,10 @@ EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
+    "request_picture": (
+        "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
+        " pictures (ADR-100 amendment of 2026-12-12)"
+    ),
     "push_key": (
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"
@@ -444,6 +501,17 @@ EXCLUDED: Mapping[str, str] = {
         " end, and a missed delivery is covered by the slow fallback poll"
     ),
     "github_delivery_count": "hub-wide counters of received and refused GitHub deliveries per day: no org's data",
+    "github_budget_word": (
+        "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
+        " has it again within ten seconds"
+    ),
+    "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
+    "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
+    "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",
+    "github_budget_window": (
+        "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
+        " export, and a past window counts for nothing"
+    ),
 }
 
 EXCLUDED_APPEND_ONLY: frozenset[str] = frozenset({"github_delivery"})
@@ -454,6 +522,7 @@ RULE_BY_TABLE: Mapping[str, TableRule] = {rule.table: rule for rule in RULES}
 
 _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z")
 _DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_CLOCK_RE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 MAX_BIGINT = 2**63 - 1
 
@@ -553,6 +622,11 @@ _ENCODERS: Mapping[str, Encoder] = {
         lambda value: isinstance(value, date) and not isinstance(value, datetime),
         lambda value: value.isoformat(),
     ),
+    # the local target time of a milestone, `time(0)` (ADR-1049 section 1): `HH:MM:SS`, fractions only where stored
+    "time without time zone": (
+        lambda value: isinstance(value, time) and value.tzinfo is None,
+        lambda value: value.isoformat(),
+    ),
     "bytea": (lambda value: isinstance(value, bytes | memoryview), lambda value: b64u_encode(bytes(value))),
     "jsonb": (lambda _value: True, _same),
     "real": (lambda value: isinstance(value, float) and math.isfinite(value), _same),
@@ -601,6 +675,10 @@ def _date(value: object) -> date:
     return date.fromisoformat(_matching(_DATE_RE, value))
 
 
+def _clock(value: object) -> time:
+    return time.fromisoformat(_matching(_CLOCK_RE, value))
+
+
 def _bytea(value: object) -> bytes:
     text = _text(value)
     if not is_b64u(text):
@@ -641,6 +719,7 @@ _DECODERS: Mapping[str, Callable[[object], object]] = {
     "boolean": _boolean,
     "timestamp with time zone": _timestamp,
     "date": _date,
+    "time without time zone": _clock,
     "bytea": _bytea,
     "jsonb": Jsonb,
     "real": _real,

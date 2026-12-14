@@ -2,31 +2,56 @@
 ``context/export`` and ``contexts/{id}/stage``; 05-runner.md sections 4.3 and 6.3; review KOR-33 nos. 5, 9, 13, 14 and
 19).
 
-A context archive (v1) is a tar stream with the members, in this order:
+A context archive (v1) is a tar stream with the members, in this order - and never a member of the workspace: the hub
+stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
 
 1. ``context.json`` - canonical JSON ``{v: 1, agent_kind, agent_version, claude_session_id, session_id, task_id, cwd,
-   created_at, transcript_files, workspace: "included"|"omitted_too_large"|"empty", workspace_files,
-   workspace_bytes, workspace_omitted}``; ``cwd`` is the session's work directory, ``transcript_files`` the exported
-   transcript paths relative to the session's Claude directory ``home/.claude`` (sorted), ``workspace_omitted`` the
-   number of workspace entries the export left out (see below)
+   created_at, transcript_files, workspace: "none", workspace_files, workspace_bytes, unsaved?}``; ``cwd`` is the
+   session's work directory, ``transcript_files`` the exported transcript paths relative to the session's Claude
+   directory ``home/.claude`` (sorted), ``workspace_files`` and ``workspace_bytes`` what the workspace holds (counts
+   only), ``unsaved`` what of it git does not hold: ``{changed, deleted, outside, unread, paths}`` against the
+   ``trees`` the runner sends (``Unsaved``; paths and counts, at most ``UNSAVED_PATHS`` paths, never content; absent
+   when the walk exceeded ``files.MAX_ENTRIES``). Every regular file of the session user is read once to hash it as a
+   git blob and nothing of it is kept; a link counts like a file whose content is its target, an entry the walk
+   cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
+   protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
+   ``CONTEXT-NO-WORKSPACE``; above ``TREE_DIRS_MAX`` directories, ``TREE_FILES_MAX`` paths or ``TREE_REQUEST_BYTES``;
+   a commit's tree it does not know; asked again without them after a ``413 size_exceeded`` of the request with them
+   - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
+   zero counts and no ``unsaved``: nothing was counted, so an older runner names the workspace as not restored and
+   holds a golden switch, and this release records it as not counted - never ``empty``, which an older runner would
+   take for a complete workspace
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
    the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
    ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
-   out; nothing else of a transcript is ever changed). Settings, ``.claude.json``, commands, agents, skills, hooks and
-   credentials are never exported, so a session cannot plant configuration into its successor. Claude Code's
-   ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent
-   edited, before each edit, for Claude Code's own rewind - not the conversation, and not needed to resume it; on
-   2026-12-08 it made up 95 % of the largest checkpoint (1.5 GB against a conversation of 21 MB). An archive of an
-   older guest that still carries it is staged and restored as before
-3. ``work/<path>`` - the workspace: every directory (empty ones too, ``0755``), every regular file of the session user
-   (``0755`` when any execute bit is set, else ``0644``) and every symbolic link whose target stays inside the
-   workspace (a relative target as it is, an absolute one below the work directory made relative)
+   out) and holds no picture: the hub stores no pictures (owner decision of 2026-12-12, ADR-072 addendum 2026-12-12),
+   so every line with a picture (a ``Read`` of an image, a screenshot of a tool, a pasted image) is written again
+   without it (``transcript.without_pictures``: a content block becomes a text block with the hub's
+   ``image_placeholder``, another picture object keeps its shape without its bytes, a line that names a picture but is
+   no JSON is left out). The conversation's other files (a tool result Claude Code saved in the companion directory
+   because it was too large for its line, a todo list) hold no picture either: a file with a picture suffix of the
+   rule is left out, a file that is one JSON value has its picture objects replaced the same way, and every picture
+   data URL in a file becomes the placeholder (``transcript.companion_without_pictures``; a file above
+   ``transcript.COMPANION_CLEAN_MAX`` that names a picture is left out). Nothing else of a transcript is ever
+   changed. The rule comes with the export order
+   (``Exclude``, the hub's ``contexts.exclude`` of the desired state, which the runner passes on; an order without it
+   is refused, ``control_routes.context``); the guest only applies it, since the sealed archive leaves the hub no way
+   to check it. Settings, ``.claude.json``, commands, agents, skills, hooks and credentials are never exported, so a
+   session cannot plant configuration into its successor. Claude Code's ``file-history/<id>/`` is not exported either
+   (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent edited, before each edit, for Claude Code's
+   own rewind - not the conversation, and not needed to resume it; on 2026-12-08 it made up 95 % of the largest
+   checkpoint (1.5 GB against a conversation of 21 MB). An archive of an older guest that still carries it is staged
+   and restored as before
 
-Every file is read with ``O_NOFOLLOW`` from root-owned parents through the walk of ``files.py``; members are owned
-by 0 with time 0. Left out of the workspace and counted in ``workspace_omitted``: names that are no valid path or
-have a protected name (``files.path_ok``: ``.git``, ``.claude``, ``CLAUDE.md``, ``AGENTS.md``, ...), links that leave
-the workspace, devices and FIFOs, files of another owner, unreadable entries and directories deeper than
-``files.MAX_DEPTH``. The runner tells the restored session and the user about them.
+The rule's workspace parts - the screenshot directories, the picture downloads and the files the screenshot tools
+wrote (``Exclude.picture_path``) - have nothing to leave out of a checkpoint, which holds no workspace; they apply to
+the export of handed-over files (``files.py``). Such pictures in the workspace are counted in ``unsaved`` like every
+other file git does not hold: the restore names them as lost, never silently.
+
+A checkpoint sealed before 2026-12-12 also held ``work/<path>``, the workspace (directories, regular files with their
+execute bit, links inside it); ``stage`` and ``restore`` still take it from such a checkpoint, so nothing stored is
+lost (rule E-66). Every file is read with ``O_NOFOLLOW`` from root-owned parents through the walk of ``files.py``;
+members are owned by 0 with time 0.
 
 Before anything is read the conversation file must be quiet (``settle``, KOR-33 E2E: the runner asks for a
 checkpoint when the session becomes ``idle``, which the ``Stop`` hook reports before Claude Code has written the
@@ -40,10 +65,9 @@ out, what is there is exported. A conversation file that then holds no complete 
 an archive as well).
 
 ``export_context(session, ...)`` builds the archive in a staging directory of the session (``files.make_stage``):
-transcript and workspace are written to two part files, and the answer stream (``files.Stream``) sends the
-``context.json`` member, the parts without their end-of-archive blocks and one end. The transcript is limited by the
-caller's ``transcript_max`` (``size_exceeded``); a workspace over ``workspace_max`` bytes (or over the entry limit of
-the walk) is left out (``omitted_too_large``) and the transcript is still exported. A session that never had a
+the transcript is written to a part file, and the answer stream (``files.Stream``) sends the ``context.json`` member,
+the part without its end-of-archive blocks and one end. The transcript is limited by the caller's ``transcript_max``
+(``size_exceeded``); the request's ``workspace_max`` is no longer used. A session that never had a
 conversation (no Claude session ID, no transcript file) or whose sandbox was never created is ``state_conflict``;
 directories removed by the retention are ``not_found``.
 
@@ -84,6 +108,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import posixpath
@@ -95,8 +120,8 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
+from typing import IO, Any, cast
 
 from agent_guest import files, fscrypt, transcript
 from agent_guest.driver import AGENT_KIND
@@ -109,6 +134,12 @@ VERSION = 1
 CONTEXT_FILE = "context.json"
 TRANSCRIPT = "transcript"
 WORK = "work"
+"""The workspace in a staged archive: only a checkpoint sealed before 2026-12-12 holds it (see the module docstring)."""
+WORKSPACE_NONE = "none"
+"""``context.json`` ``workspace`` of an export for a runner that sends ``trees``: no workspace member."""
+WORKSPACE_UNCOUNTED = "omitted_too_large"
+"""``context.json`` ``workspace`` of an export without ``trees``: no workspace member and nothing counted - a value
+every runner reads as "not restored, not counted" (never ``empty``, a complete state for an older runner)."""
 TRASH = ".replaced"
 TRANSCRIPT_TOPS = frozenset({"projects", "todos", "file-history"})
 STAGE_DIR = ".contexts"
@@ -127,9 +158,50 @@ SETTLE_POLL_SECONDS = 0.1
 SETTLE_MAX_SECONDS = 20.0
 TAIL_BYTES = 8 * 1024 * 1024
 TURN_KINDS = frozenset({"user", "assistant"})
+MARK_OVERLAP = 16
+"""The bytes of one read kept for the next, so a picture mark across two reads is found (``add_other``)."""
 UNSETTLED_STATES = frozenset({"agent_starting", "prompt_delivering", "working"})
 """States whose transcript is written all the time: exported at once (the periodic checkpoint)."""
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+@dataclass(frozen=True)
+class Exclude:
+    """What an export into the hub's storage leaves out, as the order names it (``exclude`` of
+    ``contracts/guest/session-context-export.request.json`` and of the files export; the hub sends it as
+    ``contexts.exclude`` of the desired state, ADR-072 addendum 2026-12-12: the hub stores no pictures). The guest
+    decides none of it."""
+
+    screenshot_dirs: tuple[str, ...]
+    download_dir: str
+    picture_suffixes: frozenset[str]
+    image_placeholder: str
+    screenshot_files: frozenset[str] = frozenset()
+    """The workspace paths a screenshot tool of the order's ``screenshot_tools`` wrote (``screenshots.recorded``)."""
+
+    def picture_path(self, path: str) -> bool:
+        """A workspace path the order leaves out: below a screenshot directory, a file below the download directory
+        whose suffix is a picture suffix, or a file a listed screenshot tool wrote."""
+        if path in self.screenshot_files:
+            return True
+        if any(path == top or path.startswith(f"{top}/") for top in self.screenshot_dirs):
+            return True
+        return (
+            path.startswith(f"{self.download_dir}/") and posixpath.splitext(path)[1].casefold() in self.picture_suffixes
+        )
+
+
+def exclude_of(rule: dict[str, Any], written: Iterable[tuple[str, str]] = ()) -> Exclude:
+    """The ``Exclude`` of an order's checked ``exclude`` object, with the files of ``written`` (``(tool, path)``, what
+    the guest recorded) whose tool the order lists."""
+    tools = frozenset(rule["screenshot_tools"])
+    return Exclude(
+        screenshot_dirs=tuple(rule["screenshot_dirs"]),
+        download_dir=rule["download_dir"],
+        picture_suffixes=frozenset(suffix.casefold() for suffix in rule["picture_suffixes"]),
+        image_placeholder=rule["image_placeholder"],
+        screenshot_files=frozenset(path for tool, path in written if tool in tools),
+    )
 
 
 # -- export --------------------------------------------------------------------------------------------------------
@@ -166,15 +238,19 @@ class _Reader:
 
 @dataclass
 class _ContextExport(files._Export):
-    """The walk of ``files._Export`` with the context rules (see the module docstring): execute bits, directories
-    and links inside the workspace are kept (``workspace``), every ``.jsonl`` is cut after its last line feed, and
-    every entry left out is counted (``omitted``)."""
+    """The walk of ``files._Export`` over the transcript with the context rules (see the module docstring): execute
+    bits are kept, every ``.jsonl`` is cut after its last line feed and written without its pictures, and every entry
+    left out is counted (``omitted``)."""
 
-    workspace: str = ""
-    """The work directory when this walk exports it (directories and links are kept); empty for the transcript."""
+    exclude: Exclude | None = None
+    """The order's rule of what stays out (``export_context`` always gives it)."""
     omitted: int = 0
-    dirs: list[str] = field(default_factory=list)
-    links: list[str] = field(default_factory=list)
+
+    @property
+    def rule(self) -> Exclude:
+        """The order's ``exclude`` (``export_context`` always gives it)."""
+        assert self.exclude is not None
+        return self.exclude
 
     def skip(self, path: str, reason: str) -> None:
         super().skip(path, reason)
@@ -190,33 +266,78 @@ class _ContextExport(files._Export):
             return
         mode = EXEC_MODE if info.st_mode & 0o111 else MEMBER_MODE
         if path.endswith(".jsonl"):
-            # a transcript: exactly its complete lines (a file that shrinks meanwhile is `unavailable`)
-            length = complete_length(fd, info.st_size)
-            if self.bytes + length > self.limit:
-                raise FilesError("size_exceeded")
+            # a conversation file: its complete lines without pictures (a file that shrinks meanwhile is `unavailable`)
             os.lseek(fd, 0, os.SEEK_SET)
-            self.archive.addfile(files.member_info(self.prefix + path, length, mode), _Reader(fd, length))
+            length = self.add_conversation(_Reader(fd, complete_length(fd, info.st_size)), path, mode)
+        elif posixpath.splitext(path)[1].casefold() in self.rule.picture_suffixes:
+            self.skip(path, "picture")  # a picture file among the conversation's files: never in a checkpoint
+            return
         else:
-            # any other file as far as it can be read now (the session may be writing it)
+            # any other file as far as it can be read now (the session may be writing it), without its pictures
             with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
-                length = 0
-                while True:
-                    try:
-                        data = os.read(fd, files.CHUNK)
-                    except OSError:
-                        self.skip(path, "unreadable")
-                        return
-                    if not data:
-                        break
-                    length += len(data)
-                    if self.bytes + length > self.limit:
-                        raise FilesError("size_exceeded")
-                    spool.write(data)
-                spool.seek(0)
+                found = self.add_other(fd, path, spool)
+                if found is None:
+                    return
+                length = found
                 self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
         self.bytes += length
         self.added.add(path)
         self.files.append({"path": path, "size": length})
+
+    def add_other(self, fd: int, path: str, spool: IO[bytes]) -> int | None:
+        """Copy the file ``fd`` (no ``.jsonl``: a tool result saved in the companion directory, a todo list) into
+        ``spool``, without its pictures (``transcript.companion_without_pictures``), and rewind it; its length, or None
+        when it is left out - unreadable, or naming a picture above ``transcript.COMPANION_CLEAN_MAX``, which is not
+        cleaned in memory. The transcript limit applies to what the checkpoint holds: the file without its pictures,
+        so a file is measured at the end without its pictures; one above ``COMPANION_CLEAN_MAX`` and the limit is only
+        scanned on, not kept (a mark that still comes leaves it out, else it is ``size_exceeded``)."""
+        length, marked, over, tail = 0, False, False, b""
+        while True:
+            try:
+                data = os.read(fd, files.CHUNK)
+            except OSError:
+                self.skip(path, "unreadable")
+                return None
+            if not data:
+                break
+            length += len(data)
+            marked = marked or transcript.companion_marked(tail + data)
+            tail = data[-MARK_OVERLAP:]
+            if marked and length > transcript.COMPANION_CLEAN_MAX:
+                self.skip(path, "picture")
+                return None
+            over = over or (length > transcript.COMPANION_CLEAN_MAX and self.bytes + length > self.limit)
+            if not over:
+                spool.write(data)
+        if over:
+            raise FilesError("size_exceeded")
+        spool.seek(0)
+        if marked:
+            cleaned = transcript.companion_without_pictures(spool.read(), self.rule.image_placeholder)
+            spool.seek(0)
+            spool.truncate()
+            spool.write(cleaned)
+            spool.seek(0)
+            length = len(cleaned)
+        if self.bytes + length > self.limit:
+            raise FilesError("size_exceeded")
+        return length
+
+    def add_conversation(self, reader: _Reader, path: str, mode: int) -> int:
+        """The complete lines of a conversation file without pictures (``transcript.without_pictures``) as the member
+        ``path``; returns its length."""
+        placeholder = self.rule.image_placeholder
+        with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
+            length = 0
+            for line in complete_lines(reader):
+                data = transcript.without_pictures(line, placeholder)
+                length += len(data)
+                if self.bytes + length > self.limit:
+                    raise FilesError("size_exceeded")
+                spool.write(data)
+            spool.seek(0)
+            self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
+        return length
 
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         if path in self.added:
@@ -225,45 +346,16 @@ class _ContextExport(files._Export):
             self.added.add(path)
             self.omitted += 1
             return
-        try:
-            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
-        except FileNotFoundError:
-            return
-        if stat.S_ISLNK(info.st_mode) and self.workspace:
-            self.link(parent, name, path)
-            return
-        if stat.S_ISDIR(info.st_mode) and self.workspace and depth + 1 <= files.MAX_DEPTH:
-            self.archive.addfile(_dir_info(self.prefix + path))
-            self.dirs.append(path)
         super().entry(parent, name, path, depth)
 
-    def link(self, parent: int, name: str, path: str) -> None:
-        """A link whose target stays inside the workspace, as a relative link; any other one is left out."""
-        try:
-            target = os.readlink(name, dir_fd=parent)
-        except OSError:
-            self.skip(path, "unreadable")
-            return
-        relative = inside_target(self.workspace, path, target)
-        if relative is None:
-            self.skip(path, "symlink")
-            return
-        info = tarfile.TarInfo(self.prefix + path)
-        info.type = tarfile.SYMTYPE
-        info.linkname = relative
-        info.mode = 0o777
-        info.mtime = 0
-        info.uid = info.gid = 0
-        info.uname = info.gname = ""
-        self.archive.addfile(info)
-        self.added.add(path)
-        self.links.append(path)
 
-
-def _dir_info(path: str) -> tarfile.TarInfo:
-    info = files.member_info(path, 0, DIR_MODE)
-    info.type = tarfile.DIRTYPE
-    return info
+def complete_lines(reader: _Reader) -> Iterator[bytes]:
+    """The lines of ``reader`` (complete lines only, see ``complete_length``), each with its line feed."""
+    carry = b""
+    while data := reader.read(files.CHUNK):
+        *lines, carry = (carry + data).split(b"\n")
+        for line in lines:
+            yield line + b"\n"
 
 
 def inside_target(workspace: str, path: str, target: str) -> str | None:
@@ -451,20 +543,249 @@ def _todos(claude: int, claude_session_id: str) -> list[str]:
     return sorted(name for name in names if name.startswith(claude_session_id))
 
 
-def _workspace(export: _ContextExport, session: Session) -> str:
+@dataclass
+class _UnsavedWalk(files._Export):
+    """The walk of ``files._Export`` over the workspace without an archive: every regular file of the session user is
+    read once to count what git does not hold (``Unsaved``), nothing of it is kept (see the module docstring). A
+    symbolic link counts like a file whose content is its target (git keeps a link that way); an entry the walk cannot
+    read - a special file, a file of another owner, an unreadable file or directory, a directory deeper than
+    ``files.MAX_DEPTH`` - is counted as ``unread`` with its path, and one whose path ``files.path_ok`` refuses as
+    ``unread`` without it (``unnamed``), so nothing is lost silently."""
+
+    counter: Unsaved | None = None
+
+    def skip(self, path: str, reason: str) -> None:
+        super().skip(path, reason)
+        assert self.counter is not None
+        self.counter.unread_entry(path)
+
+    def entry(self, parent: int, name: str, path: str, depth: int) -> None:
+        if not files.path_ok(path):
+            self.unnamed(path)
+            return
+        if path not in self.added:
+            try:
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(info.st_mode):
+                self.link(parent, name, path)
+                return
+        super().entry(parent, name, path, depth)
+
+    def unnamed(self, path: str) -> None:
+        """An entry whose path breaks the rules of ``files.path_ok`` (a control character, DEL, a backslash, a name
+        that is no UTF-8, a path longer than ``files.MAX_PATH``): the walk neither reads it nor enters it, so it is
+        counted as ``unread`` - without its path, which no ``rel_path`` of the contract can carry. A path with a
+        protected name (``files.PROTECTED``) is never counted, like everywhere else."""
+        if any(part.casefold() in files.PROTECTED for part in path.split("/")):
+            return
+        assert self.counter is not None
+        self.counter.unread_entry(path, named=False)
+
+    def link(self, parent: int, name: str, path: str) -> None:
+        """A symbolic link: its target is its content (the blob git keeps of it)."""
+        try:
+            target = os.readlink(name, dir_fd=parent).encode("utf-8", "surrogateescape")
+        except OSError:
+            self.skip(path, "unreadable")
+            return
+        assert self.counter is not None
+        tree = self.counter.tree_of(path)
+        blob = None
+        if tree is not None:
+            digest = hashlib.new(tree.algorithm)
+            digest.update(f"blob {len(target)}\0".encode("ascii") + target)
+            blob = digest.hexdigest()
+        self.added.add(path)
+        self.counter.file(path, blob)
+
+    def add_file(self, fd: int, path: str) -> None:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != self.session.uid:
+            self.skip(path, "special")
+            return
+        assert self.counter is not None
+        tree = self.counter.tree_of(path)
+        blob = None
+        if tree is not None:
+            digest = hashlib.new(tree.algorithm)
+            digest.update(f"blob {info.st_size}\0".encode("ascii"))
+            size = 0
+            try:
+                while data := os.read(fd, files.CHUNK):
+                    size += len(data)
+                    digest.update(data)
+            except OSError:
+                self.skip(path, "unreadable")  # counted as unread, the checkpoint goes on (`files._Export`)
+                return
+            blob = digest.hexdigest() if size == info.st_size else None  # a file that changed meanwhile: changed
+        self.bytes += info.st_size
+        self.added.add(path)
+        self.files.append({"path": path})
+        self.counter.file(path, blob)
+
+    def directory(self, parent: int, name: str, path: str, depth: int) -> None:
+        assert self.counter is not None
+        if depth <= files.MAX_DEPTH:
+            try:
+                os.close(files.open_dir(parent, name))
+            except (FilesError, OSError):
+                # a directory that does not open (`open_dir` raises a plain OSError for EACCES, EIO, ENOKEY): its
+                # content is unread - also an unreadable repository directory, whose tracked paths are then never
+                # reported deleted (it is not `present`)
+                self.skip(path, "unreadable")
+                return
+        self.counter.present(path)
+        super().directory(parent, name, path, depth)
+
+
+@dataclass(frozen=True)
+class Tree:
+    """A repository directory of the workspace with the ``{path: blob}`` of its newest commit (the request's
+    ``trees``) and the hash of its object format."""
+
+    dir: str
+    files: dict[str, str]
+    algorithm: str
+
+
+REBUILDABLE = frozenset(
+    {"node_modules", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".tox", ".nox"}
+)
+"""Directory names whose content installing or running the tools builds again (``agent_runner.contexts.gitpart``):
+not counted as unsaved unless git tracks a file below."""
+RESTORE_REFERENCES = "restore-references.txt"
+"""The workspace file the runner's restore writes with every repository to check out (references only,
+``agent_runner.contexts.gitpart.REFERENCES_FILE``): not counted as unsaved - it is no work of the session."""
+UNSAVED_PATHS = 50
+"""The most paths ``unsaved`` names (sorted); the counts are complete."""
+
+
+class Unsaved:
+    """What of the workspace git does not hold - the rules of ``agent_runner.contexts.gitpart.UnsavedCount``: a file of
+    a repository directory whose blob is not the one of its path in the tree, or that git does not track (an untracked
+    ``REBUILDABLE`` directory excepted), is ``changed``; a path of the tree the directory no longer has is
+    ``deleted``; a file outside every repository directory is ``outside`` (``bundles/<owner>/<name>/git.bundle`` of
+    ``github.bundle`` and ``REBUILDABLE`` directories excepted); an entry the walk could not read is ``unread`` (a
+    tracked one is never ``deleted``)."""
+
+    def __init__(self, trees: list[Tree]) -> None:
+        self.trees = {tree.dir: tree for tree in trees}
+        self.tracked = {
+            tree.dir: {
+                "/".join(path.split("/")[:depth]) for path in tree.files for depth in range(1, path.count("/") + 1)
+            }
+            for tree in trees
+        }
+        self.seen: dict[str, set[str]] = {tree.dir: set() for tree in trees}
+        self.found: set[str] = set()
+        self.changed = self.outside = self.unread = 0
+        self.paths: list[str] = []
+
+    def unread_entry(self, path: str, *, named: bool = True) -> None:
+        """An entry the walk could not read (``_UnsavedWalk.skip``, ``_UnsavedWalk.unnamed``): unsaved as far as anyone
+        can tell, never deleted; ``named`` False counts it without adding its path to ``paths``."""
+        owned = self._owner(path)
+        if owned is not None:
+            self.found.add(owned[0])
+            self.seen[owned[0]].add(owned[1])
+            prefix = owned[1] + "/"  # an unreadable directory: the tracked paths below it are not deleted either
+            self.seen[owned[0]].update(rel for rel in self.trees[owned[0]].files if rel.startswith(prefix))
+        self.unread += 1
+        if named:
+            self.paths.append(path)
+
+    def _owner(self, path: str) -> tuple[str, str] | None:
+        for directory in self.trees:
+            if path.startswith(directory + "/"):
+                return directory, path[len(directory) + 1 :]
+        return None
+
+    def tree_of(self, path: str) -> Tree | None:
+        owned = self._owner(path)
+        return None if owned is None else self.trees[owned[0]]
+
+    def present(self, path: str) -> None:
+        if path in self.trees:
+            self.found.add(path)
+
+    def file(self, path: str, blob: str | None) -> None:
+        parts = path.split("/")
+        if (len(parts) == 4 and parts[0] == "bundles" and parts[3] == "git.bundle") or path == RESTORE_REFERENCES:
+            return
+        owned = self._owner(path)
+        if owned is None:
+            if not any(part in REBUILDABLE for part in parts[:-1]):
+                self.outside += 1
+                self.paths.append(path)
+            return
+        directory, rel = owned
+        self.found.add(directory)
+        self.seen[directory].add(rel)
+        tree = self.trees[directory].files
+        if blob is not None and tree.get(rel) == blob:
+            return
+        if rel not in tree and self._rebuildable(directory, rel):
+            return
+        self.changed += 1
+        self.paths.append(path)
+
+    def _rebuildable(self, directory: str, rel: str) -> bool:
+        parts = rel.split("/")
+        tracked = self.tracked[directory]
+        return any(
+            parts[depth - 1] in REBUILDABLE and "/".join(parts[:depth]) not in tracked for depth in range(1, len(parts))
+        )
+
+    def result(self) -> dict[str, Any]:
+        deleted = 0
+        for directory in sorted(self.found):
+            for rel in sorted(set(self.trees[directory].files) - self.seen[directory]):
+                deleted += 1
+                self.paths.append(f"{directory}/{rel}")
+        paths = sorted(self.paths)[:UNSAVED_PATHS]
+        found = {"changed": self.changed, "deleted": deleted, "outside": self.outside, "unread": self.unread}
+        return {**found, "paths": paths}
+
+
+def trees_of(request: list[dict[str, Any]]) -> list[Tree]:
+    """The request's ``trees`` (checked by the route's contract): a directory or path that breaks the segment rules
+    (``files.path_ok``: ``..``, ``.git``, ...) is ``request_invalid``; a protected name a repository tracks
+    (``AGENTS.md``, ``CLAUDE.md``) is left out of its tree - the walk never reads it, so it is neither changed nor
+    deleted."""
+    found: list[Tree] = []
+    for item in request:
+        directory, paths = str(item["dir"]), dict(item["files"])
+        if not files.path_ok(directory) or any(".." in path.split("/") for path in paths):
+            raise FilesError("request_invalid")
+        kept = {path: blob for path, blob in paths.items() if files.path_ok(f"{directory}/{path}")}
+        found.append(Tree(directory, kept, "sha256" if item.get("format") == "sha256" else "sha1"))
+    return found
+
+
+def unsaved(session: Session, stage: str, trees: list[Tree]) -> tuple[dict[str, Any] | None, int, int]:
+    """``unsaved`` of ``context.json`` (None when the walk exceeded its entry limit: not counted), with the number and
+    the bytes of the workspace's files. Nothing of a file is written anywhere."""
+    walk = _UnsavedWalk(session, stage, cast(tarfile.TarFile, None), counter=Unsaved(trees))
     try:
         root = files.open_workspace(session)
     except FilesError:
-        return "empty"
+        return {"changed": 0, "deleted": 0, "outside": 0, "unread": 0, "paths": []}, 0, 0
     try:
-        export.children(root, "", 0)
+        walk.children(root, "", 0)
     except FilesError as error:
         if error.code != "size_exceeded":
             raise
-        return "omitted_too_large"
+        return None, len(walk.files), walk.bytes
+    except OSError:
+        # an entry that failed between its check and its read (a directory listing the kernel refuses): the walk is
+        # not complete, so nothing is counted - the checkpoint is still taken (`git_unsaved`, not counted)
+        return None, len(walk.files), walk.bytes
     finally:
         os.close(root)
-    return "included" if export.files or export.dirs or export.links else "empty"
+    assert walk.counter is not None
+    return walk.counter.result(), len(walk.files), walk.bytes
 
 
 def _part(stage: str, name: str) -> tuple[str, tarfile.TarFile]:
@@ -480,11 +801,18 @@ def export_context(
     created_at: str,
     workspace_max: int,
     transcript_max: int,
+    exclude: Exclude,
     clock: Settle | None = None,
+    trees: list[Tree] | None = None,
 ) -> files.Stream:
-    """The context archive of ``session`` as a stream (see the module docstring); ``clock`` (the session's current
-    state and the clocks) lets the export wait for a quiet transcript - without it the session counts as ``working``.
+    """The context archive of ``session`` as a stream (see the module docstring), its conversation without the pictures
+    the order's ``exclude`` replaces; ``clock`` (the session's current state and the clocks) lets the export wait for a
+    quiet transcript - without it the session counts as ``working``. ``trees``: the repositories the runner names,
+    against which ``unsaved`` is counted (None: a runner that sends none - the causes in the module docstring,
+    05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and no ``unsaved``: not counted).
+    ``workspace_max`` is no longer used: no workspace is exported.
     """
+    del workspace_max  # the request still names it (contract), but nothing of the workspace is exported
     claude_session_id = session.claude_session_id
     if session.uid < 0 or claude_session_id is None:
         raise FilesError("state_conflict")
@@ -504,26 +832,19 @@ def export_context(
         try:
             with archive:
                 part = _ContextExport(
-                    session, stage, archive, prefix=f"{TRANSCRIPT}/", limit=transcript_max, mode=MEMBER_MODE
+                    session,
+                    stage,
+                    archive,
+                    prefix=f"{TRANSCRIPT}/",
+                    limit=transcript_max,
+                    mode=MEMBER_MODE,
+                    exclude=exclude,
                 )
                 _transcript(part, base, claude_session_id, slug)
                 transcript_end = archive.offset
         finally:
             os.close(base)
-        work_path, archive = _part(stage, "work.tar")
-        with archive:
-            work = _ContextExport(
-                session,
-                stage,
-                archive,
-                prefix=f"{WORK}/",
-                limit=workspace_max,
-                mode=MEMBER_MODE,
-                workspace=session.workspace,
-            )
-            included = _workspace(work, session)
-            work_end = archive.offset
-        context = {
+        context: dict[str, Any] = {
             "v": VERSION,
             "agent_kind": AGENT_KIND,
             "agent_version": agent_version,
@@ -533,15 +854,20 @@ def export_context(
             "cwd": session.workspace,
             "created_at": created_at,
             "transcript_files": sorted(item["path"] for item in part.files),
-            "workspace": included,
-            "workspace_files": len(work.files) if included == "included" else 0,
-            "workspace_bytes": work.bytes if included == "included" else 0,
-            "workspace_omitted": work.omitted if included != "omitted_too_large" else 0,
+            # no trees (the causes in the module docstring, 05-runner.md section 3.6): nothing was counted;
+            # `omitted_too_large` makes an older runner name the loss and hold a golden switch, never a silent `empty`
+            "workspace": WORKSPACE_UNCOUNTED,
+            "workspace_files": 0,
+            "workspace_bytes": 0,
         }
+        if trees is not None:
+            # the hub stores no copies of code: only paths and counts of what git does not hold (ADR-072 addendum)
+            found, count, size = unsaved(session, stage, trees)
+            context.update(workspace=WORKSPACE_NONE, workspace_files=count, workspace_bytes=size)
+            if found is not None:
+                context["unsaved"] = found
         head = files.member_bytes(CONTEXT_FILE, canonical(context).encode("utf-8"), MEMBER_MODE)
         parts: list[tuple[str, int | None]] = [(transcript_path, transcript_end)]
-        if included == "included":
-            parts.append((work_path, work_end))
     except BaseException:
         files.remove_stage(stage)
         raise

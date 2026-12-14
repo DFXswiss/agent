@@ -53,7 +53,7 @@ def test_the_agent_continues_the_flow_of_its_user_and_replaces_it_as_the_same_ow
     started, hold = asyncio.Event(), asyncio.Event()
 
     async def handler(flow: Flow) -> None:
-        await flow.respond({"step": "authorize"})
+        await flow.respond({"step": "authorize", "url": "https://claude.ai/oauth/authorize"})
         started.set()
         follow = await flow.wait_follow_up(5)
         assert follow is not None

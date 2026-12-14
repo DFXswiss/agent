@@ -44,6 +44,18 @@ authorization code typed during `claude.login`). Rules:
 Expiry is enforced lazily inside every write that depends on it and by the job `requests.expire`
 (`agent_hub.requests.jobs`), which also fails the active requests of devices that are no longer eligible.
 
+**The picture of a check for humans** (`claude.login`, ADR-100 section 4 and its amendment of 2026-12-12: the hub
+stores no pictures). A stored response never carries it; the device posts it apart (`POST
+/v1/device/requests/{id}/picture`, `post_picture`): a response envelope sealed to the requester like every response,
+whose header `seq` is the number of the picture (`frame`, 1 to `MAX_FRAMES`) and `final` false. It goes only into the
+unlogged relay `hub.request_picture`, one row per root request: the newest picture replaces an older one (a picture
+not newer than the stored one is answered and dropped), and `user_view` hands it to the requester with the request's
+responses while the request is active. The row goes (`drop_picture`, `drop_ended_pictures`) with the next response
+after the picture's own `verify` response (`after_seq`: the newest response `seq` when the picture came, so the
+`verify` response that follows it keeps it and any later one ends it), when its chain ends (answered, failed,
+expired, the device retired) and at the latest in the next pass of `requests.expire` after the request's expiry. The
+hub never sees the picture: what it can check is the envelope, the addressing, the kind and the frame.
+
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
 Telegram chat texts in plaintext; ADR-538 already places the bridge, its token and `telegram.link` at the central
@@ -66,10 +78,11 @@ from uuid import UUID
 import psycopg
 import psycopg.errors
 
-from agent_hub.agents import hosted
+from agent_hub.agents import combinations, hosted
 from agent_hub.agents.store import PAIRING_SECONDS, agent_author_key
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.central import store as central
 from agent_hub.config import LIMITS
 from agent_hub.credentials.eligibility import eligible_device_ids, is_eligible
 from agent_hub.credentials.records import device_key, identity_key
@@ -85,6 +98,13 @@ PENDING, DELIVERED, ANSWERED, FAILED, EXPIRED = "pending", "delivered", "answere
 ACTIVE = (PENDING, DELIVERED)
 TTL = timedelta(seconds=LIMITS["device_request_seconds"])
 TELEGRAM_LINK = "telegram.link"
+MODEL_CHECK, MODEL_LOGIN = "model.check", "model.login"
+CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN})
+"""The kinds the hub offers only to a valid central executor (ADR-1027, ADR-538 section 2: "The hub offers these
+device requests only to a central executor"): the check and the subscription login of the model-access records that
+never go through a runner device (`agent_hub.model_credentials.store`). Until the owner decides ADR-1027 section 12 b
+and c, a `model.login` is refused at once with `409 combination_unavailable` and the reason `owner_decision_open`
+(`create_request`): its only purpose is a subscription login of a relayed family."""
 TTL_BY_KIND = {"terminal.attach": timedelta(hours=12), TELEGRAM_LINK: timedelta(seconds=PAIRING_SECONDS)}
 """A kind that lives longer or shorter than `TTL`: the person's terminal of a window stays open for hours (KONZEPT E-56,
 ADR-544); a Telegram link lives the existing window of a one-time code a person carries to another place, the pairing
@@ -105,16 +125,23 @@ REQUEST_KINDS = frozenset(
         "process.profile",
         "terminal.attach",
         TELEGRAM_LINK,
+        MODEL_CHECK,
+        MODEL_LOGIN,
     }
 )
 MAX_ENVELOPE_CT_CHARS = 349526
 """The `ct` limit of `contracts/common.json` `device_request_envelope`/`device_response_envelope` (256 KiB)."""
 MAX_RESPONSES = 100
 """At most this many responses per request (`contracts/api/requests-get.response.json`)."""
+PICTURE_KINDS = frozenset({"claude.login"})
+"""The kinds whose root may relay the picture of a check for humans (module docstring)."""
+MAX_FRAMES = 100
+"""The highest number of a picture (`contracts/requests/claude.login.picture.json` `frame`)."""
 CREDENTIAL_KINDS = {
     "github.connect": frozenset({"github"}),
     "claude.login": frozenset({"claude_subscription"}),
     TELEGRAM_LINK: frozenset({"telegram_bot"}),
+    MODEL_LOGIN: frozenset({"openai_subscription", "google_subscription"}),
 }
 """The credential kinds a device may write while answering a request of the kind (03-api.md section 6.1)."""
 
@@ -210,7 +237,25 @@ def _set_state(
     connection: Connection, row: RequestRow, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
 ) -> None:
     connection.execute("UPDATE hub.device_request SET state = %s WHERE id = %s", (state, row.id))
+    if state not in ACTIVE:
+        drop_picture(connection, row.id)
     audit_state(connection, row, state, now=now, actor=actor, error_code=error_code)
+
+
+def drop_picture(connection: Connection, request_id: UUID) -> None:
+    """Remove the relayed picture of a request (module docstring)."""
+    connection.execute("DELETE FROM hub.request_picture WHERE request_id = %s", (request_id,))
+
+
+def drop_ended_pictures(connection: Connection, now: datetime) -> int:
+    """Remove every relayed picture whose request is no longer active (also one past its expiry that the job has not
+    closed yet); the number removed."""
+    removed = connection.execute(
+        "DELETE FROM hub.request_picture p WHERE NOT EXISTS (SELECT 1 FROM hub.device_request r"
+        " WHERE r.id = p.request_id AND r.state IN ('pending', 'delivered') AND r.expires_at > %s)",
+        (now,),
+    )
+    return removed.rowcount
 
 
 def fail_device(connection: Connection, device_id: UUID) -> list[RequestRow]:
@@ -226,10 +271,9 @@ def fail_device(connection: Connection, device_id: UUID) -> list[RequestRow]:
         )
     ]
     if rows:
-        connection.execute(
-            "UPDATE hub.device_request SET state = %s WHERE id = ANY(%s::uuid[])",
-            (FAILED, [str(row.id) for row in rows]),
-        )
+        ids = [str(row.id) for row in rows]
+        connection.execute("UPDATE hub.device_request SET state = %s WHERE id = ANY(%s::uuid[])", (FAILED, ids))
+        connection.execute("DELETE FROM hub.request_picture WHERE request_id = ANY(%s::uuid[])", (ids,))
     return rows
 
 
@@ -369,6 +413,26 @@ def _telegram_slot(connection: Connection, user_id: UUID, device_id: UUID) -> UU
     return user_id
 
 
+def require_central(connection: Connection, device_id: UUID, root_key: bytes) -> None:
+    """A request of a kind of `CENTRAL_ONLY` goes to a valid central executor only (ADR-1027, ADR-538 section 2):
+    `409 conflict` with reason `central_unavailable` while no valid central executor exists, `403
+    device_not_assigned` for any other device - every runner device."""
+    if central.is_executor(connection, device_id, root_key):
+        return
+    if not central.executors(connection, root_key):
+        raise HubError("conflict", detail={"reason": "central_unavailable"})
+    raise HubError("device_not_assigned")
+
+
+def _central_only(connection: Connection, header: dict[str, object], root_key: bytes) -> None:
+    """A request of a kind of `CENTRAL_ONLY`: a `model.login` waits for the owner (the subscription logins of the
+    relayed families, ADR-1027 section 12 b and c: `409 combination_unavailable`, reason `owner_decision_open`); a
+    `model.check` goes to a valid central executor only (`require_central`)."""
+    if header["kind"] == MODEL_LOGIN:
+        raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
+    require_central(connection, UUID(cast(str, header["device"])), root_key)
+
+
 def create_request(
     connection: Connection,
     user_id: UUID,
@@ -378,11 +442,15 @@ def create_request(
     org_id: UUID | None = None,
     sender: UUID | None = None,
     slot: UUID | None = None,
+    root_key: bytes = b"",
 ) -> Created:
     """Store a new request of the user (module docstring); an identical repeat is answered as `replayed`. `sender` is
     the user's own-identity agent that signs the envelope (default: the user); `slot` the root's subject (only kept for
-    a root; a `telegram.link` always takes the user)."""
+    a root; a `telegram.link` always takes the user); `root_key` the platform root key that judges the central
+    certificates of a kind of `CENTRAL_ONLY`."""
     header = _checked_header(connection, user_id, envelope, org_id, sender or user_id)
+    if header["kind"] in CENTRAL_ONLY:
+        _central_only(connection, header, root_key)
     text = canonical(envelope).decode("ascii")
     _lock_user(connection, user_id)
     request_id = UUID(cast(str, header["id"]))
@@ -483,33 +551,48 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
         "created_at": format_time(row.created_at),
         "expires_at": format_time(row.expires_at),
         "responses": responses(connection, row.id),
+        "picture": picture(connection, row, now),
     }
 
 
-def _addressed(connection: Connection, device_id: UUID, request_id: UUID) -> RequestRow:
-    """The request, locked after its root (the lock order of `end_chain`, so no deadlock with it)."""
+def picture(connection: Connection, row: RequestRow, now: datetime) -> dict[str, Any] | None:
+    """The relayed picture of an active request `{frame, envelope}`, None without one (module docstring)."""
+    if not row.active(now):
+        return None
+    found = connection.execute(
+        "SELECT frame, envelope FROM hub.request_picture WHERE request_id = %s", (row.id,)
+    ).fetchone()
+    return None if found is None else {"frame": int(found[0]), "envelope": json.loads(found[1])}
+
+
+def _addressed(connection: Connection, device_id: UUID, request_id: UUID, root_key: bytes) -> RequestRow:
+    """The request, locked after its root (the lock order of `end_chain`, so no deadlock with it); a request of a kind
+    of `CENTRAL_ONLY` only while the device is still a valid central executor."""
     found = load(connection, request_id)
     if found is not None and found.follows:
         load(connection, found.root, lock=True)
     row = load(connection, request_id, lock=True)
     if row is None or row.device_id != device_id or not is_eligible(connection, device_id, row.user_id):
         raise HubError("not_found")
+    if row.kind in CENTRAL_ONLY and not central.is_executor(connection, device_id, root_key):
+        raise HubError("not_found")
     return row
 
 
-def device_fetch(connection: Connection, device_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
+def device_fetch(
+    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, root_key: bytes = b""
+) -> dict[str, Any]:
     """`GET /v1/device/requests/{id}`: the envelope for the addressed device; a pending request becomes `delivered`."""
-    row = _addressed(connection, device_id, request_id)
+    row = _addressed(connection, device_id, request_id, root_key)
     if row.state == PENDING and row.active(now):
         _set_state(connection, row, DELIVERED, now=now, actor=Actor("device", device_id))
     return {"envelope": json.loads(row.envelope)}
 
 
-def add_response(
-    connection: Connection, device_id: UUID, request_id: UUID, envelope: dict[str, Any], now: datetime
-) -> Responded:
-    """`POST /v1/device/requests/{id}/responses` (module docstring)."""
-    row = _addressed(connection, device_id, request_id)
+def _response_header(
+    connection: Connection, row: RequestRow, device_id: UUID, envelope: dict[str, Any]
+) -> dict[str, object]:
+    """The verified header of a response envelope of the device to `row` (signature, addressing, size)."""
     try:
         header = request_format.verify_response(envelope, device_key(connection, device_id))
     except CryptoError as error:
@@ -521,15 +604,64 @@ def add_response(
         raise HubError("header_invalid")
     if envelope_too_large(envelope):
         raise HubError("size_exceeded")
+    return header
+
+
+def _last_seq(connection: Connection, request_id: UUID) -> int:
+    last = connection.execute(
+        "SELECT COALESCE(max(seq), 0) FROM hub.device_response WHERE request_id = %s", (request_id,)
+    ).fetchone()
+    return int(cast(tuple[int], last)[0])
+
+
+def post_picture(
+    connection: Connection,
+    device_id: UUID,
+    request_id: UUID,
+    envelope: dict[str, Any],
+    now: datetime,
+    *,
+    root_key: bytes = b"",
+) -> bool:
+    """`POST /v1/device/requests/{id}/picture` (module docstring): True when the picture was stored now (False for one
+    not newer than the stored picture)."""
+    row = _addressed(connection, device_id, request_id, root_key)
+    if row.kind not in PICTURE_KINDS or row.follows:
+        raise HubError("forbidden")
+    header = _response_header(connection, row, device_id, envelope)
+    frame = cast(int, header["seq"])
+    if header["final"] is not False or frame > MAX_FRAMES:
+        raise HubError("header_invalid")
+    if not row.active(now):
+        raise HubError("forbidden")
+    stored = connection.execute(
+        "INSERT INTO hub.request_picture (request_id, frame, after_seq, envelope, received_at)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (request_id) DO UPDATE SET frame = EXCLUDED.frame,"
+        " after_seq = EXCLUDED.after_seq, envelope = EXCLUDED.envelope, received_at = EXCLUDED.received_at"
+        " WHERE hub.request_picture.frame < EXCLUDED.frame RETURNING 1",
+        (row.id, frame, _last_seq(connection, row.id), canonical(envelope).decode("ascii"), now),
+    ).fetchone()
+    return stored is not None
+
+
+def add_response(
+    connection: Connection,
+    device_id: UUID,
+    request_id: UUID,
+    envelope: dict[str, Any],
+    now: datetime,
+    *,
+    root_key: bytes = b"",
+) -> Responded:
+    """`POST /v1/device/requests/{id}/responses` (module docstring)."""
+    row = _addressed(connection, device_id, request_id, root_key)
+    header = _response_header(connection, row, device_id, envelope)
     seq = cast(int, header["seq"])
     text = canonical(envelope).decode("ascii")
     stored = connection.execute(
         "SELECT envelope FROM hub.device_response WHERE request_id = %s AND seq = %s", (row.id, seq)
     ).fetchone()
-    last = connection.execute(
-        "SELECT COALESCE(max(seq), 0) FROM hub.device_response WHERE request_id = %s", (row.id,)
-    ).fetchone()
-    expected = int(cast(tuple[int], last)[0]) + 1
+    expected = _last_seq(connection, row.id) + 1
     if stored is not None and stored[0] == text:
         return Responded(user_id=row.user_id, seq=seq, stored=False)
     if not row.active(now):
@@ -542,6 +674,8 @@ def add_response(
         "INSERT INTO hub.device_response (request_id, seq, envelope, created_at) VALUES (%s, %s, %s, %s)",
         (row.id, seq, text, now),
     )
+    # a picture lives only until the response after its own `verify` response (module docstring)
+    connection.execute("DELETE FROM hub.request_picture WHERE request_id = %s AND after_seq + 1 < %s", (row.id, seq))
     actor = Actor("device", device_id)
     if row.state == PENDING:
         _set_state(connection, row, DELIVERED, now=now, actor=actor)

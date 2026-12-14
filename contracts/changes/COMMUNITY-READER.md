@@ -1,6 +1,7 @@
 # COMMUNITY-READER – the hub counts the unread messages and names the actions of a message
 
-Additive contract changes (ADR-027 section 3). The unread count of the community and what a reader may do on a
+Additive contract changes (ADR-027 section 3).
+The unread count of the community and what a reader may do on a
 message are computed once, by the hub (KONZEPT rule E-58, owner's decision of 2026-12-04); the web client and the agent
 tool show the hub's values and compute neither.
 
@@ -16,6 +17,7 @@ tool show the hub's values and compute neither.
 - The live frame `community {change, seq}` stays one frame to every browser: a reader takes its figures from the pull
   that every `message` and `delete` frame starts (14-community.md section 5).
 
-Clients of before this change ignore the added fields; their own count stays as it was. The old answer forms
+Clients of before this change ignore the added fields; their own count stays as it was.
+The old answer forms
 (`{"last_read_seq"}` alone, `{"deleted"}` alone, a row without `actions`) are refused by the contracts
 (`fixtures/api/*/invalid/old-form-*.json`).

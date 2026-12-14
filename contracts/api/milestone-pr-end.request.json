@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-pr-end.request.json",
+  "title": "POST /v1/orgs/{org}/milestones/{milestone}/prs/{link}/end request",
+  "description": "no fields",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

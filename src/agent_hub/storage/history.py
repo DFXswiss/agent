@@ -281,6 +281,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "credential_notice": (Kept((("owner", "owner_id"),), ("device_id", "owner_id", "kind")),),
+        # a model-access record sealed only to the central executor (ADR-1027): its user's; the ciphertext is a secret
+        "central_credential": (Kept(_user("owner_id"), ("id",), excluded=("ct",)),),
         # an org's notification belongs to the org, an account notification (no org) to its user
         "notification": (Kept((("org", "org_id"), ("user", "recipient_id")), ("id",)),),
         "push_subscription": (
@@ -309,6 +311,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),
         "github_enablement": (Kept(WG, ("identity_id", "wg_id")),),
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
+        # the org's role models and preselected handling, overwritten by an admin's change (ADR-1012 section 4)
+        "org_task_handling": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -358,6 +362,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 events="UPDATE",
                 suffix="history_workflow",
             ),
+            # the type, the parent, the epic's colour and the topic (ADR-906 section 2): also changed by the row's
+            # triggers (a sub-task follows its parent's topic, a colour stays only on an epic); every overwrite is kept
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("issue_type", "type_id", "parent_id", "color", "topic_id"),
+                events="UPDATE",
+                suffix="history_tree",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -365,6 +378,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "workflow_transition": (Kept(ORG, ("id",)),),
         "resolution": (Kept(ORG, ("id",)),),
         "topic_workflow": (Kept(ORG, ("topic_id",)),),
+        # --- own issue types, the types of a topic and the keys of its tasks (ADR-906 section 2): an own type is
+        # archived, a type a topic offers is hidden, a key is ended - never deleted ---
+        "issue_type": (Kept(ORG, ("id",)),),
+        "topic_type": (Kept(ORG, ("id",)),),
+        "task_key": (Kept(ORG, ("topic_id", "number")),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -383,6 +401,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "cap_since",
                     "cost_day",
                     "cost_base_micro_usd",
+                    "asked_at",
+                    "asked_event",
+                    "asked_session",
+                    "asked_ended_at",
+                    "asked_end_reason",
                 ),
             ),
         ),
@@ -395,6 +418,28 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "task_link": (Kept(ORG, ("id",)),),
+        # milestones (ADR-1049 section 1, 20261212151830_milestones): an edit overwrites the target or the responsible
+        # person, the hub sets reached and cancelled; unlinking and removing end a row, a tick taken back clears it
+        # (milestones/service.py); `milestone_transition` is append-only
+        "milestone": (
+            Kept(
+                ORG,
+                ("id",),
+                watched=(
+                    "responsible_id",
+                    "target_day",
+                    "target_time",
+                    "target_zone",
+                    "due_at",
+                    "reached_at",
+                    "cancelled_at",
+                    "cancelled_by",
+                ),
+            ),
+        ),
+        "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
+        "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
+        "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
         "prompt_withdrawal": (Kept(TASK, ("event_id",)),),
@@ -413,6 +458,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "pr_involvement": (Kept(WG, ("id",)),),
+        # agent combinations (ADR-1027, 20261212110500_agent_combinations): a task's combination never changes (its
+        # trigger refuses it) and goes only with its task; a workgroup's default is overwritten by an admin
+        # (agents/defaults.py)
+        "task_combination": (Kept(TASK, ("task_id",)),),
+        "wg_agent_default": (Kept(WG, ("wg_id",)),),
         # --- the community (hub-wide, ADR-069) ---
         "community_member": (Kept(HUB, ("user_id",), watched=("muted_at", "muted_by")),),
         "community_moderator": (Kept(HUB, ("user_id",)),),
@@ -450,6 +500,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " who deleted it stays in place (owner's decision pending)",
         ),
         "browser_live": ("E-46", "the newest live frame of a watched browser (REVIEW.md, Text only)"),
+        "request_picture": (
+            "E-46",
+            "the newest picture of a check for humans, relayed only: the hub stores no pictures (owner's decision of"
+            " 2026-12-12, ADR-100 amendment)",
+        ),
         "event_pruned": ("E-46", "the counts of the removed terminal and browser events; only grows"),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
@@ -473,10 +528,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "scope_head": ("cursor", "the newest seq of a scope"),
         "device_stream": ("cursor", "a device's outbox position"),
         "task_counter": ("cursor", "the next task number of an org"),
+        "topic_key_counter": ("cursor", "the next key number of a topic and the start of its keys (ADR-906 section 2)"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
+        "cost_hour": ("additive", "an update only adds (ADR-1010 section 4)"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
         "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),
@@ -498,10 +555,30 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_epoch": ("kept", "never deleted or changed"),
         "community_wrap": ("kept", "never deleted or changed"),
         "community_reject": ("kept", "never deleted or changed"),
+        "direct_message": (
+            "kept",
+            "never deleted; read_at is set once, the trigger direct_message_kept refuses every other change"
+            " (20261212154500_direct_messages, ADR-1050)",
+        ),
         "platform_key": ("kept", "never deleted or changed"),
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
         "task_pin": ("kept", "never deleted; an unpin sets unpinned_at, pinning again adds a row (0096_task_pins)"),
+        "repo_watch": (
+            "kept",
+            "never deleted; a removal sets removed_at, audited repo_watch.remove; read_* is the metadata of the newest"
+            " report (20261212121117_repo_overview)",
+        ),
+        "repo_snapshot": (
+            "kept",
+            "never deleted; a newer snapshot marks the older one superseded_at (20261212121117_repo_overview)",
+        ),
+        "repo_item": (
+            "kept",
+            "never deleted; a newer version of a pull request marks the older one superseded_at"
+            " (20261212121117_repo_overview)",
+        ),
+        "repo_change": ("kept", "never deleted or changed: the writer may only insert (20261212121117_repo_overview)"),
         "task_watcher": (
             "kept",
             "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"
@@ -526,6 +603,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "github_budget_word": (
+            "cursor",
+            "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"
+            " each minute's lowest remaining (20261212160512_github_budgets)",
+        ),
+        "github_budget_count": (
+            "additive",
+            "an update only adds counts and holds and takes the longer hold or the lower remaining"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
+        "github_app_word": (
+            "cursor",
+            "each executor's newest word on a GitHub App's webhook events, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_owner_word": (
+            "cursor",
+            "each executor's newest count of a hooked owner's open pull requests, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
         "child_prompt": (
             "kept",
             "never deleted; accepted_at or refusal is set once, the first answer wins (0104_child_prompts,"
@@ -548,6 +646,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, a new certificate adds a row"
             " (20261210111730_central_executor, central/store.py)",
         ),
+        "central_secret": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new version of a secret adds rows"
+            " (20261212130514_central_secrets, central/secrets.py)",
+        ),
+        "relay_key": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new boot key adds a row"
+            " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "relay_grant": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new grant adds a row"
+            " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "renewal_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
+            " 20261211140635_renewal_handover, central/renewals.py)",
+        ),
         "job_memory": (
             "kept",
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
@@ -562,8 +681,15 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "monitor_wake": (
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
-            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141501_monitor,"
-            " monitor/store.py)",
+            " when the mode went off or the task closed, turn_session with the delivery, turn_ended_at and"
+            " turn_end_reason once by the device's report of the end of the turn the wake started or by the sweep when"
+            " that session ended; the order is audited (monitor.wake; 20261211141501_monitor, monitor/store.py;"
+            " 20261212065926_monitor_turn_end, monitorops/notices.py)",
+        ),
+        "monitor_notice": (
+            "kept",
+            "never deleted; delivered_at and delivered_by are set once by the device that served the owner's hosted"
+            " orchestrator, audited (monitor.notice; 20261211195311_monitor_notice, monitorops/notices.py)",
         ),
         "log_query": (
             "kept",

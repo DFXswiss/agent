@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Callable, Iterator
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -102,10 +103,24 @@ def user(hub: HubHarness) -> Actor:
         ("whiteboard.entry", "x", None),
         ("operator.request", "credit_exhausted:x", None),
         ("subscription.attention", "x", None),
+        # ADR-904 stage S4b: a session waits for the owner's laptop
+        ("host.waiting", "0193002d-0000-7000-8000-000000000042", "laptop"),
+        ("message.direct", "0193002d-0000-7000-8000-000000000042:0193002d-0000-7000-8000-000000000043", "message"),
     ],
 )
 def test_variants(kind: str, ref: str | None, expected: str | None) -> None:
     assert sender.variant(kind, ref) == expected
+
+
+def test_every_variant_has_its_sentence_in_the_service_worker() -> None:
+    """The hub sends only the variant; the service worker (`web/public/sw.js`) turns it into its fixed sentence in both
+    languages - a variant without one would show the generic text (ADR-904 stage S4b added `laptop`)."""
+    worker = (Path(__file__).parents[4] / "web/public/sw.js").read_text(encoding="utf-8")
+    variants = {value for value in sender.VARIANTS.values() if value is not None}
+    variants |= {"answer", "decision", "assigned", "blocked"}  # the variants of `task.attention`
+    for name in sorted(variants):
+        assert worker.count(f"    {name}: [") == 2, name
+    assert sender._urgency("laptop") == "high"  # the session waits at most 300 s
 
 
 def test_the_payload_holds_no_content(hub: HubHarness, user: Actor, requests: list[httpx.Request]) -> None:
@@ -134,6 +149,32 @@ def test_the_payload_holds_no_content(hub: HubHarness, user: Actor, requests: li
         "unread": 0,
     }
     assert _rows(hub, "SELECT last_used_at FROM hub.push_subscription") == [(hub.clock(),)]
+
+
+def test_a_direct_message_is_pushed_without_sender_or_text(
+    hub: HubHarness, user: Actor, requests: list[httpx.Request]
+) -> None:
+    """ADR-1050 C5: the variant `message`, the URL of the notifications, no sender ID (the row's `ref`) and no text."""
+    browser = Browser(hub, user, lang="en")
+    sender_id, message_id = new_id(), new_id()
+    row = _row(user.id, "message.direct", f"{sender_id}:{message_id}", task=False)
+    with _client(requests) as client:
+        assert sender.send(hub.app.state.hub, [row], client) == 1
+    (request,) = requests
+    assert request.headers["urgency"] == "normal"
+    message = browser.read(request)
+    assert message == {
+        "v": 1,
+        "kind": "message.direct",
+        "variant": "message",
+        "url": "/notifications",
+        "tag": f"message.direct:{row.id}",
+        "notification_id": str(row.id),
+        "lang": "en",
+        "unread": 0,
+    }
+    assert sender_id not in json.dumps(message)
+    assert message_id not in json.dumps(message)
 
 
 def test_only_pushed_kinds_and_the_recipients_browsers(

@@ -3,6 +3,7 @@
 // organisation and repository (the logins of the user's GitHub identities, the workgroups' repository lists; free input
 // stays allowed), and the badges of status and urgency shown by rows and the task page.
 import { useEffect, useMemo } from 'react';
+import { meOrgs } from '../../../core/account/session';
 import { KIND as SETTINGS_KIND, selectCurrent, settingsOf } from '../../../core/wg-settings/settings';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
@@ -113,6 +114,24 @@ export function selectLogs(key: string): (state: StoreState) => ReadonlyMap<stri
     if (!same) last = next;
     return last!;
   };
+}
+
+/**
+ * Every organization of the user for the pages of all tasks (ADR-108): the route's organization `org` first, then the
+ * others of `GET /v1/me` (`all`, the same array while they are the same), with the verified state of each that has
+ * one (`logs`; the others appear once verified).
+ */
+export function useUserOrgs(org: string): {
+  readonly all: readonly string[];
+  readonly logs: ReadonlyMap<string, OrgState>;
+} {
+  const { app } = useAppEnv();
+  const profile = useStore((store) => store.me.profile, app.store);
+  const allKey = [org, ...meOrgs(profile).flatMap((item) => (item.org_id === org ? [] : [item.org_id]))].join(',');
+  const all = useMemo(() => allKey.split(','), [allKey]);
+  const selectAll = useMemo(() => selectLogs(allKey), [allKey]);
+  const logs = useStore(selectAll, app.store);
+  return { all, logs };
 }
 
 /** Suggestions for the GitHub organisation and repository of a task of the workgroups `wgs`. */

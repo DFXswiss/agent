@@ -39,6 +39,7 @@
   },
   "features": {
     "work_management": true,
-    "device_retirement": true
+    "device_retirement": true,
+    "milestones": true
   }
 }

@@ -42,6 +42,9 @@ export const OTHER_KINDS: readonly string[] = [
   // an admin-given name of a member (ADR-073): one per naming, never in masses
   'member.name',
   'member.profile',
+  // the title and goal of a milestone and its checklist texts (ADR-1049 section 2): one per change, never in masses
+  'milestone.item',
+  'milestone.profile',
   'operation.params',
   'operation.result',
   'org.profile',
@@ -77,6 +80,9 @@ export const OTHER_KINDS: readonly string[] = [
   'whiteboard.entry',
   // the names of a workflow and of a resolution (ADR-906 section 1): one per change by an admin, never in masses
   'resolution.profile',
+  // the name of an own issue type and the key prefix of a topic (ADR-906 section 2): one per change by an admin
+  'topic.key',
+  'type.profile',
   'workflow.profile',
   'workvm.state',
 ];

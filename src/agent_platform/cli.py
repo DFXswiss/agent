@@ -28,10 +28,12 @@ from agent_platform import (
     claude,
     diagnose,
     grouping,
+    handling,
     lookup,
     mainagents,
     membership,
     modelaccess,
+    monitors,
     names,
     orgname,
     orgs,
@@ -412,6 +414,18 @@ def cmd_wg_logs(account: Account, args: argparse.Namespace, context: Context) ->
     return orgs.wg_logs(account, args.wg, enabled, args.before, args.limit)
 
 
+def cmd_wg_agent_default(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`wg agent-default show|set` (ADR-1027, `orgs.wg_agent_default`): `set` names the combination, `show` none."""
+    return orgs.wg_agent_default(
+        account,
+        args.wg,
+        program=getattr(args, "program", None),
+        family=getattr(args, "family", None),
+        access=getattr(args, "access", None),
+        model=getattr(args, "model", None),
+    )
+
+
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.org is not None:
         return orgs.device_assign_org(account, args.org, args.device)
@@ -466,9 +480,18 @@ def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuer
 def cmd_task_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
     hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
-    answer (`tasks.existing_task`)."""
+    answer (`tasks.existing_task`). `--monitor [INTERVAL]` is `--mode monitor`, and its interval, checked before
+    anything is sent, is set once the task exists (`monitors.set_interval`, ADR-940 section 1). `--handling`
+    (ADR-1012) is checked, and the hub's switch asked, before anything is written (`handling.chosen`); without it no
+    handling is sent, and the hub applies the organization's preselection."""
+    modes = args.mode
+    interval = None
+    if args.monitor is not None:
+        modes = monitors.with_monitor(args.mode)
+        interval = monitors.interval_seconds(args.monitor) if args.monitor else None
+    chosen = handling.chosen(account, args.handling, handling.STARTED)
     try:
-        return tasks.task_create(
+        created = tasks.task_create(
             account,
             args.wg,
             text_argument(args, context),
@@ -476,13 +499,15 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             args.vm,
             auto=args.auto,
             github_identity=args.github_identity,
-            modes=automerge.with_auto_merge(args.mode, args.auto_merge),
+            modes=automerge.with_auto_merge(modes, args.auto_merge),
             task=args.id,
             model_id=args.model,
             blobs=tasks.attached(account, args.attach) if args.attach else None,
+            handling=chosen,
         )
     except PlatformError as error:
-        return _created_before(account, args, error)
+        created = _created_before(account, args, error)
+    return created if interval is None else monitors.set_interval(account, created, interval)
 
 
 def _created_before(account: Account, args: argparse.Namespace, error: PlatformError) -> dict[str, Any]:
@@ -513,11 +538,14 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
 
 
 def cmd_task_capture(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`."""
+    """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`. `--handling` takes
+    only `todo` (ADR-1012), checked with the hub's switch before anything is written; without it nothing is sent (the
+    hub stores a captured task as `todo`)."""
+    chosen = handling.chosen(account, args.handling, handling.CAPTURED)
     try:
-        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id)
+        return tickets.task_capture(account, args.wg, _ticket(args, context), args.id, chosen)
     except PlatformError as error:
-        return _created_before(account, args, error)
+        return _created_before(account, args, handling.refusal(error))
 
 
 def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -525,8 +553,9 @@ def cmd_task_edit(account: Account, args: argparse.Namespace, context: Context) 
 
 
 def cmd_task_start(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    chosen = handling.chosen(account, args.handling, handling.STARTED)
     text = None if args.text is None else text_argument(args, context)
-    return tickets.task_start(account, args.task, text, args.model)
+    return tickets.task_start(account, args.task, text, args.model, chosen)
 
 
 def cmd_task_replies(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -585,7 +614,14 @@ def writing(work: Work) -> Handler:
 
 
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
-MODEL_HELP = "the task's model, a model ID of `agent-platform models` (default: the model of your settings)"
+MODEL_HELP = (
+    "the task's model, a model ID of `agent-platform models` (default: the organization's role model of the task's"
+    " handling while task handling is on, else the model of your settings)"
+)
+STARTED_HELP = (
+    "how the task is handled: session (one session works on it) or orchestrator (a main session that writes no code"
+    " and coordinates subagents); default: the hub applies the organization's (`org task-handling`)"
+)
 
 
 def _account_commands(tree: Tree) -> None:
@@ -810,7 +846,16 @@ def _task_commands(tree: Tree) -> None:
         help="short for --mode auto_merge: the platform merges the task's pull requests once every condition holds"
         " (only when your user asks for it; never into staging or main, never a protected path)",
     )
+    sub.add_argument(
+        "--monitor",
+        nargs="?",
+        const="",
+        metavar="INTERVAL",
+        help="the task is a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs: seconds or"
+        " 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
+    )
     sub.add_argument("--model", help=MODEL_HELP)
+    sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)
     sub.add_argument(
         "--id",
         help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
@@ -966,6 +1011,11 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
         "--id",
         help="the task ID to use (a UUIDv7): the `task_id` a failed attempt names; again with it, no second task",
     )
+    sub.add_argument(
+        "--handling",
+        choices=handling.VALUES,
+        help="todo: a captured task is only the task, nothing starts (the only one)",
+    )
     _ticket_arguments(sub, edit=False)
     sub = tree.add(
         group,
@@ -994,6 +1044,12 @@ def _ticket_commands(tree: Tree, group: Any) -> None:
     sub.add_argument("--task", required=True)
     sub.add_argument("--text", help="the first prompt instead of title and description, or - to read it from stdin")
     sub.add_argument("--model", help=MODEL_HELP)
+    sub.add_argument(
+        "--handling",
+        choices=handling.VALUES,
+        help="session or orchestrator, changed before the start (default: the task's handling; a to-do starts as"
+        " session)",
+    )
     sub = tree.add(
         group,
         "replies",
@@ -1240,8 +1296,40 @@ def _org_commands(tree: Tree) -> None:
     _placement_commands(tree, group)
 
 
+def _agent_default_commands(tree: Tree, wg_group: Any) -> None:
+    """`wg agent-default show|set` (ADR-1027): the default combination new tasks of a workgroup take."""
+    group = tree.group("agent-default", "the agent program, provider family and access kind of new tasks", wg_group)
+    sub = tree.add(
+        group,
+        "show",
+        with_account(cmd_wg_agent_default),
+        "the workgroup's default combination and the allowed combinations",
+        example="agent-platform wg agent-default show --wg <wg_id>",
+        words="agent programm anbieter familie zugang standard vorgabe kombination program provider family access"
+        " default combination",
+        then="agent-platform wg agent-default set --wg <wg_id> --program <program> --family <family> --access <kind>",
+    )
+    sub.add_argument("--wg", required=True)
+    sub = tree.add(
+        group,
+        "set",
+        writing(cmd_wg_agent_default),
+        "set the default combination new tasks of the workgroup take (admins)",
+        example="agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude"
+        " --access subscription",
+        words="agent programm anbieter zugang vorgabe setzen ändern program provider access default set change",
+        then="agent-platform task create --wg <wg_id> --text -",
+    )
+    sub.add_argument("--wg", required=True)
+    sub.add_argument("--program", required=True, help="the agent program (`agent_combinations` of `show`)")
+    sub.add_argument("--family", required=True, help="the provider family")
+    sub.add_argument("--access", required=True, help="the access kind")
+    sub.add_argument("--model", help="the model (default: the program's default model)")
+
+
 def _placement_commands(tree: Tree, wg_group: Any) -> None:
-    """`wg placement` and `device assign` (ADR-075 sections 5 and 6)."""
+    """`wg placement` and `device assign` (ADR-075 sections 5 and 6), and `wg agent-default` (ADR-1027)."""
+    _agent_default_commands(tree, wg_group)
     group = wg_group
     sub = tree.add(
         group,

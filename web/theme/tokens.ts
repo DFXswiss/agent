@@ -103,7 +103,12 @@ export const PALETTE_TOKENS: readonly PaletteToken[] = [
   text('blue-900', 'accent-text-strong', '#a9cdff'),
   border('blue-200', 'accent-border-subtle', '#1d4580'),
   border('blue-300', 'accent-border', '#2f66b8'),
-  { name: 'accent-border-strong', uses: { border: ['blue-700'], stroke: ['blue-600'] }, dark: '#4d94ff' },
+  // `decoration`: the underline of a pressed choice (the situation chips of `screens/home/Overview.tsx`)
+  {
+    name: 'accent-border-strong',
+    uses: { border: ['blue-700'], stroke: ['blue-600'], decoration: ['blue-700'] },
+    dark: '#4d94ff',
+  },
   // the focus ring (06-web.md section 12.3): always visible, 3:1 against the surface it stands on
   { name: 'focus', uses: { outline: ['blue-700'] }, dark: '#6aa5ff' },
   // danger: errors, refusals, destructive acts
@@ -170,6 +175,10 @@ export const OWN_TOKENS: readonly OwnToken[] = [
   { name: 'chart-series-2', light: '#b45309', dark: '#f0a04b', raw: true },
   { name: 'chart-series-3', light: '#047857', dark: '#34d399', raw: true },
   { name: 'chart-series-4', light: '#7c3aed', dark: '#b794f6', raw: true },
+  // two further series for a chart that names its own palette (the six computed cost types of the cost monitoring,
+  // `ui/screens/costs/palette.ts`); the charts that cycle the first four keep them
+  { name: 'chart-series-5', light: '#0e7490', dark: '#22d3ee', raw: true },
+  { name: 'chart-series-6', light: '#be185d', dark: '#f472b6', raw: true },
   { name: 'chart-preview-fill', light: '#eff6ff', dark: '#10294f', raw: true },
   { name: 'chart-preview-text', light: '#1e40af', dark: '#a9cdff', raw: true },
   { name: 'chart-now', light: '#111827', dark: '#f1f5fb', raw: true },

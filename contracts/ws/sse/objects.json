@@ -286,7 +286,7 @@
     },
     "data_pr_watch": {
       "type": "object",
-      "description": "the merge state the platform keeps for a link after a report changed it (PR-LIST-OPEN, ADR-608), for browsers whose user reads the link's workgroup",
+      "description": "the merge state the platform keeps for a link and its untold after a report or the job contexts.pr_watch_untold changed either (PR-LIST-OPEN, ADR-608), for browsers whose user reads the link's workgroup; a client sets or clears both from the frame",
       "properties": {
         "wg_id": {
           "$ref": "../../common.json#/$defs/uuid"
@@ -308,13 +308,17 @@
               "type": "null"
             }
           ]
+        },
+        "untold": {
+          "$ref": "../../api/objects.json#/$defs/pr_untold"
         }
       },
       "required": [
         "wg_id",
         "epoch",
         "tag",
-        "watch"
+        "watch",
+        "untold"
       ],
       "additionalProperties": false
     },
@@ -539,6 +543,44 @@
       ],
       "additionalProperties": false
     },
+    "data_direct_message": {
+      "type": "object",
+      "description": "a new direct message of the conversation with `with` in `org` (ADR-1050 C6); content-free, the client reads the conversation again",
+      "properties": {
+        "org": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "with": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org",
+        "id",
+        "with"
+      ],
+      "additionalProperties": false
+    },
+    "frame_direct_message": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "direct_message"
+        },
+        "data": {
+          "$ref": "#/$defs/data_direct_message"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "frame": {
       "description": "one frame: event name and JSON data",
       "oneOf": [
@@ -588,7 +630,13 @@
           "$ref": "#/$defs/frame_browser_live"
         },
         {
+          "$ref": "#/$defs/frame_repo_overview"
+        },
+        {
           "$ref": "#/$defs/frame_pr_watch"
+        },
+        {
+          "$ref": "#/$defs/frame_direct_message"
         }
       ]
     },
@@ -695,6 +743,40 @@
         },
         "data": {
           "$ref": "#/$defs/data_browser_live"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_repo_overview": {
+      "type": "object",
+      "description": "the repository overview of the workgroup changed (ADR-1035): reload GET /v1/orgs/{org}/repo-overview",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_repo_overview": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "repo_overview"
+        },
+        "data": {
+          "$ref": "#/$defs/data_repo_overview"
         }
       },
       "required": [
