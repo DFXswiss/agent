@@ -59,7 +59,10 @@ Reason: the owner's words („immer angegeben werden wieviel cpu man will, der r
 
 ### D2 - One error code with one fixed sentence
 
-Every refused size answers `vm_size_invalid` with the sentence „A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).“ and one reason: the cores are missing, out of range, the RAM is not twice the cores, or a size name was used (the size names are gone).
+Every refused size answers `vm_size_invalid` with the sentence „A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).“
+followed by exactly one reason: `cores missing`, `cores out of range: <value>`, `RAM <value> is not twice the cores`, `size names are gone: <name>` or `disk <value> is not 15 GiB per core`.
+The sentence is the `message` of the catalogue `contracts/vm/packages.json` and the `SENTENCE` of hub, runner, guest, CLI and web.
+It names no disk on purpose: the disk is never an input of its own (D3), so only a declaration that names a disk other than 15·N GiB can be wrong about it, and the reason `disk … is not 15 GiB per core` says so.
 Reason: the same mistake gives the same answer in API, tools, CLI, web and CI, and the sentence lists the whole offer, so the caller corrects the request in one step.
 
 ### D3 - Memory, disk and price follow from N
@@ -171,10 +174,15 @@ Reason: a switch that cannot reach the device would leave hub and device with di
 ### D13 - Records and database
 
 Records carry `cpus`, `memory_mib` and `disk_gib`; stored history keeps its old names.
-The database changes in two migrations, named in the pull request with their stems:
+The database changes in five migrations, all additive:
 
-- one migration of the series `runner` (`src/agent_runner/store/migrations`) relaxes the CHECK on the size name of `runner.workvm`, so a row carries the cores instead of a name;
-- one migration of the series `hub` (`src/agent_hub/db/migrations`) adds `workgroup.session_vm_cpus` with a CHECK of 1 to 12 and sets 4 for every existing workgroup.
+- series `runner` (`src/agent_runner/store/migrations`):
+  - `20261214120000_vm_size_cores`: `runner.workvm.size` may be NULL, and a row without a size name must have 1 to 12 `cpus`; `runner.test_run` gets `cpus`, and a new run names no size name; rows from before keep their names;
+  - `20261214120001_vm_disk`: `runner.vm.disk_gib`, the disk of every workgroup VM, so the disk-sum check of D3 can add up the disks of a device (a row from before counts with the former 20 GiB);
+- series `hub` (`src/agent_hub/db/migrations`):
+  - `20261214082227_session_vm_cpus`: `hub.wg.session_vm_cpus` with a CHECK of 1 to 12, 4 for every existing workgroup (D5);
+  - `20261214092727_device_vm_class`: `hub.device.vm_class`, `M6` or `M5`, `M6` for every existing and new device until an operator marks a device `M5` (D15);
+  - `20261214120001_unheld_cost_hour`: `hub.unheld_cost_hour`, the consumption of VMs no session held (an idle workgroup VM, a pool VM, a dedicated Mac between tasks) per hour, device, bearer and VM with its market price, so every consumption is computed (D15); no row is a charge.
 
 Reason: a record must say what was handed out in the unit that is billed; history is not rewritten ([E-66](../KONZEPT.md#e-66)).
 
