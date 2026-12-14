@@ -1,30 +1,39 @@
 """U-HUB-storage: decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14; migration
 `20261214164822_narrow_archives`, `agent_hub.storage.history.NARROWED_BY`).
 
-- the migration on the database states of `develop`'s chain: production (the archives with their rows; the operator
-  step marks `20261214104832_drop_unneeded_archives` applied, `20261214151831_restore_archives` changes nothing) and
-  DEV/STG or any database that ran the whole chain (drop, restore, then this migration); no stored row is removed, no
-  live table is rewritten or scanned, and a second run changes nothing and locks no live table;
-- per class, a deleted row that must still be archived and one that must not: the chunks of a checkpoint superseded
-  within its session go, the last checkpoint of each session, logs and uploads stay; no receipt and no nonce is
-  archived; a sample the rollup of its bucket took in goes, a work VM sample that did not run, a late sample and a
-  sample without a rollup stay; rollups are archived as before.
+- the probe of a production release: `develop`'s whole chain (the drop `20261214104832`, the restore `20261214151831`,
+  this migration) on a database of production's shape (archives, full-copy triggers, rows) - with the operator step of
+  the runbook hub-storage section 8 every archive row stays, without it the drop removes them and the restore creates
+  the archives empty; either way the triggers end narrowed. No live table is rewritten or scanned, and a second run
+  changes nothing and locks no live table;
+- the order: the files rule refuses this migration without the restore's file, `agent-hub migrate` itself does not
+  check a `requires` line (it applies an older restore after this migration), so the migration refuses to run before
+  the restore;
+- per class, a deleted row that must still be archived and one that must not, with a case for every condition of the
+  two predicates: the chunks of a checkpoint superseded within its session go, the last checkpoint of each session,
+  logs and uploads stay; no receipt and no nonce is archived; a sample its bucket's rollup took in goes, a work VM
+  sample that did not run, a sample received after the rollup became final (a stalled pass), a sample of another
+  kind's rollup and a sample without a rollup stay; rollups are archived as before, with `received_through`;
+- the trigger's literals match the Python they copy (`rollup.ran`, `BUCKET_SECONDS`); `ran` also accepts a NULL
+  state, which `metric_sample.state NOT NULL` never stores, so only this comparison pins that part.
 """
 
 from __future__ import annotations
 
 import shutil
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 from psycopg import sql
 
 from agent_hub.db import migrate
-from agent_hub.db.migrate import compose, load_migrations, run_migrate
+from agent_hub.db.migrate import MigrationFileError, compose, load_migrations, run_migrate
 from agent_hub.http.nonces import insert_nonce, purge_nonces
+from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP, ran, roll_up
 from agent_hub.storage.history import (
     ARCHIVED,
     ARCHIVED_WHEN,
@@ -42,15 +51,20 @@ MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 DROPPED_BY = "20261214104832_drop_unneeded_archives"
 BULK = ("context_chunk", "attachment_chunk", "outbox_receipt", "metric_sample", "metric_rollup", "request_nonce")
 """The six live tables whose archives the drop removed and the restore created again."""
+ARCHIVES = (*(f"{table}_removed" for table in BULK), "context_object_removed", "attachment_object_removed")
 Connection = psycopg.Connection[Any]
-LIVE_LOCKED = {"context_chunk", "outbox_receipt", "request_nonce"}
-"""The live tables whose triggers the migration changes on a database with the full-copy triggers."""
+LIVE_LOCKED = {"context_chunk", "outbox_receipt", "request_nonce", "metric_rollup"}
+"""The live tables whose catalog the migration changes on a database with the full-copy triggers."""
+
+
+def migration(stem: str) -> Any:
+    [found] = [item for item in load_migrations() if item.stem == stem]
+    return found
 
 
 def narrowed_text(database: HubDatabase) -> sql.Composed:
     """The migration as the runner composes it for this database."""
-    [migration] = [item for item in load_migrations() if item.stem == NARROWED_BY]
-    return compose(migration, database.name, database.writer_role)
+    return compose(migration(NARROWED_BY), database.name, database.writer_role)
 
 
 def catalog(connection: Connection) -> dict[str, Any]:
@@ -111,27 +125,74 @@ def files(connection: Connection) -> dict[str, int]:
     return {str(name): int(node) for name, node in rows}
 
 
+def counts(connection: Connection) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for table in ARCHIVES:
+        row = connection.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier("hub", table))).fetchone()
+        assert row is not None
+        found[table] = int(row[0])
+    return found
+
+
 def observed(owner: Connection, database: HubDatabase) -> tuple[set[str], set[str], set[str]]:
     """Runs the migration in a transaction that is rolled back: the tables it locked, the tables it scanned and the
     tables that got a new file (a rewrite)."""
     before = files(owner)
+    scan_count = (
+        "SELECT relname::text, COALESCE(seq_scan, 0) + COALESCE(idx_scan, 0) FROM pg_stat_xact_user_tables"
+        " WHERE schemaname = 'hub'"
+    )
     with owner.transaction(force_rollback=True):
+        # the counts of this backend not yet reported are part of the view: the migration's scans are the difference
+        start = dict(owner.execute(scan_count).fetchall())
         owner.execute(narrowed_text(database))
         locked = owner.execute(
             "SELECT DISTINCT c.relname::text FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
             " JOIN pg_namespace n ON n.oid = c.relnamespace"
             " WHERE l.pid = pg_backend_pid() AND n.nspname = 'hub' AND c.relkind = 'r'"
         ).fetchall()
-        scans = owner.execute(
-            "SELECT relname::text FROM pg_stat_xact_user_tables"
-            " WHERE schemaname = 'hub' AND COALESCE(seq_scan, 0) + COALESCE(idx_scan, 0) > 0"
-        ).fetchall()
+        scans = {name for name, count in owner.execute(scan_count).fetchall() if count > start.get(name, 0)}
         changed = {name for name, node in files(owner).items() if before.get(name) != node}
-    return {row[0] for row in locked}, {row[0] for row in scans}, changed
+    return {row[0] for row in locked}, scans, changed
+
+
+def directory(target: Path, *, leave_out: set[str]) -> Path:
+    """The package migrations in `target` without `leave_out` and without every migration that requires one of them."""
+    out = set(leave_out) | {item.stem for item in load_migrations() if set(leave_out) & set(item.requires)}
+    target.mkdir()
+    for path in sorted(MIGRATIONS.glob("*.sql")):
+        if path.stem not in out:
+            shutil.copy(path, target / path.name)
+    return target
+
+
+def production(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """A database of production's shape before the release: the archives with full-copy triggers and a row in each."""
+    previous = directory(tmp_path / "previous", leave_out={DROPPED_BY, ARCHIVES_RESTORED_BY, NARROWED_BY})
+    assert run_migrate(hub_db.migrate_env(), directory=previous)[1] == 0
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        full = catalog(owner)
+        assert set(full["triggers"]) == {f"{table}.{table}_removed" for table in BULK}
+        assert not any(full["triggers"].values())
+        for table in ARCHIVES:
+            owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", table)))
+
+
+def operator_step(hub_db: HubDatabase) -> None:
+    """The runbook hub-storage section 8: the drop marked applied, never run."""
+    drop = migration(DROPPED_BY)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        owner.execute(
+            "INSERT INTO hub.schema_version (version, name, checksum, applied_at) VALUES (%s, %s, %s, now())",
+            (drop.version, drop.name, drop.checksum),
+        )
+
+
+# --- the classes ------------------------------------------------------------------------------------------------------
 
 
 def test_the_classes_of_decision_b() -> None:
-    [narrow] = [item for item in load_migrations() if item.stem == NARROWED_BY]
+    narrow = migration(NARROWED_BY)
     assert ARCHIVES_RESTORED_BY in narrow.requires
     assert DROPPED_BY in narrow.requires
     assert set(NOT_ARCHIVED).isdisjoint(ARCHIVED)
@@ -145,48 +206,45 @@ def test_the_classes_of_decision_b() -> None:
     assert "did not run" in ARCHIVED_WHEN["metric_sample"]
 
 
-def test_on_production_the_release_narrows_the_triggers_and_keeps_every_row(
+def test_the_trigger_copies_the_python_it_mirrors(owner: Connection) -> None:
+    """The trigger's literals are those of `agent_hub.monitoring.rollup`: the samples that count and the bucket, and the
+    pass writes what the trigger compares with."""
+    body = sources(owner)["metric_sample_removed"]
+    assert ran("OLD") in body
+    assert f"EXTRACT(epoch FROM OLD.ts) / {BUCKET_SECONDS}) * {BUCKET_SECONDS})" in body
+    assert "OLD.received_at <= r.received_through" in body
+    assert "max(s.received_at)" in ROLLUP
+    assert "received_through = EXCLUDED.received_through" in ROLLUP
+
+
+# --- the probe of a production release --------------------------------------------------------------------------------
+
+
+def test_a_production_release_with_the_operator_step_keeps_every_row_and_narrows(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
-    # production before the release: the archives with their rows, no drop, no restore, no narrowing
-    later = {DROPPED_BY, ARCHIVES_RESTORED_BY, NARROWED_BY}
-    later |= {item.stem for item in load_migrations() if later & set(item.requires)}
-    previous = tmp_path / "previous"
-    previous.mkdir()
-    for path in sorted(MIGRATIONS.glob("*.sql")):
-        if path.stem not in later:
-            shutil.copy(path, previous / path.name)
-    count = len(list(previous.glob("*.sql")))
-    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {count}", 0)
+    production(hub_db, tmp_path)
+    operator_step(hub_db)
+    # up to the restore first, to observe this migration alone on production's catalog
+    restored = directory(tmp_path / "restored", leave_out={NARROWED_BY})
+    assert run_migrate(hub_db.migrate_env(), directory=restored)[1] == 0
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
-        full = catalog(owner)
-        assert set(full["triggers"]) == {f"{table}.{table}_removed" for table in BULK}
-        assert not any(full["triggers"].values())
-        kept = {name: body for name, body in sources(owner).items() if name in NARROWED["functions"]}
-        for table in (*BULK, "context_object", "attachment_object"):  # a stored row in every archive: none may go
-            owner.execute(sql.SQL("INSERT INTO {} DEFAULT VALUES").format(sql.Identifier("hub", f"{table}_removed")))
+        kept = {name: body for name, body in sources(owner).items() if name == "attachment_chunk_removed"}
+        before = counts(owner)
         locked, scanned, changed = observed(owner, hub_db)
-        # the operator step of the runbook hub-storage section 8: the drop is marked applied, it never runs
-        [drop] = [item for item in load_migrations() if item.stem == DROPPED_BY]
-        owner.execute(
-            "INSERT INTO hub.schema_version (version, name, checksum, applied_at) VALUES (%s, %s, %s, now())",
-            (drop.version, drop.name, drop.checksum),
-        )
-    assert locked == LIVE_LOCKED | {"context_object_removed"}, locked
-    assert scanned <= {"context_object_removed"}, scanned
+    assert before == dict.fromkeys(ARCHIVES, 1)
+    assert locked == LIVE_LOCKED | {"context_object_removed", "metric_rollup_removed", "schema_version"}, locked
+    assert scanned <= {"context_object_removed", "schema_version"}, scanned
     assert changed == set()
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
         after = sources(owner)
         assert after["attachment_chunk_removed"] == kept["attachment_chunk_removed"]
-        assert after["metric_rollup_removed"] == kept["metric_rollup_removed"]
-        for table in (*BULK, "context_object", "attachment_object"):
-            name = sql.Identifier("hub", f"{table}_removed")
-            assert owner.execute(sql.SQL("SELECT count(*) FROM {}").format(name)).fetchone() == (1,), table
+        assert counts(owner) == before  # every archive row stays
         # idempotent: a second run changes nothing and takes no lock on a live table
         locked, _scanned, changed = observed(owner, hub_db)
-        assert locked <= {"context_object_removed"}, locked
+        assert locked <= {"context_object_removed", "schema_version"}, locked
         assert changed == set()
         owner.execute(narrowed_text(hub_db))
         assert catalog(owner) == NARROWED
@@ -194,20 +252,79 @@ def test_on_production_the_release_narrows_the_triggers_and_keeps_every_row(
     assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
 
 
+def test_a_production_release_without_the_operator_step_loses_the_six_archives_rows(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    """The drop runs: its six archives come back empty (the two archives of the objects keep their rows), then this
+    migration narrows them. Only the operator step prevents this."""
+    production(hub_db, tmp_path)
+    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert catalog(owner) == NARROWED
+        found = counts(owner)
+    assert found == {
+        **{f"{table}_removed": 0 for table in BULK},
+        "context_object_removed": 1,
+        "attachment_object_removed": 1,
+    }
+
+
 def test_the_whole_chain_ends_narrowed(owner: Connection, migrated_db: HubDatabase) -> None:
-    """DEV, STG and a release without the operator step: drop, restore, then this migration."""
+    """DEV, STG and a fresh database: drop, restore, then this migration."""
     assert catalog(owner) == NARROWED
-    version = int(NARROWED_BY.split("_", 1)[0])
+    version = migration(NARROWED_BY).version
     assert owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = %s", (version,)).fetchone() == (1,)
     locked, _scanned, changed = observed(owner, migrated_db)
-    assert locked <= {"context_object_removed"}, locked
+    assert locked <= {"context_object_removed", "schema_version"}, locked
     assert changed == set()
-    owner.execute(narrowed_text(migrated_db))
-    assert catalog(owner) == NARROWED
+
+
+# --- the order --------------------------------------------------------------------------------------------------------
+
+
+def test_the_files_rule_refuses_the_migration_without_the_restore(tmp_path: Path) -> None:
+    target = tmp_path / "without_restore"
+    target.mkdir()
+    for path in MIGRATIONS.glob("*.sql"):
+        if path.stem != ARCHIVES_RESTORED_BY:
+            shutil.copy(path, target / path.name)
+    with pytest.raises(MigrationFileError) as refused:
+        load_migrations(target)
+    assert refused.value.rule == "requires"
+
+
+def test_the_runner_applies_a_late_restore_so_the_migration_refuses_to_run_before_it(
+    hub_db: HubDatabase, tmp_path: Path
+) -> None:
+    production(hub_db, tmp_path)
+    operator_step(hub_db)
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        # the migration itself refuses while the restore is not applied, and changes nothing
+        with pytest.raises(psycopg.errors.RaiseException, match="requires 20261214151831_restore_archives"):
+            owner.execute(narrowed_text(hub_db))
+        assert len(catalog(owner)["triggers"]) == len(BULK)
+        # probe of the runner: were this migration recorded without the restore, `agent-hub migrate` would apply the
+        # older restore after it (a `requires` line is no order at run time) and bring every full-copy trigger back
+        narrow = migration(NARROWED_BY)
+        owner.execute(
+            "INSERT INTO hub.schema_version (version, name, checksum, applied_at) VALUES (%s, %s, %s, now())",
+            (narrow.version, narrow.name, narrow.checksum),
+        )
+    assert run_migrate(hub_db.migrate_env())[1] == 0
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        assert set(catalog(owner)["triggers"]) == {f"{table}.{table}_removed" for table in BULK}
+
+
+# --- the checkpoints --------------------------------------------------------------------------------------------------
 
 
 def archived_objects(store: Store) -> set[UUID]:
     return {row[0] for row in store.rows("SELECT DISTINCT object_id FROM hub.context_chunk_removed")}
+
+
+def delete(store: Store, *objects: UUID) -> None:
+    for found in objects:
+        store.execute("DELETE FROM hub.context_object WHERE id = %s", found)
 
 
 def test_only_the_last_checkpoint_of_a_session_keeps_its_chunks(store: Store) -> None:
@@ -216,14 +333,38 @@ def test_only_the_last_checkpoint_of_a_session_keeps_its_chunks(store: Store) ->
     older = store.checkpoint(first)
     other = store.checkpoint(second)  # the last of its session, older than `newer` of another session
     newer = store.checkpoint(first)
-    store.execute("DELETE FROM hub.context_object WHERE id = %s", older)
+    delete(store, older)
     assert archived_objects(store) == set()  # superseded within its session by `newer`
-    store.execute("DELETE FROM hub.context_object WHERE id = %s", other)
+    delete(store, other)
     assert archived_objects(store) == {other}  # a newer checkpoint of another session supersedes nothing
-    store.execute("DELETE FROM hub.context_object WHERE id = %s", newer)
+    delete(store, newer)
     assert archived_objects(store) == {other, newer}  # the last checkpoint of its session
     # every removed object keeps its metadata
     assert {row[0] for row in store.rows("SELECT id FROM hub.context_object_removed")} == {older, other, newer}
+
+
+def test_the_newest_checkpoint_keeps_its_chunks_while_an_older_one_is_live(store: Store) -> None:
+    session = store.session()
+    store.checkpoint(session)
+    newest = store.checkpoint(session)
+    delete(store, newest)  # an older checkpoint supersedes nothing
+    assert archived_objects(store) == {newest}
+
+
+def test_a_log_is_no_checkpoint_and_keeps_its_chunks(store: Store) -> None:
+    session = store.session()
+    log = store.checkpoint(session, kind="log")
+    store.checkpoint(session)  # a newer complete checkpoint of the same session
+    delete(store, log)
+    assert archived_objects(store) == {log}
+
+
+def test_an_incomplete_newer_object_supersedes_nothing(store: Store) -> None:
+    session = store.session()
+    older = store.checkpoint(session)
+    store.checkpoint(session, state="uploading")  # live, newer, not complete
+    delete(store, older)
+    assert archived_objects(store) == {older}
 
 
 def test_one_delete_of_a_whole_session_keeps_only_its_newest_checkpoint(store: Store) -> None:
@@ -247,6 +388,9 @@ def test_the_decision_waits_for_the_commit(store: Store) -> None:
     assert archived_objects(store) == set()
 
 
+# --- receipts and nonces ----------------------------------------------------------------------------------------------
+
+
 def test_no_receipt_and_no_nonce_is_archived(store: Store) -> None:
     store.receipt(1, timedelta(hours=2))
     store.execute("DELETE FROM hub.outbox_receipt")
@@ -256,29 +400,79 @@ def test_no_receipt_and_no_nonce_is_archived(store: Store) -> None:
     assert store.count("outbox_receipt_removed") == store.count("request_nonce_removed") == 0
 
 
+# --- the samples ------------------------------------------------------------------------------------------------------
+
+
+def rollup(store: Store, kind: str, entity: str, bucket: datetime, received_through: datetime | None) -> None:
+    store.execute(
+        "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state,"
+        " received_through) VALUES (%s, %s, %s, %s, 1, true, 'running', %s)",
+        kind,
+        entity,
+        bucket,
+        DEVICE,
+        received_through,
+    )
+
+
+def archived_samples(store: Store) -> set[str]:
+    return {row[0] for row in store.rows("SELECT entity_id FROM hub.metric_sample_removed")}
+
+
 def test_only_a_sample_no_rollup_took_in_is_archived(store: Store) -> None:
     bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(hours=8)
-    taken = bucket + timedelta(seconds=30)
-    for entity in ("rolled", "stopped", "late"):
-        store.execute(
-            "INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, device_id, samples, reachable, state)"
-            " VALUES (%s, %s, %s, %s, 1, true, 'running')",
-            "device" if entity == "rolled" else "workvm",
-            entity,
-            bucket,
-            DEVICE,
-        )
-    on_time, late = taken + timedelta(seconds=5), bucket + timedelta(hours=6, seconds=1)
+    taken, through = bucket + timedelta(seconds=30), bucket + timedelta(minutes=10)
+    on_time, late = taken + timedelta(seconds=5), through + timedelta(seconds=1)
     session = str(store.session())
+    for kind, entity, received in (
+        ("device", "rolled", through),
+        ("workvm", "stopped", through),
+        ("workvm", "late", through),
+        ("device", "unknown", None),
+        ("session", "other-kind", through),
+    ):
+        rollup(store, kind, entity, bucket, received)
     insert_sample(store.hub, "device", "rolled", taken, str(DEVICE), received_at=on_time)
     insert_sample(
         store.hub, "workvm", "stopped", taken, str(DEVICE), received_at=on_time, session_id=session, state="stopped"
     )
     insert_sample(store.hub, "workvm", "late", taken, str(DEVICE), received_at=late, session_id=session)
+    insert_sample(store.hub, "device", "unknown", taken, str(DEVICE), received_at=on_time)  # rollup before the column
+    insert_sample(store.hub, "device", "other-kind", taken, str(DEVICE), received_at=on_time)  # a session's rollup
     insert_sample(store.hub, "device", "unrolled", taken, str(DEVICE), received_at=on_time)
     store.execute("DELETE FROM hub.metric_sample")
-    kept = {row[0] for row in store.rows("SELECT entity_id FROM hub.metric_sample_removed")}
-    assert kept == {"stopped", "late", "unrolled"}
-    # rollups are archived as before
+    assert archived_samples(store) == {"stopped", "late", "unknown", "other-kind", "unrolled"}
+    # rollups are archived as before, with what they took in
     store.execute("DELETE FROM hub.metric_rollup")
-    assert store.count("metric_rollup_removed") == 3
+    assert store.count("metric_rollup_removed") == 5
+    assert store.rows("SELECT received_through FROM hub.metric_rollup_removed WHERE entity_id = 'rolled'") == [
+        (through,)
+    ]
+
+
+def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None:
+    """The case of Review 1: the pass stalls, a sample arrives 5 h 30 after its bucket's start, the next pass runs 7 h
+    30 after it - the bucket's rollup is final and keeps it out (`ON CONFLICT ... WHERE ts >= complete`)."""
+    bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=1)
+    first = bucket + timedelta(seconds=30)
+    insert_sample(store.hub, "device", "stalled", first, str(DEVICE), received_at=first + timedelta(seconds=5))
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, bucket + timedelta(minutes=10))
+    rows = store.rows("SELECT samples, received_through FROM hub.metric_rollup WHERE entity_id = 'stalled'")
+    assert rows == [(1, first + timedelta(seconds=5))]
+    insert_sample(
+        store.hub,
+        "device",
+        "stalled",
+        first + timedelta(seconds=15),
+        str(DEVICE),
+        received_at=bucket + timedelta(hours=5, minutes=30),
+    )
+    store.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", bucket)
+    with store.hub.pool.connection() as connection:
+        roll_up(connection, bucket + timedelta(hours=7, minutes=30))  # recomputes, keeps the final rollup, prunes
+    assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = 'stalled'") == [(1,)]
+    assert store.count("metric_sample") == 0
+    assert store.rows("SELECT received_at FROM hub.metric_sample_removed") == [
+        (bucket + timedelta(hours=5, minutes=30),)
+    ]

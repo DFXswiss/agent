@@ -134,8 +134,9 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
     clock.advance(7 * 3600)
     assert run(hub).samples_pruned == 1
     assert count(hub, "metric_sample") == 0
-    # rule E-66: the pass is a move - every pruned sample and rollup is in its archive, typed as it was
-    assert count(hub, "metric_sample_removed") == 4
+    # rule E-66: a pruned rollup is in its archive, typed as it was; the four samples went into their rollups and leave
+    # no copy (decision B, migration 20261214164822_narrow_archives)
+    assert count(hub, "metric_sample_removed") == 0
     assert count(hub, "metric_rollup_removed") == 1
     with hub.pool.connection() as connection:
         [(ts, device)] = connection.execute("SELECT ts, device_id::text FROM hub.metric_rollup_removed").fetchall()
@@ -143,25 +144,24 @@ def test_retention_on_the_fake_clock(hub: HubHarness, clock: FixedClock) -> None
 
 
 def test_the_archives_keep_the_cpu_health_and_the_memory_series(hub: HubHarness, clock: FixedClock) -> None:
-    # rule E-66 with CPU-HEALTH (migration 20261210090918_cpu_health): a pruned sample and rollup keep these columns
+    # rule E-66 with CPU-HEALTH (migration 20261210090918_cpu_health): a pruned sample and rollup keep these columns;
+    # since decision B (migration 20261214164822_narrow_archives) only a sample no rollup took in is archived - here
+    # that of a stopped work VM, while the VM's sample goes into its rollup
     memory = {"guest_mem_total_bytes": 4096, "mem_psi_full_avg60": 3.0, "oom_kills": 2}
     at = clock() - timedelta(days=91)
-    insert_sample(
-        hub,
-        "vm",
-        "vm-0a1b2c3d",
-        at,
-        DEVICE,
-        memory=memory,
-        cpu_busy_ratio=0.25,
-        cpu_job_busy_ratio=0.5,
-        cpu_psi_some_avg10=12.5,
-        cpu_psi_some_total_usec=900,
-        load1=1.5,
-        cpu_probe="ok",
-    )
+    health: dict[str, Any] = {
+        "memory": memory,
+        "cpu_busy_ratio": 0.25,
+        "cpu_job_busy_ratio": 0.5,
+        "cpu_psi_some_avg10": 12.5,
+        "cpu_psi_some_total_usec": 900,
+        "load1": 1.5,
+        "cpu_probe": "ok",
+    }
+    insert_sample(hub, "vm", "vm-0a1b2c3d", at, DEVICE, **health)
+    insert_sample(hub, "workvm", "wvm-0a1b2c3d", at, DEVICE, session_id=new_id(), state="stopped", **health)
     result = run(hub)
-    assert (result.samples_pruned, result.rollups_pruned) == (1, 1)
+    assert (result.samples_pruned, result.rollups_pruned) == (2, 1)
     with hub.pool.connection() as connection:
         archived_sample = connection.execute(
             "SELECT cpu_busy_ratio, cpu_job_busy_ratio, cpu_psi_some_avg10, cpu_psi_some_total_usec, load1, cpu_probe,"

@@ -255,8 +255,12 @@ def test_a_fresh_database_runs_drop_and_restore_and_has_the_archives(
 ) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         found = catalog(owner, migrated_db)
-        # the archives as the restore created them; their copy triggers are those `NARROWED_BY` leaves
-        for part in ("columns", "indexes", "rights"):
+        # the archives as the restore created them; their copy triggers are those `NARROWED_BY` leaves, which also
+        # adds `received_through` to the rollups and their archive
+        added = [row for row in found["columns"] if row[0] == "metric_rollup_removed" and row[2] == "received_through"]
+        assert len(added) == 1
+        assert [row for row in found["columns"] if row not in added] == reference["columns"]
+        for part in ("indexes", "rights"):
             assert found[part] == reference[part], part
         applied = owner.execute("SELECT checksum FROM hub.schema_version WHERE version = 20261214104832").fetchone()
         assert applied == (DROP_CHECKSUM,)

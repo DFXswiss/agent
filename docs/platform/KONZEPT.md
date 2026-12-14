@@ -2580,7 +2580,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
   - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile; die schon gespeicherten Zeilen dieser Klassen entfernt das Werkzeug `agent-hub storage-cleanup` nur von Hand (DFXswiss/agent#1127).
-    Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
+    Sie läuft nach `20261214151831_restore_archives` (DFXswiss/agent#1182), die die Archive überall wieder anlegt, wo sie fehlen, und verweigert den Lauf, solange diese nicht angewendet ist ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag B 2026-12-14).
+    Ob die Produktion ihre Archivzeilen behält, entscheidet allein der Pflichtschritt des Betreibers ([Runbook hub-storage](runbooks/hub-storage.md) §8): Ohne ihn löscht `20261214104832_drop_unneeded_archives` im selben Release die sechs Archive mit allen Zeilen (rund 49 GB), die Wiederherstellung legt sie leer an, und erst dann greift die Eingrenzung.
+    Rohmesswerte gelten als aufgenommen, wenn sie zählen und spätestens zum Zeitpunkt `metric_rollup.received_through` empfangen wurden, dem neuesten Empfang, den der Rollup ihres Fensters aufgenommen hat; ein Rollup ohne diesen Wert gilt als unbekannt.
 
 <a id="e-67"></a>
 

@@ -15,9 +15,10 @@ of four kinds:
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
 the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
 that are never deleted and that no reader loads, so the bounds above are bounds on what the readers load. Decision B
-of 2026-12-14 (`history.NARROWED_BY`): the archives of the chunks and samples receive only the last checkpoint of each
-session and the samples no rollup took in (`history.ARCHIVED_WHEN`), and receipts and nonces are deleted without a
-copy (`history.NOT_ARCHIVED`) - for these two tables the bound is on what is stored.
+of 2026-12-14 (`history.NARROWED_BY`): the chunks of a checkpoint a newer complete checkpoint of its session
+supersedes and the samples a rollup took in go without a copy, every other chunk and sample still moves
+(`history.ARCHIVED_WHEN`); receipts and nonces are deleted without a copy (`history.NOT_ARCHIVED`) - for these two
+tables the bound is on what is stored.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -67,8 +68,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed, since decision B only those of"
-            " the last checkpoint of a session (history.ARCHIVED_WHEN)",
+            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed, since decision B all but the"
+            " chunks of a checkpoint a newer complete checkpoint of its session supersedes (history.ARCHIVED_WHEN)",
         ),
         "context_start_failure": (
             "entity",
@@ -91,8 +92,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "metric_sample": (
             "retention",
-            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed, since decision B only"
-            " those no rollup took in (history.ARCHIVED_WHEN)",
+            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed, since decision B all"
+            " but those the rollup of their bucket took in (history.ARCHIVED_WHEN)",
         ),
         "metric_rollup": (
             "retention",

@@ -11,9 +11,9 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   arguments.
 - `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
   typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
-  they are and are moves now: a live table stays small for its readers, nothing is lost. Since migration
-  `NARROWED_BY` (owner's decision B of 2026-12-14, KONZEPT E-66 amendment B) the archives of `ARCHIVED_WHEN` receive
-  only the rows named there.
+  they are and are moves now: a live table stays small for its readers. Since migration `NARROWED_BY` (owner's
+  decision B of 2026-12-14, KONZEPT E-66 amendment B) the archives of `ARCHIVED_WHEN` receive only the rows named
+  there; the others go without a copy.
 - `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class
   `not-archived` holds `NOT_ARCHIVED`, the receipts and nonces whose copy trigger `NARROWED_BY` dropped; their archives
   and the rows in them stay keep tables.
@@ -512,8 +512,10 @@ there); on a database that kept them it changes nothing."""
 
 NARROWED_BY = "20261214164822_narrow_archives"
 """The migration of the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14),
-after `ARCHIVES_RESTORED_BY`: the archives of `ARCHIVED_WHEN` receive only the rows named there, and the copy triggers
-of `NOT_ARCHIVED` are dropped. It deletes no stored row."""
+after `ARCHIVES_RESTORED_BY`, which it requires and checks is applied: the archives of `ARCHIVED_WHEN` receive only
+the rows named there, and the copy triggers of `NOT_ARCHIVED` are dropped. It deletes no stored row; whether the
+production archives still hold their rows depends on the operator step of the runbook hub-storage section 8, which
+keeps `20261214104832_drop_unneeded_archives` from running."""
 
 NOT_ARCHIVED: tuple[str, ...] = ("outbox_receipt", "request_nonce")
 """Tables whose deleted rows no archive receives since `NARROWED_BY` (class `not-archived`); their archives stay, with
@@ -528,9 +530,9 @@ ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
         ),
         "metric_sample": (
             "a sample the rollup of its 5-minute bucket did not take in: a work VM sample that did not run"
-            " (rollup.RAN), a sample received 6 h or more after its bucket's start, a sample of a bucket without a"
-            " live rollup; the inverse of the class sample-archive on the live rollups, kept 90 days (class"
-            " sample-unrolled-expired)"
+            " (rollup.ran), a sample received after the newest sample its bucket's live rollup took in"
+            " (metric_rollup.received_through; NULL for a rollup written before the column counts as not known),"
+            " a sample of a bucket without a live rollup; kept 90 days (class sample-unrolled-expired)"
         ),
     }
 )

@@ -20,10 +20,11 @@ cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
 short steps) and rollups older than 90 days. A pruned rollup moves to `hub.metric_rollup_removed` (rule E-66,
 migration `20261210092541_removed_archives`); of the pruned raw samples only those no rollup took in move to
-`hub.metric_sample_removed` (`RAN` false, or received 6 h or more after their bucket's start, or a bucket without a
-rollup: decision B of 2026-12-14, migration `20261214164822_narrow_archives`); the others are summed up in their
-rollup. The retention bounds what the readers of the live tables load. The timelines of jobs (`hub.job_memory`,
-JOB-TIMELINE) are kept as they are: no job prunes them (E-66). Recomputing is idempotent; after an outage the pass
+`hub.metric_sample_removed` (`RAN` false, or received after the newest sample the rollup of their bucket took in -
+`metric_rollup.received_through`, NULL for a rollup written before that column -, or a bucket without a rollup:
+decision B of 2026-12-14, migration `20261214164822_narrow_archives`); the others are summed up in their rollup. The
+retention bounds what the readers of the live tables load. The timelines of jobs (`hub.job_memory`, JOB-TIMELINE) are
+kept as they are: no job prunes them (E-66). Recomputing is idempotent; after an outage the pass
 catches up with everything received meanwhile. A bucket that already has a rollup is only replaced while all its raw
 samples are still kept (bucket start within the raw retention): a late sample of an older bucket would otherwise
 replace the complete rollup by one built from that sample alone.
@@ -143,7 +144,11 @@ def ran(sample: str) -> str:
 RAN = ran("s")
 
 _COLUMNS, _VALUES = _aggregates()
-_UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state")
+_UPDATED = ("device_id", "samples", *_COLUMNS, "reachable", "state", "received_through")
+"""`received_through` is the newest `received_at` of the raw samples the rollup took in (migration
+`20261214164822_narrow_archives`): the archive trigger of `metric_sample` copies a deleted sample unless it counts
+(`RAN`) and was received no later than that - a sample that arrived after its bucket's rollup became final reached no
+rollup and is kept."""
 ROLLUP = (
     "WITH touched AS (SELECT DISTINCT entity_kind, entity_id,"
     " to_timestamp(floor(extract(epoch FROM ts) / 300) * 300) AS bucket"
@@ -152,7 +157,7 @@ ROLLUP = (
     f" INSERT INTO hub.metric_rollup (entity_kind, entity_id, ts, {', '.join(_UPDATED)})"
     " SELECT s.entity_kind, s.entity_id, t.bucket, (array_agg(s.device_id ORDER BY s.ts DESC))[1], count(*),"
     f" {', '.join(_VALUES)},"
-    " (array_agg(s.reachable ORDER BY s.ts DESC))[1], (array_agg(s.state ORDER BY s.ts DESC))[1]"
+    " (array_agg(s.reachable ORDER BY s.ts DESC))[1], (array_agg(s.state ORDER BY s.ts DESC))[1], max(s.received_at)"
     " FROM touched t JOIN hub.metric_sample s ON s.entity_kind = t.entity_kind AND s.entity_id = t.entity_id"
     " AND s.ts >= t.bucket AND s.ts < t.bucket + interval '300 seconds'"
     f" AND {RAN}"
