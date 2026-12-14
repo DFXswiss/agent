@@ -672,8 +672,8 @@ def _concurrent() -> Iterator[None]:
     for is `409 conflict` (`hierarchy`), with or without a topic. A create with a topic takes `KEY_LOCK` and meets the
     previous hub code's triggers; one without a topic takes no advisory lock of `LOCK_ORDER`, but still the rows of
     `append_events`, the organization's task counter and the audit lock, so it is answered the same way. The rank of
-    every new task comes from a sequence without a lock; once it has no rank left, the create is `409 conflict`
-    (`rank`, `agent_hub.boards.ranks.inserting`)."""
+    every new task comes from the organization's task counter row, which the insert locks already; once it has no head
+    left, the create is `409 conflict` (`rank`, `agent_hub.boards.ranks.inserting`)."""
     from agent_hub.boards import ranks  # noqa: PLC0415 - the boards area imports this module
     from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
 

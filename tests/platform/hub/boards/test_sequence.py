@@ -1,38 +1,34 @@
-"""U-HUB-boards (ADR-906 section 3, "The rank"; work package WM-05): the sequence of new ranks stays above every rank of
-a new task's form that is stored, whoever writes it - a restore (`tests/platform/hub/backup/test_roundtrip.py`), a
-statement with an explicit rank on insert or on update -, so the next create is answered 200 and stands after it; and a
-rank a concurrent writer took first is `409 conflict` (`rank`), never a failure."""
+"""U-HUB-boards (ADR-906 section 3, "The rank"; section 12, invariant 2; work package WM-05): the source of the ranks of
+new tasks is the organization's own row `hub.task_counter.rank_last`, and a new rank is a time, never a count.
+
+- Another organization's or another workgroup's creates change nothing in the ranks of a reader's tasks: each new
+  head is the database's clock at its insert (the reviewers' reproduction, at the level of the organization and of the
+  workgroup).
+- A head written from outside - on insert or on update - raises the organization's source, so the next create is
+  answered 200 and stands after it (the restore: `tests/platform/hub/backup/test_roundtrip.py`).
+- A head another writer took first is `409 conflict` (`rank`); no head left - also at the type's maximum - is `409`."""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
 
 from agent_hub.boards import rank, ranks
 from agent_hub.errors import HubError
-from tests.platform.hub.boards.support import capture, rank_of, refusal
+from tests.platform.hub.boards.support import capture, move, rank_of, refusal, second_wg
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
-VALUES = [
-    "0000000i",
-    "0000100i",
-    "zzzzzzzi",
-    "zzzzzzzz0000000i",
-    "z" * 39 + "i",
-    "",
-    "0000100",
-    "0000100r",
-    "0000100s",
-    "zzzzzzzy0000000i",
-    "0000100ii",
-    "ABCDEFGi",
-    "0000_00i",
-]
+INSERT = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, rank)"
+    " SELECT %s, %s, wg_id, owner_id, state, created_at, state_at, last_activity_at, %s FROM hub.task WHERE id = %s"
+)
+BIGINT_MAX = 2**63 - 1
 
 
 def create(desk: Desk) -> Any:
@@ -42,10 +38,85 @@ def create(desk: Desk) -> Any:
     return by.browser.post("/v1/tasks", json={"task_id": task, "wg_id": desk.wg, "events": events})
 
 
-def test_the_sql_twin_of_the_number_of_a_rank(desk: Desk) -> None:
-    for value in VALUES:
-        assert desk.rows("SELECT hub.rank_value(%s)", value) == [(rank.number(value),)], value
-    assert desk.rows("SELECT hub.rank_value(NULL)") == [(None,)]
+def _clock(desk: Desk) -> int:
+    ((found,),) = desk.rows("SELECT floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint")
+    return int(found)
+
+
+def _timed(desk: Desk, make: Any) -> tuple[str, int, int]:
+    """`(task, clock before, clock after)` of a create."""
+    before = _clock(desk)
+    task = make()
+    return task, before, _clock(desk)
+
+
+def _head_is_the_time(desk: Desk, timed: tuple[str, int, int]) -> None:
+    task, before, after = timed
+    found = rank.number(rank_of(desk, task))
+    assert found is not None
+    assert before <= found <= after, (before, found, after)
+
+
+def _last(desk: Desk) -> int | None:
+    ((found,),) = desk.rows("SELECT rank_last FROM hub.task_counter WHERE org_id = %s", desk.org)
+    return None if found is None else int(found)
+
+
+def test_creates_of_another_organization_change_no_rank(desk: Desk) -> None:
+    """The reviewer's reproduction: the organization creates a task, five tasks are inserted for another
+    organization, the organization creates a second task - its heads are the times of its own inserts."""
+    first = _timed(desk, lambda: capture(desk))
+    own = _last(desk)
+    other = new_id()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        for _ in range(5):
+            connection.execute(
+                "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+                " SELECT %s, %s, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
+                " WHERE id = %s",
+                (new_id(), other, first[0]),
+            )
+    assert _last(desk) == own  # the other organization's inserts left this organization's source alone
+    second = _timed(desk, lambda: capture(desk))
+    for timed in (first, second):
+        _head_is_the_time(desk, timed)
+    assert desk.rows("SELECT count(*) FROM hub.task_counter WHERE org_id = %s AND rank_last IS NOT NULL", other) == [
+        (1,)
+    ]
+
+
+def test_creates_of_another_workgroup_change_no_rank(desk: Desk) -> None:
+    """The same at the level of the workgroup: a reader of the first workgroup learns nothing of the five tasks an
+    admin created in a second one from the heads of their own two tasks."""
+    hidden = second_wg(desk)
+    first = _timed(desk, lambda: capture(desk))
+    for _ in range(5):
+        capture(desk, actor=desk.scene.admin, wg=hidden)
+    second = _timed(desk, lambda: capture(desk))
+    for timed in (first, second):
+        _head_is_the_time(desk, timed)
+
+
+def test_a_move_tells_nothing_of_a_task_of_another_workgroup(desk: Desk) -> None:
+    """A reader of the first workgroup moves a task right after their anchor, where an admin moved a task of a second
+    workgroup before: the rank answered is the one the anchor alone gives - the midpoint below the next head and the
+    moved task's own salt -, whatever stands there unseen."""
+    hidden_wg = second_wg(desk)
+    mover = capture(desk)
+    anchor = capture(desk)
+    hidden = capture(desk, actor=desk.scene.admin, wg=hidden_wg)
+    assert move(desk, hidden, after=anchor, actor=desk.scene.admin).status_code == 200
+    answer = move(desk, mover, after=anchor)
+    assert answer.status_code == 200, answer.text
+    low = rank_of(desk, anchor)
+    expected = rank.between(low, rank.ceiling(low)) + ranks.salt(UUID(mover))
+    assert rank_of(desk, mover) == expected == answer.json()["task"]["rank"]
+    assert rank_of(desk, hidden) != expected
+
+
+@switched_off
+def test_switched_off_a_new_head_is_the_time(desk: Desk) -> None:
+    _head_is_the_time(desk, _timed(desk, lambda: capture(desk)))
 
 
 def _explicit(desk: Desk, value: str, *, update: bool) -> str:
@@ -56,55 +127,77 @@ def _explicit(desk: Desk, value: str, *, update: bool) -> str:
             connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (value, template))
             return template
         task = new_id()
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, rank)"
-            " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, %s FROM hub.task"
-            " WHERE id = %s",
-            (task, value, template),
-        )
+        connection.execute(INSERT, (task, desk.org, value, template))
     return task
 
 
+FUTURE = 3_000_000_000_000_000  # microseconds since 1970: in the year 2065
+
+
 @pytest.mark.parametrize("update", [False, True])
-def test_a_create_after_an_explicit_high_rank_stands_after_it(desk: Desk, update: bool) -> None:
-    high = rank.inserted(3 * rank.HEADS + 1234)
-    written = _explicit(desk, high, update=update)
+def test_a_create_after_an_explicit_high_head_stands_after_it(desk: Desk, update: bool) -> None:
+    written = _explicit(desk, rank.head(FUTURE), update=update)
+    assert _last(desk) == FUTURE
     answer = create(desk)
     assert answer.status_code == 200, answer.text
     task = answer.json()["task"]["task_id"]
-    assert rank_of(desk, task) > rank_of(desk, written) == high
-    assert rank_of(desk, task) == rank.inserted(3 * rank.HEADS + 1234 + rank.INSERT_STEP)
+    assert rank_of(desk, task) == rank.head(FUTURE + 1) > rank_of(desk, written)
 
 
 @switched_off
-def test_switched_off_a_create_after_an_explicit_high_rank_stands_after_it(desk: Desk) -> None:
-    high = rank.inserted(2 * rank.HEADS)
-    written = _explicit(desk, high, update=False)
-    created = capture(desk)
-    assert rank_of(desk, created) > rank_of(desk, written)
+def test_switched_off_a_create_after_an_explicit_high_head_stands_after_it(desk: Desk) -> None:
+    written = _explicit(desk, rank.head(FUTURE), update=False)
+    assert rank_of(desk, capture(desk)) > rank_of(desk, written)
 
 
-def test_an_explicit_low_rank_leaves_the_sequence_alone(desk: Desk) -> None:
-    first = capture(desk)
-    _explicit(desk, rank.inserted(1), update=False)
-    _explicit(desk, "0000000s", update=True)  # no rank of a new task's form: nothing to do
-    later = capture(desk)
-    start = rank.number(rank_of(desk, first))
-    assert start is not None
-    assert rank.number(rank_of(desk, later)) == start + 3 * rank.INSERT_STEP
+def test_an_explicit_low_head_or_a_moved_rank_leaves_the_source_alone(desk: Desk) -> None:
+    capture(desk)
+    last = _last(desk)
+    _explicit(desk, rank.head(1), update=False)
+    assert _last(desk) != 1
+    later = _last(desk)
+    _explicit(desk, "0000000001s", update=True)  # no head: nothing to do
+    assert later is not None
+    assert last is not None
+    assert later >= last
 
 
-def test_a_rank_taken_first_by_another_writer_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any]) -> None:
-    """The sequence set back below a stored rank (as no writer of the hub does): the create that draws that value is
-    `409 conflict` (`rank`) and stores nothing; the next one draws the following value and is created."""
-    taken = capture(desk)
-    value = rank.number(rank_of(desk, taken))
-    owner.execute("SELECT setval('hub.task_rank_seq', %s, false)", (value,))
+def test_a_head_taken_first_by_another_writer_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any]) -> None:
+    """The source set back below a stored head (as no writer of the hub does): the create that takes that head is
+    `409 conflict` (`rank`) and stores nothing; the next one takes the following value and is created."""
+    _explicit(desk, rank.head(FUTURE), update=False)
+    owner.execute("UPDATE hub.task_counter SET rank_last = %s WHERE org_id = %s", (FUTURE - 1, desk.org))
     before = desk.rows("SELECT count(*) FROM hub.task")
     assert refusal(create(desk)) == (409, "conflict", {"reason": "rank"})
     assert desk.rows("SELECT count(*) FROM hub.task") == before
+    owner.execute("UPDATE hub.task_counter SET rank_last = %s WHERE org_id = %s", (FUTURE, desk.org))
     answer = create(desk)
     assert answer.status_code == 200, answer.text
+
+
+@pytest.mark.parametrize("last", [rank.HEADS - 1, BIGINT_MAX])
+def test_no_head_left_is_a_conflict(desk: Desk, owner: psycopg.Connection[Any], last: int) -> None:
+    """The last head taken, or a stored last value at the type's maximum: `409 conflict` (`rank`), nothing stored."""
+    capture(desk)
+    owner.execute("UPDATE hub.task_counter SET rank_last = %s WHERE org_id = %s", (last, desk.org))
+    before = desk.rows("SELECT count(*) FROM hub.task")
+    assert refusal(create(desk)) == (409, "conflict", {"reason": "rank"})
+    assert desk.rows("SELECT count(*) FROM hub.task") == before
+
+
+def test_a_new_organization_s_first_head(desk: Desk) -> None:
+    """An insert whose organization has no counter row yet (a task inserted with an explicit number) still gets its
+    head from a row of its own."""
+    template = capture(desk)
+    other = new_id()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number)"
+            " SELECT %s, %s, wg_id, owner_id, state, created_at, state_at, last_activity_at, 7 FROM hub.task"
+            " WHERE id = %s",
+            (new_id(), other, template),
+        )
+    assert desk.rows("SELECT last, rank_last IS NOT NULL FROM hub.task_counter WHERE org_id = %s", other) == [(7, True)]
 
 
 class _Unique(psycopg.errors.UniqueViolation):

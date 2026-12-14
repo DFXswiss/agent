@@ -743,27 +743,27 @@ digits, never ending in `0`), the deferrable unique constraint `task_rank_unique
 INITIALLY IMMEDIATE (checked at the end of every statement; a transaction that changes ranks in more than one statement
 defers it to its commit), and the indexes `task_topic_rank` (`topic_id`, `rank`) WHERE `topic_id` IS NOT NULL and
 `task_wg_rank` (`wg_id`, `rank`).
-The migration ranks every existing task of an organization by `created_at`, then `id`,
-with the heads `0000100i`, `0000200i`, ...
-(`hub.rank_head(n)`: seven base-36 digits and `i`); the column is added NULL,
-filled, then set NOT NULL.
-The functions `hub.rank_head(bigint)`, `hub.rank_insert(bigint)` (the rank of a new task from a value of the
-sequence, the twin of `agent_hub.boards.rank.inserted`; from five tiers of 36^7 values on it refuses with the constraint
-name `task_rank_exhausted`), `hub.rank_value(text)` (the value of the sequence a rank of a new task's form stands
-for, NULL for any other rank, the twin of `agent_hub.boards.rank.number`), `hub.rank_advance(bigint)` (moves the
-sequence above a value, under the advisory lock 906006, never back) and `hub.board_status_key(topic, status,
-category)` (the status a task stands in by the stored configuration, the twin of
+`task_counter` gains `rank_last` bigint NULL: the last head of the organization's tasks, the one source of the rank of
+its new tasks (exported and restored with the organization).
+A head is ten base-36 digits and `i` (`hub.rank_head(n)`); its value is a moment in microseconds since 1970.
+The migration gives every existing task of an organization, by `created_at`, then `id`, the head of its `created_at`,
+raised to one above the previous task's head where that is not later; the column is added NULL, filled, then set NOT
+NULL, and each organization's `rank_last` is set to its highest head.
+The functions `hub.rank_head(bigint)` (from 36^10 on it refuses with the constraint name `task_rank_exhausted`),
+`hub.rank_value(text)` (the value of a head, NULL for any other rank, the twin of `agent_hub.boards.rank.number`) and
+`hub.board_status_key(topic, status, category)` (the status a task stands in by the stored configuration, the twin of
 `agent_hub.workflows.store.final_status`, written as a board's map writes it) are EXECUTE for the writer.
-The sequence `hub.task_rank_seq` (bigint, INCREMENT BY 36, NO CYCLE; USAGE, SELECT and UPDATE for the writer) starts
-above every rank the migration gave (`setval` to the largest organization's number of tasks times 1296, plus 1296).
 
-The trigger `task_rank_assign` (BEFORE INSERT OR UPDATE OF `rank`) gives every task inserted without a rank
-`hub.rank_insert` of the next value of the sequence, whoever inserts it and whatever the feature switch says; it takes
-no lock and reads no other task.
-A rank of a new task's form written explicitly - on insert (a restore) or on update - moves the sequence above it
-(`hub.rank_advance`), so the next new task stands after it.
-A move never takes a rank at or above the next rank of that form above its gap, and a spread never re-ranks a task
-across one (`agent_hub.boards.rank.limit`, `floor`, `ceiling`).
+The trigger `task_rank_assign` (BEFORE INSERT OR UPDATE OF `rank`) gives every task inserted without a rank the head of
+the database's clock at its insert, raised to one above its organization's `rank_last`, and stores it there - on the
+counter row `task_number` (which fires first) locks for every insert already, so it takes no other lock and reads no
+other task, whoever inserts and whatever the feature switch says; from the last head on, and for a `rank_last` at the
+type's maximum, it refuses with `task_rank_exhausted`.
+A head written explicitly - on insert (a restore) or on update - raises `rank_last` to it, so the next new task stands
+after it.
+No rank depends on another organization, and a head is a time, never a count (ADR-906 §12 invariant 2).
+A move never takes a rank at or above the next head above its gap, and a spread never re-ranks a task across one
+(`agent_hub.boards.rank.limit`, `floor`, `ceiling`).
 The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction (no
 read or write of a task until its commit), the one UPDATE writes a new version of every task row, then SET NOT NULL
 scans the table and the unique constraint and the two indexes are built - measured 23.2 s for 200 000 tasks on 4

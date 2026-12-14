@@ -2184,10 +2184,12 @@ Reading needs org:member, configuring org:admin
 `task_row.rank` (while the feature is on) is the task's position in the one order of its organization:
 base-36 digits compared byte by byte, at most 40 characters, never ending in `0`.
 Every task has one from its insert
-on (the trigger `task_rank_assign`: the next value of the sequence `hub.task_rank_seq`, above every rank of a new task's form taken or stored before it); the existing tasks were ranked by creation.
-A rank of that form written from outside the hub's moves - a restore, a statement with an explicit rank - moves the sequence above it in the same trigger, so the next create stands after it.
-Once the sequence has no rank left (five tiers of 36^7 values), and when a create draws a value a concurrent explicit writer stored first, `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
-Every rank of a new task's form is a fixed boundary: a move takes its rank right after its lower neighbour and below the next rank of that form above it, and a spread re-ranks only moved tasks between two neighbouring ranks of that form.
+on (the trigger `task_rank_assign`): a new task's rank is a head, ten base-36 digits and `i`, the moment of its insert in microseconds since 1970, raised to one above its organization's last head where the clock has not passed it (`hub.task_counter.rank_last`, the organization's own source, exported and restored with it); the existing tasks were ranked by their creation the same way.
+A rank tells nothing of another organization and, being a time and never a count, nothing of the creates of a workgroup the reader cannot read (ADR-906 §12, invariant 2).
+A head written from outside the hub's moves - a restore, a statement with an explicit rank - raises the organization's source in the same trigger, so after a restore the next create and a move to the end are answered as before and the new task stands last.
+From the last head on (the year 2085, also for a source at the type's maximum), and when a create's head is held already by a task a writer stored bypassing the trigger, `POST /v1/tasks` and the registration of a `person.request` are `409 conflict` with `detail.reason` `rank` (the request may be sent again).
+Every head is a fixed boundary: a move takes its rank right after its lower neighbour and below the next head above it, and a spread re-ranks only moved tasks between two neighbouring heads.
+A move's gap lies between the tasks the mover reads, and a person's move appends three digits of the moved task's own ID to the midpoint, so the rank answered depends on nothing the mover cannot read; a spread spaces every task of its band evenly, readable or not.
 So a new task, committed or still in flight, stands after every task that stood before it when it took its value; a move "to the end" (after the last task the mover sees) stands before a create that commits later.
 `PUT /v1/tasks/{task}/fields` takes the write-only `rank {before_task_id | after_task_id}`: the anchor is a task of the
 organization the caller reads, not the task itself (`400` at `/rank` otherwise, invariant 2); with `status_id` or
@@ -2213,8 +2215,8 @@ the one lock order (`agent_hub.workitems.store.LOCK_ORDER`, after the tree lock 
 order and the audit lock): the fields route for a request that names `rank` (after the right is checked without a
 lock, before the task's row) and `POST /v1/tasks/rank` before the rows it moves.
 So every gap is read as the previous move left it and no two moves take one rank.
-No insert takes it: the trigger `task_rank_assign` gives a new task the next value of a sequence, which no other
-insert takes, and a move never takes a rank at or above the next rank of that form above its gap.
+No insert takes it: the trigger `task_rank_assign` gives a new task its head on the row of its organization's task
+counter, which the insert locks already, and a move never takes a rank at or above the next head above its gap.
 A create of a task and the registration of a `person.request` therefore wait for no move, in either state of the
 switch, and close no circle with a writer that takes the audit lock first - the previous hub code included; creates of
 one organization still follow each other from their insert to their commit on the row of its task counter, as before

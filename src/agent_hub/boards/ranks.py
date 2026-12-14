@@ -19,11 +19,12 @@ moved then.
 one lock order `agent_hub.workitems.store.LOCK_ORDER`) from before the rows of the tasks to the end of its transaction:
 the fields route for a request that names `rank` (`agent_hub.workitems.store.lock_fields`) and the route of many before
 the rows it moves. So every gap is read as the previous move left it, and two moves never take the same rank. An insert
-takes no lock: the trigger `task_rank_assign` gives a new task the next value of the sequence `hub.task_rank_seq`
-(`agent_hub.boards.rank.inserted`), which no other insert takes. A move cannot see a new task that has not committed,
-so it never takes a rank at or above the next rank of a new task's form above the lower end of its gap
-(`agent_hub.boards.rank.limit`): the moved task stands right after the task before it, and every new task whose rank
-lies above that task - committed or still in flight - stays after it. A write of other fields takes no rank lock.
+takes no lock of a move: the trigger `task_rank_assign` gives a new task a head from the row of its organization's task
+counter, which the insert holds already (`agent_hub.boards.rank`). A move cannot see a new task that has not committed,
+so it never takes a rank at or above the next head above the lower end of its gap (`agent_hub.boards.rank.limit`): the
+moved task stands right after the task before it, and every new task whose head lies above that task - committed or
+still in flight - stays after it. The gap is the one between the tasks the mover reads (`gap`), so a moved rank tells
+nothing of a task of another workgroup. A write of other fields takes no rank lock.
 
 **A spread.** When the midpoint of a gap would be longer than `agent_hub.boards.rank.MAX`, the hub gives the moved tasks
 and a run of their neighbours - `SPREAD_START` on each side of the gap, doubled up to `SPREAD_MAX` until the ranks fit -
@@ -42,6 +43,7 @@ row this move holds is answered the same way.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -51,6 +53,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.read import readable_workgroups
 from agent_hub.audit.recorder import unchanged
 from agent_hub.boards import rank
 from agent_hub.errors import HubError
@@ -64,8 +67,8 @@ RANK_LOCK = 906005
 """The advisory lock per organization of its moves (place 2b of `agent_hub.workitems.store.LOCK_ORDER`); no insert
 takes it."""
 EXHAUSTED = "task_rank_exhausted"
-"""The constraint name with which the trigger `task_rank_assign` refuses an insert once the sequence has no rank
-left (`agent_hub.boards.rank.INSERTS`)."""
+"""The constraint name with which the trigger `task_rank_assign` refuses an insert once its organization has no head
+left (`agent_hub.boards.rank.HEADS`, also when the stored last value reached the type's maximum)."""
 UNIQUE = "task_rank_unique"
 """The constraint of one rank per organization."""
 MOVE_MAX = 100
@@ -122,51 +125,74 @@ def concurrent() -> Iterator[None]:
 
 @contextmanager
 def inserting() -> Iterator[None]:
-    """The answer of an insert of a task once the sequence of new ranks has none left (`EXHAUSTED`): `409 conflict`
-    with `detail.reason` `rank`, never a failure. Used by every inserter of `hub.task` (`agent_hub.tasks.service`,
-    `agent_hub.tasks.requests`)."""
+    """The answer of an insert of a task once its organization has no head left (`EXHAUSTED`), or whose head another
+    task holds (`UNIQUE`): `409 conflict` with `detail.reason` `rank`, never a failure. Used by every inserter of
+    `hub.task` (`agent_hub.tasks.service`, `agent_hub.tasks.requests`)."""
     try:
         yield
     except (psycopg.errors.CheckViolation, psycopg.errors.UniqueViolation) as error:
-        # `UNIQUE`: the value the insert took was written as an explicit rank by a concurrent writer before the
-        # sequence moved above it (the trigger `task_rank_assign`); the request may be sent again and takes a new one
+        # `UNIQUE`: a head written from outside without the counter row raised (a statement that bypassed the
+        # trigger); the request may be sent again and takes the next value
         if error.diag.constraint_name in (EXHAUSTED, UNIQUE):
             raise conflict() from None
         raise
 
 
-def _next(connection: Connection, org: UUID, mark: str, *, above: bool, excluded: Sequence[UUID]) -> str | None:
-    """The rank of the organization next above (or below) `mark` that is no rank of the `excluded` tasks."""
+def _next(
+    connection: Connection,
+    org: UUID,
+    mark: str,
+    *,
+    above: bool,
+    excluded: Sequence[UUID],
+    readable: Sequence[UUID] | None,
+) -> str | None:
+    """The rank next above (or below) `mark` of a task of the organization in the workgroups `readable` (None: any)
+    that is no rank of the `excluded` tasks."""
     op, order = (">", "ASC") if above else ("<", "DESC")
     found = connection.execute(
         f"SELECT rank FROM hub.task WHERE org_id = %s AND rank {op} %s AND NOT (id = ANY(%s::uuid[]))"
+        " AND (%s::uuid[] IS NULL OR wg_id = ANY(%s::uuid[]))"
         f" ORDER BY rank {order} LIMIT 1",
-        (org, mark, list(excluded)),
+        (org, mark, list(excluded), readable, readable),
     ).fetchone()
     return None if found is None else str(found[0])
 
 
 def gap(
-    connection: Connection, org: UUID, anchor_rank: str, after: bool, excluded: Sequence[UUID]
+    connection: Connection,
+    org: UUID,
+    anchor_rank: str,
+    after: bool,
+    excluded: Sequence[UUID],
+    *,
+    readable: Sequence[UUID] | None = None,
 ) -> tuple[str, str | None]:
-    """`(low, high)`: the gap between the tasks the mover sees beside the anchor - `low` "" at the start of all ranks,
-    `high` None after the last one -, the ranks of the moved tasks left out. A move takes its ranks only below
-    `rank.limit(low, high)` (`plan`)."""
+    """`(low, high)`: the gap between the tasks the mover sees beside the anchor - the tasks of the workgroups
+    `readable` (None: every task of the organization) -, `low` "" at the start of all ranks, `high` None after the
+    last one, the ranks of the moved tasks left out. A task the mover cannot read never bounds the gap, so the rank a
+    move answers tells nothing of it (invariant 2); a move takes its ranks only below `rank.limit(low, high)` and
+    never one a task already holds (`plan`)."""
     if after:
-        return anchor_rank, _next(connection, org, anchor_rank, above=True, excluded=excluded)
-    return _next(connection, org, anchor_rank, above=False, excluded=excluded) or "", anchor_rank
+        return anchor_rank, _next(connection, org, anchor_rank, above=True, excluded=excluded, readable=readable)
+    below = _next(connection, org, anchor_rank, above=False, excluded=excluded, readable=readable)
+    return below or "", anchor_rank
 
 
 def fill(low: str, high: str, count: int) -> list[str]:
-    """`count` ranks in ascending order inside the gap (`high` already limited, `rank.limit`): before the first rank the
-    heads before it, inside a gap the even spread of its midpoints (`agent_hub.boards.rank`); none of the form of a new
-    task's rank (`rank.clear`)."""
-    if not low:
-        found = [rank.before(high)]
-        while len(found) < count:
-            found.insert(0, rank.before(found[0]))
-        return rank.clear(found, high)
+    """`count` ranks in ascending order inside the gap (`high` already limited, `rank.limit`): the even spread of its
+    midpoints (`agent_hub.boards.rank`); none of the form of a new task's rank (`rank.clear`)."""
     return rank.clear(rank.spread(low, high, count), high)
+
+
+def _taken(connection: Connection, org: UUID, planned: Sequence[str], moved: Sequence[UUID]) -> list[str]:
+    """The planned ranks another task of the organization holds (one the mover cannot read, which did not bound the
+    gap)."""
+    found = connection.execute(
+        "SELECT rank FROM hub.task WHERE org_id = %s AND rank = ANY(%s::text[]) AND NOT (id = ANY(%s::uuid[]))",
+        (org, list(planned), list(moved)),
+    ).fetchall()
+    return [str(row[0]) for row in found]
 
 
 def _fits(ranks: Sequence[str]) -> bool:
@@ -200,20 +226,61 @@ def _run(
     return [(row[0], str(row[1])) for row in found]
 
 
+def salt(task: UUID) -> str:
+    """Three base-36 digits of the task's own ID (the last never `0`): what a move of a person appends to the midpoint
+    of its gap, so two tasks moved to the same place by readers of different workgroups take different ranks without
+    either move reading the other's task."""
+    digest = hashlib.sha256(task.bytes).digest()
+    return rank.DIGITS[digest[0] % rank.BASE] + rank.DIGITS[digest[1] % rank.BASE] + rank.DIGITS[1:][digest[2] % 35]
+
+
+def with_salt(planned: Sequence[str], top: str, moved: Sequence[UUID]) -> list[str]:
+    """`planned` (ascending, below `top`) with each rank followed by the `salt` of its task where the order stays."""
+    found: list[str] = []
+    for index, (value, task) in enumerate(zip(planned, moved, strict=True)):
+        upper = planned[index + 1] if index + 1 < len(planned) else top
+        candidate = value + salt(task)
+        kept = candidate < upper and len(candidate) <= rank.MAX and not rank.insert_form(candidate)
+        found.append(candidate if kept else value)
+    return found
+
+
 def plan(
-    connection: Connection, org: UUID, low: str, high: str | None, *, moved: Sequence[UUID], current: Sequence[str]
+    connection: Connection,
+    org: UUID,
+    low: str,
+    high: str | None,
+    *,
+    moved: Sequence[UUID],
+    current: Sequence[str],
+    salted: bool = False,
 ) -> Plan:
     """The ranks of `moved` (their `current` ranks beside them) in the gap `(low, high)` below `rank.limit`: the ranks
     of `fill` when they fit, else a spread with the neighbours (module docstring). A spread stays inside the band of
-    `low` - strictly between `rank.floor(low)` and `rank.ceiling(low)` -, so it never re-ranks a task that holds a rank
-    of a new task's form and never takes a task across one. A planned rank never equals the current rank of the same
-    task when neighbours change, so the move is a stored change of every task whose rank changes."""
+    `low` - strictly between `rank.floor(low)` and `rank.ceiling(low)` -, so it never re-ranks a task that holds a head
+    and never takes a task across one. A planned rank never equals the current rank of the same task when neighbours
+    change, so the move is a stored change of every task whose rank changes.
+
+    A move of a person (`salted`) read its gap over the tasks the person reads (`gap`) and appends each moved task's
+    `salt` to its midpoint: a task of another workgroup moved to the same place holds the midpoint itself or another
+    salt, so the rank answered depends on nothing the person cannot read. Only where a planned rank is held all the
+    same (three digits of two IDs alike) does the gap narrow below it (`_taken`). A spread reads every task of the
+    organization in its band: it keeps the order of all of them."""
     count = len(moved)
     top = rank.limit(low, high)
-    ranks = fill(low, top, count)
+
+    def placed(upper: str) -> list[str]:
+        found = fill(low, upper, count)
+        return with_salt(found, upper, moved) if salted else found
+
+    ranks = placed(top)
+    while _fits(ranks) and (taken := _taken(connection, org, ranks, moved)):
+        top = min(taken)
+        ranks = placed(top)
     if _fits(ranks):
         return Plan(ranks)
     floor, ceiling = rank.floor(low), rank.limit(low, None)
+    top = rank.limit(low, _next(connection, org, low, above=True, excluded=moved, readable=None))
     width = SPREAD_START
     while width <= SPREAD_MAX:
         below = _run(
@@ -347,11 +414,11 @@ def move_many(
             key=lambda row: tasks.index(row[0]),
         )
     ]
-    low, high = gap(connection, org, found, anchor.after, tasks)
+    low, high = gap(connection, org, found, anchor.after, tasks, readable=readable_workgroups(connection, org, user))
     if in_place(low, high, current):
         unchanged()
         return {"ranks": [{"task_id": str(task), "rank": old} for task, old in zip(tasks, current, strict=True)]}
-    planned = plan(connection, org, low, high, moved=tasks, current=current)
+    planned = plan(connection, org, low, high, moved=tasks, current=current, salted=True)
     actor = Actor("user", user)
     with concurrent():
         defer_uniqueness(connection)

@@ -212,12 +212,12 @@ def test_a_deadlock_of_a_move_answers_the_reason_of_what_it_names(
 
 
 def _exhausted(desk: Desk, owner: psycopg.Connection[Any]) -> None:
-    """The sequence of new ranks at its last value: one create still gets a rank, above every other; the next one is
-    `409 conflict` (`rank`) and stores nothing."""
+    """The organization's source one below its last head: one create still gets a rank, the last head, above every
+    other; the next one is `409 conflict` (`rank`) and stores nothing."""
     first = capture(desk)
-    owner.execute("SELECT setval('hub.task_rank_seq', %s, false)", (rank.INSERTS - rank.INSERT_STEP,))
+    owner.execute("UPDATE hub.task_counter SET rank_last = %s WHERE org_id = %s", (rank.HEADS - 2, desk.org))
     last = capture(desk)
-    assert rank_of(desk, last) == rank.inserted(rank.INSERTS - rank.INSERT_STEP)
+    assert rank_of(desk, last) == rank.head(rank.HEADS - 1)
     assert rank_of(desk, first) < rank_of(desk, last)
     before = desk.rows("SELECT count(*) FROM hub.task")
     assert refusal(_create(desk, None)()) == (409, "conflict", {"reason": "rank"})

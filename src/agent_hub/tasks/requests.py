@@ -98,7 +98,7 @@ def create(
         raise HubError("id_conflict")
     # neither topic nor parent: the triggers `task_tree` and `task_key_assign` take no lock on this insert, so it
     # needs none of `agent_hub.workitems.store.LOCK_ORDER` before its audit row; the trigger `task_rank_assign` takes
-    # the next value of the sequence `hub.task_rank_seq` and no lock (`agent_hub.boards.ranks`)
+    # its head on the row of its organization's task counter, which the insert locks already (`agent_hub.boards.rank`)
     with ranks.inserting():
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"

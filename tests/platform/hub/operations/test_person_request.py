@@ -320,8 +320,9 @@ def test_the_owner_and_the_person_watch_a_requested_task(ops: Ops, bound: None) 
 
 def _registration_takes_no_lock_of_the_ranks(ops: Ops) -> None:
     """ADR-906 section 3 (WM-05): the registration that captures a task takes no lock of the ranks (the trigger
-    `task_rank_assign` ranks the task from a sequence): it goes through while a move holds `RANK_LOCK`; and an insert of
-    the previous hub code after its audit row beside a waiting registration deadlocks nothing."""
+    `task_rank_assign` ranks the task on its organization's counter row): it goes through while a move holds
+    `RANK_LOCK`; and an insert of the previous hub code after its audit row beside a waiting registration deadlocks
+    nothing."""
     _asking, session = ops.session()
     with ops.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (906005, ops.desk.org))
@@ -357,9 +358,9 @@ def test_switched_off_a_registration_takes_no_lock_of_the_ranks(ops: Ops, bound:
 
 
 def test_a_registration_with_no_rank_left_is_a_conflict(ops: Ops, bound: None, owner: psycopg.Connection[Any]) -> None:
-    """The sequence of new ranks has none left: the registration is `409 conflict` (`rank`) and captures no task."""
+    """The organization has no head left: the registration is `409 conflict` (`rank`) and captures no task."""
     _asking, session = ops.session()
-    owner.execute("SELECT setval('hub.task_rank_seq', %s, false)", (rank.INSERTS,))
+    owner.execute("UPDATE hub.task_counter SET rank_last = %s WHERE org_id = %s", (rank.HEADS - 1, ops.desk.org))
     body, task = _body(ops, session, ops.scene.admin.id)
     answer = ops.register(body)
     assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "rank"}})

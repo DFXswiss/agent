@@ -146,7 +146,7 @@ def test_two_inserts_of_the_previous_code_take_two_ranks(desk: Desk) -> None:
             insert(connection)
 
     # the second insert waits for the first one's row of the task counter (`task_number`), never for a rank lock: each
-    # takes its own value of the sequence
+    # takes its own head on that row
     assert _race(desk, insert, other, event="") is None
     found = desk.rows("SELECT rank FROM hub.task WHERE org_id = %s", desk.org)
     assert len({row[0] for row in found}) == len(found) == 3

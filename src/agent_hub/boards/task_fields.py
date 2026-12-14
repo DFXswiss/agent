@@ -25,6 +25,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
+from agent_hub.attention.read import readable_workgroups
 from agent_hub.boards import ranks
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT
@@ -73,11 +74,14 @@ def settle(
     if found is None:
         raise _invalid()
     own = str(current[RANK])
-    low, high = ranks.gap(connection, task.org_id, found, anchor.after, [task.id])
+    readable = None if user is None else readable_workgroups(connection, task.org_id, user)
+    low, high = ranks.gap(connection, task.org_id, found, anchor.after, [task.id], readable=readable)
     if ranks.in_place(low, high, [own]):
         result[RANK] = own
         return result
-    planned = ranks.plan(connection, task.org_id, low, high, moved=[task.id], current=[own])
+    planned = ranks.plan(
+        connection, task.org_id, low, high, moved=[task.id], current=[own], salted=readable is not None
+    )
     if planned.neighbours:
         ranks.defer_uniqueness(connection)
         _PLAN.set(planned)

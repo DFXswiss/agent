@@ -369,7 +369,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("rank", T),
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
-    "task_counter": [("org_id", U), ("last", BI)],
+    # ... and the last head of its tasks, the source of the rank of a new task (ADR-906 section 3, migration
+    # 20261214072649_boards)
+    "task_counter": [("org_id", U), ("last", BI), ("rank_last", BI)],
     # the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)
     "task_combination": [
         ("task_id", U),
@@ -2494,12 +2496,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_key_assign",),
             ("task_level",),
             ("task_number",),
-            # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: a head, the rank of a new
-            # task from the sequence, the rank of every insert, the status a task stands in on a board; the value of a
-            # rank of a new task's form and the sequence moved above it when such a rank is written explicitly)
-            ("rank_advance",),
+            # the rank and the boards (ADR-906 section 3, migration 20261214072649_boards: the head of a value, the
+            # value of a head, the rank of every insert from its organization's source, the status a task stands in on
+            # a board)
             ("rank_head",),
-            ("rank_insert",),
             ("rank_value",),
             ("task_rank_assign",),
             ("board_status_key",),

@@ -1,8 +1,9 @@
 """MIG-01 for migration 20261214072649_boards (ADR-906 section 3; work package WM-05): it applies on the previous
-schema with data - tasks of two organizations, created at different times, in topics and without one. Every existing
-task gets a rank of eight characters, in the order of its creation within its organization, the migration writes no
-history row, and the trigger ranks every task inserted after it from the sequence - also by the previous code, which
-names no rank. An empty database starts the sequence at the first head."""
+schema with data - tasks of two organizations, created at different times, two in the same microsecond. Every existing
+task gets the head of its creation, one above the previous task of its organization where that is not later; each
+organization's source (`hub.task_counter.rank_last`) is its highest head; the migration writes no history row, and the
+trigger ranks every task inserted after it from its organization's source - also by the previous code, which names no
+rank. An empty database starts at the clock."""
 
 from __future__ import annotations
 
@@ -51,31 +52,52 @@ def test_the_migration_ranks_the_existing_tasks_by_creation(hub_db: HubDatabase,
         late = _task(writer, FIRST_ORG, 30)
         early = _task(writer, FIRST_ORG, 0)
         middle = _task(writer, FIRST_ORG, 10)
+        twin = _task(writer, FIRST_ORG, 10)  # created in the same microsecond as `middle`
         alone = _task(writer, SECOND_ORG, 20)
         history = writer.execute("SELECT count(*) FROM hub.row_history").fetchone()
     assert run_migrate(hub_db.migrate_env(), directory=_directory(tmp_path, "own", OWN))[1] == 0
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         ranked = dict(writer.execute("SELECT id, rank FROM hub.task").fetchall())
-        assert [ranked[task] for task in (early, middle, late)] == [rank.head(rank.STEP * n) for n in (1, 2, 3)]
-        assert ranked[alone] == rank.head(rank.STEP)
+        first, second = sorted((middle, twin), key=str)
+        assert [ranked[task] for task in (early, first, second, late)] == [
+            rank.head(_micros(0)),
+            rank.head(_micros(10)),
+            rank.head(_micros(10) + 1),  # one above the previous head of its organization
+            rank.head(_micros(30)),
+        ]
+        assert ranked[alone] == rank.head(_micros(20))  # another organization: its own source
+        assert writer.execute("SELECT org_id, rank_last FROM hub.task_counter ORDER BY rank_last").fetchall() == [
+            (SECOND_ORG, _micros(20)),
+            (FIRST_ORG, _micros(30)),
+        ]
         assert writer.execute("SELECT count(*) FROM hub.row_history").fetchone() == history
-        # the previous code inserts without a rank: the trigger gives it the next value of the sequence, which starts
-        # above the largest organization's last head - every organization's new task stands after its last one
+        # the previous code inserts without a rank: the trigger gives it the head of the moment of its insert, above
+        # its organization's last head - every organization's new task stands after its last one
         added = _task(writer, FIRST_ORG, 40)
-        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (added,)).fetchone() == (
-            rank.head(4 * rank.STEP),
-        )
         other = _task(writer, SECOND_ORG, 50)
-        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (other,)).fetchone() == (
-            rank.inserted(4 * rank.STEP + rank.INSERT_STEP),
-        )
+        for task, org in ((added, FIRST_ORG), (other, SECOND_ORG)):
+            (found,) = writer.execute("SELECT rank FROM hub.task WHERE id = %s", (task,)).fetchone() or ("",)
+            assert all(found > value for value in ranked.values())
+            assert writer.execute("SELECT rank_last FROM hub.task_counter WHERE org_id = %s", (org,)).fetchone() == (
+                rank.number(str(found)),
+            )
         assert writer.execute("SELECT count(*) FROM hub.board").fetchone() == (0,)
     # the migrations after it apply as well
     assert run_migrate(hub_db.migrate_env())[1] == 0
 
 
-def test_an_empty_database_starts_at_the_first_head(hub_db: HubDatabase) -> None:
+def _micros(seconds: int) -> int:
+    return int((AT + timedelta(seconds=seconds)).timestamp()) * 1_000_000
+
+
+def test_an_empty_database_starts_at_the_clock(hub_db: HubDatabase) -> None:
     assert run_migrate(hub_db.migrate_env())[1] == 0
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
+        (before,) = writer.execute(
+            "SELECT floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
+        ).fetchone() or (0,)
         first = _task(writer, FIRST_ORG, 0)
-        assert writer.execute("SELECT rank FROM hub.task WHERE id = %s", (first,)).fetchone() == (rank.head(rank.STEP),)
+        (found,) = writer.execute("SELECT rank FROM hub.task WHERE id = %s", (first,)).fetchone() or ("",)
+        value = rank.number(str(found))
+        assert value is not None
+        assert value >= before

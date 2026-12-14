@@ -8,17 +8,19 @@
 --
 -- `task.rank` is the position of a task in the one order of its organization (`agent_hub.boards.rank`): unique per
 -- organization, compared byte by byte (collation "C"), at most 40 characters and never ending in `0`, so a rank
--- between any two always exists. The migration ranks the existing tasks of each organization by creation (`created_at`,
--- then `id`) with ranks of eight characters spaced evenly (`hub.rank_head`), so every list that orders by rank starts
--- in the order of creation. From then on the trigger `task_rank_assign` ranks every new task, whoever inserts it - this
--- release, the previous hub code during a rollout and after a rollback - and whatever the feature switch says (ADR-906
--- section 12, invariants 6 and 10), with the next value of the sequence `hub.task_rank_seq` (`hub.rank_insert`): above
--- every rank of that form taken or stored before it (an explicit one - a restore - moves the sequence above it,
--- `hub.rank_advance`), never taken twice, and without a lock, so an insert waits for no other writer. A move takes the
--- organization's advisory lock of its ranks (`agent_hub.boards.ranks.RANK_LOCK`) and never a rank at or above the next
--- rank of a new task's form above its gap (`agent_hub.boards.rank.limit`). The uniqueness is the constraint `task_rank_unique`,
--- deferrable and checked at the end of every statement, so a move that spreads the ranks of neighbours
--- (`agent_hub.boards.ranks`) defers it to its commit.
+-- between any two always exists. A new task's rank is a head (`hub.rank_head`): the moment of its insert in
+-- microseconds since 1970 as ten base-36 digits and `i`, raised to one above its organization's last head where the
+-- clock has not passed it. The source is the organization's own row `hub.task_counter.rank_last` - no rank tells of
+-- another organization, and a head is a time, never a count of the tasks of other workgroups (ADR-906 section 12,
+-- invariant 2). The migration gives every existing task the head of its `created_at` the same way and sets each
+-- organization's source to its highest head. From then on the trigger `task_rank_assign` ranks every new task, whoever
+-- inserts it - this release, the previous hub code during a rollout and after a rollback - and whatever the feature
+-- switch says (invariants 6 and 10), on the counter row the insert holds already (`task_number`, which fires first); a
+-- head written from outside - a restore, an explicit rank - raises the source to it. A move takes the organization's
+-- advisory lock of its ranks (`agent_hub.boards.ranks.RANK_LOCK`) and never a rank at or above the next head above its
+-- gap (`agent_hub.boards.rank.limit`). The uniqueness is the constraint `task_rank_unique`, deferrable and checked at
+-- the end of every statement, so a move that spreads the ranks of neighbours (`agent_hub.boards.ranks`) defers it to
+-- its commit.
 --
 -- Cost: the ADD COLUMN takes the ACCESS EXCLUSIVE lock of `hub.task` for the rest of this migration's transaction (no
 -- read or write of a task until its commit), the one UPDATE writes a new version of every task row, then SET NOT NULL
@@ -48,8 +50,11 @@ DECLARE
   result text := '';
   rest bigint := n;
 BEGIN
-  -- the rank of the head `n` (`agent_hub.boards.rank.head`): seven base-36 digits and the digit `i`
-  FOR i IN 1..7 LOOP
+  -- the head of `n` (`agent_hub.boards.rank.head`): ten base-36 digits and the digit `i`; from 36^10 on no head is left
+  IF n < 0 OR n >= 3656158440062976 THEN
+    RAISE EXCEPTION 'no rank left for a new task' USING ERRCODE = 'check_violation', CONSTRAINT = 'task_rank_exhausted';
+  END IF;
+  FOR i IN 1..10 LOOP
     result := substr(digits, (rest % 36)::int + 1, 1) || result;
     rest := rest / 36;
   END LOOP;
@@ -59,98 +64,83 @@ $$;
 REVOKE ALL ON FUNCTION hub.rank_head(bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION hub.rank_head(bigint) TO {writer};
 
-CREATE FUNCTION hub.rank_insert(n bigint) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+CREATE FUNCTION hub.rank_value(r text) RETURNS bigint LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE
+  digits constant text := '0123456789abcdefghijklmnopqrstuvwxyz';
+  total bigint := 0;
+  digit int;
 BEGIN
-  -- the rank of a new task from the value `n` of `hub.task_rank_seq` (`agent_hub.boards.rank.inserted`): the head of
-  -- `n`, behind `zzzzzzzz` once per 36^7 values it passes; five such tiers, then no rank is left
-  IF n < 0 OR n >= 5 * 78364164096 THEN
-    RAISE EXCEPTION 'no rank left for a new task' USING ERRCODE = 'check_violation', CONSTRAINT = 'task_rank_exhausted';
+  -- the value whose head `r` is, NULL for a rank of any other form - the twin of `agent_hub.boards.rank.number`
+  IF r IS NULL OR length(r) <> 11 OR right(r, 1) <> 'i' THEN
+    RETURN NULL;
   END IF;
-  RETURN repeat('zzzzzzzz', (n / 78364164096)::int) || hub.rank_head(n % 78364164096);
+  FOR i IN 1..10 LOOP
+    digit := strpos(digits, substr(r, i, 1)) - 1;
+    IF digit < 0 THEN
+      RETURN NULL;
+    END IF;
+    total := total * 36 + digit;
+  END LOOP;
+  RETURN total;
 END
 $$;
-REVOKE ALL ON FUNCTION hub.rank_insert(bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION hub.rank_insert(bigint) TO {writer};
+REVOKE ALL ON FUNCTION hub.rank_value(text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub.rank_value(text) TO {writer};
 
--- the values of new ranks, one per insert of a task of any organization (`agent_hub.boards.rank.INSERT_STEP` apart);
--- a value is taken without a lock and never twice, so an insert waits for nothing
-CREATE SEQUENCE hub.task_rank_seq AS bigint INCREMENT BY 36 MINVALUE 1 NO CYCLE;
-REVOKE ALL ON SEQUENCE hub.task_rank_seq FROM PUBLIC;
-GRANT USAGE, SELECT ON SEQUENCE hub.task_rank_seq TO {writer};
+-- the last head of each organization, on the row of its task counter: the one source of the ranks of its new tasks,
+-- exported and restored with the organization (`agent_hub.backup`)
+ALTER TABLE hub.task_counter ADD COLUMN rank_last bigint NULL;
 
 ALTER TABLE hub.task ADD COLUMN rank text COLLATE "C" NULL;
-UPDATE hub.task t SET rank = hub.rank_head(ranked.n * 1296)
-FROM (SELECT id, row_number() OVER (PARTITION BY org_id ORDER BY created_at, id) AS n FROM hub.task) ranked
-WHERE ranked.id = t.id;
--- the first new rank lies above every rank the migration gave (the largest organization's last head)
-SELECT setval(
-  'hub.task_rank_seq',
-  (SELECT COALESCE(max(n), 0) * 1296 + 1296 FROM (SELECT count(*) AS n FROM hub.task GROUP BY org_id) counted),
-  false
-);
+-- every existing task its head: the moment of its creation in microseconds, raised to one above the previous task of
+-- its organization (by `created_at`, then `id`) where that is not later - v(i) = max(at(i), v(i - 1) + 1), computed as
+-- n(i) + max over j <= i of (at(j) - n(j))
+WITH timed AS (
+  SELECT id, org_id, floor(extract(epoch FROM created_at) * 1000000)::bigint AS at,
+         row_number() OVER (PARTITION BY org_id ORDER BY created_at, id) AS n
+    FROM hub.task
+), raised AS (
+  SELECT id, n + max(at - n) OVER (PARTITION BY org_id ORDER BY n ROWS UNBOUNDED PRECEDING) AS value FROM timed
+)
+UPDATE hub.task t SET rank = hub.rank_head(raised.value) FROM raised WHERE raised.id = t.id;
+-- each organization's source above its highest head
+INSERT INTO hub.task_counter AS counter (org_id, last, rank_last)
+  SELECT org_id, coalesce(max(number), 0), max(hub.rank_value(rank)) FROM hub.task GROUP BY org_id
+  ON CONFLICT (org_id) DO UPDATE SET rank_last = excluded.rank_last;
 ALTER TABLE hub.task ALTER COLUMN rank SET NOT NULL;
 ALTER TABLE hub.task ADD CONSTRAINT task_rank_form CHECK (rank ~ '^[0-9a-z]{{0,39}}[1-9a-z]$');
 ALTER TABLE hub.task ADD CONSTRAINT task_rank_unique UNIQUE (org_id, rank) DEFERRABLE INITIALLY IMMEDIATE;
 CREATE INDEX task_topic_rank ON hub.task (topic_id, rank) WHERE topic_id IS NOT NULL;
 CREATE INDEX task_wg_rank ON hub.task (wg_id, rank);
 
-CREATE FUNCTION hub.rank_value(r text) RETURNS bigint LANGUAGE plpgsql IMMUTABLE AS $$
-DECLARE
-  digits constant text := '0123456789abcdefghijklmnopqrstuvwxyz';
-  tier int;
-  found bigint := 0;
-  digit int;
-BEGIN
-  -- the value of the sequence whose rank `r` is (`hub.rank_insert`), NULL for a rank of any other form - the twin of
-  -- `agent_hub.boards.rank.number`
-  IF r IS NULL OR length(r) % 8 <> 0 OR length(r) > 40 OR right(r, 1) <> 'i' THEN
-    RETURN NULL;
-  END IF;
-  tier := length(r) / 8 - 1;
-  IF left(r, 8 * tier) <> repeat('z', 8 * tier) THEN
-    RETURN NULL;
-  END IF;
-  FOR i IN 1..7 LOOP
-    digit := strpos(digits, substr(r, 8 * tier + i, 1)) - 1;
-    IF digit < 0 THEN
-      RETURN NULL;
-    END IF;
-    found := found * 36 + digit;
-  END LOOP;
-  RETURN tier * 78364164096 + found;
-END
-$$;
-REVOKE ALL ON FUNCTION hub.rank_value(text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION hub.rank_value(text) TO {writer};
-
-CREATE FUNCTION hub.rank_advance(n bigint) RETURNS void LANGUAGE plpgsql AS $$
-BEGIN
-  -- move the sequence above the value `n` of a rank of a new task's form written from outside (a restore, an explicit
-  -- rank), so the next new task takes a greater rank; the advisory lock 906006 keeps two such writers from setting it
-  -- back, a nextval meanwhile only takes a value below
-  IF n IS NULL THEN
-    RETURN;
-  END IF;
-  PERFORM pg_advisory_xact_lock(906006);
-  IF n + 36 > (SELECT CASE WHEN is_called THEN last_value + 36 ELSE last_value END FROM hub.task_rank_seq) THEN
-    PERFORM setval('hub.task_rank_seq', n + 36, false);
-  END IF;
-END
-$$;
-REVOKE ALL ON FUNCTION hub.rank_advance(bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION hub.rank_advance(bigint) TO {writer};
-GRANT UPDATE ON SEQUENCE hub.task_rank_seq TO {writer};
-
 CREATE FUNCTION hub.task_rank_assign() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  prior bigint;
+  head bigint;
 BEGIN
   IF TG_OP = 'INSERT' AND NEW.rank IS NULL THEN
-    -- the next value of the sequence: no lock, no read of other tasks; a move never takes a rank of this form and
-    -- never one at or above the next rank of this form above its gap (`agent_hub.boards.rank.limit`), so the new task
-    -- stands after every task that stood before it when it took its value
-    NEW.rank := hub.rank_insert(nextval('hub.task_rank_seq'));
+    -- the head of the moment of the insert, one above the organization's last where the clock has not passed it, read
+    -- and written on the row of its task counter, which `task_number` (it fires first) holds already for every insert
+    -- of the hub; no other lock, no read of other tasks. A move never takes a head and never a rank at or above the next
+    -- head above its gap (`agent_hub.boards.rank.limit`), so the new task stands after every task that stood before it
+    -- when it took its value.
+    -- (a task inserted with its own number has no counter row yet: one is made with that number as the last)
+    INSERT INTO hub.task_counter (org_id, last) VALUES (NEW.org_id, greatest(coalesce(NEW.number, 1), 1))
+      ON CONFLICT (org_id) DO NOTHING;
+    SELECT rank_last INTO prior FROM hub.task_counter WHERE org_id = NEW.org_id FOR UPDATE;
+    IF prior >= 3656158440062975 THEN
+      RAISE EXCEPTION 'no rank left for a new task' USING ERRCODE = 'check_violation', CONSTRAINT = 'task_rank_exhausted';
+    END IF;
+    head := greatest(coalesce(prior + 1, 0), floor(extract(epoch FROM clock_timestamp()) * 1000000)::bigint);
+    UPDATE hub.task_counter SET rank_last = head WHERE org_id = NEW.org_id;
+    NEW.rank := hub.rank_head(head);
   ELSE
-    -- a rank of a new task's form written from outside: the sequence moves above it (a move never writes one)
-    PERFORM hub.rank_advance(hub.rank_value(NEW.rank));
+    -- a head written from outside (a restore, an explicit rank): the organization's last head rises to it, so the next
+    -- new task stands after it (a move never writes a head)
+    head := hub.rank_value(NEW.rank);
+    IF head IS NOT NULL THEN
+      UPDATE hub.task_counter SET rank_last = greatest(coalesce(rank_last, -1), head) WHERE org_id = NEW.org_id;
+    END IF;
   END IF;
   RETURN NEW;
 END

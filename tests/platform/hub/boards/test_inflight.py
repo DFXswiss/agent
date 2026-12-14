@@ -1,7 +1,7 @@
 """U-HUB-boards (ADR-906 section 3, "The rank"; work package WM-05): moves and spreads beside creates that have taken
 their rank and not committed yet.
 
-The rule: every rank of a new task's form (`agent_hub.boards.rank.inserted` of any value) is a fixed boundary no move
+The rule: every head (`agent_hub.boards.rank.head` of any value) is a fixed boundary no move
 and no spread crosses. A moved task takes a rank right after its lower neighbour and below the next rank of that form
 above it (`agent_hub.boards.rank.limit`); a spread re-ranks only moved tasks strictly between two neighbouring ranks of
 that form. So a new task - committed or still in flight - stands after every task that stood before it when it took
@@ -90,7 +90,7 @@ def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> Non
     head = rank_of(desk, base)
     with desk.hub.pool.connection() as connection, connection.transaction():
         for index, task in enumerate(packed, 1):  # ranks of 40 characters next to each other: no midpoint fits
-            connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (head + "x" * 31 + str(index), task))
+            connection.execute("UPDATE hub.task SET rank = %s WHERE id = %s", (head + "x" * 28 + str(index), task))
     assert _ordered(desk)[-9:] == [base, *packed, mover, upper]
     fixed = {task: rank_of(desk, task) for task in (lower, base, upper)}
     with ExitStack() as stack:
@@ -108,7 +108,7 @@ def test_a_spread_of_the_tail_stays_before_a_create_in_flight(desk: Desk) -> Non
 
 
 class Model:
-    """The rule as a model: bands keyed by the value of the sequence of their lower boundary (-1 before the first),
+    """The rule as a model: bands keyed by the value of the head of their lower boundary (-1 before the first),
     each the list of its tasks in order - a created task opens the band of its value, a moved task joins its lower
     neighbour's band right after it; the order is the bands by key, each in its list."""
 

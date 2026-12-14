@@ -90,7 +90,7 @@ LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy
    start of keys;
 2b. `RANK_LOCK` of the task's organization (`agent_hub.boards.ranks`, ADR-906 section 3) - only for a move: a write of
    `rank` and a move of many tasks (`POST /v1/tasks/rank`, before the rows it moves); no insert takes it (the trigger
-   `task_rank_assign` ranks a new task from the sequence `hub.task_rank_seq`, which needs no lock);
+   `task_rank_assign` ranks a new task on its organization's task counter row, which the insert locks already);
 3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
    a task, `scope_head` rows; then the rows of tasks (`FOR UPDATE`, the task first, the sub-tasks the trigger
    `task_subtask_topic` moves after it);
