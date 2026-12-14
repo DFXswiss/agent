@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { leastFreeFirst, overviewCounts, rowAction, rowState } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
-import { account, answer, factor, figure, headline, iso, part, ranked, section, variant } from './answer';
+import { account, answer, entry, factor, figure, headline, iso, part, ranked, section, variant } from './answer';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 
@@ -64,6 +64,9 @@ function page() {
       figure: figure(50, true, NOW + 3600_000),
       factors: [factor('five_hour', 50, NOW + 3600_000, 50)],
     }),
+    // a token file no device has read, not readable, as the hub sends it (`file_row`): no reading, no figure, its part
+    // "unmeasured"; its row is the browser's (`operatorRow`): it asks for a login by its status, without a need
+    account('operator:file', { source: 'operator', state: 'usable', entry: entry('file', { readable: false }) }),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
   ];
@@ -72,8 +75,8 @@ function page() {
     subs
       .filter((found) => found.category !== 'view')
       .map((found) =>
-        found.key === 'refused'
-          ? part('refused', null, 'unmeasured')
+        found.key === 'refused' || found.key === 'operator:file'
+          ? part(String(found.key), null, 'unmeasured')
           : found.key === 'renewed'
             ? part('renewed', 50)
             : part(String(found.key), 10),
@@ -106,6 +109,7 @@ describe('the rows of the overview', () => {
       'checked',
       'asking',
       'broken',
+      'operator:file',
       'new',
       'refused',
       'renewed',
@@ -132,6 +136,9 @@ describe('the rows of the overview', () => {
     expect(state('renewed')).toBe('usable');
     expect(state('windows')).toBe('no-data');
     expect(state('new')).toBe('not-measured');
+    // a token file no device has read asks for a login by its status (no need, no figure): before the branch of
+    // `asksOwner` it said "not measured yet"
+    expect(state('operator:file')).toBe('needs');
   });
 
   it('offer the login a subscription asks for: of a record only, a check where the provider asks for one', () => {
@@ -153,11 +160,11 @@ describe('the figures of the overview', () => {
   it("are the hub's totals of DFX Workspace, the listed subscriptions and who asks the owner to act", () => {
     const { found, variant: general } = page();
     const counts = overviewCounts(found, general);
-    expect(counts.all).toBe(11);
+    expect(counts.all).toBe(12);
     expect(counts.workspace).toMatchObject({ counted: 6, usable: 2, headline: { freePercent: 41.5 } });
     // one only to look at is listed; the one the browser has not listed yet is not counted
     expect(counts.view).toBe(1);
-    expect(counts.asking).toBe(3);
+    expect(counts.asking).toBe(4);
   });
 
   it('has neither a total nor a count without the sections', () => {

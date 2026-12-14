@@ -1658,29 +1658,45 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
 
   it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
     const t = await needWorld();
-    summary(
-      t,
-      answer(
-        NOW,
-        variant(NOW, [
-          sub('operator:night-file', {
-            source: 'operator',
-            measured_at: iso(NOW - 30 * H),
-            unreadable: true,
-            entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
-          }),
-        ]),
-      ),
-    );
+    // as the hub sends them (`file_row`, `subscription`, `totals`): a file read 30 hours ago that was not readable (its
+    // reading unreadable, no figure, its part "unreadable"), and one no device has read yet (no reading, no figure, its
+    // part "unmeasured"); both in the state `usable`, which the hub counts as usable
+    const files = [
+      sub('operator:night-file', {
+        source: 'operator',
+        measured_at: iso(NOW - 30 * H),
+        unreadable: true,
+        state: 'usable',
+        entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
+      }),
+      sub('operator:new-file', {
+        source: 'operator',
+        state: 'usable',
+        entry: entry('new-file', { readable: false }),
+      }),
+    ];
+    const parts = [part('operator:night-file', null, 'unreadable'), part('operator:new-file', null, 'unmeasured')];
+    const counts = { counted: 2, unreadable: 1, usable: 2 };
+    summary(t, answer(NOW, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
     await operator(t);
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     const acting = await screen.findByTestId('subscriptions.acting.list');
-    // the figure "Action needed" counts it, so it stands in the open; the operator replaces a token file on the device
-    // (`rowAction`), so its row has no button
-    const file = acting.querySelector<HTMLElement>('[data-key="operator:night-file"]')!;
-    expect(file).not.toBeNull();
-    expect(within(file).queryByTestId('subscriptions.row.login')).toBeNull();
-    expect(screen.getByTestId('subscriptions.overview.figure.asking')).not.toHaveTextContent(/Action needed0$/);
+    // the figure "Action needed" counts them, so they stand in the open; the operator replaces a token file on the
+    // device (`rowAction`), so their rows have no button
+    const file = (label: string) => acting.querySelector<HTMLElement>(`[data-key="operator:${label}"]`)!;
+    for (const label of ['night-file', 'new-file']) {
+      expect(file(label)).not.toBeNull();
+      expect(file(label)).toHaveAttribute('data-status', 'login_needed');
+      expect(within(file(label)).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
+      expect(within(file(label)).queryByTestId('subscriptions.row.login')).toBeNull();
+    }
+    // the one read: in place of the time the cause of its need (the browser's, from the hub's `readable`)
+    expect(within(file('night-file')).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^the provider does not show the quota$/,
+    );
+    // the one never read has no need, so nothing stands there
+    expect(within(file('new-file')).getByTestId('subscriptions.row.when')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent(/Action needed2$/);
   });
 
   it('lists the subscriptions that ask their owner for "Needs your decision", token files of the summary too', async () => {
