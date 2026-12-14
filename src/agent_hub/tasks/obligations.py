@@ -51,10 +51,12 @@ those of the hub - and the steps:
   and no fix pull request merged yet;
 - `met`: both reviews are there and, when Review 2 found a defect, a fix pull request merged (`fixed`).
 
-A fix pull request is a later pull request of the same task that merged after the obligation opened: a link of the
-task, or a core pull request of the same repository into the same base whose task links name the task; the task's
-pull requests target the base branch (CONTRIBUTING.md). The obligation closes (`met`) only in that state; it is never
-removed.
+A fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen
+(`defect_at`, the first `facts` step with `review2` `defects`), whenever it was opened: a link of the task merged after
+it (`outcome_at`), or a core pull request of the same repository into the same base whose task links name the task,
+merged after it (`merged_at`). A pull request that merged before the defect was known fixes nothing. The base of a
+link is repository data that stays on the device; the task's pull requests target the base branch (CONTRIBUTING.md).
+The obligation closes (`met`) only in that state; it is never removed.
 
 **The task** (`open_for`, `waits_for_facts`): a task with an obligation that is not `met`, or with a merged link that
 waits for its facts, is not done - the system does not book it as completed (`completion.complete_if_done`, waiting
@@ -182,6 +184,9 @@ class Obligation:
     instructed: bool
     met: bool
     seq: int
+    defect_at: datetime | None = None
+    """When a Review 2 defect was first seen (the first `facts` step with `review2` `defects`): a fix pull request
+    merged after it (module docstring, "State")."""
 
     @property
     def facts(self) -> Facts:
@@ -215,7 +220,7 @@ _BY_LINK = "o.wg_id = %s AND ((o.epoch = %s AND o.tag = %s) OR " + _LINKED.forma
 
 def _steps(connection: Connection, obligation: UUID) -> list[tuple[Any, ...]]:
     return connection.execute(
-        "SELECT seq, kind, source, review1, review2, epoch, tag, number FROM hub.merge_obligation_step"
+        "SELECT seq, kind, source, review1, review2, epoch, tag, number, at FROM hub.merge_obligation_step"
         " WHERE obligation_id = %s ORDER BY seq",
         (obligation,),
     ).fetchall()
@@ -231,6 +236,7 @@ def _built(connection: Connection, row: Sequence[Any]) -> Obligation:
     if fixed is not None:
         fix = int(fixed[7]) if fixed[6] is None else (int(fixed[5]), str(fixed[6]))
     linked = next(((int(step[5]), str(step[6])) for step in steps if step[1] == "linked"), None)
+    defect_at = next((step[8] for step in steps if step[1] == "facts" and step[4] == "defects"), None)
     return Obligation(
         id=cast(UUID, row[0]),
         org_id=row[1],
@@ -241,11 +247,12 @@ def _built(connection: Connection, row: Sequence[Any]) -> Obligation:
         opened_at=row[8],
         device=device[-1] if device else None,
         hub=hub[-1] if hub else None,
-        defect_seen=any(found.review2 == "defects" for _source, found in facts),
+        defect_seen=defect_at is not None,
         fix=fix,
         instructed=any(step[1] == "instructed" for step in steps),
         met=any(step[1] == "met" for step in steps),
         seq=int(steps[-1][0]) if steps else 0,
+        defect_at=defect_at,
     )
 
 
@@ -496,30 +503,32 @@ def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligatio
 
 _FIX = (
     "SELECT epoch, tag FROM hub.pr_link WHERE task_id = %s AND session_id IS NOT NULL AND outcome = 'merged'"
-    " AND created_at > %s AND NOT (wg_id = %s AND epoch = %s AND tag = %s) ORDER BY outcome_at, epoch, tag LIMIT 1"
+    " AND outcome_at > %s AND NOT (wg_id = %s AND epoch = %s AND tag = %s) ORDER BY outcome_at, epoch, tag LIMIT 1"
 )
-"""A fix pull request of an obligation: a later link of the same task that merged (module docstring)."""
+"""A fix pull request of an obligation: another link of the same task whose merge (`outcome_at`) came after the Review 2
+defect was first seen (`Obligation.defect_at`; module docstring, "State"), whenever it was opened."""
 _CORE_FIX = (
     "SELECT p.number FROM hub.core_pull p JOIN hub.core_pull o ON o.repo_id = p.repo_id AND o.number = %s"
     " WHERE p.repo_id = %s AND p.number <> o.number AND p.state = 'merged' AND p.base = o.base AND p.merged_at > %s"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_task l WHERE l.repo_id = p.repo_id AND l.number = p.number"
     " AND l.task_id = %s) ORDER BY p.merged_at, p.number LIMIT 1"
 )
-"""A fix pull request of an obligation of a core pull request: a later core pull request of the same repository into
-the same base whose task links name the task (module docstring)."""
+"""A fix pull request of an obligation of a core pull request: another core pull request of the same repository into
+the same base whose task links name the task and whose merge (`merged_at`) came after the defect was first seen."""
 
 
 def _fix_of(connection: Connection, obligation: Obligation) -> dict[str, Any] | None:
-    link = obligation.link
+    """The fix pull request of an obligation in the state `fix` (module docstring, "State"), None without one; in that
+    state a defect was seen, so `defect_at` is set."""
+    seen, link = cast(datetime, obligation.defect_at), obligation.link
     found = connection.execute(
-        _FIX,
-        (obligation.task_id, obligation.opened_at, obligation.wg_id, *(link if link is not None else (0, ""))),
+        _FIX, (obligation.task_id, seen, obligation.wg_id, *(link if link is not None else (0, "")))
     ).fetchone()
     if found is not None:
         return {"epoch": int(found[0]), "tag": str(found[1])}
     if obligation.pull is not None:
         repo_id, number = obligation.pull
-        core = connection.execute(_CORE_FIX, (number, repo_id, obligation.opened_at, obligation.task_id)).fetchone()
+        core = connection.execute(_CORE_FIX, (number, repo_id, seen, obligation.task_id)).fetchone()
         if core is not None:
             return {"number": int(core[0])}
     return None

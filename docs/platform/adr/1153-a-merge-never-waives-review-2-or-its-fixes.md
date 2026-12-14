@@ -63,8 +63,10 @@ Why they passed:
    The model of Review 2 and a later Markdown-only change are known only to the device's facts, which decide the state once a device reports them.
    A device's `waived` (the word of an older runner for an opener of `one_review_authors`) counts as no Review 2.
    A device's report names a merged pull request of a core repository in the clear (`pull`, only for the repositories the hub's answer names in `core_repos`), so the link joins the obligation of that pull request and one merge has one obligation.
-   For such an obligation, the fix pull request is a later core pull request of the same task into the same base that merged.
-   Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, a later pull request of the same task merged.
+   Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, the fix pull request merged.
+   The fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen (the first facts with `review2` `defects`), whenever it was opened; a pull request that merged before the defect was known fixes nothing.
+   For a link that is its merge time at GitHub (`outcome_at`); the base of a link is repository data that stays on the device, and the task's pull requests target the base branch.
+   For an obligation of a core pull request it is a core pull request of the same task into the same base, by its `merged_at`.
    The obligation and every change of it are append-only rows (E-66); nothing is removed.
 5. **The instruction.**
    The hub's answer orders the instruction and names the session it goes to (`session_id`: the task's newest main session on the reporting device).

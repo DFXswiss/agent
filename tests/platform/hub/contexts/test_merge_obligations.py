@@ -144,6 +144,50 @@ def test_a_review_2_defect_needs_a_merged_fix_pull_request_of_the_task(checkpoin
     assert steps(checkpoints)[2][4] == OTHER
 
 
+THIRD = "B" * 42 + "A"
+BEFORE = "2026-11-20T00:00:00.000Z"
+"""A merge at GitHub before the hub's clock of the tests: before any defect was seen."""
+
+
+def test_only_a_merge_after_the_defect_was_seen_is_its_fix(checkpoints: Checkpoints) -> None:
+    """A pull request of the task that merged while the obligation still waited for its reviews fixes nothing: the
+    defect was not known yet. A pull request that merges after the defect was first seen is the fix."""
+    _task, session = checkpoints.outbox.session()
+    for tag in (TAG, OTHER, THIRD):
+        assert link(checkpoints, session, tag=tag)[0] == 200
+    assert obligation(report(checkpoints, merged(session, review2="missing"))[1])["state"] == "review"
+    report(checkpoints, item(session, tag=OTHER, at=BEFORE))  # an unrelated merge while Review 2 was owed
+    assert obligation(report(checkpoints, merged(session, review2="defects"))[1])["state"] == "fix"
+    report(checkpoints, merged(session, tag=THIRD))
+    first = next(entry for entry in listed(checkpoints) if entry["tag"] == TAG)
+    assert (first["obligation"]["state"], first["obligation"]["fix"]) == ("met", {"epoch": 1, "tag": THIRD})
+
+
+def test_a_fix_opened_before_the_first_report_counts_once_it_merges_after_the_defect(checkpoints: Checkpoints) -> None:
+    """The fix pull request was opened between the merge and the first report of the merge: it counts, since its merge
+    comes after the defect was seen."""
+    _task, session = checkpoints.outbox.session()
+    assert link(checkpoints, session)[0] == 200
+    assert link(checkpoints, session, tag=OTHER)[0] == 200  # opened before the obligation
+    assert obligation(report(checkpoints, merged(session, review2="defects"))[1])["state"] == "fix"
+    report(checkpoints, merged(session, tag=OTHER))
+    first = next(entry for entry in listed(checkpoints) if entry["tag"] == TAG)
+    assert (first["obligation"]["state"], first["obligation"]["fix"]) == ("met", {"epoch": 1, "tag": OTHER})
+
+
+def test_a_core_pull_request_merged_before_the_defect_was_seen_is_no_fix(checkpoints: Checkpoints) -> None:
+    task, _session = checkpoints.outbox.session()
+    repo = core_repo(checkpoints, task)
+    core_pull(checkpoints, repo, 11)  # merged first, into the same base
+    core_task(checkpoints, repo, 11, task)
+    core_pull(checkpoints, repo, 7, review2=FOUND)
+    core_task(checkpoints, repo, 7, task)
+    assert sweep(checkpoints) == 1
+    [found] = owed_of(checkpoints, task)
+    assert (found.state, found.fix) == ("fix", None)
+    assert found.defect_at is not None
+
+
 @pytest.mark.parametrize(
     ("review1", "review2", "state"),
     [
@@ -170,13 +214,13 @@ def test_an_older_device_without_facts_opens_nothing_and_an_open_obligation_keep
     assert link(checkpoints, session)[0] == 200
     assert link(checkpoints, session, tag=OTHER)[0] == 200
     idle(checkpoints, task, session)
-    assert "obligation" not in report(checkpoints, item(session, tag=OTHER))[1]["items"][0]
+    assert "obligation" not in report(checkpoints, item(session, tag=OTHER, at=BEFORE))[1]["items"][0]
     owed = obligation(report(checkpoints, merged(session, review2="missing"))[1])
     # a report without facts (a read that did not happen) changes nothing; an instruction of another obligation either
     found = report(checkpoints, {**item(session), "instructed": OTHER_ID})[1]
     assert obligation(found) == owed
     assert [row[1] for row in steps(checkpoints)] == ["facts"]
-    # a fix merged before the obligation opened is no fix of it
+    # a pull request merged before the defect was seen is no fix of it
     assert obligation(report(checkpoints, merged(session, review2="defects"))[1])["state"] == "fix"
 
 
