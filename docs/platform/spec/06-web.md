@@ -478,6 +478,7 @@ States and steps (`04-crypto.md` §5.1–§5.3):
   - Calls: `POST /v1/orgs/{org}/log` (`accept`) or `POST /v1/orgs` (genesis for platform invites, §3.1.1)
 - State: `done`
   - UI: navigate to `/o/:org` with the first-task composer (§4); after an org invitation the header shows "You are now a member of <org>" until closed (KOR-36)
+  - UI while the feature `start_net_free` is on: `/o/:org` is the start page of net free, which has no composer; "New task" of each workgroup page holds it (§4.0 "Start page of net free", §5.1, ADR-1189 §5)
   - Calls: –
 - State: `missing`
   - UI: no code in this tab (reloaded after the code left the address): "The invitation link is no longer in this tab … Nothing was joined.
@@ -1608,8 +1609,10 @@ While that feature is on, the pages around it also keep what the start page offe
 
 - the full list `/o/:org/tasks/all` shows the same empty state, through the same component (`FirstTask`);
 - the link names the workgroup as the composer of the situation view did (`workgroupLabel`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other;
-- the sub-page `/o/:org/situation?show=<tile>` names below what the situation means the split line of the situation view's list (`attention.overview.list.scope`, `tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
+- the sub-page `/o/:org/situation?show=<tile>` names below what the situation means the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
+- that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
+- on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions` with the hub's `subscription_requests`, while there is one: the number of the link "Needs a decision" counts these subscriptions beside the tasks;
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
@@ -1747,6 +1750,7 @@ On the landing page and in the filter bar of the full list, "Situation" offers f
 The start page has no counters for them: its
 one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here).
+While the feature `start_net_free` is on, the start page has no overview: the tiles' lists are the sub-pages `/o/:org/situation?show=<tile>`, linked from "By situation" on the landing page (ADR-1189 §5).
 Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
@@ -1932,6 +1936,7 @@ figures take it alike).
 The start page links "Open tasks by responsible person" (`home.dashboard.people`,
 `/o/:org/tasks/all?group=person`), which opens the full list grouped so with only the open tasks - one click; "Only
 open tasks" stays set there until it is switched off (`open=0`).
+While the feature `start_net_free` is on, the start page has no such link: the full list is reached from "Tasks" through the figure of all tasks (`tasks.summary.link.total`), and "Group by" there offers "Responsible person" (§5.1a, ADR-1189 §5).
 The responsible person of a task is its person when
 it has one, else the person who opened it: the signed author of its first `task.meta`, an agent read as its user
 through the verified org log; a captured task nobody started has its opener too.
@@ -1973,6 +1978,7 @@ neither (no `view_group_by` value names it).
 This is not the start page's
 "By person" (§4.0a): that one counts the open main agents per owner (only tasks with a started agent, by the owner),
 this one every open task by its responsible person.
+While the feature `start_net_free` is on, that "By person" is the sub-page `/o/:org/people`, linked from "By person" on the landing page of the tasks (§5.1a, ADR-1189 §5).
 
 "Views" beside the switch: the saved views the user sees (own ones and those shared in the organization; sealed
 `view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters (every organization

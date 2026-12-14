@@ -99,7 +99,10 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 - Part: "In other organizations"
   - Place: the sub-page `/o/:org/situation?show=<situation>`, above its list: the other organizations with tasks of that situation and the hub's number of each, each a link to the same sub-page there
 - Part: the split line below the heading of the shown list (`attention.overview.list.scope`: "{here} here, {other} in other organizations – {total} together, as in the tile"), where other organizations have tasks of the situation
-  - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same text, the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
+  - Place: the sub-page `/o/:org/situation?show=<situation>`, below what the situation means (`home.situation.scope`), with the same hub counters and the same cases through the same helper (`tileScope` of `web/src/ui/screens/home/Overview.tsx`)
+  - Wording: without the tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`); the start page keeps "…, as in the tile" (`attention.overview.list.scope`); one code path (`tileScope`)
+- Part: the subscriptions that need their owner, counted in the number of "Needs a decision" and listed at the head of its list ("Show all {n} subscriptions that need you", `attention.subscriptions.all`, to `/subscriptions`)
+  - Place: the sub-page `/o/:org/situation?show=decision`, below its numbers (`home.situation.subscriptions`, `data-total`), with the hub's `subscription_requests`, while there is one; so the number of the link "Needs a decision" on "Tasks" is its tasks and these subscriptions
 - Part: the hub's number of the situation's tasks in this organization, named in "Show all {n}"
   - Place: the sub-page of the situation: in the split line where other organizations have tasks of it, else as "{n} in this organization" (`mainagent.situation.here`, `home.situation.scope`, `data-count`); nothing while the hub's counters are unknown
 - Part: "In other organizations" of the view "By person" (the hub's `open_total` of each other organization)
@@ -133,7 +136,7 @@ An address with both (`/o/:org?show=<situation>&by=person`, which the switch "By
 
 The badge of the tasks that wait for a decision of the user (`needs_decision_mine` of the hub's counters) stands, while the switch is on, on the navigation entry "Tasks" instead of "Home": in the sidebar, on the icon rail and in the phone's bottom bar.
 It is never on both.
-Reason: the start page lists no task, and the landing page of "Tasks" lists these tasks under the situation "Needs my decision" (`?situation=mine`, the same counter).
+Reason: the start page lists no task, and the landing page of "Tasks" lists these tasks under the situation "Waiting for me" (`?situation=mine`, the same counter).
 
 ### 7. One place of each view
 
