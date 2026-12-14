@@ -4,9 +4,13 @@ its archive, the bounds, and a board that shows a status that goes."""
 
 from __future__ import annotations
 
+from uuid import UUID
+
 import pytest
 
 from agent_hub.boards import store
+from agent_hub.errors import HubError
+from agent_hub.events import routes
 from tests.platform.hub.boards.support import (
     Flow,
     assign,
@@ -229,6 +233,25 @@ def test_a_board_of_another_organization_is_unknown(desk: Desk) -> None:
 )
 def test_a_board_address_out_of_form_is_unknown(desk: Desk, path: str) -> None:
     assert get(desk, path).status_code == 404
+
+
+def test_a_long_board_address_never_reaches_the_parser_of_an_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    real = routes.parse_uuid
+
+    def parse(text: str) -> object:
+        seen.append(text)
+        return real(text)
+
+    monkeypatch.setattr(routes, "parse_uuid", parse)
+    for text in ("x" * 300, store.DEFAULT + "0" * 37):
+        with pytest.raises(HubError) as refused:
+            store.parse_board(text)
+        assert refused.value.code == "not_found"
+    assert seen == []
+    board = new_id()
+    assert store.parse_board(board) == store.BoardRef(board=UUID(board))
+    assert seen == [board]
 
 
 def test_the_default_board_of_an_unknown_topic_is_unknown(desk: Desk) -> None:

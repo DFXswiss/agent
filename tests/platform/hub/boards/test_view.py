@@ -9,6 +9,8 @@ import json
 import pytest
 
 from agent_hub.boards import view
+from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.errors import HubError
 from tests.platform.hub.boards.support import (
     Flow,
     assign,
@@ -146,7 +148,17 @@ def test_a_board_without_lanes_answers_none(desk: Desk) -> None:
     )
 
 
-@pytest.mark.parametrize(("swimlane", "lane"), [("urgency", "soon"), ("assignee", "nope"), ("epic", "x" * 36)])
+@pytest.mark.parametrize(
+    ("swimlane", "lane"),
+    [
+        ("urgency", "soon"),
+        ("assignee", "nope"),
+        ("epic", "x" * 36),
+        # an ID in another form than the canonical one of 36 characters
+        ("assignee", "0193002d00007000800000000000004a"),
+        ("epic", "0193002d00007000800000000000004b"),
+    ],
+)
 def test_a_lane_out_of_form_is_refused(desk: Desk, swimlane: str, lane: str) -> None:
     topic_id = topic(desk)
     board, _found = board_of(desk, topic_id, column(new_id(), "todo"), swimlane=swimlane)
@@ -164,6 +176,22 @@ def test_a_cursor_out_of_form_is_refused(desk: Desk, cursor: str) -> None:
             f"/v1/orgs/{desk.org}{path}", params={"cursor": cursor}, extensions={"contract": False}
         )
         assert refusal(answer) == (400, "request_invalid", {"pointers": ["/cursor"]})
+
+
+def test_a_long_cursor_is_never_decoded(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    def decode(text: str) -> bytes:
+        seen.append(text)
+        return b64u_decode(text)
+
+    monkeypatch.setattr(view, "b64u_decode", decode)
+    long = view.encode_cursor({"rank": "1" * 300})
+    with pytest.raises(HubError) as refused:
+        view._decode(long)
+    assert (refused.value.code, seen) == ("request_invalid", [])
+    short = view.encode_cursor({"rank": "1"})
+    assert view._decode(short) == {"rank": "1"}
+    assert seen == [short]
 
 
 @pytest.mark.parametrize("data", [{"e": 2, "n": 1, "k": "a"}, {"e": 0, "n": 0, "k": "a"}, {"e": 0, "n": 1, "k": 1}])

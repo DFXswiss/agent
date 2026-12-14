@@ -9,6 +9,7 @@ unknown one. A gap too narrow for a midpoint is widened by a spread of the neigh
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -65,11 +66,27 @@ def test_a_move_before_and_after_another_task(desk: Desk, published: Any) -> Non
 
 
 def test_a_repeated_move_changes_nothing(desk: Desk) -> None:
-    first, second = _tasks(desk, 2)
+    first, second, third = _tasks(desk, 3)
     before = rank_of(desk, second)
     assert move(desk, second, after=first).status_code == 200
     assert rank_of(desk, second) == before
+    # a task in its place off the midpoint of its gap keeps its rank too
+    off = rank.between(rank_of(desk, first), rank.between(rank_of(desk, first), rank_of(desk, third)))
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", off, second)
+    assert move(desk, second, after=first).status_code == 200
+    assert move(desk, second, before=third).status_code == 200
+    assert rank_of(desk, second) == off
     assert [entry for entry in audited(desk, "task.fields") if "rank" in entry[3]] == []
+
+
+def test_a_spread_takes_no_plan_that_keeps_one_moved_task_s_rank(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Of two moved tasks, a spread that would give the second its current rank is not taken: the next width is."""
+    window = [(UUID(new_id()), text) for text in ("r1", "", "", "r2")]
+    answers = {4: ["a", "x", "c2", "b"], 5: ["a", "x", "y", "b", "z"]}
+    monkeypatch.setattr(ranks, "fill", lambda low, high, count: answers[count])
+    found = ranks._spread_window(window, "", None, start=1, current=["c1", "c2"])
+    assert found is not None
+    assert found.ranks == ["x", "y"]
 
 
 def test_a_drop_sets_the_status_and_the_rank_in_one_request(desk: Desk) -> None:
@@ -191,6 +208,11 @@ def test_tasks_of_two_organizations_are_not_moved_together(desk: Desk) -> None:
     (anchor,) = _tasks(desk, 1)
     answer = rank_many(desk, [task, other_org_task], before=anchor)
     assert refusal(answer) == (400, "request_invalid", {"pointers": ["/task_ids"]})
+    # a task of another organization is no anchor, even in a workgroup the caller reads
+    before = rank_of(desk, task)
+    assert rank_many(desk, [task], after=other_org_task).status_code == 404
+    assert refusal(move(desk, task, after=other_org_task)) == INVALID
+    assert rank_of(desk, task) == before
 
 
 def test_a_gap_too_narrow_is_widened_by_a_spread_of_the_neighbours(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
