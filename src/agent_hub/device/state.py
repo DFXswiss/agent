@@ -83,6 +83,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "ci_handovers_out": lambda: OMIT,  # ADR-631 section 8: only while the device handed CI checks away
     "handed_runs_out": lambda: OMIT,  # ADR-631 section 8: only while runs the device handed away ended lately
     "handover_room": lambda: OMIT,  # ADR-631 section 8: only while a short device may hand a CI check over
+    "ci_retry": lambda: OMIT,  # CI-RETRY: always provided by `agent_hub.handover` (the retry schedule of CI checks)
 }
 """The fields sections provide, with the value of a field no area provides."""
 

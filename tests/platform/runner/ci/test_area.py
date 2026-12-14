@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
 from agent_runner.admission import CI
-from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
+from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of, schedule_of
 from agent_runner.ci.build import IMAGE_PATH
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
@@ -207,6 +207,57 @@ def test_the_controller_names_the_app_whose_statuses_count(world: World) -> None
         assert area.app_login == "example-agent-ci[bot]"
 
     _run(world, body)
+
+
+HUB_SCHEDULE = {"api": 1, "attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]}
+
+
+def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> None:
+    """Op `retry` (contracts/changes/CI-RETRY.md): the field `ci_retry` of the hub's latest device state, as it came,
+    once its shape fits the contract; None without it (an older hub, no device state yet, no session environment)."""
+    env = SimpleNamespace(desired={"ci_retry": dict(HUB_SCHEDULE)})
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[Any]:
+        found = [(await area.handle("retry", {}))["retry"]]
+        env.desired = {"state": "active"}
+        found.append((await area.handle("retry", {}))["retry"])
+        env.desired = None
+        found.append((await area.handle("retry", {}))["retry"])
+        return found
+
+    assert _run(world, body, env=env) == [
+        {"attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]},
+        None,
+        None,
+    ]
+
+    async def bare(area: Area, _audits: list[Mapping[str, Any]]) -> Any:
+        return (await area.handle("retry", {}))["retry"]
+
+    assert _run(world, bare) is None  # an area without the session environment
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"api": 2},
+        {"attempts": 0},
+        {"attempts": 11},
+        {"attempts": True},
+        {"backoff_s": []},
+        {"backoff_s": [3601]},
+        {"backoff_s": [-1]},
+        {"backoff_s": "60"},
+        {"reasons": []},
+        {"reasons": ["Vm Lost"]},
+        {"reasons": [5]},
+        {"reasons": "vm_lost"},
+    ],
+)
+def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) -> None:
+    assert schedule_of({**HUB_SCHEDULE, **change}) is None
+    assert schedule_of([HUB_SCHEDULE]) is None
+    assert schedule_of(HUB_SCHEDULE) == {"attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]}
 
 
 def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_over(world: World) -> None:

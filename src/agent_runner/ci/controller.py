@@ -40,7 +40,10 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    definition). It is how a person - or a session on a person's explicit order - starts a heavy check; a command for
    another head (an older one, or one of another pull request) starts nothing (`ci.order_dropped reason=not_the_head`,
    logged once) but is read again on every poll, so a command for a head newer than the poll's list of pull requests
-   applies once that head is listed; a check that already has a run on the head is not started twice. A light check
+   applies once that head is listed; a check that already has a run on the head is not started twice - except one
+   whose run ended `error` (a fault of the platform, never `failure` or `success`): a new command that names it
+   replaces that run by a new one (`_order_again`, the restart path of a person, or of a session on a person's order,
+   after an infrastructure fault). A light check
    a command names runs also on a draft without the label `ci` (`Run.ordered`), also one that already waits there,
    queued or stopped by `_pause`. A heavy check that ran always gets its own status `agent/<name>`, also when the
    repository's `statuses` is `aggregate` (`posts_check`). **A replay never starts a check again; only a new comment
@@ -134,6 +137,13 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
   and the VM. The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no
   longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
+- **again** (contracts/changes/CI-RETRY.md): the hub decides whether a check that ended `error` runs again and sends
+  its schedule in the device state (`ci_retry`: the closed reasons of an infrastructure fault, the number of runs and
+  the waits), which the runner hands over on every tick (`retry`, `_ask_retry`). A check that ended `error` with a
+  listed reason and ran fewer than `attempts` times is queued again under a new key after its wait (`_again`), its
+  status `pending` "retry <n>/<attempts> after <reason>" - visibly, never silently; after the last run its `error`
+  names the attempts. `failure` (`failed`, `timed_out`: the command's own exit or time limit), `success` and
+  `cancelled` never run again by themselves, and without the hub's schedule nothing does.
 
 **An outdated head keeps nothing** (owner rule of 2026-12-10: only the current head of a pull request is checked): a
 head that is superseded or whose pull request closed releases every check at once - a queued one never reaches the
@@ -428,8 +438,14 @@ class Run:
     ordered: bool = False
     """A person's manual command named the check (ADR-889): a light one runs also on a draft without the label `ci`."""
     attempt: int = 0
-    """How often the check was stopped before it ended (`Controller._pause`): part of its key from the first stop on,
-    so the runner never joins the stopped check again."""
+    """How often the check was stopped before it ended (`Controller._pause`), queued again by the hub's retry schedule
+    (`Controller._again`) or ordered again by a new command after an `error` (`Controller._grow_runs`): part of its key
+    from the first time on, so the runner never joins the earlier check again."""
+    tries: int = 0
+    """How often the hub's retry schedule queued the check again after an infrastructure fault (`Controller._again`);
+    the run that follows is run `tries + 1` of the schedule's `attempts`."""
+    not_before: float | None = None
+    """A check the schedule queued again starts no earlier than this (the controller's clock)."""
 
     @property
     def suffix(self) -> str:
@@ -636,6 +652,8 @@ class Orphan:
     queued_at: str = ""
     """When the earlier start queued the head's checks (`Head.queued_at`, `area.TIME`): a resumed head reports it again
     (`Controller._resume`), so its page keeps one run; empty in a ledger of an older start."""
+    tries: tuple[tuple[str, int], ...] = ()
+    """How often the hub's retry schedule queued each open check again (`Run.tries`), so a restart keeps the bound."""
 
     @property
     def live(self) -> bool:
@@ -655,6 +673,7 @@ class Orphan:
             "ordered": list(self.ordered),
             "attempts": dict(self.attempts),
             "queued_at": self.queued_at,
+            **({"tries": dict(self.tries)} if self.tries else {}),  # only a head the schedule queued again
         }
 
 
@@ -685,8 +704,9 @@ def orphan_of(value: object) -> Orphan | None:
     )
     own, ordered = _names_of(value.get("own", [])), _names_of(value.get("ordered", []))
     attempts = _attempts_of(value.get("attempts", {}))
+    tries = _attempts_of(value.get("tries", {}))  # absent in a ledger of an older start
     queued_at = value.get("queued_at", "")
-    if own is None or ordered is None or attempts is None:
+    if own is None or ordered is None or attempts is None or tries is None:
         return None
     if not isinstance(queued_at, str) or not (queued_at == "" or TIME.fullmatch(queued_at)):
         return None
@@ -710,7 +730,7 @@ def orphan_of(value: object) -> Orphan | None:
         if NAME.fullmatch(name) is None or not known:
             return None
         pairs.append((name, check_id))
-    return Orphan(repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at)
+    return Orphan(repo, number, sha, version, tuple(pairs), link, own, ordered, attempts, queued_at, tries)
 
 
 Command = tuple[str, int, str, tuple[str, ...]]
@@ -1035,6 +1055,10 @@ class Controller:
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
+    schedule: Mapping[str, Any] | None = None
+    """The hub's retry schedule of checks as the runner handed it on this tick (`_ask_retry`, `area.schedule_of`):
+    `attempts`, `backoff_s`, `reasons`; None - an older hub or runner, or a runner that did not answer - repeats
+    nothing (`_again`)."""
 
     def __post_init__(self) -> None:
         if self.metrics.started_at is None:
@@ -1246,6 +1270,7 @@ class Controller:
             tuple(run.check.name for run in runs if run.ordered),
             tuple((run.check.name, run.attempt) for run in runs if run.attempt),
             head.queued_at,
+            tuple((run.check.name, run.tries) for run in runs if run.tries),
         ).entry()
 
     def _save_ledger(self) -> None:
@@ -1339,8 +1364,10 @@ class Controller:
             for check in head.checks
             if check.name in names and check.name not in known
         )
+        tries = dict(orphan.tries)
         for run in head.runs:
             run.attempt = max(run.attempt, attempts.get(run.check.name, 0))
+            run.tries = max(run.tries, tries.get(run.check.name, 0))
         for run in head.runs:
             check_id = started.get(run.check.name)
             if run.state == "queued" and check_id is not None:
@@ -1788,9 +1815,14 @@ class Controller:
         again after a restart (`_resume`) waits, and the head has none (its checks had ended, or a restart); False when
         that failed (asked again on the next poll). The head's first run audits it `accepted`. A command that names a
         check with an open run marks that run ordered (`Run.ordered`): a light check paused on a draft without the label
-        `ci` - queued, or stopped by `_pause` - is queued to start again; a check that ended is not started twice."""
+        `ci` - queued, or stopped by `_pause` - is queued to start again. A check that ended is not started twice,
+        except one that ended `error` (a fault of the platform, never `failure` or `success`): a new command that names
+        it orders it again (`_order_again`); a handled command is never applied again (`_orders`), so a replay does
+        not."""
         for run in head.runs:
             named = run.check.name in head.orders or (run.check.heavy and ALL_HEAVY in head.orders)
+            if named and run.state == "error":
+                self._order_again(head, run)
             if named and run.state not in FINAL:
                 run.ordered = True
         known = {run.check.name for run in head.runs}
@@ -1834,6 +1866,19 @@ class Controller:
             self.log(f"ci.checks_added number={head.number} checks={len(wanted)} heavy={heavy}")
         await self._post(head)
         return True
+
+    def _order_again(self, head: Head, run: Run) -> None:
+        """A new manual command names a check of the head that ended `error` (ADR-889 manual start, module docstring
+        step 2a): the ended run is replaced by a new one under a new key (`Run.attempt`), queued and ordered, its status
+        `pending` "queued" until it starts, with the hub's retry schedule counted anew. It waits for the head's Review 1
+        comment like every check; a person's command is what starts it, never the controller by itself."""
+        run.attempt += 1
+        run.tries, run.not_before = 0, None
+        run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
+        run.audited = False
+        run.queued_at = self.clock()
+        run.want = ("pending", "queued")
+        self.log(f"ci.check_ordered_again number={head.number} check={run.check.name}")
 
     async def _accepted(self, head: Head, checks: int) -> bool:
         """Audit the head `accepted` with its first runs in this start - added by `_grow_runs`, or taken over from the
@@ -1886,8 +1931,19 @@ class Controller:
         finally:
             self._save_ledger()
 
+    async def _ask_retry(self) -> Mapping[str, Any] | None:
+        """The hub's retry schedule of checks, read from the runner on every tick (`retry`, `area.schedule_of`); None
+        when the runner hands none (an older hub or runner) or does not answer: then no check is repeated."""
+        try:
+            answer = await self.link.call("retry")
+        except (LinkDown, LinkRefused):
+            return None
+        found = answer.get("retry")
+        return found if isinstance(found, Mapping) else None
+
     async def _advance(self) -> None:
         await self.announce()
+        self.schedule = await self._ask_retry()
         await self._flush()
         ending: list[tuple[Head, float]] = []
         for head, since in self.ending:
@@ -1930,6 +1986,8 @@ class Controller:
             elif run.state == "queued":
                 if run.want in (("pending", HELD), ("pending", PAUSED)):
                     run.want = ("pending", "queued")  # Review 1 or the label is there: it waits for capacity only
+                if run.not_before is not None and self.clock() < run.not_before:
+                    continue  # the hub's schedule queued it again: it waits out its backoff, holding no room
                 if waiting:
                     self.metrics.deferred += 1
                 elif not await self._start(head, run, fits):
@@ -2013,6 +2071,7 @@ class Controller:
             await self._ended(head, run, {"state": "error", "reason": refused.code})
             return True
         run.check_id, run.started_at, run.state = str(answer["check_id"]), self.clock(), "running"
+        run.not_before = None
         run.want = ("pending", "running")
         self.metrics.observe(self.metrics.pickup, run.started_at - run.queued_at)
         self.log(f"ci.check_started number={head.number} check={check.name} check_id={run.check_id}")
@@ -2050,6 +2109,39 @@ class Controller:
             duration_ms=duration_ms,
             workvm_id=workvm if isinstance(workvm, str) else None,
             job_id=job if isinstance(job, str) else None,
+        )
+        self._again(head, run)
+
+    def _again(self, head: Head, run: Run) -> None:
+        """Carry out the hub's retry schedule (`schedule`, contracts/changes/CI-RETRY.md) for a check that just ended
+        and was audited: one that ended `error` with a reason the schedule lists and ran fewer than its `attempts`
+        times is queued again under a new key (`Run.attempt`) that starts no earlier than `backoff_s[n - 1]` seconds
+        from now (the last value for every later retry), its status `pending` "retry <n>/<attempts> after <reason>";
+        once it ran `attempts` times its `error` names them. A check that failed, timed out, passed or was cancelled,
+        an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
+        they ended. The device decides none of this: the hub sent the reasons, the bound and the waits (KONZEPT E-76,
+        ADR-820 section 4)."""
+        schedule = self.schedule
+        if run.state != "error" or schedule is None or run.reason not in schedule["reasons"]:
+            return
+        if run.tries + 1 >= schedule["attempts"]:
+            if run.tries and run.want is not None:
+                state, description = run.want
+                run.want = (state, f"{description} after {run.tries + 1} attempts")
+            return
+        waits = schedule["backoff_s"]
+        wait = waits[min(run.tries, len(waits) - 1)]
+        reason = run.reason
+        run.tries += 1
+        run.attempt += 1
+        run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
+        run.audited = False  # the next run is audited when it ends
+        run.queued_at = self.clock()
+        run.not_before = self.clock() + wait
+        run.want = ("pending", f"retry {run.tries + 1}/{schedule['attempts']} after {reason}")
+        self.log(
+            f"ci.check_again number={head.number} check={run.check.name} run={run.tries + 1} reason={reason}"
+            f" wait_s={wait}"
         )
 
     async def _audit_end(

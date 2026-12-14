@@ -723,7 +723,15 @@ comments are ignored.
 The controller reads the newest 100 comments of each repository once per poll,
 so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
-(push a new commit to run it again).
+(push a new commit to run it again) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
+a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
+number=<n> check=<name>`). A check that ended `failure` or `success` is never run again by a command.
+
+**Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
+device state (`ci_retry`: 3 runs, 60 s and then 300 s, the closed reasons such as `workvm_unavailable`, `vm_lost`,
+`upstream_error`); the controller carries it out. Such a check's status reads `pending` "retry 2/3 after vm_lost"
+(log `ci.check_again number=<n> check=<name> run=<k> reason=<reason> wait_s=<s>`), and after the last run `error`
+"... after 3 attempts". Without the hub's field (an older hub or runner) nothing runs again by itself.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

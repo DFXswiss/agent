@@ -18,6 +18,12 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
+| `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
+
+- **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
+  handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
+  None - also before the first device state and from an older hub. The area decides nothing about it: the hub chose
+  the schedule, the controller carries it out, and without it repeats nothing.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -84,7 +90,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   command, no environment and no line of output goes into the event.
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
-  `error` and never repeats a check silently (decision D-14 is open).
+  `error` and never repeats a check silently (decision D-14, the takeover of running VMs, is open): it runs one again
+  only by the hub's schedule (**retry**), with a new key and a visible `pending` "retry <n>/<attempts>" status.
 - **browser** acts only for the open main session of a task that the workgroup's latest verified `settings.workgroup`
   names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
@@ -348,6 +355,31 @@ def _digest_image(handle: BinaryIO) -> tuple[int, str]:
     return size, digest.hexdigest()
 
 
+def _count(value: object, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def schedule_of(value: object) -> dict[str, Any] | None:
+    """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
+    bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
+    **retry**). It is passed on as it came: which reasons, how many runs and how long between them is the hub's."""
+    if not isinstance(value, Mapping):
+        return None
+    runs, waits, reasons = value.get("attempts"), value.get("backoff_s"), value.get("reasons")
+    if (
+        value.get("api") != 1
+        or not _count(runs, 1, 10)
+        or not isinstance(waits, list)
+        or not 1 <= len(waits) <= 9
+        or not all(_count(wait, 0, 3600) for wait in waits)
+        or not isinstance(reasons, list)
+        or not 1 <= len(reasons) <= 32
+        or not all(isinstance(reason, str) and REASON.fullmatch(reason) for reason in reasons)
+    ):
+        return None
+    return {"attempts": runs, "backoff_s": list(waits), "reasons": list(reasons)}
+
+
 HEAD_KEYS = ("repo", "number", "sha", "base_ref")
 """The head a check runs on as the controller names it (`head_env`)."""
 
@@ -507,6 +539,7 @@ class Area:
             "app": self.app,
             "build": self.build,
             "budgets": self.github_budgets,
+            "retry": self.retry,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -587,6 +620,12 @@ class Area:
             raise LinkRefused("request_invalid")
         self.app_login = f"{slug}[bot]"
         return {}
+
+    async def retry(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**)."""
+        desired = None if self.env is None else getattr(self.env, "desired", None)
+        found = desired.get("ci_retry") if isinstance(desired, Mapping) else None
+        return {"retry": schedule_of(found)}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]

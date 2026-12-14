@@ -15,6 +15,10 @@ contracts/changes/ADR-631.md).
   answer `capacity` with `fits` (`agent_hub.handover.target.room_hint`).
 
 Each is left out while empty, so an older runner and a device without handed work see no change.
+
+- `ci_retry`: always - the hub's retry schedule of the CI controller's checks that ended in a fault of the
+  infrastructure (`agent_hub.handover.ci_retry`, contracts/changes/CI-RETRY.md); the device's CI area hands it to the
+  controller, which carries it out and repeats nothing without it.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import OMIT, Section, StateRequest
-from agent_hub.handover import checks, runs, target
+from agent_hub.handover import checks, ci_retry, runs, target
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -40,9 +44,11 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "ci_handovers_out": away or OMIT,
         "handed_runs_out": ended or OMIT,
         "handover_room": True if room else OMIT,
+        "ci_retry": ci_retry.policy(),
     }
 
 
 SECTION = Section(
-    fields=("handed_runs", "ci_handovers", "ci_handovers_out", "handed_runs_out", "handover_room"), provide=provide
+    fields=("handed_runs", "ci_handovers", "ci_handovers_out", "handed_runs_out", "handover_room", "ci_retry"),
+    provide=provide,
 )

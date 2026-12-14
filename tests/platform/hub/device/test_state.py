@@ -73,6 +73,24 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "renewals": [],
     },
     "queue_move": {"api": 1},  # ADR-953 decision 4: always, also without the gate of ADR-631
+    # CI-RETRY: the hub's retry schedule of the CI controller's checks, always (`agent_hub.handover.ci_retry`)
+    "ci_retry": {
+        "api": 1,
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": [
+            "workvm_unavailable",
+            "upstream_error",
+            "device_short",
+            "volume_failed",
+            "timeout",
+            "vm_lost",
+            "transfer_failed",
+            "start_failed",
+            "runner_restarted",
+            "hub_unreachable",
+        ],
+    },
 }
 
 
