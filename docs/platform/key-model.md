@@ -1331,6 +1331,16 @@ bearing on keys).
     The hub is a new holder of a GitHub credential, read-only and for the installed repositories only; no workgroup key, no person's key and no platform key is involved, and the state of those pull requests is stored in the clear.
   - Status: none
   - Section: –
+- Concept: [E-85](KONZEPT.md#e-85)
+  - Bearing on the key model: Referral credit ([ADR-1104](adr/1104-referral-credit.md)): 10 % of a customer's paid capacity charges as credit of the inviting person's private organization; credit entries and invitations are billing metadata the hub stores in clear.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-86](KONZEPT.md#e-86)
+  - Bearing on the key model: A whole Mac mini booked by a workgroup for at least 24 hours and handed between its agents ([ADR-1106](adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md)): the booking and the assignment are metadata the hub decides and stores in clear, executed by the runner of the device that holds the Mac.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried
