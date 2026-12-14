@@ -120,6 +120,74 @@ PY
 chmod 0644 /opt/claude/install.json
 rm -rf "$prefix"
 
+# install_runtime KEY DIR BINARY VERSION_LINE SUBCOMMAND: a further agent program (ADR-1027) from its pinned release
+# archive (`<KEY>`, `<KEY>_tarball_url|_sha256|_member|_member_size` in versions.json) to DIR/BINARY, root-owned, with
+# DIR/install.json recording the archive provenance and the binary's digest; its automatic update is never run. The
+# golden build probes the result again before it attests the program in build.json (`agent_runner.vm.golden`).
+install_runtime() {
+  local key=$1 dir=$2 binary=$3 line=$4 subcommand=$5
+  local rt_version rt_url rt_sha256 rt_member rt_member_size rt_archive rt_stage
+  rt_version=$(version "$key")
+  rt_url=$(version "${key}_tarball_url")
+  rt_sha256=$(version "${key}_tarball_sha256")
+  rt_member=$(version "${key}_tarball_member")
+  rt_member_size=$(version "${key}_tarball_member_size")
+  log "$key $rt_version"
+  rt_archive=$(fetch "$rt_url" "$rt_sha256" "$key.tar.gz")
+  rt_stage=$CACHE/$key
+  rm -rf "$rt_stage"
+  install -d -m 0755 "$rt_stage"
+  # Read exactly the pinned regular member instead of asking tar to materialise archive paths. Extra members,
+  # links, devices and a payload whose size differs from the release pin all make provisioning fail closed.
+  python3 -I - "$rt_archive" "$rt_member" "$rt_member_size" "$rt_stage/$binary" <<'PY'
+import os, shutil, sys, tarfile
+
+archive_path, expected_name, expected_size_text, target = sys.argv[1:]
+expected_size = int(expected_size_text)
+with tarfile.open(archive_path, mode="r:gz") as archive:
+    members = archive.getmembers()
+    if len(members) != 1 or members[0].name != expected_name or not members[0].isreg():
+        raise SystemExit("runtime archive does not contain exactly the pinned regular member")
+    member = members[0]
+    if member.size != expected_size:
+        raise SystemExit("runtime archive member size is invalid")
+    source = archive.extractfile(member)
+    if source is None:
+        raise SystemExit("runtime archive member is unreadable")
+    with source, open(target, "xb") as output:
+        shutil.copyfileobj(source, output)
+        if output.tell() != expected_size:
+            raise SystemExit("runtime archive member size is invalid")
+os.chmod(target, 0o755)
+PY
+  install -d -m 0755 "$dir"
+  rm -f "$dir/$binary" "$dir/install.json"
+  install -m 0755 -o root -g root "$rt_stage/$binary" "$dir/$binary"
+  [ "$(HOME=/nonexistent "$dir/$binary" --version)" = "${line}${rt_version}" ] || die "$key version mismatch"
+  # shellcheck disable=SC2086 # the subcommand is a fixed word list of this script
+  HOME=/nonexistent "$dir/$binary" $subcommand --help >/dev/null || die "$key $subcommand probe failed"
+  python3 -I - "$rt_version" "$rt_url" "$rt_sha256" "$rt_member" "$dir/$binary" >"$dir/install.json" <<'PY'
+import hashlib, json, sys
+
+with open(sys.argv[5], "rb") as handle:
+    binary_sha256 = hashlib.sha256(handle.read()).hexdigest()
+print(json.dumps({
+    "archive": {"member": sys.argv[4], "sha256": sys.argv[3], "url": sys.argv[2]},
+    "binary_sha256": binary_sha256,
+    "path": sys.argv[5],
+    "version": sys.argv[1],
+}, sort_keys=True))
+PY
+  chmod 0644 "$dir/install.json"
+  rm -rf "$rt_stage"
+}
+
+# The second agent program (carried over from #431 by joshuakrueger-dfx) and the third one (ADR-1027).
+install_runtime codex /opt/codex codex "codex-cli " app-server
+codex_version=$(version codex)
+install_runtime agy /opt/agy agy "" acp
+agy_version=$(version agy)
+
 log "users and groups"
 getent group agent-ctl >/dev/null || groupadd --system agent-ctl
 if ! id -u platform >/dev/null 2>&1; then
@@ -334,11 +402,12 @@ systemctl enable --now nftables.service
 systemctl restart nftables.service
 systemctl enable agent-guest-harden.service agent-guest-control.service agent-guest-api.service
 
-python3 -I - "$claude_version" "$node_version" "$TEST_MODEL_PORT" >/var/lib/agent-golden/install.json <<'PY'
+python3 -I - "$claude_version" "$codex_version" "$agy_version" "$node_version" "$TEST_MODEL_PORT" \
+  >/var/lib/agent-golden/install.json <<'PY'
 import json, sys
-port = sys.argv[3]
-print(json.dumps({"claude_code": sys.argv[1], "node": sys.argv[2], "test_mode": bool(port),
-                  "test_model_port": int(port) if port else None}, sort_keys=True))
+port = sys.argv[5]
+print(json.dumps({"agy": sys.argv[3], "claude_code": sys.argv[1], "codex": sys.argv[2], "node": sys.argv[4],
+                  "test_mode": bool(port), "test_model_port": int(port) if port else None}, sort_keys=True))
 PY
 rm -rf "$CACHE"
 apt-get clean

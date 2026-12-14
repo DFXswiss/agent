@@ -167,9 +167,16 @@ def test_runtime_items_rights_and_limits(bill: Bill) -> None:
     assert bill.runtime(session, 1000, to=format_time(now - timedelta(seconds=5))) == ("rejected", "request_invalid")
     assert bill.runtime(session, 3_600_001, valid=False) == ("rejected", "request_invalid")
     assert bill.runtime(session, vm_kind="other", valid=False) == ("rejected", "request_invalid")
+    # an interval longer than one hour (the contract's bound per item, `MAX_INTERVAL`), even with a short runtime
+    hour_ago = now - timedelta(hours=1)
+    longer = {"from": format_time(hour_ago - timedelta(milliseconds=1)), "to": format_time(now)}
+    assert bill.runtime(session, 1000, extra=longer) == ("rejected", "request_invalid")
     # a work VM is priced by its size
     assert bill.runtime(session, 30_000, vm_kind="work", size="large") == ("ok", None)
     assert [amount for _k, amount, _v, _q in bill.charges()] == [3000, 6000]
+    # exactly one hour is booked as before
+    assert bill.runtime(session, 1000, extra={"from": format_time(hour_ago), "to": format_time(now)}) == ("ok", None)
+    assert len(bill.charges()) == 3
 
 
 def test_a_device_that_does_not_serve_the_org_is_refused(bill: Bill) -> None:

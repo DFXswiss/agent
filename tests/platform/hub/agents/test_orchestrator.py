@@ -399,6 +399,7 @@ def test_the_device_registers_the_keys_of_the_session(scene: Scene) -> None:
         "state": "open",
         "expires_at": pairing["expires_at"],
         "handover": None,
+        "claim": None,
     }
     (audit,) = audits(scene, "agent.pairing")
     assert audit[:5] == ("device", uuid.UUID(scene.device.id), str(agent.agent_id), uuid.UUID(scene.session), audit[4])
@@ -580,6 +581,7 @@ def test_the_owner_confirms_hands_over_and_the_session_claims(
         "state": "active",
         "expires_at": scene.view()["pairing"]["expires_at"],
         "handover": None,
+        "claim": None,
     }
     listed = {item["agent_id"]: item for item in scene.user.browser.get("/v1/me/agents").json()["agents"]}
     assert (listed[str(agent.agent_id)]["state"], listed[str(agent.agent_id)]["session_id"]) == (

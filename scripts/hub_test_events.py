@@ -3,7 +3,8 @@
 The runner (journal → outbox → `POST /v1/device/outbox`, HUB-10) is not part of the web Playwright suite. To show the
 chat items (the text protocol, E-46), `scripts/hub_test_director.py` writes what the runner would: events of the kinds
 `session.output`, `session.tool`, `session.file`, `session.hook` and `session.status`, sealed with the workgroup key
-the browser wrapped for the device (unwrapped with the device's own X25519 key), signed by the device and stored
+the browser wrapped for the device (unwrapped with the device's own X25519 key) - a tool call or a file change reduced
+to its metadata and marked like the runner does it (`agent_guest.contentfree`) -, signed by the device and stored
 through `agent_hub.events.store.append_events` with all hub checks (E1-E9, the session runs on the author device), then
 announced like the outbox does (`agent_hub.events.notify.announce`: live `event` frames over the PostgreSQL bus).
 Subagent sessions (children by `parent_session_id`, as the subagent operation of
@@ -23,6 +24,7 @@ from uuid import UUID
 import psycopg
 from psycopg_pool import ConnectionPool
 
+from agent_guest import contentfree
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -80,6 +82,7 @@ def session_events(
         events = []
         for item in items:
             ts = moment + timedelta(milliseconds=int(item.get("ts_offset_ms", 0)))
+            kind = str(item["kind"])
             fields = event_format.new_header(
                 id=str(uuid7()),
                 org=org,
@@ -87,14 +90,17 @@ def session_events(
                 scope_id=wg,
                 epoch=epoch,
                 author=device,
-                kind=str(item["kind"]),
+                kind=kind,
                 ts=format_time(ts),
                 lh=lh,
                 wg=wg,
                 task=task,
                 session=session_id,
+                ref=contentfree.MARK if kind in contentfree.KINDS else "",
             )
-            plaintext = json.dumps(item["body"], separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            # what the runner seals: a tool call or a file change reduced to its metadata (`contentfree`)
+            body = contentfree.record_body(kind, item["body"]) if isinstance(item["body"], dict) else item["body"]
+            plaintext = json.dumps(body, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
             events.append(event_format.seal_event(key, fields, plaintext, identity.sig))
         stored = append_events(connection, events, device, now=moment, root_key=root_key)
     announce(stored)

@@ -41,7 +41,7 @@ def test_a_session_on_a_vm_set_aside_is_restored_on_a_new_vm(rig: Rig) -> None:
         assert "resume_claude_session_id" not in create
         note = create["restore"]["note"]
         assert "on another VM of this device" in note
-        assert "your workspace was restored as it was" in note
+        assert "your workspace starts empty, because the platform stores no copies of code" in note
         await observe(ck, sid, state="agent_starting", at=TS)
         [audit] = await ck.audits(RESTORED)
         assert audit["detail"] == {"object_id": object_id, "workspace": "full", "stale": False}

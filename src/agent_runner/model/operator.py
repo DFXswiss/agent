@@ -237,13 +237,8 @@ class Pool:
         return use is not None and self._sealed(use, org_id)
 
     def _sealed(self, use: Use, org_id: str | None) -> bool:
-        """The sealed use allows the organization (ADR-090 section 3); never a session without one (`allows`)."""
-        if org_id in use.orgs:
-            return True
-        state = self.platform()
-        # the sealed use's pool by the rule of the token files (`allows`); which organizations the pool may serve at
-        # all is the hub's: its row names only organizations the platform log grants (`lists`, ADR-788 section 2 c)
-        return use.pool and state is not None and state.has_role(use.owner, OPERATOR_ROLE) and self.allows(org_id)
+        """The sealed use allows the organization (`sealed_allows`, ADR-090 section 3)."""
+        return sealed_allows(self.platform(), self.orgs, use, org_id)
 
     def ended(self, name: str, org_id: str | None) -> bool:
         """The shared entry `name` is no longer released for a session of `org_id` (ADR-788 section 4): the hub's list,
@@ -270,13 +265,8 @@ class Pool:
 
     def allows(self, org_id: str | None) -> bool:
         """The organization may use the pool: by its latest `org_operator_subscriptions` in the verified platform log,
-        and without one by the environment list (ADR-079 section 3)."""
-        if org_id is None:
-            return False
-        state = self.platform()
-        if state is not None and org_id in state.operator_subscriptions:
-            return state.operator_subscribed(org_id)
-        return org_id in self.orgs
+        and without one by the environment list (ADR-079 section 3; `pool_allows`)."""
+        return pool_allows(self.platform(), self.orgs, org_id)
 
     def note(self, key: str, value: object, text: str) -> None:
         """Log `text` when `key` changes to `value` (one line per change, not per scan)."""
@@ -382,6 +372,42 @@ def platform_of(context: Any) -> Callable[[], PlatformState | None]:
     if getattr(context, "identity", None) is None:
         return lambda: None
     return lambda: book_for(context).platform_state
+
+
+def pool_allows(state: PlatformState | None, env_orgs: frozenset[str], org_id: str | None) -> bool:
+    """The organization may use the operator's pool: by its latest `org_operator_subscriptions` in the verified platform
+    log `state`, and without one by the environment list `env_orgs` (ADR-079 section 3). The rule of `Pool.allows`;
+    it needs no token directory, so a central executor without `OPERATOR_SUBSCRIPTION_DIR` applies it too."""
+    if org_id is None:
+        return False
+    if state is not None and org_id in state.operator_subscriptions:
+        return state.operator_subscribed(org_id)
+    return org_id in env_orgs
+
+
+def sealed_allows(state: PlatformState | None, env_orgs: frozenset[str], use: Use, org_id: str | None) -> bool:
+    """The sealed use of a further subscription allows the organization (ADR-090 section 3): it names it, or its `pool`
+    is set, its owner holds the role `operator` in the verified platform log and the organization may use the pool
+    (`pool_allows`). Which organizations the pool may serve at all is the hub's: its row names only organizations the
+    platform log grants (`Pool.lists`, ADR-788 section 2 c). The rule of `Pool.seals` and of the relay
+    (`sealed_use_allows`)."""
+    if org_id in use.orgs:
+        return True
+    if not use.pool or state is None or not state.has_role(use.owner, OPERATOR_ROLE):
+        return False
+    return pool_allows(state, env_orgs, org_id)
+
+
+def sealed_use_allows(context: Any, owner: str, value: object, org_id: str) -> bool:
+    """The sealed use `value` of a further subscription of `owner` allows `org_id` on this device: `sealed_allows`
+    with the daemon's verified platform state (`platform_of`) and the environment's organizations of a configured pool
+    (none without one). A central executor has no `OPERATOR_SUBSCRIPTION_DIR` and needs none (ADR-538 section 3a). A
+    use out of form allows nothing."""
+    use = _use(owner, 0, value)
+    if use is None:
+        return False
+    settings = configured(getattr(context, "config", None))
+    return sealed_allows(platform_of(context)(), frozenset() if settings is None else settings[1], use, org_id)
 
 
 def pool_for(context: Any) -> Pool | None:

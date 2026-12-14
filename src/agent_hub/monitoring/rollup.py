@@ -32,7 +32,8 @@ that became final - buckets that start before the start of the bucket at the raw
 bucket start, so every bucket not yet folded keeps the raw samples that name a work VM's session. Folding exactly once
 per bucket keeps the totals of a task after the rollups are gone (90 days). The same fold adds the network egress of
 those buckets - the increase of the `net_tx_bytes` counter - to `reservation_counter` at the egress price of each
-bucket's start (`EGRESS_FOLD`, ADR-477 section 7).
+bucket's start (`EGRESS_FOLD`, ADR-477 section 7), and the same bytes to `hub.cost_hour` at the UTC hour of each
+bucket's start (`EGRESS_HOURS`, ADR-1010 section 4).
 """
 
 from __future__ import annotations
@@ -254,7 +255,7 @@ def egress_price(moment: str) -> str:
 
 EGRESS_VM_KIND = "CASE x.entity_kind WHEN 'session' THEN 'session' ELSE 'work' END"
 """The `reservation_counter.vm_kind` of an entity's egress: a session's own (its model requests), a work VM's."""
-EGRESS_FOLD = (
+EGRESS_OF = (
     "WITH x AS (SELECT d.*, "
     + egress_price("d.ts")
     + " AS price_id FROM ("
@@ -262,7 +263,23 @@ EGRESS_FOLD = (
     + ") d WHERE d.bytes > 0),"
     " o AS (SELECT DISTINCT entity_kind, entity_id FROM x),"
     f" w AS ({owners('o')})"
-    " INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
+)
+"""The egress of the final rollups of `[since, through)` (`x`: per entity and bucket its bytes and the price of the
+bucket's start) and the owners of its entities (`w`): the source of `EGRESS_FOLD` and `EGRESS_HOURS`."""
+EGRESS_HOURS = (
+    EGRESS_OF + " INSERT INTO hub.cost_hour (hour, session_id, task_id, org_id, wg_id, source, price_id, quantity)"
+    " SELECT to_timestamp(floor(extract(epoch FROM x.ts) / 3600) * 3600), s.id, s.task_id, s.org_id, s.wg_id,"
+    " 'egress', x.price_id, sum(x.bytes) FROM x JOIN w ON w.entity_kind = x.entity_kind AND w.entity_id = x.entity_id"
+    " JOIN hub.session s ON s.id = w.session_id"
+    " GROUP BY 1, s.id, s.task_id, s.org_id, s.wg_id, x.price_id"
+    " ON CONFLICT (hour, session_id, source, model_id, price_id, spread)"
+    " DO UPDATE SET quantity = hub.cost_hour.quantity + EXCLUDED.quantity"
+)
+"""Add the egress of the final rollups of `[since, through)` to `hub.cost_hour` (ADR-1010 section 4): per owner, the
+UTC hour of each bucket's start and its price, in bytes - the same bytes `EGRESS_FOLD` adds to `reservation_counter`,
+in the same transaction."""
+EGRESS_FOLD = (
+    EGRESS_OF + " INSERT INTO hub.reservation_counter (session_id, vm_id, vm_kind, resource, price_id, quantity)"
     f" SELECT w.session_id, x.entity_id, {EGRESS_VM_KIND}, 'egress', x.price_id, sum(x.bytes)"
     " FROM x JOIN w ON w.entity_kind = x.entity_kind AND w.entity_id = x.entity_id"
     " GROUP BY w.session_id, x.entity_id, x.entity_kind, x.price_id"
@@ -294,6 +311,7 @@ def fold(connection: Connection, through: datetime) -> int:
         return 0
     bounds = {"kinds": list(TOTAL_KINDS), "since": since, "through": through}
     connection.execute(EGRESS_FOLD, bounds)
+    connection.execute(EGRESS_HOURS, bounds)
     folded = connection.execute(FOLD, bounds).rowcount
     connection.execute("UPDATE hub.metric_rollup_cursor SET folded_through = %s WHERE id = 1", (through,))
     return int(folded)

@@ -61,6 +61,7 @@ live session `stopping` (the device gets `session.control {action:"stop"}`), a s
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -69,7 +70,8 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from agent_hub.agents import hosted
+from agent_hub.agents import combinations, defaults, hosted, pinning
+from agent_hub.agents.combinations import Combination
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT
@@ -81,11 +83,12 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
+from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
-from agent_hub.models.allowed import check as check_model
-from agent_hub.models.allowed import require_feature as require_model_feature
+from agent_hub.models.allowed import check as check_catalog_model
+from agent_hub.models.allowed import check_task as check_model
 from agent_hub.modes.choice import choose
 from agent_hub.monitorops import notices as monitor_notices
 from agent_hub.notifications import rules
@@ -102,6 +105,7 @@ from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 from agent_hub.stream import presence
 from agent_hub.tasks import fields
+from agent_hub.watchers import changes as watched
 
 Connection = psycopg.Connection[Any]
 KINDS = ("task.meta", "prompt")
@@ -189,6 +193,26 @@ class Given:
     """The task's model the request named (KONZEPT E-65, ADR-641 section 1): a repetition names the same."""
     imported: bool = False
     """A captured task from a bulk import (ADR-455 section 7): a repetition names the same value."""
+    combination: pinning.Requested = pinning.NONE
+    """The combination fields the request named (ADR-1027): a repetition names the same combination; one that names
+    none repeats a task whose model came from its workgroup's default as well."""
+
+
+def _same_combination(
+    connection: Connection, task_id: UUID, wg_id: UUID, given: Given, stored_model: str | None
+) -> bool:
+    """A repeated `POST /v1/tasks` names what the task holds: the same combination when it names one, and the same
+    model - for a pinned task that names neither a combination nor a model, the model of its workgroup's default
+    (ADR-1027: the model the first request took from it)."""
+    pinned = pinning.of_task(connection, task_id)
+    if given.combination.names_combination:
+        named = tuple(given.combination.values.get(name) for name in combinations.FIELDS)
+        if pinned is None or (pinned.program, pinned.family, pinned.kind) != named:
+            return False
+    if stored_model == given.model_id:
+        return True
+    defaulted = given.model_id is None and pinned is not None and not given.combination.names_combination
+    return defaulted and stored_model == defaults.of(connection, wg_id)[1]
 
 
 IMPORTED_QUERY = "SELECT 1 FROM hub.audit WHERE task_id = %s AND action = 'task.create' AND detail ? 'imported' LIMIT 1"
@@ -217,12 +241,9 @@ def _replayed_create(
         " assignee_id, topic_id, model_id FROM hub.task WHERE id = %s",
         (task_id,),
     ).fetchone()
-    if found is None or (found[0], found[1], found[2], found[9]) != (
-        wg_id,
-        user,
-        given.github_identity,
-        given.model_id,
-    ):
+    if found is None or (found[0], found[1], found[2]) != (wg_id, user, given.github_identity):
+        raise HubError("id_conflict")
+    if not _same_combination(connection, task_id, wg_id, given, found[9]):
         raise HubError("id_conflict")
     if tuple(found[6:9]) != given.ticket.stored():
         raise HubError("id_conflict")
@@ -337,13 +358,18 @@ def _placed(
     requested: placement.Requested,
     now: datetime,
     captured: bool,
+    model: bool,  # the task's model is chosen (`load.with_model`)
+    combination: Combination | None = None,
 ) -> tuple[Any, Decision | None]:
     """The stored placement of a new task and the decision for its main session; a captured task has none
-    (ADR-107)."""
+    (ADR-107). A pinned program that not every runner runs places only on a device that announces its runtime
+    (ADR-1027, `agent_hub.scheduler.load.inputs`)."""
     pin = placement.for_new_task(connection, user, wg_id, requested)
     if captured:
         return pin, None
-    return pin, load.decide(connection, wg_id, now, context.config.device_online_seconds, pin=pin, owner=user)
+    runtime = None if combination is None else combination.runtime_feature
+    online = context.config.device_online_seconds
+    return pin, load.decide(connection, wg_id, now, online, pin=pin, owner=user, runtime=runtime, model=model)
 
 
 def _captured(
@@ -386,6 +412,7 @@ def create_task(
     start: bool = False,
     model_id: str | None = None,
     imported: bool = False,
+    combination: pinning.Requested = pinning.NONE,
 ) -> Outcome:
     """`POST /v1/tasks` (module docstring); `requested` is the chosen device and VM of the request (or
     `placement.AUTOMATIC`), `author` the
@@ -401,10 +428,13 @@ def create_task(
     without a first prompt: Claude Code waits in its terminal for the person, who attaches to it and types (never with
     an analysis or for the hosted orchestrator, `400 request_invalid` at `/start`). `model_id` is the task's model
     (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a model the catalog allows for some access kind
-    (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`) and passes the feature gate `task.model`
-    of the org (`409 peer_outdated`, `agent_hub.models.allowed.require_feature`). `imported` (ADR-455 section 7): a
+    (`400 params_invalid` at `/model_id`, `agent_hub.models.allowed.check`); its main session goes only to a device
+    that announced `task.model`, else the task waits `device_outdated` (`agent_hub.scheduler.load.with_model`, ADR-641
+    section 2 as amended 2026-12-12). `imported` (ADR-455 section 7): a
     captured task from a bulk import, recorded in its audit row (`400 request_invalid` with the pointer `/imported`
-    for any other task)."""
+    for any other task). `combination` (ADR-1027, only while the feature `multi_agent` is on; the route refuses it
+    otherwise): the task's agent program, provider family and access kind, else its workgroup's default - stored with
+    the task and kept for its whole life (`agent_hub.agents.pinning`)."""
     now = context.clock()
     fields_given = ticket or Ticket()
     given = Given(
@@ -416,10 +446,18 @@ def create_task(
         start=start,
         model_id=model_id,
         imported=imported,
+        combination=combination,
     )
     actor = Actor("user", user)
+    switches = context.config.features
     captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
-    with context.pool.connection() as connection, connection.transaction():
+    from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
+
+    with (
+        trees.concurrent() if fields_given.topic_id is not None else nullcontext(),
+        context.pool.connection() as connection,
+        connection.transaction(),
+    ):
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
             check_event(event, f"/events/{position}", kind, task_id, wg_id)
@@ -429,6 +467,18 @@ def create_task(
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
+        pinned, model_id = _pin_for_new_task(
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            combination=combination,
+            model_id=model_id,
+            orchestrator=orchestrator,
+            # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into the
+            # first program's terminal) run only the first program for now (ADR-1027 section 13)
+            first_only=captured or start or analysis is not None,
+        )
         if github_identity is not None:
             identities.require_choice(
                 connection, github_identity, user, wg_id=wg_id, root_key=context.config.platform_root_key
@@ -438,12 +488,21 @@ def create_task(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
-        if model_id is not None:
-            require_model_feature(connection, org_id, context.config.platform_root_key)
+        # step 2 of `agent_hub.workitems.store.LOCK_ORDER` before `append_events` takes the audit lock: the insert's
+        # trigger `task_key_assign` takes `KEY_LOCK` for a task with a topic, which this transaction then holds
+        trees.lock_create(connection, org_id, fields_given.topic_id)
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
         pin, decision = _placed(
-            context, connection, user=user, wg_id=wg_id, requested=requested, now=now, captured=captured
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            requested=requested,
+            now=now,
+            captured=captured,
+            model=model_id is not None,
+            combination=pinned,
         )
         stored = append_events(
             connection,
@@ -488,6 +547,7 @@ def create_task(
             "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
             (task_id, state, now, user),
         )
+        _store_pin(connection, task_id, pinned, now)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
         audit(connection, actor, "task.create", task, now, detail=detail)
@@ -499,6 +559,7 @@ def create_task(
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
             attention_store.refresh(connection, task_id, now, outcome.effects)
+            watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
             outcome.effects.org_frame(org_id, "task", rows.task_json(connection, task_id) or {})
             outcome.body = {
                 "task": rows.task_json(connection, task_id),
@@ -517,12 +578,51 @@ def create_task(
             effects=outcome.effects,
             triggered_by=user,
         )
+        watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
         outcome.body = {
             "task": rows.task_json(connection, task_id),
             "session": _session_answer(connection, str(session_id)),
             "events": [item.result() for item in stored],
         }
     return outcome
+
+
+def _pin_for_new_task(
+    context: HubContext,
+    connection: Connection,
+    *,
+    user: UUID,
+    wg_id: UUID,
+    combination: pinning.Requested,
+    model_id: str | None,
+    orchestrator: bool,
+    first_only: bool,
+) -> tuple[Combination | None, str | None]:
+    """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
+    none and the model unchanged while the feature `multi_agent` is off. A model of a relayed family
+    (`check_model`, `agent_hub.models.allowed.check_task`) only for a task pinned to that family: else `400
+    params_invalid` at `/model_id`."""
+    found: tuple[Combination | None, str | None] = (None, model_id)
+    if context.config.features.enabled(MULTI_AGENT):
+        found = pinning.for_new_task(
+            connection,
+            wg_id,
+            combination,
+            model_id,
+            context.config.model_catalog,
+            creator=pinning.Creator(user, context.config.platform_root_key),
+            orchestrator=orchestrator,
+            first_only=first_only,
+        )
+    if found[0] is None or not found[0].relayed:
+        check_catalog_model(context.config.model_catalog, found[1])
+    return found
+
+
+def _store_pin(connection: Connection, task_id: UUID, pinned: Combination | None, now: datetime) -> None:
+    """Store the pinned combination of a new task (ADR-1027); nothing for a task without a pin."""
+    if pinned is not None:
+        pinning.store(connection, task_id, pinned, now)
 
 
 def waits_for_device(decision: Decision) -> bool:
@@ -549,11 +649,18 @@ def _main(connection: Connection, task_id: UUID) -> SessionRow | None:
 
 def task_for_write(connection: Connection, user: UUID, task_id: UUID) -> TaskRow:
     """The task if the user may write it (`404 not_found` unknown, `403 forbidden` without `task:write`)."""
+    writable(connection, user, task_id)
+    return cast(TaskRow, lock_task(connection, task_id))
+
+
+def writable(connection: Connection, user: UUID, task_id: UUID) -> None:
+    """The check of `task_for_write` without the row lock (`404 not_found` unknown, `403 forbidden` without
+    `task:write`): a path that takes locks before the task's row checks the right first (the fields route,
+    `agent_hub.workitems.store.LOCK_ORDER`)."""
     found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     if found is None:
         raise HubError("not_found")
     rights.require(connection, user, rights.TASK_WRITE, wg_id=found[0], write=True)
-    return cast(TaskRow, lock_task(connection, task_id))
 
 
 def _prompt_time(connection: Connection, context: HubContext, task_id: UUID) -> datetime:
@@ -598,23 +705,38 @@ def _follow_up_placement(
     if move is not None:
         return move, prompts.moved_to(connection, task, move, now, plan=plan)
     return None, load.decide(
-        connection, task.wg_id, now, window, pin=load.task_pin(connection, task.id), owner=task.owner_id
+        connection,
+        task.wg_id,
+        now,
+        window,
+        pin=load.task_pin(connection, task.id),
+        owner=task.owner_id,
+        task=task.id,
+        model=load.task_model(connection, task.id),
     )
 
 
 def _start_progress(
-    connection: Connection, task: TaskRow, actor: Actor, now: datetime, *, running_only: bool = False
+    connection: Connection,
+    task: TaskRow,
+    actor: Actor,
+    now: datetime,
+    *,
+    running_only: bool = False,
+    told: tuple[Switches, Effects],
 ) -> bool:
     """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
     inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
-    change is a row `task.fields` of the task's history (ADR-455 section 1). True when the task reopens. A prompt with
-    `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706)."""
+    change is a row `task.fields` of the task's history (ADR-455 section 1) and tells the task's watchers
+    (`told`: the hub's switches and the effects of the request; ADR-906 section 9). True when the task reopens. A
+    prompt with `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706)."""
     if running_only:
         # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
         raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
         audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
+        watched.status_moved(connection, told[0], task, user=cast(UUID, actor.id), now=now, effects=told[1])
     return reopen
 
 
@@ -693,7 +815,9 @@ def add_prompt(
             waiting = False
             refresh_task(connection, task, now, actor, outcome.effects)
         elif main is None or main.state in ENDING or task.state == "closed":
-            reopen = _start_progress(connection, task, actor, now, running_only=running_only)
+            reopen = _start_progress(
+                connection, task, actor, now, running_only=running_only, told=(context.config.features, outcome.effects)
+            )
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)
             create_main_session(

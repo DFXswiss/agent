@@ -358,6 +358,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_budgets",
+      "group": "read"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
@@ -602,8 +606,48 @@
       "group": "platform"
     },
     {
+      "action": "relay_grant.put",
+      "group": "platform"
+    },
+    {
+      "action": "central_secret.put",
+      "group": "platform"
+    },
+    {
       "action": "read.platform.central",
       "group": "read"
+    },
+    {
+      "action": "central_credential.put",
+      "group": "credential"
+    },
+    {
+      "action": "central_credential.remove",
+      "group": "credential"
+    },
+    {
+      "action": "read.me.model_credentials",
+      "group": "read"
+    },
+    {
+      "action": "read.device.model_credential",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "read.device.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "renewal_handover.put",
+      "group": "platform"
+    },
+    {
+      "action": "renewal_handover.confirm",
+      "group": "platform"
     },
     {
       "action": "read.device.credential",
@@ -799,6 +843,18 @@
     },
     {
       "action": "read.org.market_prices",
+      "group": "read"
+    },
+    {
+      "action": "read.org.usage.hours",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.person",
       "group": "read"
     },
     {
@@ -1114,6 +1170,10 @@
       "group": "settings"
     },
     {
+      "action": "workgroup.agent_default",
+      "group": "settings"
+    },
+    {
       "action": "pr.auto_merge_setting",
       "group": "pr"
     },
@@ -1156,6 +1216,22 @@
     {
       "action": "task.unpin",
       "group": "task"
+    },
+    {
+      "action": "task.watch",
+      "group": "task"
+    },
+    {
+      "action": "task.unwatch",
+      "group": "task"
+    },
+    {
+      "action": "task.mention",
+      "group": "task"
+    },
+    {
+      "action": "read.task.watchers",
+      "group": "read"
     },
     {
       "action": "read.me.github_identities",
@@ -1518,6 +1594,26 @@
       "group": "read"
     },
     {
+      "action": "repo_watch.add",
+      "group": "repo_watch"
+    },
+    {
+      "action": "repo_watch.remove",
+      "group": "repo_watch"
+    },
+    {
+      "action": "read.org.repo_watches",
+      "group": "read"
+    },
+    {
+      "action": "read.org.repo_overview",
+      "group": "read"
+    },
+    {
+      "action": "read.device.repo_overview",
+      "group": "read"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },
@@ -1531,6 +1627,90 @@
     },
     {
       "action": "read.me.host",
+      "group": "read"
+    },
+    {
+      "action": "workflow.put",
+      "group": "settings"
+    },
+    {
+      "action": "workflow.archive",
+      "group": "settings"
+    },
+    {
+      "action": "workflow.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.put",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.archive",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.workflow",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.workflows",
+      "group": "read"
+    },
+    {
+      "action": "read.org.workflow",
+      "group": "read"
+    },
+    {
+      "action": "read.org.resolutions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topics.work",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.work",
+      "group": "read"
+    },
+    {
+      "action": "read.task.transitions",
+      "group": "read"
+    },
+    {
+      "action": "issue_type.put",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.archive",
+      "group": "settings"
+    },
+    {
+      "action": "issue_type.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.types",
+      "group": "settings"
+    },
+    {
+      "action": "topic.keys_start",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.issue_types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.types",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.key",
       "group": "read"
     }
   ]

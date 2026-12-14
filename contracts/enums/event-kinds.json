@@ -142,6 +142,58 @@
       }
     },
     {
+      "kind": "workflow.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "resolution.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "type.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
+      "kind": "topic.key",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_admin",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "whiteboard.entry",
       "scope": "org",
       "authors": [

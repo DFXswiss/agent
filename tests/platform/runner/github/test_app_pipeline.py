@@ -483,7 +483,11 @@ def test_an_app_client_drops_a_refused_token_and_passes_other_failures(start_git
         async with ops.app_client(context, found, scope) as client:
             # dropped and minted again; the new token keeps the answers of the one before (ADR-809 section 1)
             assert client.cache_key == first
-        assert len(minted(github)) == 2
+        # the operation's token and the repository's read token (`app.AppTokens.reader`), each minted again once
+        assert [item["permissions"] for item in minted(github)] == [
+            {"issues": "read", "metadata": "read", "pull_requests": "read"},
+            {"contents": "read", "issues": "read", "metadata": "read", "pull_requests": "read"},
+        ] * 2
         broken = app.App(APP_ID, SLUG, BROKEN_KEY, (), BOT, BOT_ID)
         with pytest.raises(ops.NotConnected):
             async with ops.jwt_client(context, broken):

@@ -378,9 +378,10 @@ access of your user offers it, the start fails `model_access_unavailable`. `task
 (`main_session.binding`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
-with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
-choosing one (not clearing it) is refused with `hub_error: peer_outdated`, which names the `devices` that need a newer
-runner first; tell your user, or create the task without `--model`.
+with `task_owner_only`. A task with a chosen model runs only on an execution device whose runner knows chosen models;
+while no device of its workgroup does, the task waits with the reason `device_outdated`: tell your user that a device
+needs a newer runner, or clear the model (`task model --task <task_id> --model default`). A subagent of a session that
+runs on a device without it is refused with `model_not_allowed` until the device is updated or the model cleared.
 
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
@@ -446,7 +447,63 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
+agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
+agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
+agent-platform task watchers --task <task_id> --add <user_id>   # another person watches (needs the right to write)
+agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"
+# sends the text as a prompt and tells the hub whom it mentions (the hub cannot read the text): they watch the task
+# and are notified. For a text you wrote before: --event <event_id> (the event_id `whiteboard add` answers)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
+```
+
+Workflows, statuses and resolutions (work management; where the hub has it switched off every command below ends with
+`work_management_off`). The three statuses `todo`, `inProgress`, `completed` are the categories of a status: a topic
+uses the built-in default workflow, whose statuses are the three categories, or a workflow of its own with further
+statuses, transitions and conditions, which the hub enforces. `task edit --status` moves a task to the default status
+of a category; `task move` to any status of the workflow of its topic.
+
+```sh
+agent-platform task transitions --task <task_id>   # the moves the task may take now and what blocks each
+agent-platform task move --task <task_id> --to "In review"            # a status by name or ID
+agent-platform task move --task <task_id> --to Done --resolution "Won't do"   # or --resolution none
+# refused: transition_not_allowed, or condition_failed with `conditions` (assignee_required, resolution_required)
+agent-platform workflow list --org <org_id>                           # --archived: the archived ones as well
+agent-platform workflow show --org <org_id> --workflow <workflow_id>
+# admins: a workflow as a JSON file {name, statuses: [{name, category, default?}], transitions: [{from, to, name?,
+# conditions?}]}; exactly one default status per category; --workflow writes the next version of a stored one
+agent-platform workflow save --org <org_id> --file workflow.json
+agent-platform workflow archive --org <org_id> --workflow <workflow_id>      # only while no topic uses it
+agent-platform workflow unarchive --org <org_id> --workflow <workflow_id>
+agent-platform resolution list --org <org_id>
+agent-platform resolution save --org <org_id> --name "Won't do"       # --resolution <id> renames or moves one
+agent-platform resolution archive --org <org_id> --resolution <resolution_id>   # stays on the tasks that hold it
+agent-platform resolution unarchive --org <org_id> --resolution <resolution_id>
+agent-platform topic work --org <org_id> --topic <topic_id>           # the workflow a topic uses
+agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
+# --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
+# names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
+```
+
+Issue types, the hierarchy and keys (ADR-906 §2, behind the same switch). A task is an epic, a story, a task, a bug, a
+sub-task or an own type of the organization; an epic holds standard tasks, a standard task holds sub-tasks, a tree
+lives in one workgroup. A topic whose keys were started gives each task a key `<prefix>-<number>`; every command that
+names a task (`--task`, `--parent`) takes the key as well as the ID, and every task object carries `key` beside its
+handle.
+
+```sh
+agent-platform type list --org <org_id>                               # built-in and own types, icon codes, colours
+agent-platform type save --org <org_id> --level standard --icon feature --name Feature   # admins; --type <id> changes one
+agent-platform type archive --org <org_id> --type <type_id>           # stays on the tasks that hold it
+agent-platform type unarchive --org <org_id> --type <type_id>
+agent-platform topic types --org <org_id> --topic <topic_id> --offer story,bug,-task   # admins; - hides one; own types by name
+agent-platform topic key --org <org_id> --topic <topic_id> --set SEC  # admins; the old prefix keeps resolving
+agent-platform topic keys-start --org <org_id> --topic <topic_id>     # admins, once; --adopt <field> [--apply]
+agent-platform task hierarchy --task SEC-12 --type subtask --parent SEC-3   # --parent none, --color purple (an epic)
+agent-platform task children --task SEC-3                            # the children with the hub's progress
+agent-platform task key --key SEC-12                                  # the task a key names, also a former key
+# refused with hub_refused/conflict reason hierarchy: a parent not one level above, a sub-task without a parent
 ```
 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
@@ -508,17 +565,20 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
 # Europe/Zurich (default: this machine's zone, the answer names it as tz; tz_invalid: name the zone under its
 # current name, --tz Asia/Kolkata and not the old Asia/Calcutta, which the hub does not list); an instant is written
-# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state|workflow_status|resolution:
 # also the hub's count per value (a query without a client part); a field under its name or an alias (project)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
-#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
+#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation, and with work
+#   management workflow_status (a task's own status by name or ID; empty in the default status of its category,
+#   which is asked as status = todo AND workflow_status IS EMPTY), resolution (empty also for the built-in one) and
+#   status_changed (the time of the last status change)
 # fields evaluated here over the rows the hub answers: title (summary), description, text, label (labels),
 #   repository (repo), github_org, cf["<custom field>"] (or cf[<name>] for a name of letters, digits, _ . -)
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
 #   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
-#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
-#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   four with an optional duration, startOfDay(-1d) - and after IN the lists linkedTasks(#12[, relates|blocks|
+#   duplicates]) and watchedBy(<person>|currentUser()), the tasks a person watches; tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
@@ -614,7 +674,7 @@ agent-platform window open <task_id> --session <session_id>   # one session of t
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, log, memory (end of the output: runs before 2026-12-12)
 agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
@@ -713,7 +773,9 @@ session runs only targeted tests of the changed files (ADR-655). The one excepti
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) only for a run whose event was written
+before 2026-12-12 (the platform stores no output since; the session got it with the run's answer, and a longer
+output is in the run's `log`) and, once the run ended, its memory
 timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM
@@ -766,8 +828,24 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
 
+**Repositories** (ADR-1035, while the hub has `repo_overview` on): the state of an organization's watched
+repositories - every open pull request of every author, open issues, the CI of `develop`, `staging` and `main` - kept
+current by the platform from GitHub's webhooks. One call answers it within a second; you need no GitHub token and never
+ask GitHub per repository. Open pull requests are those from a feature branch into `develop` (the default branch where
+there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
+A red CI on `develop` or `staging` (`blocked`) blocks every merge there. While the hub has the switch off, every `repo`
+command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+
+```sh
+agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
+agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
+agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
+agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
-once every condition holds on its current head (the A38 guard green, a second review without defects, the checks, no
+once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
+approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria). It is never on by default and only a person switches it on: for a task with the working
 mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
 auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins). Nothing merges while the
@@ -787,6 +865,14 @@ of a new conflict by itself - `checked_at` is the time of the last read, `confli
 in a conflict without a break (also across newer conflicts) and `told_at` when a session of the task was told of it; a
 pull request with an outcome (merged or closed) shows that outcome; `current` is the platform's own decision whether
 the state may be shown as it is (a settled state read at most 15 minutes ago, `merged` always, `checking` never).
+`untold` of a link (`pr list` and `pr show`, on each link) says since when and why no session of the task was told of
+the link's current conflict, or nobody read the link, for longer than 15 minutes - for example `device_away` (the
+session's device is not online), `session_ended` (the session ended and the notice waits for the next one), `identity`
+or `owner_gone` (the device cannot read the pull request for the task) - as the platform decides it (ADR-608, amendment
+of 2026-12-12); it is null within the 15 minutes, once a session was told, and for a settled pull request. Its `basis`
+says what `since` is: `conflict` (since the conflict became untold - its first report; a newer conflict key after the
+base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link
+was never read).
 While `current` is true, `merge_state` comes from it (`state_source: platform`, no device read) - except that
 `pr show` reads a kept `conflict` through a device all the same (`state_source: device`), because `fixable` and
 `pr fix-conflicts` need the pull request itself;
@@ -1146,7 +1232,7 @@ agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only f
 agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
 ```
 
-**The laptop bridge** (ADR-904 section 4, stage S4a; only on your own computer, only if you want it)
+**The laptop bridge** (ADR-904 section 4, stages S4a and S4b; only on your own computer, only if you want it)
 
 ```sh
 agent-platform host release --wg <wg_id>        # release the bridge to a workgroup of your private organization
@@ -1169,7 +1255,7 @@ output. The hub never sees them; it audits type, time, outcome and duration only
 Before anything runs, this computer asks you (on macOS a dialog with the command and Allow/Deny, which denies after
 3 minutes without an answer; elsewhere the program named in `AGENT_PLATFORM_HOST_CONFIRMER`, which gets the question
 on standard input and allows with exit code 0 - without one every operation is denied). A standing permission per task
-and category (`shell`, `files`) for at most 8 hours skips the question. These settings live only on this computer, on
+and category (`shell`, `files`, `applescript`, `browser`) for at most 8 hours skips the question. These settings live only on this computer, on
 purpose: nobody else - not the hub, not the platform - can open your computer. There is no keychain and no hardware-key
 category. The bridge refuses the credential tools it knows (the GitHub CLI, `git push`, the model CLIs, `ssh`,
 `security`, the password manager CLI, this tool) and their stores below your home directory - a best-effort list: a
@@ -1198,6 +1284,99 @@ and one whose request the session's device signed more than 15 minutes earlier i
 environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.file` never touches this tool's state
 directory, so a session cannot change these settings through it; a command you allow runs as you and could still write
 them, like any file of your account - allow only what you would type yourself.
+
+**AppleScript and your Chrome through the bridge** (stage S4b). `host.applescript` runs one AppleScript in your
+account (`{script, timeout_seconds?, wait_seconds?}`; the answer of `host.exec`): `osascript` reads it from its standard
+input in your home directory. The question shows the whole script, line by line, each line after `  | ` with every
+invisible character written out, so a line of the script can never pose as part of the question. A script that names
+the keychain, the Security framework, your password manager or a hardware security key, or a credential tool or store
+of the list above, is refused before you are asked - best effort as well: a script can build such a name while it runs,
+which is why you see the whole script. macOS asks once whether the agent tool may control an app (Automation in System
+Settings, Privacy & Security); that is your decision there.
+
+`host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` drive your own Chrome with the
+shape of the platform browser's tools: every answer is the page after the action (address, title and a snapshot whose
+lines name elements as `[ref=e12]`), and a failed action is `ok: false` with the reason. The bridge works in a tab of
+its own - a window of its own, opened in the background on first use and never brought to the front, kept in
+`host-browser.json` of this tool's state directory - and never drives or reads your other tabs. While an operation
+runs, Chrome treats that window as shown and focused, so a click or a typed Enter reaches the page; if one does not
+reach it all the same, the operation says so (`the click did not reach the page...`, `the Enter did not reach the
+page...`) instead of answering `ok`; so does an Enter in a one-line field whose form it should have sent and did not
+(`the form was not sent although the Enter arrived`). An Enter in a multi-line field or an editable area adds a line
+and is `ok`, and so is an Enter the page takes over itself (its key or the click on the form's button handled by the
+page's own script); a form Chrome does not send - a required field empty, an invalid value, a disabled button - is
+refused. That tab has your sign-ins - it acts as you, which is its purpose; the question per
+operation (or a standing permission of the category `browser`) is your gate. The bridge never reads Chrome's cookie or
+password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
+`HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
+field's value. The tab never reaches this computer: an address of it (also a name that resolves to one, or Chrome's
+own developer port) is refused and its requests are failed while an operation runs; an answer whose name Chrome
+resolved otherwise than the system - to this computer, or to your local network while the system found only public
+addresses - is refused when it arrives, before the page gets it, and the operation ends and closes the tab; so does any
+other answer that comes from this computer all the same. If your Chrome uses a proxy, Chrome connects to the proxy and
+that first check does not apply; a proxy on this computer itself ends every operation. While an operation runs Chrome
+hands every one of its requests to the bridge first; those of your other tabs go on at once, untouched, and nothing of
+them is kept. They wait only for the bridge to read Chrome's messages, which it does without pause while an operation
+runs (it resolves the names of its own tab's requests apart, at most 2 s each, and fails a request whose name does
+not resolve by then, and it looks up this computer's own addresses before it holds any request - at most 10 s, or
+the operation answers `this computer's own addresses could not be found:` with the reason and the next one looks
+again). So the bridge's lookups and waits do not hold your tabs: measured, a tab you open during an operation made its
+first request within about 0.03 s of the same page opened with nothing held (on the test machine 0.018-0.045 s against
+0.015-0.025 s; the figures depend on the computer), and a tab already open paused 0.06 s at most. The tab opens no WebSocket at all (a site that needs one does not work in that tab): Chrome refuses it
+before it connects. A page in the bridge's tab opens no window: `window.open` answers `null` there, and a picture-in-picture window
+(`documentPictureInPicture.requestWindow`) is refused. And no request of a
+page outlives it: a request kept alive beyond the page (`keepalive`, a beacon, a link's ping, `fetchLater`, a prefetch,
+and the page's icon, which Chrome would fetch on past the page) is refused, the report addresses a site names (`NEL`,
+`Report-To`) are removed, and a frame Chrome starts before the bridge can check it (a sandboxed `srcdoc` frame) shows
+but reaches nothing; a checked frame that moves to a site the tab already shows loads with every check. At the end of an operation the bridge waits until every `fetch` of the page was answered; if one
+is not - a late answer, a long poll - it closes the tab, keeps the address and opens the page again with the next
+operation. What stays possible: such a request from a page the bridge's refusals did not reach that is still open then
+is no longer watched. Operations wait for the load of the page itself, never only of a frame in it. Between operations the tab shows an empty page of the
+bridge's own - nothing of the site runs there, also when you switch to that tab: at the end of an operation the bridge
+stops every navigation of the tab, closes the page's peer connections and media streams, keeps the page's address in
+its memory and empties the tab (if a navigation cannot be stopped in time it closes the tab instead); the next
+operation opens the address again (the question says so and names the address). What a page held only in itself - text
+typed but not sent, the scroll position, a page that answered a form - is gone between operations; your sign-ins stay.
+A click or typed text after such a reopen goes on only when the whole page - its markup and the state of every form
+field - is exactly the one the session saw, and the element is the one the session saw; otherwise it is refused and
+the session gets the page as it is now. A click first waits until the target holds still on the page (at most 1.5
+s) and is refused when another element covers the target's middle; with the pointer on the target the bridge looks
+again right before it presses - the same point, the target there, the same page - and the press itself is stopped if
+it would reach another element. A page that changes with every load (a varying order, a token of each load) is therefore refused more
+often; a session drives it with `evaluate`, which you see in full. What stays possible: a page whose behaviour depends
+on nothing in its markup or form state (for example a choice at random) can still act differently on the reopened
+page. No camera, microphone or
+screen capture starts in the bridge's tab (each page gets a permissions policy that denies them), the page takes no
+fullscreen, picture-in-picture window, keyboard lock or pointer lock (the same policy, and the bridge's script refuses
+them), and the tab saves no
+file: a download is refused or cancelled, also into `~/Downloads`; your own downloads are not touched. A window the tab
+opens during an operation (a link or form with `target=_blank`, `window.open`) is closed
+before it loads anything, while windows you open yourself are left alone, and `host off` (also the bridge's start and
+end) closes the tab and its popups. A page larger than 8 MiB does not open in the bridge's tab, and if the bridge loses
+its connection to Chrome during an operation, it connects again at once and closes its tab. The bridge's tab starts no
+worker: every page it loads gets the policy `worker-src 'none'`, so
+Chrome refuses dedicated, shared and service workers there (a site that needs one does not work in that tab), frames of
+other sites in the tab get the same checks, and the tab's requests never go through a site's service worker. Your own
+workers in your other tabs are never closed. One side effect: a service worker registration that appears in one of
+your tabs while an operation runs, for a site the bridge's tab loaded, is removed after the operation (the site
+registers it again on your next visit).
+
+One-time setup of Chrome: open `chrome://inspect/#remote-debugging` and switch on "Allow remote debugging for this
+browser instance" (Chrome writes its port into `DevToolsActivePort` of your profile, where the bridge finds it; Chrome
+may ask you to allow a new connection). Or start a Chrome of its own profile with `--remote-debugging-port=<port>
+--user-data-dir=<a directory of its own>` and set `AGENT_PLATFORM_HOST_CHROME_PORT=<port>` in the LaunchAgent's
+`EnvironmentVariables` - Chrome does not open the port for your default profile itself. The bridge connects only to
+`127.0.0.1` of that port, never to another address, and without such a Chrome an operation answers `no_browser`.
+
+```sh
+agent-platform host allow --task <task_id> --category applescript --minutes 30   # no question for its AppleScripts
+agent-platform host allow --task <task_id> --category browser --minutes 30       # ... for its Chrome operations
+```
+
+While a session waits for this computer (`wait_seconds`), you get the notification "a session wants your laptop" in
+the app and, where you allowed push notifications, on your phone - without the command or any other content; it opens
+the task. The menu bar switch of ADR-904 section 4 has no app of its own in this tool (it has no macOS app build): the
+switch is `host off` and `host on` - in a terminal, or as a menu entry of any launcher you use.
 
 **Your Telegram account** (ADR-904 stage S2b): sessions read your own chats (`telegram.find`) and send plain-text
 messages as you (`telegram.send`) with your Telegram account from the vault, which they never see. Register an app once
@@ -1377,6 +1556,7 @@ whole platform (`limit_exceeded`).
 ```sh
 agent-platform notifications list [--unread]                     # each row with the hub's detail and target
 agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
+agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
@@ -1388,6 +1568,7 @@ agent-platform subscriptions usage --period week                # per subscripti
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
+agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
@@ -1416,6 +1597,12 @@ agent-platform subscriptions remove --id <subscription_id>
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
+agent-platform costs overview --org <org_id> --period 7d         # real and computed costs by type, model, person, course
+agent-platform costs overview --org <org_id> --period range --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --bucket hour --tz Europe/Zurich --all-people --all-tasks
+agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one person's tasks, 50 per page
+agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
+agent-platform costs overview --org <org_id> --period 30d --all-people --people-sort real_desc --all-tasks --tasks-sort number_asc
+agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
@@ -1531,6 +1718,28 @@ top-up. With `exhausted: true` the organization's credit is used up: paid resour
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
 
+`costs overview` and `costs person` are the cost monitoring of an organization (ADR-1010), for every member: the
+**real costs** (`real_micro_usd`: the charges booked to the credit, `tokens` and `runtime`) and the **computed costs**
+(`computed_micro_usd`: the USD equivalent at market prices of `tokens`, `vcpu`, `memory`, `disk`, `mac`, `egress` -
+a comparison value, never money spent) side by side; never add them. `labels` names both kinds and `headline` shows
+both totals as USD text (display only); every amount is the hub's, in micro-USD. The overview has `totals` (with
+`without_task`: charges no task is known for, which belong to no person), `by_type`, `models` (up to 1000;
+`models_truncated: true` when the period has more; `models_count` all of them), `limits` (the caps the answer cut its
+lists at), `by_person` (each with
+the `name` of the member list; top 10, `--all-people` every person), `series` (the course per `bucket`, stacked by
+type), `top_tasks` (`--all-tasks`: up to 1000) and `rates` (the token bases and price list versions of the period;
+`market_prices` with their sources only for an admin, as `market-prices --org`). `costs person` lists one person's tasks (the assignee's,
+else the opener's) with their figures, 50 per page; `--before <next_before>` gives the next page. A task you cannot
+read has `readable: false` and its figures only. `--period` is `today` (default), `7d`, `30d` or `range` with
+`--from`/`--to` (at most 92 days; any ISO-8601 instant with a time zone, sent as UTC with milliseconds; `--to` is
+excluded); `--bucket hour` only for at most 7 days; `--tz` the zone of today and the days. The hub orders every list:
+`--people-sort` (`computed`, `real` or `tasks`), `--tasks-sort` and `--sort` (`computed`, `real` or `number`),
+`--models-sort` (`computed`, `real` or `tokens`; a model that is not known stays last), each
+`_desc` or `_asc`, default `computed_desc`; a `--before` cursor belongs to the `--sort` it came with. There is no
+search by name or title on the hub (it reads neither): filter the printed rows.
+Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet. While
+the hub has the feature off the commands end with `hub_refused`, `reason` `cost_monitoring_off`.
+
 A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
 by itself (`--fallback`, off by default): the task waits until the subscription is released and continues by itself.
@@ -1538,6 +1747,13 @@ Your user's hosted orchestrator never uses their own subscription: it runs on th
 your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable). Your
 user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
 (`orchestrator_unavailable`, reason `exists`), so never try to create another.
+**When you are the orchestrator inside a session** (the hosted one, or a main orchestrator made from a session): the
+tool runs only capturing and managing tasks there (anything else is `not_in_session`, whose `next` lists the commands).
+You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
+belongs, `task create`/`task capture --wg <wg_id>` capture it there, and `task list --org <org_id>`, `task list --wg
+<wg_id>` and `task show --task <task_id>` read the tasks of any of them. The platform tools `list_tasks` and `get_task`
+of the session read only the session's own workgroup: for a task of another workgroup or organization use these
+commands.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 

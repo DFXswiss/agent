@@ -106,16 +106,6 @@
   ],
   "exclusions": [
     {
-      "workflow": ".github/workflows/a38-guard.yml",
-      "job": "guard",
-      "reason": "The report guard itself: trusted pinned workflow that audits A38 reports; not a pull-request test."
-    },
-    {
-      "workflow": ".github/workflows/a38-pr-event.yml",
-      "job": "event",
-      "reason": "Pull request event signal of the report guard: runs on pull_request without permissions, checks out nothing and only starts the guard through workflow_run; not a pull-request test."
-    },
-    {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
       "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552). Not part of the author report, whose required jobs are pytest and platform-static."
@@ -164,6 +154,11 @@
       "workflow": ".github/workflows/platform-release-source.yml",
       "job": "source",
       "reason": "Source branch of a release (ADR-758): fails a pull request into staging not from develop of this repository or into main not from staging, one the release automation did not open, and one whose head has more than one merge base with the base or, into main, whose main has a commit outside staging that is no release merge of staging (scripts/release-ancestry.sh); tests nothing of the change."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-gate.yml",
+      "job": "gate",
+      "reason": "Release gate of A38 stage 3 (ADR-1065): on the release pull request staging to main, a release-record comment, a completed run of a judged workflow on staging or a person's dispatch on main, it reads the open release pull request, the workflow runs of its head and the release records through the API and posts the commit status a38/release-gate that main requires; checks out nothing, starts no suite and tests nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",

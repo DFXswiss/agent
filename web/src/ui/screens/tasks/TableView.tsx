@@ -22,8 +22,9 @@
 //   collapses or expands it); the rows keep the table's order inside their group.
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { relativeTime } from '../../../core/calm/time';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber, localTimeZone } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
 import {
   type FieldDef,
@@ -83,7 +84,8 @@ import {
   type Urgency,
   URGENCIES,
 } from '../../../core/tasks/tickets';
-import { NONE } from '../../../core/tasks/filters';
+import { selectCountsSignature } from '../../../core/tasks/counts';
+import { hubDecides, NONE } from '../../../core/tasks/filters';
 import { COLUMN_TITLE_MAX, columnTitle } from '../../../core/tasks/views';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
@@ -108,6 +110,7 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
 import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
@@ -142,9 +145,9 @@ export interface TableViewProps {
   readonly org: string;
   readonly orgs: readonly string[];
   readonly wgs: readonly string[];
-  /** The hub list key (the dashboard's filters and, where it exists, the hub order of the sort). */
+  /** The hub list key (the dashboard's filters, "My tasks" among them, and, where it exists, the hub order of the
+   * sort). */
   readonly listKey: string | null;
-  readonly mine: string | null;
   /** The dashboard's search: the title column's header shows and sets it (the field above is hidden meanwhile). */
   readonly search: string;
   readonly onSearch: (search: string) => void;
@@ -968,7 +971,7 @@ function Resizer({ width, onWidth }: { readonly width: number; readonly onWidth:
 }
 
 export function TableView(props: TableViewProps) {
-  const { org, orgs, wgs, listKey, mine, search, githubOrg, githubRepo, config, onConfig, fields } = props;
+  const { org, orgs, wgs, listKey, search, githubOrg, githubRepo, config, onConfig, fields } = props;
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
   const directories = useDirectories(orgs);
@@ -1000,13 +1003,12 @@ export function TableView(props: TableViewProps) {
       org,
       wgs: listWgs,
       state: listKey,
-      mine,
       search,
       githubOrg,
       githubRepo,
       columns: JSON.parse(filtersKey) as ColumnFilter[],
     }),
-    [org, listWgs, listKey, mine, search, githubOrg, githubRepo, filtersKey],
+    [org, listWgs, listKey, search, githubOrg, githubRepo, filtersKey],
   );
   const view = useStore(
     useMemo(() => selectOverview(query), [query]),
@@ -1016,6 +1018,19 @@ export function TableView(props: TableViewProps) {
     void loadOverview(app.tasks, query.wgs, query.state);
   }, [app, query.wgs, query.state]);
   useLiveReload(app.store, () => void loadOverview(app.tasks, query.wgs, query.state, true));
+  // a list only the hub can fill ("My tasks", a list by overview: `hubDecides`) loads again when a row of its
+  // workgroups appears or changes its state, status, urgency or person, as the list and the board do (`TaskTable`)
+  const selectSignature = useMemo(
+    () => selectCountsSignature(hubDecides(listKey) ? listWgs.join(',') : ''),
+    [listKey, listWgs],
+  );
+  const signature = useStore(selectSignature, app.store);
+  const seenSignature = useRef(signature);
+  useEffect(() => {
+    if (signature === seenSignature.current) return;
+    seenSignature.current = signature;
+    void loadOverview(app.tasks, listWgs, listKey, true);
+  }, [app, listWgs, listKey, signature]);
   const columnsKey = shownColumns(config, fields).join(',');
   const columns = useMemo(() => (columnsKey === '' ? [] : columnsKey.split(',')), [columnsKey]);
   // the sealed values of every merged row: titles and task.meta, task.fields (bounded pages per workgroup, then each
@@ -1059,7 +1074,7 @@ export function TableView(props: TableViewProps) {
           )
           .join(', '),
       workgroup: (row) => directories.get(row.org_id)!.workgroups.get(row.wg_id) ?? t('tasks.wg.unnamed'),
-      time: (value) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
+      time: (value) => relativeTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
       field: (column) => defs.get(column) ?? null,
     };
   }, [defs, t, directories, topicsBy, props.labels, locale, now, displayNames]);
@@ -1231,6 +1246,9 @@ export function TableView(props: TableViewProps) {
                     >
                       {text}
                     </Link>
+                  ) : (column === 'created' || column === 'activity') && value !== null ? (
+                    // a time for people (ADR-796 C7): relative, the exact local time on request
+                    <TimeLabel at={parseTime(value as string)} now={now} testId="table.value" />
                   ) : (
                     <span
                       data-testid="table.value"

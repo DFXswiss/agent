@@ -5,15 +5,16 @@
 //
 // Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window; "Load more" loads the next
 // page on request only (no automatic infinite scroll). Titles, owners and attention records come from one selector
-// each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search and
-// "only mine" load at most `SCAN_PAGES` further pages per request and then say how many tasks were searched (`scan.ts`).
+// each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads
+// at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`); "My tasks" is
+// a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import type { ListId } from '../../../core/lists/ids';
 import type { AttentionRow } from '../../../core/store/slices/attention';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { selectCountsSignature } from '../../../core/tasks/counts';
-import { byOverview, FIGURE_ORDERS, parseFilter } from '../../../core/tasks/filters';
+import { FIGURE_ORDERS, hubDecides, parseFilter } from '../../../core/tasks/filters';
 import { PAGE_SIZE } from '../../../core/tasks/list';
 import { clientFiltered, loadOverview, loadOverviewMore, selectOverview } from '../../../core/tasks/overview';
 import { loadTaskFields, notUniqueTasks } from '../../../core/tasks/fields';
@@ -25,7 +26,9 @@ import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
-import { WindowedList } from '../../lists/WindowedList';
+import type { Figure } from '../../../core/consumption/figures';
+import { OverviewList } from '../../calm/Overview';
+import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { topicLabel, useTopicsOf } from './tickets';
@@ -59,10 +62,9 @@ export interface TaskTableProps {
   readonly listId?: ListId;
   /** The workgroups to list (only ones the user can read). */
   readonly wgs: readonly string[];
-  /** The hub filters as a list key (`core/tasks/filters.ts`: the state alone, or with the ticket fields; null: all). */
+  /** The hub filters as a list key (`core/tasks/filters.ts`: the state alone, or with the ticket fields and "My
+   * tasks"; null: all). */
   readonly state: string | null;
-  /** Only the tasks of this owner (null: everyone's). */
-  readonly mine?: string | null;
   /** Title search (empty: none). */
   readonly search?: string;
   /** GitHub organisation and repository of the sealed `task.meta` (empty: any; ADR-107). */
@@ -80,6 +82,9 @@ export interface TaskTableProps {
   readonly empty: ReactNode;
   /** Compact workgroup list, organization list, or organization board. */
   readonly layout?: TaskLayout;
+  /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
+   *  no window, no "Load more" and no search status; the full list is the sub-page's. */
+  readonly limit?: number;
 }
 
 /**
@@ -158,7 +163,6 @@ export function TaskTable({
   listId = 'tasks.list',
   wgs,
   state,
-  mine = null,
   search = '',
   githubOrg = '',
   githubRepo = '',
@@ -168,6 +172,7 @@ export function TaskTable({
   group = null,
   empty,
   layout = 'compact',
+  limit,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -179,8 +184,8 @@ export function TaskTable({
   const wgsKey = JSON.stringify(wgs);
   const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
   const query = useMemo(
-    () => ({ org, wgs: lists, state, mine, search, githubOrg, githubRepo, columns }),
-    [org, lists, state, mine, search, githubOrg, githubRepo, columns],
+    () => ({ org, wgs: lists, state, search, githubOrg, githubRepo, columns }),
+    [org, lists, state, search, githubOrg, githubRepo, columns],
   );
   const select = useMemo(() => selectOverview(query), [query]);
   const view = useStore(select, app.store);
@@ -194,7 +199,7 @@ export function TaskTable({
   const info = useRowInfo(rows);
   const attention = useStore((store) => store.attention.rows, app.store);
   const now = useNow(true, 30_000);
-  // the search and "only mine" need the titles and owners of every merged row, not only of the shown ones; a filter of
+  // the search needs the titles of every merged row, not only of the shown ones; a filter of
   // sealed columns and a grouping by labels or a field their `task.fields` (a grouping by topic, status, urgency or
   // person groups by the row itself and reads none)
   useTitles(view.merged);
@@ -205,10 +210,11 @@ export function TaskTable({
   useEffect(() => {
     void loadOverview(app.tasks, lists, state);
   }, [app, lists, state]);
-  // a list by overview of the open tasks loads again when a row of its workgroups appears or changes its state (a row
-  // does not carry its attention record, so the store cannot move it between such lists itself; ADR-108)
+  // a list by overview of the open tasks, and "My tasks", load again when a row of their workgroups appears or changes
+  // its state, status, urgency or person (a row does not carry its attention record, and whose task it is the hub
+  // decides for the reader, so the store cannot move it between such lists itself; ADR-108, `hubDecides`)
   const selectSignature = useMemo(
-    () => selectCountsSignature(byOverview(state) ? lists.join(',') : ''),
+    () => selectCountsSignature(hubDecides(state) ? lists.join(',') : ''),
     [state, lists],
   );
   const signature = useStore(selectSignature, app.store);
@@ -224,8 +230,9 @@ export function TaskTable({
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
   const filter = parseFilter(state);
-  // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them)
-  const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '');
+  // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them): the
+  // row names that one, the others on request
+  const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '') ? (filter.order as Figure) : null;
   const items = useMemo(
     () =>
       rows.map((row): TaskItemData => {
@@ -295,7 +302,20 @@ export function TaskTable({
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}
-      {layout === 'board' ? (
+      {limit !== undefined ? (
+        // the first rows of the list on a landing page (ADR-796 C3): no window and no paging, the rest is the sub-page's
+        items.length > 0 && (
+          <OverviewList
+            items={items}
+            getKey={taskKey}
+            Row={TaskItem}
+            label={t('tasks.list.label')}
+            limit={limit}
+            rowAttributes={overviewRowAttributes}
+            testId="tasks.list"
+          />
+        )
+      ) : layout === 'board' ? (
         <WindowedList
           listId={listId}
           items={items}
@@ -370,10 +390,16 @@ export function TaskTable({
           />
         </div>
       )}
-      {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
+      {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
     </div>
   );
 }
+
+/** The attributes of a row of the first rows on a landing page (the list building block draws the separators). */
+const overviewRowAttributes = (item: TaskItemData): RowAttributes => ({
+  'data-testid': 'tasks.row',
+  'data-task': item.row.task_id,
+});
 
 const BOARD_COLUMNS: readonly BoardColumn[] = ['waiting', 'working', 'no_agent', 'closed'];
 

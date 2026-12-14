@@ -62,6 +62,11 @@ BOUNDS: dict[str, str] = {
     "/v1/vault/items/{id}": ONE,
     "/v1/device/mailboxes": "capped:200",  # KOR-74, ADR-099 section 2
     "/v1/device/personal-rules/{owner}": ONE,  # ADR-478 section 3: the owner's record of one workgroup
+    # ADR-1035: at most 50 watched repositories per organization (`repos.store.WATCH_MAX`), their open pull requests
+    # (one repository's with `pulls=1`, at most 500 per report) or at most 1000 changes (`CHANGES_MAX`, `more`)
+    "/v1/orgs/{org}/repo-watches": "capped:50",
+    "/v1/orgs/{org}/repo-overview": "capped:1000",
+    "/v1/device/repo-overview": "structural: the active entries of the organizations this device reads, 50 each",
     "/v1/device/github-events": "capped:500",  # ADR-798 A1.3: a page of deliveries after a seq, `more` for the next
     "/v1/device/logs": "paged",
     "/v1/workgroups/{wg}/logs": "paged",  # ADR-775: the record of the log queries of a workgroup
@@ -131,6 +136,12 @@ BOUNDS: dict[str, str] = {
     "/v1/me/subscriptions/usage/hours": (
         "structural: one row per hour of a span of at most 92 days (at most 2209, SUB-HOURS), numbers only"
     ),
+    # WS-HOURS (ADR-896 section 8), agent_hub.subscriptions.tokens.answer
+    "/v1/orgs/{org}/usage/hours": (
+        "structural: one row per hour of a span of at most 92 days (at most 2209), one line per person of the"
+        " organization who used it in the span (the membership, complete by design like /v1/orgs/{org}) and per access"
+        " kind (closed list), each line the numbers of those hours"
+    ),
     "/v1/me/subscriptions/summary": (
         "structural: per own subscription (at most 200), per subscription of another owner the caller's sessions"
         " may use (every one, as `shared` of /v1/me/subscriptions, ADR-788) and per granted token file its figure,"
@@ -170,8 +181,26 @@ BOUNDS: dict[str, str] = {
         " the org"
     ),
     "/v1/orgs/{org}/catch-up": KEYS,
+    # ADR-906 section 1 (WM-02), agent_hub.workflows.store: the stored bounds, archived objects included
+    "/v1/orgs/{org}/workflows": "capped:200",  # STORED_WORKFLOWS, the query's LIMIT
+    # STORED_TRANSITIONS (400) and STORED_STATUSES (100) of one workflow: the stored ones stand in every write's lists
+    "/v1/orgs/{org}/workflows/{workflow}": "capped:400",
+    "/v1/orgs/{org}/resolutions": "capped:100",  # STORED_RESOLUTIONS, the query's LIMIT
+    "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
+    "/v1/orgs/{org}/topics/{topic}/work": ONE,
+    # ADR-906 section 2 (WM-03), agent_hub.workitems.store: the stored bound of own types, archived ones included
+    "/v1/orgs/{org}/issue-types": "capped:100",  # STORED_TYPES, the query's LIMIT
+    "/v1/orgs/{org}/topics/{topic}/types": "capped:105",  # TOPIC_TYPES_MAX: one entry per built-in and stored type
+    "/v1/orgs/{org}/topics/{topic}/keys/{number}": ONE,
+    "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
+    # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
+    "/v1/tasks/{task}/watchers": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
+    # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models
+    "/v1/orgs/{org}/costs": "capped:10000",
+    # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
+    "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",
@@ -182,6 +211,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/ui-health": "capped:10000",
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     "/v1/platform/github-hooks": "capped:100",  # ADR-798 A1.2: the newest hundred hooks
+    "/v1/platform/github-budgets": "structural: one row per GitHub identity and resource the executors report",
     "/v1/platform/users/{user}": ONE,
     "/v1/platform/waiting": "capped:10000",
     "/v1/scopes/{scope_id}/events": "paged",

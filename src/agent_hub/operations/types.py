@@ -73,6 +73,13 @@ OPERATION_TYPES = frozenset(
         "monitor.configure",
         "host.exec",
         "host.file",
+        "host.applescript",
+        "host.browser.navigate",
+        "host.browser.snapshot",
+        "host.browser.click",
+        "host.browser.type",
+        "host.browser.evaluate",
+        "host.browser.screenshot",
         "telegram.find",
         "telegram.send",
     }

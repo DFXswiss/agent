@@ -1,0 +1,117 @@
+{
+  "description": "Endpoints added by WM-02 (ADR-906 section 1): the workflows of an organization with their statuses and transitions, its resolutions, the workflow a topic uses and the moves a task may take (03-api.md section 4.6.7). Reading needs org:member (the moves of a task: task:read), configuring org:admin. Every route belongs to the feature work_management.",
+  "rights": [
+    "org:member",
+    "org:admin",
+    "task:read"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflows",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/workflows/{workflow}",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/workflows/{workflow}",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/workflows/{workflow}/archive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/workflows/{workflow}/unarchive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/resolutions",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/resolutions/{resolution}",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/resolutions/{resolution}/archive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/resolutions/{resolution}/unarchive",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/work",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/work",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/topics/{topic}/workflow",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/transitions",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

@@ -1,0 +1,210 @@
+"""The provider families of ADR-1027 in the central model relay: ``openai`` and ``google`` (ADR-1027 section 7).
+
+The relay owns the generic part: a registry of families (``families``), each with exactly one *wire* (``wires``) and,
+per access kind, an *injection*. ADR-1027 adds its two rows as plug-ins of that interface and changes nothing of the
+relay's protocol: ``ensure_registered`` enters the two wires into ``wires.WIRES`` and the two families into
+``families.FAMILIES`` with the relay's own ``Family`` and ``Injection`` types (``register``), once, when the central
+executor builds its relay (``tasks.build``). This module runs only in a central executor (it is part of the relay's
+package; ``tests/platform/runner/test_model_credentials_never.py``).
+
+The wires (the relay asks a wire ``route``, ``model_of``, ``refusal_of``, ``windows`` and ``error``; it streams every
+body unchanged):
+
+* ``openai-responses`` - ``POST /v1/responses``; the model is the body's ``model``; the relay's own answers in the
+  Responses error shape ``{"error": {"message", "type", "code"}}``.
+* ``gemini`` - ``POST /v1beta/models/<model>:generateContent``, ``:streamGenerateContent`` (``alt=sse``) and
+  ``:countTokens``; the model is the path's; the relay's own answers in the Gemini error shape ``{"error": {"code",
+  "message", "status"}}``.
+
+Neither provider names quota windows in its answer headers, so ``windows`` is empty for both (the hub keeps measuring
+their usage from the relay's usage reports).
+
+The injections (ADR-1027 section 7): ``openai`` / ``api_key`` -> record ``openai_api_key``, upstream
+``MODEL_UPSTREAM_OPENAI``, ``Authorization: Bearer <key>``; ``google`` / ``api_key`` -> record ``google_api_key``,
+upstream ``MODEL_UPSTREAM_GOOGLE``, ``x-goog-api-key: <key>``. The ``subscription`` rows are not registered: whether a
+plan login may and can be carried through the relay is the owner's open point (ADR-1027 section 12 b and c), so a
+session of that kind finds no injection - the hub never orders it (``combination_unavailable`` ``relay``) and the guest
+refuses to start it.
+
+How the executor opens such a record (``upstream``, ``secret``, used by ``resolver.ExecutorResolver``): the record is
+no runner credential but one sealed only to the central executors (``agent_runner.central_models.records``); the
+upstream is the provider's base of ``central_models.checks.PROVIDERS`` (its setting, else its default). Every failure
+is a reason of ``access_refused``: ``missing`` (no record, or not sealed to this executor) or ``unreadable``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from agent_runner.central_models import checks, records
+from agent_runner.crypto import central_credential as fmt
+from agent_runner.model import orders
+
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
+GEMINI_PATH_RE = re.compile(
+    r"/v1beta/models/([A-Za-z0-9][A-Za-z0-9._-]{0,127}):(generateContent|streamGenerateContent|countTokens)"
+)
+MODEL_NOT_IN_PLAN = "model_not_in_plan"
+REFUSAL_PARTS = (
+    "does not have access to model",
+    "do not have access to the model",
+    "model is not available",
+    "not available for your plan",
+    "permission denied on resource project",
+)
+"""Parts of a provider's error message (lower case) that say the access does not cover the requested model."""
+UPSTREAM_OPENAI = "MODEL_UPSTREAM_OPENAI"
+UPSTREAM_GOOGLE = "MODEL_UPSTREAM_GOOGLE"
+UPSTREAMS = {
+    UPSTREAM_OPENAI: checks.PROVIDERS[fmt.OPENAI_API_KEY],
+    UPSTREAM_GOOGLE: checks.PROVIDERS[fmt.GOOGLE_API_KEY],
+}
+"""The upstream setting of an injection -> the provider whose base it names (the base the key check uses)."""
+KINDS = frozenset({fmt.OPENAI_API_KEY, fmt.GOOGLE_API_KEY})
+"""The record kinds the relay injects for these families: the API keys only (ADR-1027 section 12 b and c)."""
+
+
+def _json(body: bytes) -> object:
+    try:
+        return json.loads(body)
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def _message(body: bytes) -> str | None:
+    data = _json(body)
+    error = data.get("error") if isinstance(data, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    return message if isinstance(message, str) else None
+
+
+def _refusal(status: int, body: bytes) -> str | None:
+    if status < 400:
+        return None
+    message = _message(body)
+    if message is None:
+        return None
+    lowered = message.lower()
+    return MODEL_NOT_IN_PLAN if any(part in lowered for part in REFUSAL_PARTS) else None
+
+
+@dataclass(frozen=True)
+class OpenaiResponses:
+    """The Responses wire of the second agent program."""
+
+    name: str = "openai-responses"
+
+    def route(self, method: str, path: str) -> bool:
+        return method == "POST" and path == "/v1/responses"
+
+    def model_of(self, path: str, body: bytes) -> str | None:
+        del path
+        data = _json(body)
+        model = data.get("model") if isinstance(data, dict) else None
+        return model if isinstance(model, str) and MODEL_RE.fullmatch(model) else None
+
+    def refusal_of(self, status: int, body: bytes) -> str | None:
+        return _refusal(status, body)
+
+    def windows(self, headers: Mapping[str, str], now: datetime) -> list[dict[str, Any]]:
+        del headers, now
+        return []
+
+    def error(self, status: int, kind: str, message: str) -> bytes:
+        del status
+        return json.dumps({"error": {"message": message, "type": kind, "code": kind}}).encode()
+
+
+@dataclass(frozen=True)
+class Gemini:
+    """The Gemini wire of the third agent program (its API-key mode)."""
+
+    name: str = "gemini"
+
+    def route(self, method: str, path: str) -> bool:
+        return method == "POST" and GEMINI_PATH_RE.fullmatch(path) is not None
+
+    def model_of(self, path: str, body: bytes) -> str | None:
+        del body
+        match = GEMINI_PATH_RE.fullmatch(path)
+        return None if match is None else match.group(1)
+
+    def refusal_of(self, status: int, body: bytes) -> str | None:
+        return _refusal(status, body)
+
+    def windows(self, headers: Mapping[str, str], now: datetime) -> list[dict[str, Any]]:
+        del headers, now
+        return []
+
+    def error(self, status: int, kind: str, message: str) -> bytes:
+        return json.dumps({"error": {"code": status, "message": message, "status": kind}}).encode()
+
+
+OPENAI_RESPONSES = OpenaiResponses()
+GEMINI = Gemini()
+WIRES = {OPENAI_RESPONSES.name: OPENAI_RESPONSES, GEMINI.name: GEMINI}
+
+
+def bearer(secret: Any) -> list[tuple[str, str]]:
+    return [("authorization", f"Bearer {secret.value}")]
+
+
+def goog_api_key(secret: Any) -> list[tuple[str, str]]:
+    return [("x-goog-api-key", secret.value)]
+
+
+def register(families: Any, wires: Any) -> None:
+    """Enter the two wires into the relay's wire table and the two families into its registry (module docstring):
+    ``wires.WIRES`` takes the wires by name, ``families.register`` takes ``families.Family(name, wire, {kind:
+    families.Injection(credential_kind, upstream, headers)})``."""
+    for wire in (OPENAI_RESPONSES, GEMINI):
+        wires.WIRES.setdefault(wire.name, wire)
+    families.register(
+        families.Family(
+            "openai",
+            OPENAI_RESPONSES,
+            {"api_key": families.Injection(fmt.OPENAI_API_KEY, UPSTREAM_OPENAI, bearer)},
+        )
+    )
+    families.register(
+        families.Family(
+            "google",
+            GEMINI,
+            {"api_key": families.Injection(fmt.GOOGLE_API_KEY, UPSTREAM_GOOGLE, goog_api_key)},
+        )
+    )
+
+
+def ensure_registered(families: Any, wires: Any) -> None:
+    """``register`` once per process: the relay's registry refuses a family that exists already."""
+    if "openai" not in families.FAMILIES:
+        register(families, wires)
+
+
+def upstream(context: Any, setting: str) -> str | None:
+    """The provider base of an injection's upstream setting (module docstring); None for any other setting."""
+    provider = UPSTREAMS.get(setting)
+    if provider is None:
+        return None
+    value = getattr(getattr(context, "config", None), provider.setting, None)
+    return (value if isinstance(value, str) and value else provider.default).rstrip("/")
+
+
+async def secret(context: Any, owner: str, kind: str) -> tuple[str, dict[str, Any]] | str:
+    """The owner's key of `kind` and the record's further fields, opened at this central executor (module
+    docstring); else the reason of ``access_refused``."""
+    if kind not in KINDS:
+        return orders.ORDER_INVALID
+    try:
+        body = await records.opened(context, owner, kind)
+    except records.NotCentral:
+        return orders.ORDER_INVALID
+    except records.Unavailable as unavailable:
+        return orders.ABSENT if unavailable.reason == "missing" else orders.UNREADABLE
+    value = records.secret(kind, body)
+    return orders.UNREADABLE if not value else (value, {"owner_id": owner})

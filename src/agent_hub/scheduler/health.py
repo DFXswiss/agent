@@ -61,7 +61,9 @@ the runner reports - `delivery_failed` too, which it reports only while the sess
 the first prompt could not be handed to the agent (`agent_runner.prompts.session_state`) - and `stalled`, with
 which the hub's watchdog ends a start that does not end on an online device (`agent_hub.failover.watchdog`). Each
 counts only before the session ever worked (`first_working_at` NULL), so a stalled resume of a session that worked is
-no start failure."""
+no start failure. Not here: `model_outdated`, with which the hub ends a start waiting on a device that does not run
+the task's chosen model when the model is chosen (`agent_hub.models.choice.replace_outdated`) - the device did not
+fail, and tasks without a model keep going to it."""
 WORKVM_START_FAILED = "upstream_error"
 """The error code of a `workvm.request` whose VM the runner tried and failed to start, or that went wrong
 unexpectedly - an executor exception or a code outside the closed list (module docstring)."""

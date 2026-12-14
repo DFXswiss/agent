@@ -70,7 +70,7 @@ the operations, the runs and the wakes) in pull request #949
   and keeps its salt; a device that drew a new salt says so, and the hub refuses it with `409 conflict` reason
   `check_exists` once a version exists). The hub stores it as the next version of `hub.monitor_check` (§9) and audits
   `monitor.check_set` with the version, the size and the SHA-256 of the sealed body. The sealed form is in
-  [04-crypto.md](../spec/04-crypto.md) §4.11c. The hub never sees the script. Every version stays readable,
+  [04-crypto.md](../spec/04-crypto.md) §4.11d. The hub never sees the script. Every version stays readable,
   and the chat shows a notice line "check version N published". Changing the check is recorded in the task's history.
 - **Contract of a run** (`contracts/monitor/run.json`):
   - **Input**, as a JSON object on stdin: `{run_id, task_id, started_at, last_ok_at|null, state}`, where `state` is the

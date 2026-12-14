@@ -107,6 +107,14 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-904 stage S4a: the owner's laptop bridge
     "host.exec": ({"command"}, {"cwd", "timeout_seconds", "stdin", "wait_seconds"}),
     "host.file": ({"action", "path"}, {"content", "encoding", "wait_seconds"}),
+    # ADR-904 stage S4b: AppleScript and the owner's Chrome through the same bridge
+    "host.applescript": ({"script"}, {"timeout_seconds", "wait_seconds"}),
+    "host.browser.navigate": ({"url"}, {"wait_until", "snapshot", "wait_seconds"}),
+    "host.browser.snapshot": (set(), {"wait_seconds"}),
+    "host.browser.click": ({"target"}, {"snapshot", "wait_seconds"}),
+    "host.browser.type": ({"target", "text"}, {"clear", "submit", "snapshot", "wait_seconds"}),
+    "host.browser.evaluate": ({"expression"}, {"snapshot", "wait_seconds"}),
+    "host.browser.screenshot": (set(), {"full_page", "snapshot", "wait_seconds"}),
     # ADR-904 stage S2b
     "telegram.find": ({"item"}, {"chat", "query", "before_id", "limit"}),
     "telegram.send": ({"item", "chat", "text"}, {"reply_to"}),
@@ -163,10 +171,12 @@ MANDATORY = [
     "The work VM is temporary",
     "after 30 minutes without use and when the session ends",
     "Request a new one any time",
-    "Files that must survive belong in your workspace",
+    "what must survive belongs in a repository (committed and pushed), in your answer or in the task",
+    "gives its results in its answer (or on the task's whiteboard), never as files only",
     # ADR-080: tests, lint and formatting go through `test.run`; everything else stays free in the work VM
     "Run tests, lint and formatting checks with the operation `test.run`",
-    "its result, complete log and exit code are kept and visible to the user.",
+    "its state, summary, exit code and complete log are kept and visible to the user (the tail",
+    "of its output reaches only you).",
     "bring them into your workspace with `workvm_sync` direction `from_vm` first.",
     "you run in the work VM without asking.",
     "Use the browser of the work VM with `mcp__platform__workvm_browse` for automation, tests and apps running in"

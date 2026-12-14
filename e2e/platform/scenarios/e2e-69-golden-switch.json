@@ -1,6 +1,6 @@
 {
   "name": "e2e-69-golden-switch",
-  "description": "E2E-69 (KOR-70, ADR-093): two tasks of one workgroup each write a file and pause; their VM counts as cloned from an older golden and moves to the current one; a follow-up of each continues the SAME conversation on the new VM (min_messages: the earlier turn is in the request) and reads its file there. Canary texts for the plaintext scan.",
+  "description": "E2E-69 (KOR-70, ADR-093; ADR-072 addendum 2026-12-12): two tasks of one workgroup each answer one turn and pause, with nothing git does not hold (a checkpoint holds no workspace); their VM counts as cloned from an older golden and moves to the current one; a follow-up of each continues the SAME conversation on the new VM (min_messages: the earlier turn is in the request). Canary texts for the plaintext scan.",
   "steps": [
     {
       "id": "alpha-work",
@@ -14,30 +14,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Writing alpha.md first."
-          },
-          {
-            "type": "tool_use",
-            "name": "Write",
-            "input": {
-              "file_path": "${cwd}/alpha.md",
-              "content": "# alpha.md\nkz69-file-alpha-r4t8\n"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "alpha-worked",
-      "expect": {
-        "tool_result_is_error": false,
-        "tool_result_contains": "alpha.md"
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Alpha is written kz69-answer-alpha-p2m6."
+            "text": "Alpha is noted kz69-answer-alpha-p2m6, kz69-file-alpha-r4t8 kept in this conversation."
           }
         ]
       }
@@ -54,62 +31,17 @@
         "content": [
           {
             "type": "text",
-            "text": "Writing beta.md first."
-          },
-          {
-            "type": "tool_use",
-            "name": "Write",
-            "input": {
-              "file_path": "${cwd}/beta.md",
-              "content": "# beta.md\nkz69-file-beta-w3n9\n"
-            }
+            "text": "Beta is noted kz69-answer-beta-h5c1, kz69-file-beta-w3n9 kept in this conversation."
           }
         ]
       }
     },
     {
-      "id": "beta-worked",
-      "expect": {
-        "tool_result_is_error": false,
-        "tool_result_contains": "beta.md"
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Beta is written kz69-answer-beta-h5c1."
-          }
-        ]
-      }
-    },
-    {
-      "id": "alpha-read",
+      "id": "alpha-again",
       "expect": {
         "user_text_contains": "KZ69-ALPHA-AGAIN",
         "has_tool_result": false,
-        "min_messages": 5
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Reading alpha.md again."
-          },
-          {
-            "type": "tool_use",
-            "name": "Read",
-            "input": {
-              "file_path": "${cwd}/alpha.md"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "alpha-answer",
-      "expect": {
-        "tool_result_is_error": false,
-        "tool_result_contains": "kz69-file-alpha-r4t8"
+        "min_messages": 3
       },
       "reply": {
         "content": [
@@ -121,33 +53,11 @@
       }
     },
     {
-      "id": "beta-read",
+      "id": "beta-again",
       "expect": {
         "user_text_contains": "KZ69-BETA-AGAIN",
         "has_tool_result": false,
-        "min_messages": 5
-      },
-      "reply": {
-        "content": [
-          {
-            "type": "text",
-            "text": "Reading beta.md again."
-          },
-          {
-            "type": "tool_use",
-            "name": "Read",
-            "input": {
-              "file_path": "${cwd}/beta.md"
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": "beta-answer",
-      "expect": {
-        "tool_result_is_error": false,
-        "tool_result_contains": "kz69-file-beta-w3n9"
+        "min_messages": 3
       },
       "reply": {
         "content": [

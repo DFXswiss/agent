@@ -61,7 +61,11 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
     " mode_needs"
     # ADR-455 section 4 (contracts/changes/TICKETS.md): the same link of two tasks under another ID
-    " conflict",
+    " conflict"
+    # ADR-1027 (contracts/changes/ADR-1027.md): a model outside the combination a task is pinned to
+    " combination_fixed"
+    # ADR-1027 section 8: a combination of another program named while the switch `multi_agent` is off
+    " combination_unavailable",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -83,7 +87,9 @@ SPEC_OPERATION_ERRORS = (
     "unknown_type params_invalid repo_not_allowed repo_not_accessible branch_protected branch_exists non_fast_forward"
     " path_invalid secret_detected size_exceeded github_not_connected not_found limit_exceeded budget_exceeded"
     " credit_exhausted"  # 12-billing.md section 6 (contracts/changes/KOR-31.md)
-    " rights_denied hub_unreachable upstream_error timeout model_not_allowed tree_mismatch no_changes"
+    " rights_denied hub_unreachable upstream_error timeout model_not_allowed"
+    " combination_unavailable"  # ADR-1027 section 13: a subagent of a task pinned to a further program
+    " tree_mismatch no_changes"
     " workvm_unavailable"  # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
     " identity_forbidden identity_unavailable"  # ADR-078 (contracts/changes/KOR-47.md)
     " conflict_markers conflicts_unresolved merge_outdated merge_pending merge_unsupported"
@@ -124,6 +130,11 @@ SPEC_SESSION_FAILURES = (
     " access_order_missing"
     # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
     " context_overflow"
+    # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md): a start queued on a device without
+    # `task.model` ended by the hub when the task's model was chosen
+    " model_outdated"
+    # ADR-1027 (contracts/changes/ADR-1027.md): the task's pinned combination cannot run, nothing falls back
+    " combination_unavailable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -135,6 +146,8 @@ SPEC_OUTBOX_KINDS = (
     " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
     " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
+    " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
+    " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -252,14 +265,33 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
-# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
-ADR538_AUDIT = "platform_central.put"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
+ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
+# ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
+# stored or hidden
+ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
+ADR538_P3_AUDIT = (
+    "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
+)
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
 TICKETS_AUDIT = "task.link task.unlink"
+# ADR-906 section 1 (contracts/changes/WM-02.md): an admin wrote, archived or restored a workflow or a resolution, or
+# gave a topic another workflow; the reads come from INDEX.json.
+WM02_AUDIT = (
+    "workflow.put workflow.archive workflow.unarchive resolution.put resolution.archive resolution.unarchive"
+    " topic.workflow"
+)
+# ADR-906 section 2 (contracts/changes/WM-03.md): an admin wrote, archived or restored an own issue type, changed the
+# types a topic offers or started the keys of a topic; the reads come from INDEX.json.
+WM03_AUDIT = "issue_type.put issue_type.archive issue_type.unarchive topic.types topic.keys_start"
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
+# ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
+# an event of a task; the read comes from INDEX.json.
+WM16A_AUDIT = "task.watch task.unwatch task.mention"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -332,6 +364,7 @@ SPEC_TASK_STATES = "scheduling starting working idle failed closed"
 SPEC_WAITING_REASONS = (
     "no_device platform_access_required wg_vm_limit placement_full placement_offline keys_pending"
     " load_unknown"  # ADR-819 section 6 (contracts/changes/E-71.md): no device reports a fresh load measurement
+    " device_outdated"  # ADR-641 section 2 as amended (contracts/changes/TASK-MODEL-PLACEMENT.md)
     " recovering"  # ADR-371 (contracts/changes/HOT-51.md): the hub's automatic next attempt waits for its time
 )
 # ADR-076 section 1 (KOR-39): category -> (order, reasons).
@@ -348,7 +381,8 @@ SPEC_ATTENTION = {
         " limit_reached"  # ADR-088
         " vm_set_aside"  # HOT-34
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
-        " skills_unavailable",  # ADR-433 section 5
+        " skills_unavailable"  # ADR-433 section 5
+        " conflict_untold",  # ADR-608 amendment of 2026-12-12
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted
@@ -365,6 +399,12 @@ SPEC_EVENT_MATRIX = [
     ("label.profile", "org", "user", "org_member"),
     ("view.profile", "org", "user", "org_member"),
     ("filter.profile", "org", "user", "org_member"),  # ADR-906 section 6 (contracts/changes/WM-10.md)
+    # ADR-906 section 1 (contracts/changes/WM-02.md)
+    ("workflow.profile", "org", "user", "org_admin"),
+    ("resolution.profile", "org", "user", "org_admin"),
+    # ADR-906 section 2 (contracts/changes/WM-03.md)
+    ("type.profile", "org", "user", "org_admin"),
+    ("topic.key", "org", "user", "org_admin"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -424,6 +464,8 @@ SPEC_EVENT_KINDS = (
     " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
+    " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
+    " type.profile topic.key"  # ADR-906 section 2 (contracts/changes/WM-03.md)
 )
 
 
@@ -490,7 +532,11 @@ def test_outbox_audit_actions() -> None:
 DEVICE_RETIRE_AUDIT = "device.retire"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
+# ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
+ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
+"""ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

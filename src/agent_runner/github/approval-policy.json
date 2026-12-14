@@ -1,6 +1,7 @@
 {
   "schema": "approval-policy/v1",
   "check_name": "agent/approval",
+  "check_app_id": 6080269,
   "environments": {
     "dev": true,
     "stg": false,
@@ -9,7 +10,7 @@
   "repositories": ["DFXswiss/*"],
   "a38": {
     "inline": ["DFXswiss/agent"],
-    "guard_removed": [],
+    "guard_removed": ["DFXswiss/agent"],
     "accounts": ["github-actions[bot]", "dfxswiss-pr-guard[bot]"]
   },
   "bases": {

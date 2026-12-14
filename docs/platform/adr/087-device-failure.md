@@ -27,8 +27,9 @@ ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refus
   `stream.presence_expire` deletes stale presence rows. Nothing acted on a device that stayed away: its sessions kept
   their state (`working`, `idle` …), the task showed them as running, and prompts routed to them waited for the device
   (KOR-46: `waiting_for_device` with a notification).
-- ADR-072 checkpoints the conversation and the workspace of every main session (at `idle`, `suspended`, `stopped`,
-  `failed` and every 10 min while `working`) encrypted at the hub, and every new main session of a task restores the
+- ADR-072 checkpoints the conversation of every main session (at `idle`, `suspended`, `stopped`, `failed` and every
+  10 min while `working`) encrypted at the hub - until the ADR-072 addendum of 2026-12-12 also its workspace; since
+  then the checkpoint names the repositories and the successor checks them out from git -, and every new main session of a task restores the
   newest one on whatever VM or device it starts. What was missing is the decision to end the lost session and to place
   the next one elsewhere, and the guard against the lost device continuing when it comes back.
 - In operation there is one execution device (F3). A failure there cannot move anything; the design must still be
@@ -158,7 +159,8 @@ For every task whose newest main session is live on a failed device (interrupted
 - **Test runs** (ADR-080): a run of the lost session ends at the hub as `failed` with `device_failed` ("cancelled by a
   device failure"). The successor repeats it on its device in a fresh VM when it repeats the interrupted instruction
   (§3.4); the notice names the cancelled runs. The platform does not re-run a test on its own: the successor's
-  workspace is the checkpoint's, which may differ from the one the run tested. **The log stays where it can:** a
+  workspace is what it checks out from git (ADR-072 addendum 2026-12-12; before, the checkpoint's), which may differ
+  from the one the run tested. **The log stays where it can:** a
   runner that restarts captures the output of a run whose VM still exists before it deletes the VM (until now it ended
   such a run `error`/`restart` without log) and uploads it like any run log. After a loss of the whole host (power,
   hardware) the run VM is gone and so is its output. The web shows the operation's state when the encrypted run event
@@ -170,7 +172,9 @@ For every task whose newest main session is live on a failed device (interrupted
 
 ### 6. Interfaces (E-04)
 - `session_row`: `interrupted_at`, `failover_of` (since ADR-631 with `cut` beside it: a cut turn repeated after a
-  move, not a device failure); `task_row` unchanged (state `scheduling`, reason `device_failed`).
+  move, not a device failure; since ADR-641 §2 as amended 2026-12-12 with `model_outdated` beside it: a start the hub
+  ended on a device that does not run the task's chosen model, continued on one that does, not a device failure);
+  `task_row` unchanged (state `scheduling`, reason `device_failed`).
   Audit actions `session.interrupted`, `session.interruption_ended`. Enums: session end reason `device_failed`,
   scheduling reason `device_failed` with category `interrupted`, attention reason `device_failed`, operation error code
   `device_failed`. Device state: `failover_seconds` and `failovers`. Migration `0031_device_failure`.

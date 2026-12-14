@@ -85,7 +85,7 @@
 ## Items
 
 ### CT-01  When a checkpoint becomes due (triggers and period)
-- where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (99), `mark_periodic` (124); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (606); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
+- where: `src/agent_runner/contexts/session_state.py` `observe` (31); `src/agent_runner/contexts/store.py` `mark_due` (103), `mark_periodic` (128); `src/agent_runner/contexts/checkpoint.py` `Checkpointer.round` (786); `src/agent_runner/contexts/env.py` `ContextEnv.interval_s` (49)
 - names: `agent_runner.contexts.session_state:CHECKPOINT_STATES`, `agent_runner.contexts.session_state:observe`, `agent_runner.contexts.store:mark_due`, `agent_runner.contexts.store:mark_periodic`, `agent_runner.contexts.store:_NOT_ORCHESTRATOR`, `agent_runner.contexts.store:_SETTLED`, `agent_runner.contexts.env:ContextEnv.interval_s`, `agent_runner.config:context_interval_seconds`
 - kind: schedule, threshold, local-state
 - decides: which session states make a checkpoint due, that a working session is saved every `CONTEXT_INTERVAL_SECONDS` (default 600), and that an orchestrator session or an "impossible" session is never due.
@@ -98,7 +98,7 @@
 - risk: medium
 
 ### CT-02  Export and worker concurrency, loop poll
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (445); `src/agent_runner/contexts/offload.py` `pool` (58); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (156)
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.take_all` (609); `src/agent_runner/contexts/offload.py` `pool` (127); `src/agent_runner/contexts/tasks.py` `loop` (52); `src/agent_runner/contexts/store.py` `due` (160)
 - names: `agent_runner.contexts.checkpoint:EXPORTS_AT_ONCE`, `agent_runner.contexts.offload:WORKERS`, `agent_runner.contexts.tasks:POLL_S`, `agent_runner.contexts.store:due`
 - kind: schedule, threshold
 - decides: at most 4 exports and 2 archive walks at once, 16 due checkpoints per pass oldest first, a pass every 15 s.
@@ -111,10 +111,10 @@
 - risk: low
 
 ### CT-03  Size limits of a checkpoint (workspace, transcript, entries)
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (368), `_checkpoint` (251); `src/agent_runner/contexts/restore.py` `Restorer._limits` (712); `src/agent_runner/contexts/archive.py` `limits_for` (144)
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._export` (488), `_checkpoint` (296); `src/agent_runner/contexts/restore.py` `Restorer._limits` (906); `src/agent_runner/contexts/archive.py` `limits_for` (183)
 - names: `agent_runner.contexts.env:ContextEnv.workspace_bytes`, `agent_runner.contexts.env:ContextEnv.transcript_bytes`, `agent_runner.config:context_workspace_mib`, `agent_runner.config:context_transcript_mib`, `agent_runner.contexts.archive:MAX_ENTRIES`, `agent_runner.contexts.archive:limits_for`, `agent_runner.contexts.archive:archive_bytes`
 - kind: threshold, local-state, admit
-- decides: up to which size a workspace is saved (else `omitted_too_large`), up to which transcript size a session can be saved at all (else `impossible`), and which archive a restore accepts.
+- decides: up to which transcript size a session can be saved at all (else `impossible`) and which archive a restore accepts. No workspace is saved at any size since the ADR-072 addendum of 2026-12-12: the workspace limit only bounds the export of an older guest, which `strip` removes, and decides whether its unsaved files are counted (within it) or not (`omitted_too_large`, `git_unsaved` uncounted); until then it decided up to which size a workspace was saved.
 - inputs: `AGENT_RUNNER_CONTEXT_WORKSPACE_MIB`, `AGENT_RUNNER_CONTEXT_TRANSCRIPT_MIB` (both default 4096), the constant 200 000 entries.
 - hub knows today: nothing of the limits; it has its own quota at upload (`quota_exceeded`, `size_exceeded` in `src/agent_hub/contexts/store.py`).
 - two devices differ: a checkpoint taken on a device with larger limits is refused on a device with smaller ones (`size_exceeded` becomes `context_invalid`), so the session starts without its state.
@@ -124,7 +124,7 @@
 - risk: high
 
 ### CT-04  Export retry schedule and giving up
-- where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (124), `Checkpointer._postpone` (427), `_take_safely` (436); `src/agent_runner/contexts/store.py` `postpone` (318)
+- where: `src/agent_runner/contexts/checkpoint.py` `retry_delay` (160), `Checkpointer._postpone` (591), `_take_safely` (600); `src/agent_runner/contexts/store.py` `postpone` (342)
 - names: `agent_runner.contexts.checkpoint:MAX_ATTEMPTS`, `agent_runner.contexts.checkpoint:BACKOFF_BASE_S`, `agent_runner.contexts.checkpoint:BACKOFF_CAP_S`, `agent_runner.contexts.checkpoint:retry_delay`, `agent_runner.contexts.checkpoint:RETRY_REFUSALS`, `agent_runner.contexts.checkpoint:Checkpointer._postpone`
 - kind: retry-policy, threshold
 - decides: that a failed export is retried 5 s doubling to 1 h and dropped for good after 8 attempts.
@@ -137,7 +137,7 @@
 - risk: medium
 
 ### CT-05  Checkpoint ledger: drop outcomes and whether a VM may be replaced
-- where: `src/agent_runner/contexts/checkpoint.py` `_ended` (172), `Checkpointer._drop` (412), `flush_vm` (457), `vm_pending` (468); `src/agent_runner/contexts/store.py` `drop_due` (221), `checkpoint_holds` (258), `_hold` (284), `fallback_times` (300); `src/agent_runner/contexts/vm_retire.py` `RETIRE_HOOKS` (50)
+- where: `src/agent_runner/contexts/checkpoint.py` `_ended` (208), `Checkpointer._drop` (576), `flush_vm` (621), `vm_pending` (632); `src/agent_runner/contexts/store.py` `drop_due` (243), `checkpoint_holds` (282), `_hold` (308), `fallback_times` (324); `src/agent_runner/contexts/vm_retire.py` `RETIRE_HOOKS` (50)
 - names: `agent_runner.contexts.checkpoint:NOTHING_REFUSALS`, `agent_runner.contexts.checkpoint:NOTHING_ARCHIVES`, `agent_runner.contexts.checkpoint:IMPOSSIBLE_REFUSALS`, `agent_runner.contexts.checkpoint:_ended`, `agent_runner.contexts.store:drop_due`, `agent_runner.contexts.store:DROP_OUTCOMES`, `agent_runner.contexts.store:COMPLETE_STATES`, `agent_runner.contexts.store:checkpoint_holds`, `agent_runner.contexts.store:_hold`, `agent_runner.contexts.store:_TURNS`, `agent_runner.contexts.store:fallback_times`, `agent_runner.contexts.checkpoint:Checkpointer.flush_vm`, `agent_runner.contexts.checkpoint:Checkpointer.vm_pending`, `agent_runner.contexts.vm_retire:pending`, `agent_runner.contexts.vm_retire:checkpoints`, `agent_runner.contexts.vm_retire:fallbacks`
 - kind: admit, policy-check, local-state
 - decides: whether a failed checkpoint means "nothing to save", "impossible on this VM" or "dropped", and from that whether a VM is held back from a golden switch or `vm replace` (`checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`, `checkpoint_impossible`).
@@ -150,11 +150,11 @@
 - risk: high
 
 ### CT-06  Skipping an unchanged checkpoint
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (251)
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (296)
 - names: `agent_runner.contexts.checkpoint:Checkpointer._checkpoint`, `agent_runner.contexts.archive:Context.content_sha256`, `agent_runner.contexts.store:taken`
 - kind: measure-decide, local-state
-- decides: that an archive whose content hash equals the last one is not sealed and uploaded again.
-- inputs: the hash of the plaintext archive, the stored hash of the last one.
+- decides: that an archive whose content hash (transcript members, and since the ADR-072 addendum of 2026-12-12 also `unsaved` of `context.json` and an older guest's `git.json`) equals the last one is not sealed and uploaded again - only when the state of that checkpoint is known (`DueSession.archive_state`, else it is taken anew); it then writes that state again.
+- inputs: the hash of the plaintext archive, the stored hash of the last one and the state stored with it (`context_session.archive_state`).
 - hub knows today: nothing (it is blind to content).
 - two devices differ: none; after a move the hash is absent and a new object is made.
 - verdict: stays
@@ -163,7 +163,7 @@
 - risk: low
 
 ### CT-07  Detecting a missed end of turn and asking the guest to end it
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._watch_turn` (300), `_missed_end` (314); `src/agent_runner/contexts/archive.py` `_line_facts` (220)
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer._watch_turn` (429), `_missed_end` (443); `src/agent_runner/contexts/archive.py` `_line_facts` (271)
 - names: `agent_runner.contexts.checkpoint:Checkpointer._watch_turn`, `agent_runner.contexts.checkpoint:Checkpointer._missed_end`, `agent_runner.contexts.checkpoint:END_TURN`, `agent_runner.contexts.env:ContextEnv.conversations`, `agent_runner.contexts.archive:Context.turn_ended`, `agent_runner.contexts.archive:Context.conversation_sha256`, `agent_runner.contexts.archive:TURN_KINDS`
 - kind: measure-decide, local-state
 - decides: that a `working` session whose conversation ended with a final answer and did not change between two exports is probably idle, and sends the guest the control action `end_turn`.
@@ -176,20 +176,20 @@
 - risk: medium
 
 ### CT-08  What a checkpoint leaves out (git-held files, rebuildable directories)
-- where: `src/agent_runner/contexts/gitpart.py` `HISTORY` (67), `REBUILDABLE` (69), `_scan` (307), `_rebuildable` (343), `_decide` (353), `reduce` (408); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (269)
-- names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:HISTORY`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:_decide`, `agent_runner.contexts.gitpart:reduce`, `agent_runner.contexts.gittree:bases`
+- where: `src/agent_runner/contexts/gitpart.py` `HISTORY`, `REBUILDABLE`, `_rebuildable`, `UnsavedCount`, `kept`, `strip` (since the ADR-072 addendum of 2026-12-12; `_scan`, `_decide` and `reduce` were removed); `src/agent_guest/contexts.py` `Unsaved`, `unsaved`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint`
+- names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:HISTORY`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:strip`, `agent_runner.contexts.gittree:tips`, `agent_guest.contexts:Unsaved`
 - kind: policy-check, choose
-- decides: which files are not stored in a checkpoint: files equal to the pushed commit, untracked directories named `node_modules`, `.venv`, `__pycache__` and five more, and - since develop d20d3fd (#797), for every archive, also one without a base - the agent program's file history (`HISTORY`, `transcript/file-history/`).
-- inputs: the device's record of pushed commits per repository directory, the fixed name list, the archive content.
-- hub knows today: nothing.
-- two devices differ: a runner version with another list drops other directories; the restored session is told to rebuild different things.
+- decides: which files are not stored in a checkpoint - since the ADR-072 addendum of 2026-12-12 none of the workspace (the hub stores no copies of code, rule E-67), also from an older guest's archive (`strip`), and never the agent program's file history (`HISTORY`) - and which files count as unsaved (`UnsavedCount`, the guest's `Unsaved`): untracked directories named `node_modules`, `.venv`, `__pycache__` and five more and the bundles of `github.bundle` do not. Until then: files equal to the pushed commit and those directories were left out.
+- inputs: the device's record of pushed commits per repository directory (`gittree.tips`), the fixed name list, the workspace (guest) or an older guest's archive content.
+- hub knows today: the restore outcome (`git`/`git_unsaved`, the number of unsaved files).
+- two devices differ: a runner or guest version with another list counts other directories as unsaved; nothing of the workspace is stored on either.
 - verdict: moves
 - why: the list and the rule are platform policy the hub should send; with P7 the guest applies them because the runner no longer sees the archive.
 - adr538: P7
 - risk: medium
 
 ### CT-09  Device-local blob store and the "pending repository" fallback at restore
-- where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (209), `expand` (579), `_expand` (601), `_moved` (640); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (66)
+- where: `src/agent_runner/contexts/gitpart.py` `Blobs.evict` (230), `expand` (791), `_expand` (813), `_moved` (852); `src/agent_runner/contexts/env.py` `ContextEnv.blobs` (71)
 - names: `agent_runner.contexts.gitpart:Blobs`, `agent_runner.contexts.gitpart:Blobs.evict`, `agent_runner.contexts.gitpart:expand`, `agent_runner.contexts.gitpart:PENDING`, `agent_runner.contexts.gitpart:Expanded.pending`, `agent_runner.contexts.env:ContextEnv.blobs`
 - kind: fallback, local-state, threshold
 - decides: that committed files left out of a checkpoint are restored only from this device's own encrypted copies, and that a repository with a missing copy is restored as "pending" (changes under `restore-pending/`, the agent must check out itself).
@@ -202,7 +202,7 @@
 - risk: medium
 
 ### CT-10  Which epoch key an object or event is sealed with
-- where: `src/agent_runner/contexts/checkpoint.py` `current_key` (129); `src/agent_runner/sync/seal.py` `StoreSealer.seal` (74)
+- where: `src/agent_runner/contexts/checkpoint.py` `current_key` (165); `src/agent_runner/sync/seal.py` `StoreSealer.seal` (74)
 - names: `agent_runner.contexts.checkpoint:current_key`, `agent_runner.sync.seal:StoreSealer.seal`, `agent_runner.sync.seal:check_draft`
 - kind: choose, local-state
 - decides: that checkpoints, logs, pull-request links and events are sealed with the highest epoch key this device holds (for events: at or above the epoch the hub refused).
@@ -228,7 +228,7 @@
 - risk: medium
 
 ### CT-12  Reading the hub's upload refusals (retry, expired, refused for good)
-- where: `src/agent_runner/contexts/checkpoint.py` `_expired` (189), `Checkpointer.upload` (476), `Checkpointer._expired` (510), `_retry` (543), `upload_round` (550); `src/agent_runner/contexts/store.py` `uploads` (490)
+- where: `src/agent_runner/contexts/checkpoint.py` `_expired` (252), `Checkpointer.upload` (640), `Checkpointer._expired` (690), `_retry` (723), `upload_round` (730); `src/agent_runner/contexts/store.py` `uploads` (538)
 - names: `agent_runner.contexts.checkpoint:UPLOAD_RETRY_CODES`, `agent_runner.contexts.checkpoint:EXPIRED_POINTERS`, `agent_runner.contexts.checkpoint:_expired`, `agent_runner.contexts.checkpoint:Checkpointer.upload`, `agent_runner.contexts.checkpoint:Checkpointer._expired`, `agent_runner.contexts.store:uploads`, `agent_runner.contexts.store:finish_object`
 - kind: retry-policy, fallback
 - decides: from error codes and JSON pointers whether an upload is retried, whether the hub "expired" it (then a new checkpoint is taken), or whether the object is `refused` for good and stays only on this device; 8 uploads per pass, oldest first.
@@ -241,7 +241,7 @@
 - risk: medium
 
 ### CT-13  Which checkpoints the device keeps and deletes
-- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (563)
+- where: `src/agent_runner/contexts/checkpoint.py` `Checkpointer.evict` (743)
 - names: `agent_runner.contexts.checkpoint:Checkpointer.evict`, `agent_runner.contexts.env:ContextEnv.cache_bytes`, `agent_runner.config:context_cache_mib`, `agent_runner.contexts.store:cache_rows`
 - kind: threshold, local-state, schedule
 - decides: that the newest object per task is always kept, older ones go once they are no longer uploading, and above `CONTEXT_CACHE_MIB` (default 20 480) the oldest non-newest objects go whatever their state, also ones not uploaded yet.
@@ -254,7 +254,7 @@
 - risk: medium
 
 ### CT-14  Waiting for the final checkpoint before a restore
-- where: `src/agent_runner/contexts/restore.py` `Restorer.amend` (407-498), `wait_final` (539), `_settled` (556), `_wait_hub` (568)
+- where: `src/agent_runner/contexts/restore.py` `Restorer.amend` (576-668), `wait_final` (709), `_settled` (726), `_wait_hub` (738)
 - names: `agent_runner.contexts.restore:Restorer.wait_final`, `agent_runner.contexts.restore:Restorer._settled`, `agent_runner.contexts.restore:Restorer._wait_hub`, `agent_runner.contexts.restore:SETTLED_STATES`, `agent_runner.contexts.restore:LOCAL_STEP_S`, `agent_runner.contexts.restore:HUB_STEP_S`, `agent_runner.contexts.env:ContextEnv.wait_s`, `agent_runner.config:context_wait_seconds`, `agent_runner.contexts.restore:_source`
 - kind: schedule, threshold, fallback
 - decides: how long a starting session waits for the last checkpoint of the session it continues (default 180 s), polling the local store or `GET /v1/device/state`, and that it continues "stale" when the wait runs out; no wait after a device failure.
@@ -267,7 +267,7 @@
 - risk: high
 
 ### CT-15  Choosing the checkpoint to restore
-- where: `src/agent_runner/contexts/restore.py` `order_key` (300), `choose` (308), `Restorer.amend` (407-498), `candidates` (585); `src/agent_runner/contexts/store.py` `objects_of_task` (501)
+- where: `src/agent_runner/contexts/restore.py` `order_key` (466), `choose` (474), `Restorer.amend` (576-668), `candidates` (755); `src/agent_runner/contexts/store.py` `objects_of_task` (524)
 - names: `agent_runner.contexts.restore:order_key`, `agent_runner.contexts.restore:choose`, `agent_runner.contexts.restore:Restorer.candidates`, `agent_runner.contexts.restore:refused_object`, `agent_runner.contexts.restore:Candidate`
 - kind: choose, rank
 - decides: which checkpoint a session restores: it ranks its own cached objects (also ones the hub refused or never got) against the hub's `context` (own session, then source, then by session time), and after a hub `context_refused` may still pick a local-only object.
@@ -280,7 +280,7 @@
 - risk: high
 
 ### CT-16  Device-local memory of failed starts from a checkpoint
-- where: `src/agent_runner/contexts/store.py` `restore_failures` (394), `restore_refused` (404), `mark_restore_failed` (378); `src/agent_runner/contexts/restore.py` `Restorer.restore` (651), `observe` (913)
+- where: `src/agent_runner/contexts/store.py` `restore_failures` (417), `restore_refused` (427), `mark_restore_failed` (401); `src/agent_runner/contexts/restore.py` `Restorer.restore` (821), `observe` (1107)
 - names: `agent_runner.contexts.store:RESTORE_FAILURES_MAX`, `agent_runner.contexts.store:START_FAILURES`, `agent_runner.contexts.store:restore_refused`, `agent_runner.contexts.store:mark_restore_failed`, `agent_runner.contexts.restore:observe`, `agent_runner.contexts.restore:FAILED_START_REASONS`
 - kind: local-state, admit, threshold
 - decides: that a checkpoint is skipped at the next start after a failed start from it and never used again after 2 such failures on this device.
@@ -293,7 +293,7 @@
 - risk: medium
 
 ### CT-17  Version rule for a restore
-- where: `src/agent_runner/contexts/restore.py` `compatible` (318), `Restorer.restore` (651-710)
+- where: `src/agent_runner/contexts/restore.py` `compatible` (484), `Restorer.restore` (821-883)
 - names: `agent_runner.contexts.restore:compatible`, `agent_runner.contexts.archive:AGENT_KIND`, `agent_runner.contexts.archive:Context.max_version`, `agent_runner.contexts.archive:version_key`
 - kind: policy-check
 - decides: that a checkpoint is refused (`version_incompatible`, fresh start) when the VM's agent is older than the highest version written in the transcript.
@@ -306,7 +306,7 @@
 - risk: medium
 
 ### CT-18  The emergency path and the sentences told to the agent
-- where: `src/agent_runner/contexts/restore.py` `Restorer.fallback` (518), `restored_line` (351), `fit_note` (246), `pending_text` (217), `Restorer._where` (500)
+- where: `src/agent_runner/contexts/restore.py` `Restorer.fallback` (688), `restored_line` (519), `fit_note` (358), `pending_text` (299), `Restorer._where` (670)
 - names: `agent_runner.contexts.restore:Restorer.fallback`, `agent_runner.contexts.restore:REASONS`, `agent_runner.contexts.restore:RESTORE_FAILED_LINE`, `agent_runner.contexts.restore:STALE_TEXT`, `agent_runner.contexts.restore:WORK_VM_TEXT`, `agent_runner.contexts.restore:restored_line`, `agent_runner.contexts.restore:fit_note`, `agent_runner.contexts.restore:NOTE_MAX`, `agent_runner.contexts.restore:Restorer._where`
 - kind: fallback, policy-check
 - decides: that on any restore failure the session starts fresh with an instruction to read the task's messages, and which sentence the agent gets about where it continues, what is missing and what was cut.
@@ -319,7 +319,7 @@
 - risk: medium
 
 ### CT-19  Retrying hub reads during a restore
-- where: `src/agent_runner/contexts/restore.py` `Restorer._hub` (729), `restore_with_retry` (614)
+- where: `src/agent_runner/contexts/restore.py` `Restorer._hub` (923), `restore_with_retry` (784)
 - names: `agent_runner.contexts.restore:FETCH_BACKOFF_S`, `agent_runner.contexts.restore:FETCH_BACKOFF_CAP_S`, `agent_runner.contexts.restore:TRANSIENT_CODES`, `agent_runner.contexts.restore:Restorer._hub`, `agent_runner.contexts.restore:Restorer.restore_with_retry`
 - kind: retry-policy, fallback
 - decides: that a transient hub failure is retried 1 s doubling to 15 s until the deadline of CT-14, and that a cached copy that fails its checks is fetched once more from the hub.
@@ -332,7 +332,7 @@
 - risk: low
 
 ### CT-20  Content rules applied to the guest's archive
-- where: `src/agent_runner/contexts/archive.py` `_checked_place` (323), `_link_ok` (297), `inspect` (335, 377)
+- where: `src/agent_runner/contexts/archive.py` `_checked_place` (374), `_link_ok` (348), `inspect` (407-466)
 - names: `agent_runner.contexts.archive:inspect`, `agent_runner.contexts.archive:_checked_place`, `agent_runner.contexts.archive:_link_ok`, `agent_runner.contexts.archive:parse_context`, `agent_runner.contexts.gitpart:parse_git`
 - kind: policy-check
 - decides: that an archive with a protected workspace name, a link leaving the workspace or a conversation without a complete turn (`context_incomplete`) is never sealed or restored.
@@ -345,7 +345,7 @@
 - risk: low
 
 ### CT-21  Registering a pull-request link (created or adopted, when, fallback for an older hub)
-- where: `src/agent_runner/contexts/prlinks.py` `register` (44), `_stored_adopted` (83), `_post` (110), `round` (138); `src/agent_runner/contexts/store.py` `settle_own_adoptions` (570), `pr_link_work` (595)
+- where: `src/agent_runner/contexts/prlinks.py` `register` (44), `_stored_adopted` (83), `_post` (110), `round` (138); `src/agent_runner/contexts/store.py` `settle_own_adoptions` (618), `pr_link_work` (643)
 - names: `agent_runner.contexts.prlinks:register`, `agent_runner.contexts.prlinks:_stored_adopted`, `agent_runner.contexts.prlinks:_post`, `agent_runner.contexts.store:ADOPTED`, `agent_runner.contexts.store:OWN_CREATION`, `agent_runner.contexts.store:ADOPTED_WAIT_S`, `agent_runner.contexts.store:settle_own_adoptions`, `agent_runner.contexts.store:pr_link_work`, `agent_runner.contexts.checkpoint:RETRY_CODES`
 - kind: policy-check, schedule, fallback, retry-policy
 - decides: whether a session counts as creator or adopter of a pull request, that an adoption is registered only after `LINK_WAIT_S`, that an own re-adoption is settled without registration, and that the link is sent without its sealed body when the hub refuses the field.
@@ -358,7 +358,7 @@
 - risk: medium
 
 ### CT-22  Who took part in a pull request (role and which pull request a push belongs to)
-- where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (688), `read_before` (725), `involvement_work` (670)
+- where: `src/agent_runner/contexts/involvement.py` `target` (80), `register` (118), `_retry` (181); `src/agent_runner/contexts/store.py` `pull_of_branch` (736), `read_before` (773), `involvement_work` (718)
 - names: `agent_runner.contexts.involvement:NUMBERED`, `agent_runner.contexts.involvement:BRANCHED`, `agent_runner.contexts.involvement:UNMOVED`, `agent_runner.contexts.involvement:RESOLVE_WINDOW`, `agent_runner.contexts.involvement:target`, `agent_runner.contexts.involvement:register`, `agent_runner.contexts.store:pull_of_branch`, `agent_runner.contexts.store:read_before`, `agent_runner.contexts.store:own_creation`, `agent_runner.contexts.store:INVOLVEMENT_TYPES`
 - kind: policy-check, choose, schedule, retry-policy
 - decides: the role of each operation (`created`, `adopted`, `pushed`, `reviewed`, `read` once per session, ...), which pull request a push or rebase of a branch belongs to (the task's own, after 2 days the nearest in time of another task), and when to give up as `skipped`.
@@ -384,13 +384,13 @@
 - risk: high
 
 ### CT-24  Device-local record of what git holds, and its retention
-- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (67), `record_commit` (73), `record_push` (103), `bases` (113), `prune` (129)
-- names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:KEEP_DAYS`, `agent_runner.contexts.gittree:prune`
+- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (79), `record_commit` (85), `record_push` (115), `bases` (125), `tips` (161), `adopt_references` (188), `touch` (202), `prune` (217); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (374), `Checkpointer._readopt` (410); `src/agent_runner/contexts/store.py` `checkpoint_references` (232) (since the ADR-072 addendum of 2026-12-12)
+- names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:tips`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:adopt_references`, `agent_runner.contexts.gittree:touch`, `agent_runner.contexts.gittree:KEEP_DAYS`, `agent_runner.contexts.gittree:prune`, `agent_runner.contexts.checkpoint:Checkpointer._readopt`, `agent_runner.contexts.store:checkpoint_references`
 - kind: local-state, schedule
-- decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded), and that the record is deleted after 30 days untouched.
-- inputs: results of `github.checkout`, `github.commit`, `github.push` executed on this device.
-- hub knows today: nothing.
-- two devices differ: a device without the record (after a move, after 30 days) stores the whole workspace again; size and restore result differ (CT-08, CT-09).
+- decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace), and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended; every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
+- inputs: results of `github.checkout`, `github.commit`, `github.push` executed on this device; the references of a restored checkpoint (`adopt_references`) and of the session's newest checkpoint (`checkpoint_refs`); the session's state (`runner.session`).
+- hub knows today: the references only inside the sealed checkpoint (`git.json` v2), which it cannot read.
+- two devices differ: since the ADR-072 addendum of 2026-12-12 no device stores any of the workspace; a device without the record (after a move to a device that did not restore the checkpoint) names no repository and counts the workspace's files as unsaved until the session checks its repositories out again; before it, such a device stored the whole workspace (CT-08, CT-09).
 - verdict: removed
 - why: from P4 the central executor builds and pushes the commits and knows the trees; from P7 the guest reduces the archive.
 - adr538: P4

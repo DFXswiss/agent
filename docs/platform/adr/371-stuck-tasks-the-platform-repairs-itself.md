@@ -283,7 +283,7 @@ smallest ID, so mostly on the device it had just failed on.
 ### Consequences
 - An attempt after a start that failed on a disturbed device starts on another eligible device instead of waiting for
   the same device to recover.
-- Still open (KONZEPT part D, row E-78): a work VM whose start failed is requested again on the session's own device,
+- Still open ([KONZEPT part D](../KONZEPT.md#d-offen), row E-78): a work VM whose start failed is requested again on the session's own device,
   a child session whose start failed gets no attempt on another device (section 1 covers main sessions only), and a
   session that already worked and whose resume failed is neither avoided nor counted (its attempt is placed like a new
   session).

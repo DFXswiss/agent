@@ -8,7 +8,9 @@ and amends [ADR-655](655-full-suite-after-review-1.md) (the CI controller holds 
 comment again, like the heavy ones)
 where they conflict with it; everything else of them stays. Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 1 points 1, 3 and 4: the release pull requests take the light results of their head's push run, the guard follows only
-the runs it reads, one canceller run per push)
+the runs it reads, one canceller run per push). Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
+Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
+merge of the release pull request `staging` -> `main`
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -229,3 +231,16 @@ open pull request by head repository, branch and SHA) and change only their two 
   `a38 pr event` (`event`) must drop it, since an ordinary pull request has none.
 - Not verified on GitHub before the merge: that a completed run dispatched with `GITHUB_TOKEN` starts the guard's
   `workflow_run` (the schedule covers it if not).
+
+## Addendum: this repository's guard workflows are gone (ADR-871 phase 3)
+
+ADR-871 phase 3 removes `.github/workflows/a38-guard.yml` ("dfx pr guard") and `.github/workflows/a38-pr-event.yml`
+("a38 pr event") from this repository: the platform's approval gate judges A38 for it and publishes `agent/approval`.
+Since phase 3 of ADR-871 this repository has no guard workflow and no `a38 pr event`: the stable control workflow files
+pinned whole are the gate, the canceller and the workflow it calls, `release source branch` and the two
+consumer examples of the guard (`CONTROL_FILE_PINS`). No workflow of this repository follows the runs of a pull request (`workflow_run`), and only the
+gate runs on a comment; `tests/platform/test_ci_start_rule.py` fails on either workflow coming back. The sections above
+about the guard's job, its groups and the signal stay the rule for the repositories that still install them from
+`examples/`, in the example's form: ADR-957's amendment of the guard's `workflow_run` (a light push run of `develop` or
+`staging` as a release head's run, no run of `main`, the `a38-guard.yml` row of the table above) applied only to this
+repository's removed guard, and the example keeps taking the signal's `pull_request` run alone.

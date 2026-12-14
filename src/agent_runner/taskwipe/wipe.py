@@ -75,9 +75,10 @@ other.
    checked to be gone afterwards (`files_left`). Removing never follows a symbolic link. Then the repository caches
    only this task used (`_drop_cached`): each kept GitHub archive (`<home>/github-archives/<name>.tar`) and each blob
    of the encrypted blob store (`<contexts>/blobs`) that `runner.github_archive_use` or `runner.context_blob_use`
-   names for the task and for no other task of the device; the blobs under the store's exclusive lock (a checkpoint
-   or restore that holds its shared lock holds the attempt: `blobs`). Their usage rows go in step 4. This runs in the
-   bulk-file pool (`bulkio.run`), never on the event loop.
+   names for the task and for no other task of the device; the blobs under the store's exclusive lock (a restore of
+   a checkpoint sealed before 2026-12-12 that holds its shared lock holds the attempt: `blobs`; since the ADR-072
+   addendum of 2026-12-12 no checkpoint records, writes or locks a blob). Their usage rows go in step 4. This runs in
+   the bulk-file pool (`bulkio.run`), never on the event loop.
 4. In one transaction, under the task's advisory lock (`taskseal.lock`, which the inbox holds while it keeps an event
    of the task): every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of whose owner
    columns (`OWNER_COLUMNS`: the row's own ID or the task, session, operation, checkpoint or event it belongs to)
@@ -256,7 +257,8 @@ GUEST_GATE = "guest"
 """The precondition the guests answer: a session of the task is still on a workgroup VM that runs or may run again
 (stopped, an older guest, the guest asks to be asked again or did not answer in time; `taskwipe.guest`)."""
 BLOB_GATE = "blobs"
-"""A checkpoint or restore holds the blob store's shared lock: the blobs only the task used go in a later attempt."""
+"""A restore of a checkpoint sealed before 2026-12-12 (`git.json` v1) holds the blob store's shared lock: the blobs
+only the task used go in a later attempt. No checkpoint uses the store since the ADR-072 addendum of 2026-12-12."""
 
 
 class WipeFailed(Exception):
@@ -618,10 +620,10 @@ def remove_files(roots: Sequence[Path], ids: frozenset[str]) -> tuple[int, int]:
 
 
 def blob_lock(root: Path) -> IO[bytes] | None:
-    """The blob store's exclusive lock (`gitpart.Blobs.in_use`: no checkpoint or restore reads or writes it while it
-    is held); None when there is no store; `_Held(BLOB_GATE)` while one holds the shared lock. Runs in the bulk-file
-    pool. Only a missing store is none: any other error of the open (an unreadable store) raises, on every supported
-    Python version."""
+    """The blob store's exclusive lock (`gitpart.Blobs.in_use`: no restore of a checkpoint sealed before 2026-12-12
+    reads it while it is held - no checkpoint uses the store any more); None when there is no store;
+    `_Held(BLOB_GATE)` while one holds the shared lock. Runs in the bulk-file pool. Only a missing store is none: any
+    other error of the open (an unreadable store) raises, on every supported Python version."""
     try:
         handle = (root / gitpart.LOCK).open("a+b")
     except FileNotFoundError:
@@ -924,9 +926,10 @@ class Wiper:
 
     async def _drop_cached(self, task_id: str) -> tuple[int, int]:
         """Remove the GitHub archives and blobs only the task used (module docstring, step 3); (paths, bytes). The
-        blob store's exclusive lock is held from before the usage is read until the blobs went: a checkpoint records
-        its blobs before it takes the shared lock, so it either is counted or puts its blobs again. Without a store
-        no blob is removed (one made meanwhile is another task's)."""
+        blob store's exclusive lock is held from before the usage is read until the blobs went, so no restore of a
+        checkpoint sealed before 2026-12-12 reads a blob while it goes. Since the ADR-072 addendum of 2026-12-12 no
+        checkpoint records or writes a blob (until then a checkpoint recorded its blobs before it took the shared
+        lock). Without a store no blob is removed."""
         lock = await bulkio.run(blob_lock, self.blobs)
         try:
             async with self.pool.connection() as conn:

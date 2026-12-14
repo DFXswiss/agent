@@ -1,4 +1,4 @@
-"""The sealed parts of a monitor and the hit digests (ADR-940 sections 2 and 5; 04-crypto.md section 4.11c).
+"""The sealed parts of a monitor and the hit digests (ADR-940 sections 2 and 5; 04-crypto.md section 4.11d).
 
 The hub stores a monitor's check versions, the results and the states of its runs and never opens them (rule §5
 Punkt 2). The device that executes the operation or the run seals them under the task's workgroup key, the newest
