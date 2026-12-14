@@ -15,10 +15,14 @@ import pytest
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time, parse_time
 from tests.platform.hub.agents.support import agent_client
+from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
 
 TAG = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 17)
 OTHER = context.pr_link_tag(context.pr_link_key(WK), "example-org/example-repo", 18)

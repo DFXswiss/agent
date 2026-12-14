@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.recheck.json",
+  "title": "audit detail pr.recheck",
+  "description": "detail of audit rows with action pr.recheck: a client's fresh read found a conflict the kept state does not show and asked the hub to read the link again (ADR-1088 section 2 point 4, contracts/changes/PR-AUTO-FIX.md); the link's tag is target_id (target_kind pr_link), the watching task is task_id. Metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "epoch": {
+      "$ref": "../common.json#/$defs/epoch"
+    }
+  },
+  "required": [
+    "epoch"
+  ],
+  "additionalProperties": false
+}

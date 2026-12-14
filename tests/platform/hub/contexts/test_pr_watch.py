@@ -16,6 +16,7 @@ from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
 from agent_hub.sessions import prompts, recovery
 from agent_hub.stream import publish
+from tests.platform.hub.autofix.support import without_auto_fix
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
@@ -23,6 +24,9 @@ from tests.platform.hub.contexts.test_pr_links import link as person_link
 from tests.platform.hub.contexts.test_pr_links import post as device_link
 from tests.platform.hub.kept import history
 from tests.platform.hub.tasks.support import audit_rows
+
+pytestmark = without_auto_fix
+"""The conflict watch as ADR-608 specifies it: auto-fix off (ADR-1088 section 1; `tests.platform.hub.autofix`)."""
 
 TARGET = "/v1/device/pr-watch"
 KEY = "B" * 42 + "Q"
@@ -742,8 +746,8 @@ def test_a_session_that_ended_after_the_locks_waits_for_the_next_report(
     real = watch._watched
     calls: list[int] = []
 
-    def live_at_the_locks(*args: Any) -> Any:
-        scope = real(*args)
+    def live_at_the_locks(*args: Any, **options: Any) -> Any:
+        scope = real(*args, **options)
         calls.append(1)
         return dataclasses.replace(scope, session_state="working") if len(calls) == 1 and scope else scope
 

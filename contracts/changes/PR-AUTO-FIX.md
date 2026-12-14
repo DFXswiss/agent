@@ -31,11 +31,12 @@ While the switch is off, nothing below exists: no route, no field, no hint, no n
 - `state` is `idle`, `ordered`, `handed`, `taken` or `blocked`; `step` `{task_id, sealed}` is the sealed step of a blocked state, else null.
 
 ## Notification
-- Kind `pr.conflict_unfixable` (preference key `conflict_fixes`): `ref` the order row's ID, `detail {order_id, reason}`; to the responsible task's assignee, else its owner, once per link, head and reason.
+- Kind `pr.conflict_unfixable` (preference key `conflict_fixes`): `ref` `<reason>:<order id>:`, `detail {order_id, reason}`; to the responsible task's assignee, else its owner, once per link, head and reason.
 
 ## Audit
 - `pr.auto_fix {epoch, event, order_id, reason, code}` with `event` `ordered`, `handed`, `taken`, `outdated`, `superseded`, `lost`, `blocked`, `started` or `notified`.
 - `pr.auto_fix_setting {epoch, setting}`.
+- `pr.recheck {epoch}`: a client asked the hub to read a link again.
 
 ## Event kind
 - `pr.fix_instruction` (scope `wg`, author the device of the session, `device_assigned_wg_session`): `{order_id, repo, number, head_sha, base_ref, base_sha, instruction_version: 2, priority: 1, session_id}`, sealed like the session's other events.

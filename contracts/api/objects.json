@@ -159,6 +159,10 @@
             "mentioned": {
               "type": "boolean",
               "description": "task.mentioned"
+            },
+            "conflict_fixes": {
+              "type": "boolean",
+              "description": "pr.conflict_unfixable (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): only while the feature auto_fix_conflicts is on as well"
             }
           },
           "required": [

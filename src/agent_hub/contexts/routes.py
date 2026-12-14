@@ -41,6 +41,8 @@ from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from agent_hub.audit.recorder import unchanged
+from agent_hub.autofix import store as autofix
+from agent_hub.autofix.models import ReportModel as FixReportModel
 from agent_hub.automerge import metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
@@ -121,6 +123,8 @@ class WatchItem(BaseModel):
     notice: Notice | None = None
     auto_merge: ReportModel | None = None
     reason: watch.DeviceReason | None = None
+    auto_fix: FixReportModel | None = None
+    """ADR-1088 section 5: only while the feature `auto_fix_conflicts` is on (else `400` at its pointer)."""
 
 
 class WatchRequest(BaseModel):
@@ -346,11 +350,11 @@ async def get_device_pr_link(
 
 @router.get("/v1/device/pr-watch", auth="device", right="device:wg", read_resource="device.pr_watch")
 async def get_pr_watch(context: Context, principal: ActiveDevice) -> dict[str, Any]:
-    now = context.clock()
+    now, switches = context.clock(), context.config.features
     return await _device_work(
         context,
         principal,
-        lambda connection, view, device: watch.assigned(connection, view, device, now=now),
+        lambda connection, view, device: watch.assigned(connection, view, device, now=now, switches=switches),
         read=True,
     )
 
@@ -370,11 +374,16 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             item.notice,
             None if item.auto_merge is None else item.auto_merge.report(),
             item.reason,
+            None if item.auto_fix is None else item.auto_fix.report(),
         )
         for item in body.items
     ]
     counted: list[str] = []
+    fixed: list[str] = []
+    switches = context.config.features
     for index, item in enumerate(items):
+        if item.auto_fix is not None and not autofix.enabled(switches):  # no field of a feature that is off
+            raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/auto_fix"]})
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
         if item.state != "conflict" and (item.notice is not None or item.told_session_id is not None):
@@ -385,12 +394,23 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
         context,
         principal,
         lambda connection, view, device: watch.report(
-            connection, view, device, items, now=now, online_seconds=online, effects=effects, counted=counted
+            connection,
+            view,
+            device,
+            items,
+            now=now,
+            online_seconds=online,
+            effects=effects,
+            counted=counted,
+            switches=switches,
+            fixed=fixed,
         ),
     )
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
+    for event in fixed:
+        autofix.count(event)  # after the commit (agent_auto_fix_total, ADR-1088 section 12)
     return answer
 
 
@@ -462,6 +482,8 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found["watch"] = watch.watches(connection, wg, [(epoch, tag)], now=now).get((epoch, tag))
         found["untold"] = watch.untold(connection, wg, [(epoch, tag)], now=now, online_seconds=online).get((epoch, tag))
         found["auto_merge"] = automerge.views(connection, wg, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
+        if autofix.enabled(context.config.features):  # ADR-1088 section 10
+            found["auto_fix"] = autofix.views(connection, wg, [(epoch, tag)])[(epoch, tag)]
         return found
 
 
@@ -508,6 +530,7 @@ def _pr_links(
             now=context.clock(),
             online_seconds=context.config.device_online_seconds,
             open_only=open_only,
+            auto_fix=autofix.enabled(context.config.features),
         )
 
 
@@ -611,7 +634,13 @@ def _involvement(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         return involvement.read(
-            connection, wg, epoch, tag, now=context.clock(), online_seconds=context.config.device_online_seconds
+            connection,
+            wg,
+            epoch,
+            tag,
+            now=context.clock(),
+            online_seconds=context.config.device_online_seconds,
+            auto_fix=autofix.enabled(context.config.features),
         )
 
 

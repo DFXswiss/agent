@@ -103,6 +103,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.auto_merge",
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
+        "pr.recheck",  # ADR-1088 section 2 point 4
         "task.github_identity",
         "task.fields",
         "milestone.create",

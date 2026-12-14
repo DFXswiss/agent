@@ -127,6 +127,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit
+from agent_hub.autofix import store as autofix
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import watch
 from agent_hub.crypto import context, runlog
@@ -829,8 +830,10 @@ def list_links(
     now: datetime,
     online_seconds: int,
     open_only: bool = False,
+    auto_fix: bool = False,
 ) -> dict[str, Any]:
     """`{items: [pr_link_row], next_cursor}` of a workgroup or of one of its tasks, newest first (module docstring);
+    with `auto_fix` (the feature `auto_fix_conflicts` on, ADR-1088 section 10) each row carries `auto_fix`;
     `now` is the hub's time, by which each row's `watch` says whether its state is current (`watch.watches`) and its
     `untold` whether the link is past the bound of ADR-608 (`watch.untold`, with the devices' `online_seconds`).
     `open_only` keeps only the links the hub keeps as open (`OPEN_FILTER`, `GET .../pr-links?state=open`), so a client
@@ -860,6 +863,7 @@ def list_links(
     found = watch.watches(connection, wg_id, keys, now=now)
     untold = watch.untold(connection, wg_id, keys, now=now, online_seconds=online_seconds)
     merges = automerge.views(connection, wg_id, keys)  # ADR-695 section 10 point 7
+    fixes = autofix.views(connection, wg_id, keys) if auto_fix else {}  # ADR-1088 section 10
     return {
         "items": [
             {
@@ -867,6 +871,7 @@ def list_links(
                 "watch": found.get((row[0], row[1])),
                 "untold": untold.get((row[0], row[1])),
                 "auto_merge": merges[(row[0], row[1])],
+                **({"auto_fix": fixes[(row[0], row[1])]} if auto_fix else {}),
                 **({} if task_id is None or row[3] == task_id else {"watching_task_id": str(task_id)}),
             }
             for row in rows[:limit]

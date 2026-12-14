@@ -61,6 +61,7 @@ What exists and what this decision builds on:
    A kept `conflict` is a reported conflict already.
    A fresh read through a device (`pr list --fresh`, `pr show`, the web's "Check again") that finds a conflict where the kept state is not `conflict` makes the client call `POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck` (`wg:write`); the hub then sets the link first in the next assignment (`pr_link_watch.recheck_at`) and hints its watching device.
    The hub never decides on a client's read (E-58): only the watching device's report orders a fix.
+   The request is audited `pr.recheck {epoch}`.
 
 ### 3. The responsible task (point 2)
 
@@ -116,6 +117,8 @@ For an assigned item with `auto_fix.in_effect` true the device (`agent_runner.gi
   - `sealed_step`: when not writable, the step that unblocks it, sealed under the workgroup key (04-crypto.md section 4.11b, new label `pr-fix-step`, bound to workgroup, epoch, tag and task): `{reason, url, owner}`, for a fork without the platform's GitHub App the App's install link (`agent_runner.github.reach.install_step`) and the fork's owner.
 - `auto_fix.outcome`, for the order the item named: `handed` (with `session_id`), `taken` (its platform prompt was accepted, `watch._accepted`), `outdated` (the read right before the hand-over gave another conflict key, or none), `lost` (the session ended before its agent took it), or `refused` (with the guest's code).
 
+The hub takes an outcome only for an open order of the link (`ordered`, `handed`): `lost` makes the order `ordered` again for the next session (section 6a), audited `lost`; `refused` ends it in state `lost`, audited `lost` with the guest's `code`.
+
 Every fact is a flag, a key or a word: no repository, branch, path or text reaches the hub.
 A fact the device cannot read is reported as its failing value (`writable` false with `unwritable` `identity`), never as a pass.
 
@@ -166,7 +169,7 @@ A live session on a device that is away is not woken: the failover of ADR-087 mo
 A `blocked` row carries `reason`: `fork_unwritable`, `branch_protected`, `repo_not_allowed`, `identity`, `not_connected` (from the facts), `no_task` (no open responsible task) or `wake_failed` (section 6a).
 The hub tells a person once per link, `head_key` and reason, never in a loop (`hub.pr_link_fix.notified_at`; a new head is a new occasion):
 
-- the notification kind `pr.conflict_unfixable` (`agent_hub/autofix/notification_kinds.py`, feature `auto_fix_conflicts`, preference key `conflict_fixes`, `ref` the row's ID, `detail {order_id, reason}`), written by `agent_hub.notifications.work.notify`;
+- the notification kind `pr.conflict_unfixable` (`agent_hub/autofix/notification_kinds.py`, feature `auto_fix_conflicts`, preference key `conflict_fixes`, `ref` `<reason>:<row ID>:`, `detail {order_id, reason}`), written by `agent_hub.notifications.work.notify`;
 - to the responsible task's assignee, else its owner; for `no_task` to the assignee, else the owner, of the link's own task, which the row names;
 - the client opens the row's `sealed_step` and shows the step (for a fork: install the App on the fork's owner, with the install link), and the task's pull request view shows the same.
 

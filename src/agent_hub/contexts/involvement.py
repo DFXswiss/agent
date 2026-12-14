@@ -48,6 +48,7 @@ import psycopg
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.autofix import store as autofix
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
@@ -281,7 +282,14 @@ def _sessions(connection: Connection, task_id: UUID) -> tuple[list[dict[str, Any
 
 
 def read(
-    connection: Connection, wg_id: UUID, epoch: int, tag: str, *, now: datetime, online_seconds: int
+    connection: Connection,
+    wg_id: UUID,
+    epoch: int,
+    tag: str,
+    *,
+    now: datetime,
+    online_seconds: int,
+    auto_fix: bool = False,
 ) -> dict[str, Any]:
     """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it. `now` is the
     hub's time, by which the link's `watch` says whether its state is current (`watch.watches`) and its `untold`
@@ -293,6 +301,8 @@ def read(
         link["watch"] = watch.watches(connection, wg_id, [key], now=now).get(key)
         link["untold"] = watch.untold(connection, wg_id, [key], now=now, online_seconds=online_seconds).get(key)
         link["auto_merge"] = automerge.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
+        if auto_fix:  # the feature `auto_fix_conflicts` on (ADR-1088 section 10)
+            link["auto_fix"] = autofix.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " ORDER BY at, id LIMIT %s",

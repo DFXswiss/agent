@@ -68,7 +68,11 @@ def pr_watch_untold(context: Any) -> int:
     frames = Effects()
     with transaction(context.pool) as connection:
         online = context.config.device_online_seconds
-        audited, tasks = watch.untold_pass(connection, now=now, online_seconds=online, effects=frames)
+        # the frames carry `auto_fix` while that feature is on (ADR-1088); a configuration without switches has none
+        switches = getattr(context.config, "features", None)
+        audited, tasks = watch.untold_pass(
+            connection, now=now, online_seconds=online, effects=frames, switches=switches
+        )
     _isolated("frames", frames.flush)  # the `pr_watch` frames of the links audited (ADR-608)
     for task_id in tasks:
         _isolated(f"task {task_id}", partial(_refresh, context, task_id, now))

@@ -564,7 +564,7 @@ New audit actions: `auth.method_add`,
 - Endpoint: `POST /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/recheck` **(ADR-1088 §2; feature `auto_fix_conflicts`)**
   - Right: wg:write
   - Request → Response: `{}` → `{recheck_at}`: a client's fresh read found a conflict the kept state does not show; the hub sets the link first in the next assignment of its watching device (`pr_link_watch.recheck_at`) and sends that device the hint `pr_watch_now`.
-    The hub decides nothing on the client's read: only the watching device's report orders a fix.
+    The hub decides nothing on the client's read: only the watching device's report orders a fix; audit `pr.recheck {epoch}` on the watching task.
     An unknown or malformed link `404`; while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` **(ADR-650)**
   - Right: wg:read
