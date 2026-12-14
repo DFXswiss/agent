@@ -45,12 +45,16 @@ const PER_PACKAGE = 0.072;
 /** An amount as the page shows it, with the spaces the text matcher compares (`Intl` writes a no-break space). */
 const money = (usd: number, locale: 'de' | 'en'): string => formatMoney(usd, locale).replace(/\s/g, ' ');
 
+/** The RAM the simulated route names for the 12-core size: the whole VM memory of a Mac mini M6 today (a test value;
+ *  the page shows what the route names). */
+const LARGEST_MEMORY = 28;
+
 /** The Mac mini of the simulated route: the hour of 12 packages and the 24-hour minimum of a booking (0.864, 20.736). */
 const MAC = { hour: 12 * PER_PACKAGE, hours: 24, charge: 24 * 12 * PER_PACKAGE };
 
 /** An answer of the public route as #1085 builds it: 12 packages (class M6 only), the estimate for `ram` GiB and
  *  `agents` agents, and the whole Mac mini (`withMac` false: an answer that names no Mac price). */
-function offersAnswer(ram: number, agents: number, withMac = true) {
+function offersAnswer(ram: number, agents: number, withMac = true, largestMemory: number | null = LARGEST_MEMORY) {
   const perAgent = Math.ceil(ram / 2);
   const perHour = perAgent * agents * PER_PACKAGE;
   return {
@@ -60,7 +64,7 @@ function offersAnswer(ram: number, agents: number, withMac = true) {
     charged: 'held_time',
     offers: Array.from({ length: 12 }, (_, index) => ({
       cores: index + 1,
-      memory_gib: 2 * (index + 1),
+      memory_gib: index === 11 ? largestMemory : 2 * (index + 1),
       disk_gib: 15 * (index + 1),
       price_per_hour_usd: (index + 1) * PER_PACKAGE,
     })),
@@ -223,6 +227,7 @@ describe('landing page', () => {
       group: 'Ubuntu VMs with 1 to 6 CPU cores',
       mac: 'as much as an Ubuntu VM with 12 CPU cores',
       minimum: 'Because of the macOS licence, a Mac mini is booked for at least 24 hours at a time',
+      wholeDevice: 'The VM with 12 CPU cores gets the whole memory of the device.',
     },
     {
       languages: ['de-CH'],
@@ -232,10 +237,11 @@ describe('landing page', () => {
       group: 'Ubuntu-VMs mit 1 bis 6 CPU-Kernen',
       mac: 'so viel wie eine Ubuntu-VM mit 12 CPU-Kernen',
       minimum: 'Wegen der macOS-Lizenz wird ein Mac mini für mindestens 24 Stunden am Stück gebucht',
+      wholeDevice: 'Die VM mit 12 CPU-Kernen bekommt den ganzen Arbeitsspeicher des Geräts.',
     },
   ])(
     'shows the 12 offers, the price message and the Mac mini of the route in $locale',
-    async ({ languages, locale, from, billing, group, mac, minimum }) => {
+    async ({ languages, locale, from, billing, group, mac, minimum, wholeDevice }) => {
       let made: Made | null = null;
       await renderApp('/', { languages }, async (app) => {
         made = app;
@@ -249,7 +255,9 @@ describe('landing page', () => {
         const cores = index + 1;
         expect(offer).toHaveAttribute('data-cores', String(cores));
         expect(within(offer).getByTestId('landing.offer.cores')).toHaveTextContent(new RegExp(`^${cores}$`));
-        expect(within(offer).getByTestId('landing.offer.memory')).toHaveTextContent(`${2 * cores} GiB`);
+        expect(within(offer).getByTestId('landing.offer.memory')).toHaveTextContent(
+          `${cores === 12 ? LARGEST_MEMORY : 2 * cores} GiB`,
+        );
         expect(within(offer).getByTestId('landing.offer.disk')).toHaveTextContent(`${15 * cores} GiB`);
         expect(within(offer).getByTestId('landing.offer.price')).toHaveTextContent(money(cores * PER_PACKAGE, locale));
       });
@@ -271,6 +279,8 @@ describe('landing page', () => {
       for (const list of screen.getByRole('main').querySelectorAll('ul, ol, tbody, [role="list"]')) {
         expect(list.children.length).toBeLessThanOrEqual(10);
       }
+      // the largest size takes the whole memory of the device, with the RAM the route names
+      expect(within(section).getByTestId('landing.offers.whole-device')).toHaveTextContent(wholeDevice);
       // the whole Mac mini: its hour, the 24-hour minimum and its charge, never "to the second"
       const macOffer = within(section).getByTestId('landing.offers.mac');
       expect(within(macOffer).getByTestId('landing.offers.mac.price')).toHaveTextContent(money(MAC.hour, locale));
@@ -316,6 +326,24 @@ describe('landing page', () => {
     expect(within(calc).getByTestId('landing.calc.invalid')).toBeInTheDocument();
     expect(offerRequests(made!)).toHaveLength(2);
   });
+
+  it.each([
+    { languages: ['en-US'], unknown: 'not known right now' },
+    { languages: ['de-CH'], unknown: 'gerade nicht bekannt' },
+  ])(
+    'shows a neutral text for the largest size while no device reports its memory ($languages)',
+    async ({ languages, unknown }) => {
+      await renderApp('/', { languages }, async (app) => {
+        app.hub.override.set(OFFERS, () => offersAnswer(8, 10, true, null));
+        await app.app.restore();
+      });
+      const offers = await screen.findAllByTestId('landing.offer');
+      expect(offers).toHaveLength(12);
+      expect(within(offers[11]!).getByTestId('landing.offer.memory')).toHaveTextContent(unknown);
+      expect(within(offers[10]!).getByTestId('landing.offer.memory')).toHaveTextContent('22 GiB');
+      expect(within(offers[11]!).getByTestId('landing.offer.memory').textContent).not.toMatch(/[0-9]/);
+    },
+  );
 
   it.each([
     ['the route does not answer', null],

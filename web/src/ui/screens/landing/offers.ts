@@ -23,7 +23,9 @@ export const MAX_AGENTS = 1000;
 
 export interface VmOffer {
   readonly cores: number;
-  readonly memoryGib: number;
+  /** The RAM of the size; the largest size gets the whole VM memory of the device, and the hub names null while no
+   *  device reports it. */
+  readonly memoryGib: number | null;
   readonly diskGib: number;
   readonly pricePerHourUsd: number;
 }
@@ -66,8 +68,9 @@ const isWord = (value: unknown): value is string => typeof value === 'string' &&
 function offerOf(value: unknown): VmOffer | null {
   if (!isRecord(value)) return null;
   const { cores, memory_gib, disk_gib, price_per_hour_usd } = value;
-  if (!isCount(cores) || !isAmount(memory_gib) || !isAmount(disk_gib) || !isAmount(price_per_hour_usd)) return null;
-  return { cores, memoryGib: memory_gib, diskGib: disk_gib, pricePerHourUsd: price_per_hour_usd };
+  const memory = memory_gib === null || isAmount(memory_gib);
+  if (!isCount(cores) || !memory || !isAmount(disk_gib) || !isAmount(price_per_hour_usd)) return null;
+  return { cores, memoryGib: memory_gib as number | null, diskGib: disk_gib, pricePerHourUsd: price_per_hour_usd };
 }
 
 function estimateOf(value: unknown): VmEstimate | null {

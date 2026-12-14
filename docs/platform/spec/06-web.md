@@ -391,6 +391,7 @@ The public page at `/` ([E-42](../KONZEPT.md#e-42), interpretation [A23](../KONZ
   It lists the 12 sizes (class M6, the only class the route answers) with cores, RAM, disk space and price per hour in two compact tables of six rows, side by side from `lg`, so no list has more than ten rows (§12.3c, C3).
   It shows the whole Mac mini with its hour (`mac_per_hour_usd`, what a VM of 12 packages costs) and the minimum of one booking because of the macOS licence (`mac_minimum_hours`, `mac_minimum_charge_usd`); "to the second" is never said of the Mac.
   An answer without a Mac price shows no Mac offer.
+  The largest size gets the whole VM memory of the device: the page shows the RAM the route names for it, a short note that it takes the whole memory of the device, and a neutral text while the route names none (no device reports it).
   The calculator takes the RAM of one agent (2, 4, 8 or 16 GiB; 8 GiB is today's session VM) and the number of agents (1 to 1000) and shows the packages per agent, the VM per agent, the packages in total and the cost per hour, day and month of continuous running.
   While the route does not answer, or answers another shape, the section shows a neutral notice and no figure.
 - **Footer.**

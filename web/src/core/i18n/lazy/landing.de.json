@@ -41,6 +41,8 @@
   "offers.memory": "Arbeitsspeicher",
   "offers.disk": "Speicherplatz",
   "offers.price": "Pro Stunde",
+  "offers.memory.unknown": "gerade nicht bekannt",
+  "offers.whole-device": "Die VM mit {cores} CPU-Kernen bekommt den ganzen Arbeitsspeicher des Geräts.",
   "offers.mac.title": "Ein ganzer Mac mini",
   "offers.mac.price": "{price} pro Stunde – so viel wie eine Ubuntu-VM mit {cores} CPU-Kernen.",
   "offers.mac.minimum": "Wegen der macOS-Lizenz wird ein Mac mini für mindestens {hours} Stunden am Stück gebucht; eine Buchung kostet also mindestens {charge}.",

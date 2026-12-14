@@ -47,7 +47,8 @@ async function serveOffers(page: Page): Promise<string[][]> {
         charged: 'held_time',
         offers: Array.from({ length: 12 }, (_, index) => ({
           cores: index + 1,
-          memory_gib: 2 * (index + 1),
+          // the 12-core size gets the whole VM memory of the device (a test value: 28 GiB on a Mac mini M6 today)
+          memory_gib: index === 11 ? 28 : 2 * (index + 1),
           disk_gib: 15 * (index + 1),
           price_per_hour_usd: (index + 1) * PER_PACKAGE,
         })),
@@ -82,7 +83,8 @@ test('parallelism comes first, the offers and the calculator show the route', as
   const offers = page.getByTestId('landing.offer');
   await expect(offers).toHaveCount(12);
   await offers.last().scrollIntoViewIfNeeded();
-  await expect(offers.last().getByTestId('landing.offer.memory')).toHaveText('24 GiB');
+  await expect(offers.last().getByTestId('landing.offer.memory')).toHaveText('28 GiB');
+  await expect(page.getByTestId('landing.offers.whole-device')).toContainText('the whole memory of the device');
   await expect(offers.last().getByTestId('landing.offer.disk')).toHaveText('180 GiB');
   // calm pages C3: two tables of six sizes, each tbody at most ten rows
   await expect(page.getByTestId('landing.offers.group')).toHaveCount(2);

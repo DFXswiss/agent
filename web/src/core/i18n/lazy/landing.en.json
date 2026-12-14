@@ -41,6 +41,8 @@
   "offers.memory": "RAM",
   "offers.disk": "Disk space",
   "offers.price": "Per hour",
+  "offers.memory.unknown": "not known right now",
+  "offers.whole-device": "The VM with {cores} CPU cores gets the whole memory of the device.",
   "offers.mac.title": "A whole Mac mini",
   "offers.mac.price": "{price} per hour – as much as an Ubuntu VM with {cores} CPU cores.",
   "offers.mac.minimum": "Because of the macOS licence, a Mac mini is booked for at least {hours} hours at a time, so one booking costs at least {charge}.",

@@ -163,60 +163,72 @@ function Calculator({ loaded, onQuery }: { readonly loaded: Loaded; readonly onQ
   );
 }
 
-/** The 12 sizes with their price per hour, as the hub lists them. */
+/** An amount of GiB as the hub names it; a neutral text while the hub names none (no device reports its memory). */
+function useGib(): (amount: number | null) => string {
+  const { t, locale } = useI18n();
+  return (amount) =>
+    amount === null ? t('landing.offers.memory.unknown') : t('landing.gib', { amount: formatNumber(amount, locale) });
+}
+
+/** The 12 sizes with their price per hour, as the hub lists them; the largest gets the whole VM memory of the device. */
 function Sizes({ offers }: { readonly offers: Offers }) {
   const { t, locale } = useI18n();
-  const gib = (amount: number) => t('landing.gib', { amount: formatNumber(amount, locale) });
+  const gib = useGib();
   return (
-    <div className="grid gap-6 lg:grid-cols-2" data-testid="landing.offers.sizes">
-      {groupsOf(offers.offers).map((group) => (
-        <table
-          key={group[0]!.cores}
-          className={`w-full border-separate border-spacing-0 text-sm ${PANEL}`}
-          data-testid="landing.offers.group"
-        >
-          <caption className="pb-2 text-left font-semibold text-white">
-            {t('landing.offers.group', {
-              from: formatNumber(group[0]!.cores, locale),
-              to: formatNumber(group.at(-1)!.cores, locale),
-            })}
-          </caption>
-          <thead>
-            <tr>
-              <th scope="col" className={HEAD}>
-                {t('landing.offers.cores')}
-              </th>
-              <th scope="col" className={HEAD}>
-                {t('landing.offers.memory')}
-              </th>
-              <th scope="col" className={HEAD}>
-                {t('landing.offers.disk')}
-              </th>
-              <th scope="col" className={`${HEAD} text-right`}>
-                {t('landing.offers.price')}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {group.map((offer) => (
-              <tr key={offer.cores} data-testid="landing.offer" data-cores={offer.cores}>
-                <th scope="row" className={`${CELL} font-semibold`} data-testid="landing.offer.cores">
-                  {formatNumber(offer.cores, locale)}
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-6 lg:grid-cols-2" data-testid="landing.offers.sizes">
+        {groupsOf(offers.offers).map((group) => (
+          <table
+            key={group[0]!.cores}
+            className={`w-full border-separate border-spacing-0 text-sm ${PANEL}`}
+            data-testid="landing.offers.group"
+          >
+            <caption className="pb-2 text-left font-semibold text-white">
+              {t('landing.offers.group', {
+                from: formatNumber(group[0]!.cores, locale),
+                to: formatNumber(group.at(-1)!.cores, locale),
+              })}
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col" className={HEAD}>
+                  {t('landing.offers.cores')}
                 </th>
-                <td className={CELL} data-testid="landing.offer.memory">
-                  {gib(offer.memoryGib)}
-                </td>
-                <td className={CELL} data-testid="landing.offer.disk">
-                  {gib(offer.diskGib)}
-                </td>
-                <td className={`${CELL} text-right font-semibold`} data-testid="landing.offer.price">
-                  {formatMoney(offer.pricePerHourUsd, locale)}
-                </td>
+                <th scope="col" className={HEAD}>
+                  {t('landing.offers.memory')}
+                </th>
+                <th scope="col" className={HEAD}>
+                  {t('landing.offers.disk')}
+                </th>
+                <th scope="col" className={`${HEAD} text-right`}>
+                  {t('landing.offers.price')}
+                </th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      ))}
+            </thead>
+            <tbody>
+              {group.map((offer) => (
+                <tr key={offer.cores} data-testid="landing.offer" data-cores={offer.cores}>
+                  <th scope="row" className={`${CELL} font-semibold`} data-testid="landing.offer.cores">
+                    {formatNumber(offer.cores, locale)}
+                  </th>
+                  <td className={CELL} data-testid="landing.offer.memory">
+                    {gib(offer.memoryGib)}
+                  </td>
+                  <td className={CELL} data-testid="landing.offer.disk">
+                    {gib(offer.diskGib)}
+                  </td>
+                  <td className={`${CELL} text-right font-semibold`} data-testid="landing.offer.price">
+                    {formatMoney(offer.pricePerHourUsd, locale)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ))}
+      </div>
+      <p className="text-sm leading-relaxed text-gray-200" data-testid="landing.offers.whole-device">
+        {t('landing.offers.whole-device', { cores: formatNumber(offers.offers.at(-1)!.cores, locale) })}
+      </p>
     </div>
   );
 }
@@ -248,7 +260,7 @@ function MacOfferLine({ mac, largest }: { readonly mac: MacOffer; readonly large
 function PriceMessage({ offers }: { readonly offers: Offers }) {
   const { t, locale } = useI18n();
   const smallest = offers.offers[0]!;
-  const gib = (amount: number) => t('landing.gib', { amount: formatNumber(amount, locale) });
+  const gib = useGib();
   return (
     <div className="flex max-w-3xl flex-col gap-2" data-testid="landing.offers.message">
       <p className={LEAD} data-testid="landing.offers.from">
