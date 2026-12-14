@@ -1,7 +1,8 @@
 """Tasks and sessions beyond chat (11-agent-access.md section 8.4; twins of `web/src/core/chat/actions.ts`,
 `operations/load.ts`, `store/slices/sessions.ts` and `tasks/overview.ts`).
 
-- `task close`: `POST /v1/tasks/{task}/close {}`; the answer's row must be the task.
+- `task close`: `POST /v1/tasks/{task}/close {}`; the answer's row must be the task, and carries its link `url`
+  (`agent_platform.weblinks`), as every row of `task overview` does.
 - `task operations`: the task's operations newest first (`GET /v1/tasks/{task}/operations`, a hub must not slip in
   another task's row) with their `operation.params`/`operation.result` events opened and verified; with
   `--operation` one operation with its transitions (`GET /v1/operations/{id}`) and its events (`ref=<operation>`).
@@ -44,7 +45,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import parse_qsl, urlencode
 
-from agent_platform import customfields, grouping, identities, tickets
+from agent_platform import customfields, grouping, identities, tickets, weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -76,11 +77,16 @@ def task_row(account: Account, task: str) -> dict[str, Any]:
 
 
 def task_close(account: Account, task: str) -> dict[str, Any]:
+    """`task close`: the hub's row of the closed task with its link (`url`). The task's row is read and its
+    organization resolved before the close is sent, so a refused read or lookup closes nothing; the answer's row must
+    name the task and the same workgroup."""
+    found = task_row(account, task)
+    wg, org = str(found["wg_id"]), weblinks.org_of(account, found)
     answer = account.call("POST", f"/v1/tasks/{segment(uuid_argument(task))}/close", {})
     row = answer.get("task")
-    if not isinstance(row, dict) or row.get("task_id") != task:
+    if not isinstance(row, dict) or row.get("task_id") != task or row.get("wg_id") != wg:
         raise unverified("response_invalid")
-    return {"task": row}
+    return {"task": {**row, **weblinks.linked(account, org, row)}}
 
 
 def _operation_events(account: Account, wg: str, operation: str) -> tuple[list[dict[str, Any]], int]:
@@ -109,6 +115,7 @@ def task_operations(account: Account, task: str, before: str | None, operation: 
     following = answer.get("next_before")
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, find_org(account, wg), task),
         "operations": listed,
         "next_before": following if isinstance(following, str) else None,
         "unverified": skipped,
@@ -131,11 +138,13 @@ def _operation(account: Account, task: str, operation: str) -> dict[str, Any]:
     row = answer.get("operation")
     if not isinstance(row, dict) or row.get("operation_id") != operation or row.get("task_id") != task:
         raise unverified("response_invalid")
-    events, skipped = _operation_events(account, str(task_row(account, task)["wg_id"]), operation)
+    wg = str(task_row(account, task)["wg_id"])
+    events, skipped = _operation_events(account, wg, operation)
     found = {**row, "events": events}
     _name_accounts(account, [found])
     return {
         "task_id": task,
+        "url": weblinks.task_url(account, find_org(account, wg), task),
         "operation": found,
         "transitions": rows_of(answer, "transitions"),
         "unverified": skipped,
@@ -357,6 +366,7 @@ def _org_rows(
             title, owner = metas_of.get(task, (None, None))
             found = {
                 "task_id": row.get("task_id"),
+                **weblinks.linked(account, org, row),
                 "number": row.get("number"),
                 "org_id": org,
                 "wg_id": wg,

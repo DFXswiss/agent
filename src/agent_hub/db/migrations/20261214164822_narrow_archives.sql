@@ -1,6 +1,7 @@
 -- 20261214164822_narrow_archives: archive only what the hub must keep: the last checkpoint of a session and unrolled samples, no receipts, no nonces
 -- requires: 20261210092541_removed_archives
 -- requires: 20261214104832_drop_unneeded_archives
+-- requires: 20261214151831_restore_archives
 --
 -- The owner's decision B of 2026-12-14, verbatim: „der hub speichert alles was der hub bekommt, nicht was local
 -- passiert“, „diese Dinge löschen“, „wir müssen aufhören dumme sachen zu speichern, dann reicht die platte locker“
@@ -28,14 +29,18 @@
 --   (the classes `receipt-archive` and `nonce-archive` of #1127 remove the rows).
 -- - `attachment_object`, `attachment_chunk`, `context_object`, `metric_rollup`: unchanged.
 --
--- No stored row is deleted, no audit row is touched. Database states:
+-- No stored row is deleted, no audit row is touched. This migration runs after
+-- `20261214151831_restore_archives`, which creates the six archives with their full-copy triggers wherever they are
+-- missing, so it finds them on every database:
 --
--- - production (`main`: the archives exist with their triggers, `20261214104832_drop_unneeded_archives` did not run or
---   was marked applied by the operator step of #1182): the four triggers change as above;
--- - DEV and STG (the drop ran, the six archives are gone): nothing is created; only the two indexes below;
--- - after `20261214151831_restore_archives` (#1182) created the archives again: as production. That migration
---   recreates the full-copy triggers wherever it runs, so it must run before this one: #1182 merges first, and this
---   migration then names it as a requirement.
+-- - production (`main`, the archives with their rows; the operator step of the runbook hub-storage section 8 marks
+--   `20261214104832_drop_unneeded_archives` applied, the restore changes nothing): the four triggers change as above,
+--   every archived row stays;
+-- - DEV and STG (the drop ran, the restore created the archives again, empty): the same;
+-- - a release that runs the whole chain without the operator step: the drop removes the archives with their rows, the
+--   restore creates them empty, and this migration narrows them.
+--
+-- The `to_regclass` guards below only keep a run on a schema without an archive harmless.
 --
 -- Idempotent: each step looks at the catalog first; a second run changes nothing and takes no lock on a live table.
 --

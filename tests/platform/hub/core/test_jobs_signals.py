@@ -29,7 +29,7 @@ from agent_hub.stream.publish import (
     set_publisher,
 )
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, uuid7
-from tests.platform.hub.kept import has_archive
+from tests.platform.hub.kept import archived
 
 # Jobs.
 
@@ -140,8 +140,8 @@ def test_nonce_purge_job(hub_pool: ConnectionPool[psycopg.Connection[Any]], cloc
     assert purge_request_nonces(PurgeContext(hub_pool, clock)) == 0
     with hub_pool.connection() as connection:
         assert connection.execute("SELECT nonce FROM hub.request_nonce").fetchall() == [("n2",)]
-    # the job deletes without a copy (owner's decision of 2026-12-14): no archive of the nonces exists
-    assert not has_archive(hub_pool, "request_nonce")
+    # the purged nonce leaves no copy (decision B, migration 20261214164822_narrow_archives)
+    assert archived(hub_pool, "request_nonce") == []
 
 
 # Signals.

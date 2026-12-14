@@ -13,9 +13,9 @@ it, a newer checkpoint went - stays. The closed task's row is locked for share i
 runs at the same time is waited for and then seen.
 
 A removed object moves to `hub.context_object_removed` (rule E-66, migration `20261210092541_removed_archives`): no
-reader of a checkpoint finds it any more. Its chunks are deleted without a copy (owner's decision of 2026-12-14,
-migration `20261214104832_drop_unneeded_archives`); where `hub.context_chunk_removed` exists, the chunks of the last
-checkpoint of each session still move there (decision B, migration `20261214164822_narrow_archives`).
+reader of a checkpoint finds it any more, so the bound of ADR-111 holds for what the readers load. Its chunks move to
+`hub.context_chunk_removed` unless a newer complete checkpoint of the same session supersedes it (decision B of
+2026-12-14, migration `20261214164822_narrow_archives`): the last checkpoint of each session keeps its chunks.
 """
 
 from __future__ import annotations

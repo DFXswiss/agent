@@ -38,10 +38,9 @@ one commit of the task at a time, the commit deletes the complete checkpoints of
 for a successor after a device failure (`session.restore_object`, ADR-087 section 3) while that successor has no
 complete checkpoint of its own (HOT-37). The audit row `session.context_saved {chunks, size, pruned}` names the device.
 A deleted checkpoint, log or upload moves to `hub.context_object_removed` (rule E-66, migration
-`20261210092541_removed_archives`), where no reader looks; its chunks are deleted without a copy (owner's decision of
-2026-12-14, migration `20261214104832_drop_unneeded_archives`). Where `hub.context_chunk_removed` exists, it receives
-the chunks of an object no newer complete checkpoint of the same session supersedes - the last checkpoint of each
-session, logs and uploads - and nothing of the checkpoints this commit supersedes (decision B of 2026-12-14, migration
+`20261210092541_removed_archives`), where no reader looks. Its chunks move to `hub.context_chunk_removed` unless a newer
+complete checkpoint of the same session supersedes it - the last checkpoint of each session, logs and uploads keep
+them, the checkpoints this commit supersedes do not (decision B of 2026-12-14, migration
 `20261214164822_narrow_archives`, decided at the commit).
 
 **Newest first** means: ordered by the creation time of the checkpoint's session at the hub, then by the object ID
@@ -1049,9 +1048,8 @@ def set_assignee(
 
 
 def expire(connection: Connection, now: datetime) -> int:
-    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move to
-    `hub.context_object_removed` (rule E-66); their chunks are deleted without a copy (owner's decision of
-    2026-12-14). A workspace copy stored before 2026-12-12 stays where it is (KONZEPT E-66)."""
+    """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move with their
+    chunks to the archives (rule E-66). A workspace copy stored before 2026-12-12 stays where it is (KONZEPT E-66)."""
     removed = connection.execute(
         "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s AND kind <> %s RETURNING id",
         (now - STALE_UPLOAD, WORKSPACE),

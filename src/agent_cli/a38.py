@@ -41,6 +41,7 @@ from .a38_job_adapters.common import BUILTIN_UNSET, DOCKER_HEAVY_LOCK, LOCK_NAME
 from .a38_job_adapters.compose import companion_env_missing, parse_compose_config
 from .a38_job_adapters.http_smoke import parse_http_smoke_config
 from .a38_job_adapters.immutable import parse_immutable_config
+from .a38_head_class import add_scope_parser
 from .a38_jobs import add_job_parser
 from .local_ci import (
     BEGIN_MARK,
@@ -2457,6 +2458,7 @@ def build_parser() -> argparse.ArgumentParser:
     policy_p.set_defaults(func=_cmd_policy)
 
     add_job_parser(sub)
+    add_scope_parser(sub)
 
     return parser
 

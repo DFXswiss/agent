@@ -9,17 +9,14 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per
   update that changed a watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's
   arguments.
-- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the metadata of the checkpoints, logs and
-  attachments. Every deleted row moves to its typed twin `hub.<table>_removed` (same columns and types, `removed_seq`,
-  `removed_at`): what existed, never its content.
-- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class `deleted`
-  holds the bulk tables whose retention deletes again since the owner's decision of 2026-12-14 (KONZEPT E-66,
-  amendment of 2026-12-14; ADR-111 addendum 2026-12-14): the chunks, receipts, samples, rollups and nonces nothing
-  reads and nothing needs once their retention removed them. Migration `DROPPED_BY` dropped their archives.
-  Wherever an archive of these tables exists (production, which never runs the drop, and wherever
-  `20261214151831_restore_archives` creates them again), migration `NARROWED_BY` (owner's decision B of 2026-12-14,
-  KONZEPT E-66 amendment B) lets it receive only what the hub must keep (`ARCHIVED_WHEN`) and nothing of
-  `NOT_ARCHIVED`.
+- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
+  typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
+  they are and are moves now: a live table stays small for its readers, nothing is lost. Since migration
+  `NARROWED_BY` (owner's decision B of 2026-12-14, KONZEPT E-66 amendment B) the archives of `ARCHIVED_WHEN` receive
+  only the rows named there.
+- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class
+  `not-archived` holds `NOT_ARCHIVED`, the receipts and nonces whose copy trigger `NARROWED_BY` dropped; their archives
+  and the rows in them stay keep tables.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
 catalog test (`tests/platform/hub/storage/test_history.py`) compares them with the migrated schema and the triggers,
@@ -498,30 +495,29 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
 )
 """Pattern H: table -> its triggers of `hub.keep_row()` (module docstring)."""
 
-ARCHIVED: tuple[str, ...] = ("context_object", "attachment_object")
-"""Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring): the metadata of what existed
-(IDs, owner, state, sizes, digest, times), no content, small."""
-
-DROPPED_BY = "20261214104832_drop_unneeded_archives"
-"""The migration that dropped the archives of the tables of class `deleted` (owner's decision of 2026-12-14)."""
-
-DELETED: tuple[str, ...] = (
+ARCHIVED: tuple[str, ...] = (
+    "context_object",
     "context_chunk",
+    "attachment_object",
     "attachment_chunk",
-    "outbox_receipt",
     "metric_sample",
     "metric_rollup",
-    "request_nonce",
 )
-"""The tables whose archives `DROPPED_BY` dropped: their retention deletes without a copy (class `deleted`)."""
+"""Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
+
+ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
+"""The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
+them (DEV, STG, and production unless the operator step of ADR-111 addendum 2026-12-14 kept the drop from running
+there); on a database that kept them it changes nothing."""
 
 NARROWED_BY = "20261214164822_narrow_archives"
-"""The migration that narrows the archive triggers of `DELETED` wherever the archives exist (owner's decision B of
-2026-12-14, KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14). It deletes no stored row."""
+"""The migration of the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B 2026-12-14),
+after `ARCHIVES_RESTORED_BY`: the archives of `ARCHIVED_WHEN` receive only the rows named there, and the copy triggers
+of `NOT_ARCHIVED` are dropped. It deletes no stored row."""
 
 NOT_ARCHIVED: tuple[str, ...] = ("outbox_receipt", "request_nonce")
-"""Tables whose deleted rows no archive receives on any database since `NARROWED_BY` (it dropped their copy triggers);
-the rows archived before stay for the classes `receipt-archive` and `nonce-archive` of `agent-hub storage-cleanup`."""
+"""Tables whose deleted rows no archive receives since `NARROWED_BY` (class `not-archived`); their archives stay, with
+the rows archived before, for the classes `receipt-archive` and `nonce-archive` of `agent-hub storage-cleanup`."""
 
 ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
     {
@@ -536,72 +532,42 @@ ARCHIVED_WHEN: Mapping[str, str] = MappingProxyType(
             " live rollup; the inverse of the class sample-archive on the live rollups, kept 90 days (class"
             " sample-unrolled-expired)"
         ),
-        "attachment_chunk": "every chunk (unchanged)",
-        "metric_rollup": "every rollup (unchanged)",
     }
 )
-"""Where an archive of `DELETED` exists, which deleted rows `NARROWED_BY` lets it receive (module docstring)."""
+"""Tables of `ARCHIVED` whose archive `NARROWED_BY` lets receive only some deleted rows (module docstring); every other
+table of `ARCHIVED` moves every deleted row."""
 
-KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
+KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in (*ARCHIVED, *NOT_ARCHIVED)))
 """The append-only keep tables themselves."""
 
-CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept", "deleted")
+CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept", "not-archived")
 """Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
 the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
-it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row, `deleted`
-deleted by the owner's decision of 2026-12-14: what the retention removes is read and needed by nothing (KONZEPT
-E-66, amendment of 2026-12-14)."""
+it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row,
+`not-archived` the owner's decision B of 2026-12-14 names the rows as no information the hub must keep (KONZEPT E-66
+amendment B)."""
 
-_OWNER_DECISION = "deleted by the owner's decision of 2026-12-14 (KONZEPT E-66 amendment, ADR-111 addendum 2026-12-14)"
+_DECISION_B = "not archived by the owner's decision B of 2026-12-14 (KONZEPT E-66 amendment B, ADR-111 addendum B)"
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
-        "context_chunk": (
-            "deleted",
-            f"{_OWNER_DECISION}: the sealed chunks of a checkpoint, log or upload the retention removed (one checkpoint"
-            " per task at the commit of its successor, closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS 30, uploads"
-            " without a chunk for 6 h); no session restores from a removed checkpoint (context_missing), and"
-            " context_object_removed keeps what existed. Where context_chunk_removed exists, it receives only the"
-            f" chunks of ARCHIVED_WHEN (decision B, {NARROWED_BY}): a chunk of a checkpoint superseded within its"
-            " session goes, as the newer checkpoint of that session holds the conversation it continues",
-        ),
-        "attachment_chunk": (
-            "deleted",
-            f"{_OWNER_DECISION}: the sealed chunks of an upload without a chunk for 6 h (attachments.expire); a removed"
-            " attachment stays unavailable, attachment_object_removed keeps what existed. Where"
-            " attachment_chunk_removed exists, every removed chunk still moves there (decision B keeps attachments)",
-        ),
         "outbox_receipt": (
-            "deleted",
-            f"{_OWNER_DECISION}: a receipt 1 h below its device's position (outbox.prune_receipts); the resend check"
-            " reads only the live table and answers a pruned origin_seq replayed. A receipt records only that and when"
-            " an item of a device's outbox arrived (kind, SHA-256, status); what the item changed is in the rows its"
+            "not-archived",
+            f"{_DECISION_B}: a receipt 1 h below its device's position (outbox.prune_receipts); the resend check reads"
+            " only the live table and answers a pruned origin_seq replayed. A receipt records only that and when an"
+            " item of a device's outbox arrived (kind, SHA-256, status); what the item changed is in the rows its"
             " handler wrote, and an item that changed nothing - a repeated dfx_key_state announcement only moves"
             " dfx_issuer.announced_at, a bump column without a history row - leaves no other trace. Decision B names"
-            f" these receipts, dfx_key_state included: since {NARROWED_BY} no archive receives one on any database",
-        ),
-        "metric_sample": (
-            "deleted",
-            f"{_OWNER_DECISION}: a raw sample older than 7 h (monitoring rollup pass). A sample the rollup of its"
-            " 5-minute bucket took in is summed up there (and, for a session or work VM, in metric_total once the"
-            " bucket is final); a work VM sample that did not run and a sample that arrived after its bucket's rollup"
-            " was final reach no rollup. Where metric_sample_removed exists, it receives every sample not counted as"
-            f" taken in (ARCHIVED_WHEN, decision B, {NARROWED_BY}: these, and to be safe one that arrived 6 to 7 h"
-            " after its bucket's start); where the drop removed it, every pruned sample goes",
-        ),
-        "metric_rollup": (
-            "deleted",
-            f"{_OWNER_DECISION}: a 5-minute rollup older than 90 days (monitoring rollup pass); the charts read"
-            " only the live table, the totals of a task are in metric_total (folded once per bucket, ADR-477). Where"
-            " metric_rollup_removed exists, every removed rollup still moves there (decision B keeps rollups)",
+            f" these receipts, dfx_key_state included; {NARROWED_BY} dropped the copy trigger, outbox_receipt_removed"
+            " keeps the rows archived before",
         ),
         "request_nonce": (
-            "deleted",
-            f"{_OWNER_DECISION}: a request nonce outside the replay window of 600 s (request_nonce.purge and every"
-            " insert); the replay check reads only the live table. A nonce is a random value of the signer that guards"
-            " against a replay; with its key and time it records only that a key signed a request, which for a read"
-            " is no other trace. Decision B names the nonces: since"
-            f" {NARROWED_BY} no archive receives one on any database",
+            "not-archived",
+            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge and every insert);"
+            " the replay check reads only the live table. A nonce is a random value of the signer that guards against"
+            " a replay; with its key and time it records only that a key signed a request, which for a read is no"
+            f" other trace. Decision B names the nonces; {NARROWED_BY} dropped the copy trigger, request_nonce_removed"
+            " keeps the rows archived before",
         ),
         "push_key": ("3a", "the hub's private push key (ADR-456)"),
         "community_message": (

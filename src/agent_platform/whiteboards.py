@@ -34,6 +34,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import post_event, seal
 from agent_platform.hub import segment
 from agent_platform.reader import VERIFIED, Settled, scope_events, settle
+from agent_platform.weblinks import task_url
 from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.log.state import ORG, WG
 
@@ -277,11 +278,18 @@ def board_list(account: Account, location: Location) -> dict[str, Any]:
     board = read_board(account, location)
     names = account.names(location.org).members
     items = [found["draft"].item(names) if "draft" in found else found["item"] for found in board.items]
-    return {**_where(location), "items": items}
+    return {**_where(account, location), "items": items}
 
 
-def _where(location: Location) -> dict[str, Any]:
-    return {"level": location.level, "org_id": location.org, "wg_id": location.wg, "task_id": location.task}
+def _where(account: Account, location: Location) -> dict[str, Any]:
+    """The board's place; a task's board with the task's link `url` (`agent_platform.weblinks`), null otherwise."""
+    return {
+        "level": location.level,
+        "org_id": location.org,
+        "wg_id": location.wg,
+        "task_id": location.task,
+        "url": task_url(account, location.org, location.task),
+    }
 
 
 def board_history(account: Account, location: Location, entry: str) -> dict[str, Any]:
@@ -296,9 +304,9 @@ def board_history(account: Account, location: Location, entry: str) -> dict[str,
         neutral = [found["item"] for found in board.items if "item" in found and found["item"]["entry_id"] == entry]
         if not neutral:
             raise PlatformError("not_found")
-        return {**_where(location), "entry_id": entry, "entry": None, "items": neutral}
+        return {**_where(account, location), "entry_id": entry, "entry": None, "items": neutral}
     versions = [{**version, "author_name": names.get(version["author"])} for version in draft.versions]
-    return {**_where(location), "entry_id": entry, "entry": draft.item(names), "versions": versions}
+    return {**_where(account, location), "entry_id": entry, "entry": draft.item(names), "versions": versions}
 
 
 # --- writing ---
@@ -322,7 +330,7 @@ def _seal(account: Account, location: Location, kind: str, ref: str, body: dict[
 def _send(account: Account, location: Location, event: dict[str, object], notify: bool) -> dict[str, Any]:
     seq = post_event(account, event, notify)
     header = cast(dict[str, Any], event["header"])
-    return {**_where(location), "entry_id": header["ref"], "event_id": header["id"], "scope_seq": seq}
+    return {**_where(account, location), "entry_id": header["ref"], "event_id": header["id"], "scope_seq": seq}
 
 
 def _text(text: str) -> str:

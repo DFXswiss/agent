@@ -42,7 +42,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import EVENT_BATCH_BYTES, REQUEST_BODY_BYTES, HubRouter
 from tests.platform.hub.conftest import FixedClock, HubHarness, SigningKey, raw_public, start_hub
-from tests.platform.hub.kept import has_archive
+from tests.platform.hub.kept import archived
 
 router = HubRouter()
 
@@ -427,8 +427,8 @@ def test_nonces_expire_after_the_window(gate: HubHarness) -> None:
     with gate.pool.connection() as connection:
         rows = connection.execute("SELECT count(*) FROM hub.request_nonce WHERE nonce = %s", (nonce,)).fetchone()
     assert rows == (1,)
-    # the nonce that left the window is deleted without a copy (owner's decision of 2026-12-14): nothing reads it
-    assert not has_archive(gate.pool, "request_nonce")
+    # the nonce that left the window is deleted without a copy (decision B, migration 20261214164822_narrow_archives)
+    assert [row for row in archived(gate.pool, "request_nonce") if row["nonce"] == nonce] == []
     # a third use within the window is a replay of the live row, as before
     assert_refused(gate.base.get("/v1/test/anon", headers=again), 401, "nonce_replayed")
 
