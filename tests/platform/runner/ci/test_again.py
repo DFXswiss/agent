@@ -731,6 +731,7 @@ def _held(tmp_path: Path) -> tuple[Controller, LateLink, FakeGitHub, list[float]
     clock[0] += 10.0
     _tick(control)
     assert _statuses(github, "agent/unit")[-1] == ("pending", "ended (vm_lost), waiting for the retry schedule")
+    assert _statuses(github, "agent/ci")[-1][0] == "pending"  # an end whose retry decision waits is not final yet
     return control, held, github, clock, logs
 
 
@@ -759,10 +760,12 @@ def test_a_held_error_end_of_a_head_that_ends_is_audited_as_it_ended(tmp_path: P
 
 
 def test_a_held_error_end_survives_a_restart_of_the_controller(tmp_path: Path) -> None:
-    """Sweep of Review 1 round 10 of #1061: the ledger keeps a run whose `error` end is held as open, with its check ID
-    (`_entry`); the restarted controller takes the check back (`_resume`), reads its end from the runner again and
-    judges it by the hub's schedule once it is known - the end is audited once and the check runs again."""
+    """Review 1 rounds 10 and 11 of #1061: the end was audited when it came; the ledger keeps its waiting retry
+    decision (`ended` with `pending`), and the restarted controller judges it by the hub's schedule once it is known -
+    the end is not audited again, and the check runs again under its next key, never afresh under its first."""
     _control, held, github, clock, _logs = _held(tmp_path)
+    before = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
+    assert [(detail["result"], detail["reason"]) for detail in before if detail["reason"]] == [("error", "vm_lost")]
     restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
     link2.results, link2.next_check = held.results, 10
     github2.open = github.open
@@ -770,11 +773,116 @@ def test_a_held_error_end_survives_a_restart_of_the_controller(tmp_path: Path) -
     _tick(restarted)
     assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
     ended = [audit["detail"] for audit in link2.audits if audit["detail"]["stage"] == "ended"]
-    assert [(detail["result"], detail["reason"]) for detail in ended] == [("error", "vm_lost")]
+    assert [detail for detail in ended if detail["reason"] == "vm_lost"] == []  # audited once, before the restart
     clock2[0] += 61.0
     _tick(restarted, poll=False)
     unit = [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"]
     assert unit == [f"{REPO}#7@{SHA}/{VERSION}/unit#1"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "unit", "last"),
+    [
+        ("archive_missing", [], ("error", "error (archive_missing)")),
+        ("workvm_unavailable", [f"{REPO}#7@{SHA}/{VERSION}/unit#1"], ("pending", "running")),
+    ],
+)
+def test_a_refused_start_whose_decision_waits_is_judged_after_a_restart(
+    tmp_path: Path, reason: str, unit: list[str], last: tuple[str, str]
+) -> None:
+    """Review 1 round 11 of #1061: the runner refuses the start of `unit` (`_start`) while it has no device state, so
+    the retry decision of that `error` waits; the controller restarts within 300 s. The end is audited once, when it
+    came; the restarted controller judges the waiting decision once the schedule arrives - a reason the schedule does
+    not list stays `error`, a listed one runs again under the next key - and never starts `unit` afresh under its first
+    key."""
+    control, _link, github, clock, _logs = _scene(tmp_path)
+    late = LateLink(SCHEDULE, late=1_000)
+    late.fail["check"] = [LinkRefused(reason)]
+    control.link = late
+    _tick(control)
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", f"ended ({reason}), waiting for the retry schedule")
+    _tick(control)  # the poll writes the ledger
+    audited = [audit["detail"] for audit in late.audits if audit["detail"]["stage"] == "ended"]
+    assert [(detail["result"], detail["reason"]) for detail in audited] == [("error", reason)]
+    restarted, _link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    link2 = LateLink(SCHEDULE, late=1)  # the restarted runner gets its device state a tick later
+    link2.results, link2.next_check = late.results, 10  # `lint` still runs there
+    restarted.link = link2
+    github2.open = github.open
+    clock2[0] = clock[0] + 60.0
+    _tick(restarted)
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []  # never afresh
+    assert _statuses(github2, "agent/unit")[-1] == ("pending", f"ended ({reason}), waiting for the retry schedule")
+    clock2[0] += 10.0
+    _tick(restarted, poll=False)  # the schedule is known now: the decision is judged
+    clock2[0] += 61.0
+    _tick(restarted, poll=False)
+    assert [body["key"] for body in link2.ops("check") if body["check"]["name"] == "unit"] == unit
+    assert _statuses(github2, "agent/unit")[-1] == last
+    assert [audit for audit in link2.audits if audit["detail"]["stage"] == "ended"] == []  # audited once, before
+
+
+def test_a_waiting_decision_keeps_its_limit_across_a_restart(tmp_path: Path) -> None:
+    """Review 1 round 11 of #1061: the ledger keeps when the end came on the wall clock (`pending`), so a restart does
+    not give a waiting retry decision a fresh 300 s: 290 s of it passed before the restart, and 20 s after it the
+    decision is judged as without a schedule."""
+    _control, held, github, clock, _logs = _held(tmp_path)
+    restarted, _link2, github2, clock2, logs2 = _scene(tmp_path, SCHEDULE)
+    link2 = LateLink(SCHEDULE, late=1_000)  # the restarted runner never gets its device state
+    link2.results, link2.next_check = held.results, 10
+    restarted.link = link2
+    restarted.wall = lambda: 1_000_000.0 + 290.0
+    github2.open = github.open
+    clock2[0] = clock[0]
+    _tick(restarted)
+    assert _statuses(github2, "agent/unit")[-1][0] == "pending"
+    clock2[0] += 20.0
+    _tick(restarted, poll=False)
+    assert _statuses(github2, "agent/unit")[-1] == ("error", "error (vm_lost)")
+    assert any(line == "ci.check_unjudged_ended number=7 check=unit" for line in logs2)
+
+
+@pytest.mark.parametrize("timing", ["before", "after"])
+def test_after_a_restart_a_new_command_never_runs_a_light_failure_again(tmp_path: Path, timing: str) -> None:
+    """Review 1 round 11 of #1061: `unit` ended `vm_lost`, its retry failed; the controller restarts and a person's new
+    command names `unit` - read before the head is accepted again, or after. A light check runs again by a command
+    only after an `error`, as within one run of the controller: it stays a failure either way (a heavy check would run
+    again whatever its end, the escape hatch of #889)."""
+    schedule = {**SCHEDULE, "backoff_s": [0]}
+    control, link, github, clock, _logs = _scene(tmp_path, schedule)
+    _started(control, link, github, clock)
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    clock[0] += 10.0
+    _tick(control, poll=False)  # the retry #1 starts
+    link.finish("ck-000000000003", "failed")
+    clock[0] += 10.0
+    _tick(control)
+    assert _statuses(github, "agent/unit")[-1][0] == "failure"
+    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, schedule)
+    link2.results, link2.next_check = link.results, 10
+    github2.open = github.open
+    orders: list[Order] = []
+
+    async def commands(repository: Repository) -> Commands:
+        return Commands(tuple(orders))
+
+    restarted.commands = commands
+    clock2[0] = clock[0]
+    if timing == "before":
+        orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    _tick(restarted)
+    if timing == "after":
+        orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    for _ in range(3):
+        clock2[0] += 10.0
+        _tick(restarted)
+    assert [body for body in link2.ops("check") if body["check"]["name"] == "unit"] == []
+    assert _statuses(github2, "agent/unit")[-1][0] == "failure"
 
 
 @pytest.mark.parametrize("state", ["failed", "passed", "timed_out"])

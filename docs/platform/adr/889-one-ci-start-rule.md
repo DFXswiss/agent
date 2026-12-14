@@ -265,8 +265,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    for a head pushed after the poll's list of pull requests applies once that head is listed; a check that already
    has a run on the head is not started twice (push a new commit to run it again) - except one whose run ended
    `error`, a fault of the platform (amendment of #1061, contracts/changes/CI-RETRY.md): a new command that names it
-   replaces that run by a new one under its next key; within one run of the controller never a run that ended
-   `failure` or `success`. After a restart of the controller a new command runs a heavy check again whatever its end
+   replaces that run by a new one under its next key; never a light check's run that ended `failure` or `success`,
+   also after a restart of the controller, and within one run of the controller no heavy one either. After a restart of the controller a new command runs a heavy check again whatever its end
    (the escape hatch of #889: its red status otherwise keeps blocking the merge), under its next key (the ledger keeps
    the key and end of such a run, `ended`, so the runner never joins the old end). A handled command starts nothing
    again, and nothing runs again by itself except below. A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of

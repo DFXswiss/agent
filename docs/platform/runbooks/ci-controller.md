@@ -728,8 +728,9 @@ so the checks start within `poll_seconds`; a heavy check then waits for the defe
 (ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
 (push a new commit to run it again) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
 a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
-number=<n> check=<name>`). Within one run of the controller a check that ended `failure` or `success` is never run
-again by a command; after a restart of the controller a new command runs a heavy check again whatever its end (below).
+number=<n> check=<name>`). A light check that ended `failure` or `success` is never run again by a command, also after
+a restart of the controller; a heavy one neither within one run of the controller, but after a restart a new command
+runs a heavy check again whatever its end (below).
 Nothing runs again by itself except a light check by the hub's retry schedule.
 
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
@@ -741,16 +742,16 @@ only by a new command (ADR-902). Such a check's status reads `pending` "retry 2/
 status. Without the hub's field (an older hub or runner) nothing runs again by itself.
 
 **`ci.check_unjudged number=<n> check=<name>`**: a light check ended `error` while the runner had no device state yet
-(right after its start, `retry` answered `not_ready`), so whether the hub runs it again is not known. The end is kept:
-the status reads `pending` "ended (vm_lost), waiting for the retry schedule" (the reason of the end in the brackets).
-Once the runner has its device state the end is judged by the hub's schedule; after 300 s without one
-(`UNJUDGED_KEEP_S`, log `ci.check_unjudged_ended number=<n> check=<name>`) it is judged as without a schedule and ends
+(right after its start, `retry` answered `not_ready`), so whether the hub runs it again is not known. The end is
+audited and counted at once; only the retry decision waits: the status reads `pending` "ended (vm_lost), waiting for
+the retry schedule" (the reason of the end in the brackets), and `agent/ci` stays `pending`.
+Once the runner has its device state the decision follows the hub's schedule; after 300 s without one
+(`UNJUDGED_KEEP_S`, log `ci.check_unjudged_ended number=<n> check=<name>`) it is judged as without a schedule and stays
 `error` - a runner that has no device state that long is not reaching the hub (check its log and the hub), and a new
-command runs the check again. A new command that names the check while its end is still held does not wait: the held
-end is audited as it ended and the check runs again under its next key (`ci.check_ordered_again`). A newer head, a
-closed pull request or a draft without `ci` while the end is held cancels nothing (the check had ended): the held end is
-audited once as it ended. A restart of the controller keeps such a check open in the ledger with its check ID and
-reads its end from the runner again.
+command runs the check again. A new command that names the check meanwhile does not wait: the check runs again under
+its next key (`ci.check_ordered_again`). A newer head, a closed pull request or a draft without `ci` drops the waiting
+decision and cancels nothing (the check had ended). A restart of the controller keeps the waiting decision in the
+ledger (`ended` with `pending`) and judges it for the rest of its 300 s - it never starts the check afresh.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 
@@ -779,8 +780,8 @@ ended is not started again, also when the runner no longer knows its key: the re
 light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
 digest. A light check that ended under a later key than its first (a run again after an infrastructure fault) - a
 `success`, a `failure` or a final `error` - is restored from the ledger's `ended` as ended with its status and starts
-nothing until a new command names it, also when the runner no longer keeps its key: a success after a retry stays a
-success.
+nothing, also when the runner no longer keeps its key: a success after a retry stays a success. A new command runs
+such a light check again only after an `error`, as within one run of the controller.
 The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.

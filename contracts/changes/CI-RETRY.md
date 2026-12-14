@@ -25,12 +25,13 @@ device's desired state").
 
 - Op `retry`: answers `{"retry": {attempts, backoff_s, reasons}}` from the latest device state once its shape fits the
   contract, else `{"retry": null}`; before the first device state after a start of the runner it refuses `not_ready`
-  (not known yet), and the controller then judges no `error` end of a light check until the answer is known - its
-  status meanwhile `pending` "ended (REASON), waiting for the retry schedule", at most 300 s (`UNJUDGED_KEEP_S`),
-  then it is judged as without a schedule; a person's new command that names such a check meanwhile audits the held
-  end as it ended and runs the check again under its next key; a newer head, a closed pull request or a pause on a
-  draft audits the held end once as it ended and cancels nothing; a restart of the controller keeps the check open in
-  its ledger and reads the end from the runner again. An older runner answers `unknown_op`; the controller then repeats nothing.
+  (not known yet). The controller audits and counts an `error` end at once, but the retry decision of a light check
+  waits until the answer is known - its status meanwhile `pending` "ended (REASON), waiting for the retry schedule",
+  at most 300 s (`UNJUDGED_KEEP_S`), then it is judged as without a schedule. A person's new command that names such
+  a check runs it again under its next key; a newer head, a closed pull request or a pause on a draft drops the
+  waiting decision and cancels nothing. The ledger keeps the waiting decision (`ended` with `pending`, the wall-clock
+  time of the end), so a restarted controller judges it for the rest of its 300 s instead of starting the check
+  afresh. An older runner answers `unknown_op`; the controller then repeats nothing.
 - The controller queues such a light check again under a new key and posts `pending` "retry N/M after REASON" on its
   status; after the last run its `error` names the attempts ("... after M attempts"). The ledger keeps the count of
   each open check (`tries`), the end of its wait on the wall clock (`waits`, at most the contract's 3600 s from a
@@ -42,13 +43,14 @@ device's desired state").
   a heavy or ordered check as well. A restarted controller never gives a check a fresh budget of runs and never joins
   an old key: without a new command nothing runs again - a check that ended for good (`success`, `failure`, a final
   `error`; a success after a retry stays a success) is restored as ended with its status and starts nothing, also
-  when the runner no longer keeps the key. A new command after a restart runs a heavy check again whatever its end,
-  under its next key (the escape hatch of ADR-889).
+  when the runner no longer keeps the key. A new command runs a light check again only after an `error`; after a
+  restart it runs a heavy check again whatever its end, under its next key (the escape hatch of ADR-889).
 
 ## A person's new command after an `error`
 
 Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR-889) now also runs a check again
-whose run on that head ended `error` when a new comment names it; within one run of the controller never one that
-ended `failure` or `success`. After a restart of the controller a new command runs a heavy check again whatever its
-end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge). A handled comment is never
-applied again, and nothing runs again by itself except a light check by the retry schedule.
+whose run on that head ended `error` when a new comment names it - never a light check that ended `failure` or
+`success`, also after a restart of the controller, whether the command is read before or after the head is followed
+again. Within one run of the controller that holds for a heavy check as well; after a restart a new command runs a
+heavy check again whatever its end (the escape hatch of ADR-889: its red status otherwise keeps blocking the merge). A
+handled comment is never applied again, and nothing runs again by itself except a light check by the retry schedule.
