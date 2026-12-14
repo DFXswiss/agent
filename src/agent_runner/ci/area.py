@@ -7,8 +7,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 |---|---|---|
 | `pull` | `repo`, `number`, `org_id` (optional) | `owner`: task, workgroup, organization and creating session |
 | `review` | `repo`, `sha` | `first`: the defect-free Review 1 comment of the head was posted (`full_suite.reviewed`) |
-| `capacity` | `size` | `fits`: a CI VM would start now (`can_start`) |
-| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, size, timeout_seconds), `head` | `check_id` |
+| `capacity` | `cpus` | `fits`: a CI VM would start now (`can_start`) |
+| `check` | `owner`, `key`, `archive`, `check` (name, command, cwd, cpus, timeout_seconds), `head` | `check_id` |
 | `result` | `check_id` | `state`; final: `exit_code`, `duration_ms`, `ready_ms`, `summary`, `log`, `reason`, VM, job |
 | `cancel` | `check_id`, `reason` | the check ends `cancelled` within one poll |
 | `audit` | `task_id`, `target_id` (opaque, `TARGET`), `result`, `detail` | an audit row `ci.job` through the outbox |
@@ -16,8 +16,23 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `vms` | - | `vms`: the CI VMs that are not deleted, with their state |
 | `browser` | `owner`, `tool`, `arguments` | `url`, `title`, `ok`, `error` of one platform browser action (setup) |
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
-| `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, size, timeout_seconds, max_bytes) | `check_id` |
+| `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
+| `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
+
+- **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
+  from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
+  device's class; a value outside it is refused `vm_size_invalid`. The controller of an earlier version, and the
+  controller for a check of `.agent/ci.json` that still names a former size during the transition (ADR-1085 D10),
+  names `size` instead: its old names are read as cores by the `legacy_names` of the device's class
+  (`vm_size.from_old_name`: xlarge is 12 cores on M6, 16 on M5), so a device keeps running; any other `size` is refused
+  `vm_size_invalid` (`cpus_in`).
+
+- **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
+  handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
+  None - also from an older hub; before the first device state after a start of the runner it refuses `not_ready`
+  (not known yet). The area decides nothing about it: the hub chose
+  the schedule, the controller carries it out, and without it repeats nothing.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -49,7 +64,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
-     along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
+     along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`). A
+     refusal ends the check `error` with the refusal's own code (`upstream_error`, `device_short`, `timeout`, ...; the
+     task volume's `volume_failed` instead of `workvm_unavailable`), so its status names the real fault;
   2. the head archive `<spool>/<archive>` (written by the controller, `.tar.gz` of GitHub's tarball) is unpacked into
      `/workspace` (`UNPACK_SCRIPT`, the top directory of GitHub's archive stripped);
   3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs), with the head it
@@ -82,7 +99,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   `other`. No command, no environment and no line of output goes into the event.
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
-  `error` and never repeats a check silently (decision D-14 is open).
+  `error` and never repeats a check silently (decision D-14, the takeover of running VMs, is open): it runs one again
+  only by the hub's schedule (**retry**), with a new key and a visible `pending` "retry <n>/<attempts>" status.
 - **browser** acts only for the open main session of a task that the workgroup's latest verified `settings.workgroup`
   names in `fixed_tasks` (CI-04) and that this device runs; any other `owner` is refused `owner_not_fixed`.
 
@@ -111,7 +129,7 @@ from typing import Any, BinaryIO
 
 from psycopg.rows import dict_row
 
-from agent_runner import bulkio
+from agent_runner import bulkio, vm_size
 from agent_runner.admission import CI
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH
 from agent_runner.ci.build import SHA as BUILD_SHA
@@ -119,7 +137,7 @@ from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MAX, TIMEOUT_MIN
 from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.repos import repo_name
+from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG
 from agent_runner.crypto.encoding import format_time
 from agent_runner.operations import settings as workgroup_settings
@@ -128,7 +146,7 @@ from agent_runner.sessions import records as session_records
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import full_suite, jobmemory, jobs, records
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import CI_SCOPE, SIZES, SYNC_TIMEOUT, WORKSPACE, CallFailed, WorkVms
+from agent_runner.workvm.manager import CI_SCOPE, SYNC_TIMEOUT, WORKSPACE, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.testrun import ANSWER_MARGIN, LOST_SECONDS, NOWHERE, TAIL_CHARS, log_reference, summarize
 
@@ -158,15 +176,17 @@ check again under a new key (`Run.attempt`), but a restarted controller that no 
 that ended asks for the first key again (post-merge Review 1 of #895): joining would hand it the stopped check's
 `cancelled` instead of a result."""
 RESULTS = frozenset({"ok", "denied", "failed"})
-DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
-"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
-REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
+DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "cpus", "duration_ms", "workvm_id", "job_id")
+"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version). A
+controller of an earlier version names `size` instead of `cpus`: the area reads its old name as cores (`cpus_in`) and
+sends `cpus`, so the hub gets the cores only."""
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
 REPORT_KIND = "ci.check"
 NOT_READY = "not_ready"
-"""The answer to a final report of a check the area has not ended yet (it still keeps the log): ask again."""
+"""The answer to a final report of a check the area has not ended yet (summary and log reference not taken): ask
+again."""
 REPORT_STATES = frozenset({"held", "queued", "running", "superseded"}) | FINAL
 """The states of a `ci.check` event (`contracts/events/objects.json#/$defs/body_ci_check`)."""
 REPORT_FINAL = REPORT_STATES - {"held", "queued", "running"}
@@ -199,6 +219,10 @@ IMAGE_TOO_LARGE, IMAGE_MISSING = "image_too_large", "image_missing"
 IMAGE_FILE = re.compile(r"[0-9a-f]{24}\.tar")
 """The name of an image archive in `images` (`Area.build`)."""
 REASON = re.compile(r"[a-z_]{1,40}")
+SCHEDULE_REASON = re.compile(r"[a-z][a-z0-9_]{0,39}")
+"""A reason of the hub's retry schedule, exactly the contract's pattern (`ci_retry.reasons` of
+`contracts/api/device-state.response.json`): `schedule_of` refuses a schedule only for a reason the hub could not
+have sent, never for one it may send (a digit)."""
 TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z")
 """The contracts' time (`crypto.encoding.format_time`)."""
 
@@ -247,6 +271,36 @@ def bearer(owner: Owner, at: datetime) -> LocalSession:
     )
 
 
+def cpus_in(value: Mapping[str, Any], vm_class: str | None = None) -> int:
+    """The cores a body names (module docstring, **cpus**): `cpus`, a size of the table of the device's class (any
+    class for None), else a former `size` name read by the class's `legacy_names` (an earlier controller, or a check of
+    `.agent/ci.json` that still names one during the transition); `vm_size_invalid` otherwise (also for a body with
+    neither, and for one with both: which one counts would be a guess)."""
+    if "cpus" in value and "size" in value:
+        raise LinkRefused(SIZE_CODE)
+    if "cpus" in value:
+        try:
+            return cpus_of(value["cpus"], vm_class)
+        except CpusInvalid:
+            raise LinkRefused(SIZE_CODE) from None
+    cpus = old_cpus(value.get("size"), vm_class or vm_size.DEFAULT_CLASS)
+    if cpus is None:
+        raise LinkRefused(SIZE_CODE)
+    return cpus
+
+
+def memory_mib(cpus: int, vm_class: str = vm_size.DEFAULT_CLASS) -> int:
+    """The RAM in MiB of a CI VM of `cpus` cores on a device of the class, as the catalogue of `vm_size` gives it (the
+    area asks with the class of its device, `WorkVms.deps.settings.vm_class`)."""
+    return vm_size.memory_mib(cpus, vm_class)
+
+
+def class_of(workvms: object) -> str | None:
+    """The class of the device (`WorkVms.deps.settings.vm_class`), None without one (a test double)."""
+    found = getattr(getattr(getattr(workvms, "deps", None), "settings", None), "vm_class", None)
+    return found if isinstance(found, str) and found in vm_size.CLASSES else None
+
+
 @dataclass(frozen=True)
 class Spec:
     """One check as the controller sends it (`definition.Check`)."""
@@ -254,16 +308,15 @@ class Spec:
     name: str
     command: str
     cwd: str
-    size: str
+    cpus: int
     timeout_seconds: int
 
 
-def spec_of(value: object) -> Spec:
+def spec_of(value: object, vm_class: str | None = None) -> Spec:
     if not isinstance(value, dict):
         raise LinkRefused("request_invalid")
-    name, command, cwd, size, timeout = (
-        value.get(key) for key in ("name", "command", "cwd", "size", "timeout_seconds")
-    )
+    name, command, cwd, timeout = (value.get(key) for key in ("name", "command", "cwd", "timeout_seconds"))
+    cpus = cpus_in(value, vm_class)
     if (
         not isinstance(name, str)
         or NAME.fullmatch(name) is None
@@ -272,13 +325,12 @@ def spec_of(value: object) -> Spec:
         or "\x00" in command
         or not isinstance(cwd, str)
         or (cwd != "." and (CWD.fullmatch(cwd) is None or cwd.startswith("/") or ".." in cwd.split("/")))
-        or size not in SIZES
         or not isinstance(timeout, int)
         or isinstance(timeout, bool)
         or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
     ):
         raise LinkRefused("request_invalid")
-    return Spec(name, command, cwd, str(size), timeout)
+    return Spec(name, command, cwd, cpus, timeout)
 
 
 def _create_image(path: Path) -> BinaryIO:
@@ -299,6 +351,38 @@ def _digest_image(handle: BinaryIO) -> tuple[int, str]:
         digest.update(piece)
         size += len(piece)
     return size, digest.hexdigest()
+
+
+ATTEMPTS_MAX = 10
+"""The contract's largest `attempts` of `ci_retry` (`contracts/api/device-state.response.json`)."""
+BACKOFF_MAX_S = 3600
+"""The contract's largest value of `backoff_s` of `ci_retry`: no wait the hub can send is longer, so a wait the
+controller's ledger keeps is never waited longer either (`Controller._resume`)."""
+
+
+def _count(value: object, low: int, high: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+
+
+def schedule_of(value: object) -> dict[str, Any] | None:
+    """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
+    bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
+    **retry**). It is passed on as it came: which reasons, how many runs and how long between them is the hub's."""
+    if not isinstance(value, Mapping):
+        return None
+    runs, waits, reasons = value.get("attempts"), value.get("backoff_s"), value.get("reasons")
+    if (
+        value.get("api") != 1
+        or not _count(runs, 1, ATTEMPTS_MAX)
+        or not isinstance(waits, list)
+        or not 1 <= len(waits) <= ATTEMPTS_MAX - 1
+        or not all(_count(wait, 0, BACKOFF_MAX_S) for wait in waits)
+        or not isinstance(reasons, list)
+        or not 1 <= len(reasons) <= 32
+        or not all(isinstance(reason, str) and SCHEDULE_REASON.fullmatch(reason) for reason in reasons)
+    ):
+        return None
+    return {"attempts": runs, "backoff_s": list(waits), "reasons": list(reasons)}
 
 
 HEAD_KEYS = ("repo", "number", "sha", "base_ref")
@@ -441,6 +525,7 @@ class Area:
             "app": self.app,
             "build": self.build,
             "budgets": self.github_budgets,
+            "retry": self.retry,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -497,10 +582,8 @@ class Area:
             return {"first": await full_suite.reviewed(conn, repo, sha)}
 
     async def capacity(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        size = body.get("size")
-        if size not in SIZES:
-            raise LinkRefused("request_invalid")
-        return {"fits": await self.workvms.can_start(str(size), kind=CI)}
+        cpus = cpus_in(body, class_of(self.workvms))
+        return {"fits": await self.workvms.can_start(cpus, kind=CI)}
 
     async def app(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         slug = body.get("slug")
@@ -508,6 +591,18 @@ class Area:
             raise LinkRefused("request_invalid")
         self.app_login = f"{slug}[bot]"
         return {}
+
+    async def retry(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**).
+        Before the first device state after a start of the runner (`desired` None) the answer is not known yet: the
+        refusal `not_ready`, so the controller judges no `error` end without the hub's schedule (Review 1 of #1061)."""
+        if self.env is None:
+            return {"retry": None}
+        desired = getattr(self.env, "desired", None)
+        if desired is None:
+            raise LinkRefused(NOT_READY)
+        found = desired.get("ci_retry") if isinstance(desired, Mapping) else None
+        return {"retry": schedule_of(found)}
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
@@ -531,7 +626,8 @@ class Area:
         return found
 
     async def check(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
-        owner, spec, archive = owner_of(body.get("owner")), spec_of(body.get("check")), body.get("archive")
+        owner, archive = owner_of(body.get("owner")), body.get("archive")
+        spec = spec_of(body.get("check"), class_of(self.workvms))
         head = body.get("head")
         head_env(head)  # refused before anything else; a head it takes is a dict with every key of `HEAD_KEYS`
         facts = {name: head[name] for name in HEAD_KEYS} if isinstance(head, dict) else None
@@ -569,16 +665,16 @@ class Area:
         owner, spec, archive, key = owner_of(body.get("owner")), body.get("build"), body.get("archive"), body.get("key")
         if not isinstance(spec, dict):
             raise LinkRefused("request_invalid")
-        repo, branch, sha, size, timeout, limit = (
-            spec.get(name) for name in ("repo", "branch", "sha", "size", "timeout_seconds", "max_bytes")
+        repo, branch, sha, timeout, limit = (
+            spec.get(name) for name in ("repo", "branch", "sha", "timeout_seconds", "max_bytes")
         )
+        cpus = cpus_in(spec, class_of(self.workvms))
         if (
             repo_name(repo) is None
             or not isinstance(branch, str)
             or REF.fullmatch(branch) is None
             or not isinstance(sha, str)
             or BUILD_SHA.fullmatch(sha) is None
-            or size not in SIZES
             or not isinstance(timeout, int)
             or isinstance(timeout, bool)
             or not TIMEOUT_MIN <= timeout <= TIMEOUT_MAX
@@ -594,7 +690,7 @@ class Area:
         if self.spool is None or self.images is None:
             raise LinkRefused("builds_unavailable")
         spool, images = self.spool, self.images
-        task = Spec(BUILD_NAME, build_command(sha), ".", str(size), timeout)
+        task = Spec(BUILD_NAME, build_command(sha), ".", cpus, timeout)
         return await self._locked(
             key, lambda: self._build(key, owner, task, path=spool / archive, images=images, limit=limit)
         )
@@ -675,14 +771,17 @@ class Area:
         begun = self.clock()
         try:
             vm = await self.workvms.obtain(
-                bearer(found.owner, self.workvms.deps.now()), scope=CI_SCOPE, size=found.spec.size, kind=CI
+                bearer(found.owner, self.workvms.deps.now()), scope=CI_SCOPE, cpus=found.spec.cpus, kind=CI
             )
         except asyncio.CancelledError:
             found.end("cancelled", reason=found.cancel or "stopped")
             self._closed(found)
             return
         except OperationFailed as failed:
-            code = failed.code if failed.code in REFUSALS else "workvm_unavailable"
+            # the refusal's own code (`upstream_error` of a start that failed, `device_short`, the task volume's
+            # `volume_failed` behind `workvm_unavailable`), never one code for all of them: the commit status and the
+            # `ci.job` audit name the real fault (the `ci.check` event reports a code off its list as `other`)
+            code = failed.cause or failed.code
             found.end("error", reason=code)
             self._closed(found)
             self.log(f"runner.ci vm_refused check_id={found.check_id} code={code}")
@@ -940,6 +1039,10 @@ class Area:
             body.get("result"),
             body.get("detail"),
         )
+        if isinstance(detail, dict) and "size" in detail and "cpus" not in detail:  # a controller of an earlier version
+            detail = {key: value for key, value in detail.items() if key != "size"} | {
+                "cpus": None if detail["size"] is None else cpus_in(detail)
+            }
         if (
             not isinstance(task, str)
             or UUID.fullmatch(task) is None
@@ -949,6 +1052,7 @@ class Area:
             or not isinstance(detail, dict)
             or set(detail) not in (set(DETAIL_KEYS), set(DETAIL_KEYS) - {"job_id"})
             or not (detail.get("job_id") is None or jobs.JOB_ID_RE.fullmatch(str(detail["job_id"])))
+            or not (detail["cpus"] is None or cpus_in(detail))
         ):
             raise LinkRefused("request_invalid")
         item = {
@@ -997,7 +1101,7 @@ class Area:
             raise LinkRefused("request_invalid")  # a check of another task or name is never reported under this one
         final = state in REPORT_FINAL
         if final and found is not None and found.ended_at is None:
-            # the area still keeps the check's log and deletes its VM: the controller asks again on its next tick
+            # the area still takes the check's summary and deletes its VM: the controller asks again on its next tick
             raise LinkRefused(NOT_READY)
         ended = None
         if final:  # the area's own end when it has one, else now (a check that never ran, or ended at the controller)

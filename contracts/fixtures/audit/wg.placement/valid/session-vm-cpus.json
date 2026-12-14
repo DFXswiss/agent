@@ -1,0 +1,6 @@
+{
+  "device_id": null,
+  "vm_id": null,
+  "vm_per_task": false,
+  "session_vm_cpus": 2
+}

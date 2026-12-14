@@ -574,7 +574,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.3
   - Ref: [§7 b2](../KONZEPT.md#k-7-b2)
   - Requirement: … and historised.
-  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows deleted without a copy since 2026-12-14 ([E-66](../KONZEPT.md#e-66) amendment, ADR-111 addendum 2026-12-14; kept in archives from 2026-12-08 until then); Prometheus retention as in the existing stack.
+  - Decision / interpretation: Raw 7 h (48 h before HOT-37), 5-min rollups 90 d in the hub's live tables, older rows kept in their archives ([E-66](../KONZEPT.md#e-66), ADR-111 §7); Prometheus retention as in the existing stack.
   - Comp: HUB, MON
   - Spec: 02 §2.8
   - Tests: E2E-17
@@ -1730,8 +1730,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): A customer freely chooses exactly two things for every VM, the number of CPU cores and the RAM, and gets a VM with exactly these values; so does a CI run.
     No VM offered is larger than fits on an M6 Mac mini with 32 GB of RAM, which is also the minimum hardware of a device, so every VM offered fits every device; who needs more takes several VMs.
     The customer does not choose the device or the chip generation; a core of newer hardware costs more than one of older hardware.
-  - Status: offen
-  - Where: [KONZEPT part D](../KONZEPT.md#d-offen); no package yet
+    Changed by [E-84](../KONZEPT.md#e-84) (2026-12-14): cores and RAM are no longer chosen independently, only the number of packages of 1 core and 2 GiB (1, 2, 4, 8 or 12); the package price is the same on every chip generation for now.
+  - Status: teils
+  - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) (the offered sizes of 1, 2, 4, 8 and 12 cores, no device choice; the largest taking a whole device is decided but not built: it gets 24 GiB beside other VMs); open: the check of a device's minimum hardware and a price by chip generation ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-80
   - Ref: [E-80](../KONZEPT.md#e-80)
   - Rule (short): The DFX agent enforces the A38 quality standard on all of its work, in every target repository, adopter of A38 or not: no comment and no pull request text that does not meet the A38 format is posted (a review record only when the guard's parser counts it, a local CI report only when the guard's report gate accepts it, no record title without its machine block,
@@ -1742,12 +1743,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: `agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`, `queries.device_api.session_models`; the organization setting and the process part are open
 - ID: E-81
   - Ref: [E-81](../KONZEPT.md#e-81)
-  - Rule (short): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are allowed agent programs next to Claude Code, each by the owner's subscription login or API key; their keys and logins only through the central model relay of ADR-538 §3, never through a runner device (no exception to E-62);
+  - Rule (short): Codex (`codex-app-server`, family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, family `google`, model Gemini 4 Neon) are allowed agent programs next to Claude Code, each by the owner's subscription login or API key; their keys and logins only through the central model relay of ADR-538 §3, never through a runner device (no exception to E-62;
+    for `openai` replaced by decision A of 2026-12-14, below);
     a task is pinned to its combination (program, family, access kind) for its whole life without fallback (`combination_unavailable`); every workgroup has an editable default combination.
     Amended 2026-12-14 (owner decision 14.12.2026, ADR-1027 amendment of that day): Codex runs exactly like Claude Code (same devices, session kinds, subagents, profiles, restore, orchestrators, captured tasks, analyses, model access page);
     `openai_api_key` and `openai_subscription` are owner records under `CK` with the first program's dual path (relay while online, direct otherwise), the ChatGPT plan login is allowed; kept: ATK gate per pinned binary, no subscription token in the sandbox, the program's own multi-agent, shell and sandbox off; the window is a follow-up.
   - Status: offen
-  - Where: ADR-1027; behind the feature switch `multi_agent`; `google` runs only once the relay part of ADR-538 P3 that carries a model key is deployed, `openai` takes the first program's dual path (amendment of 2026-12-14, which widens the open E-62 deviation to `openai` resting on the owner's decision as the owner's instruction of 14.12.2026 reads it, E-78 addendum)
+  - Where: ADR-1027; behind the feature switch `multi_agent`; `google` runs only once the relay part of ADR-538 P3 that carries a model key is deployed, `openai` takes the first program's dual path (amendment of 2026-12-14;
+    decision A, chosen by the owner's orchestrator and reported in the owner's platform-verified instruction of 14.12.2026 (10:05 UTC), widens the open E-62 deviation to `openai` until ADR-538 P6 under four binding conditions, E-78 addendum)
 - ID: E-82
   - Ref: [E-82](../KONZEPT.md#e-82)
   - Rule (short): Whoever creates a task chooses how it is handled: to-do only (nothing starts), one session, or an orchestrator session that writes no code itself - it coordinates, starts executing subagents, accepts their results, runs the reviews and merges - and the platform, not only the prompt, refuses it every operation and tool that writes or runs code.
@@ -1760,6 +1763,35 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
   - Status: offen
   - Where: [ADR-1137](../adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (design and split into pull requests)
+- ID: E-84
+  - Ref: [E-84](../KONZEPT.md#e-84)
+  - Rule (short): Lima VM capacity is sold only in packages of 1 CPU core and 2 GiB RAM, offered only as 1, 2, 4, 8 or 12 cores (the size table of class M6 in `contracts/vm/packages.json`, one table per class, which the owner can change); the public calculator rounds up to the next offered size and says so.
+    In class M6 the 12-core size is to get all the RAM of the device's VM budget instead of 24 GiB (a Mac mini M6: 28 GiB today) and occupy a whole device, at the same price of 12 packages and 15 GiB disk per core: decided, not built - until the follow-up it gets 24 GiB beside other VMs, and the public route states 24 GiB; class M5 has no 12-core size.
+    Every package brings 15 GiB disk free of charge; the disk follows from the cores, is never chosen on its own, has no own price and is not overbooked on a device of class M6.
+    Every request for a VM states the number of cores N, the only size input; RAM and everything else follow, and a request without cores, with a number of cores that is not offered or with RAM or disk that does not belong to the size is refused without rounding, fallback or default.
+    Session, work, test, browser, subagent and pool VMs and CI runs for GitHub are treated identically.
+    The price is 0.072 USD per package and hour held, calculated so that one device and its electricity for a year equal the income of a year at 25 % utilisation after a 10 % referral; overbooking is not ordered yet.
+    How the referral is paid is rule E-85 (pull request #1104), and how a whole Mac mini is booked is rule E-86 (pull request #1106).
+    A dedicated Mac (a whole Mac mini) costs per hour exactly what a VM of 12 packages costs (12 × 0.072 = 0.864 USD), derived from the package price, never a second number.
+    Sizes, RAM and disk belong to a device class the hub keeps per device, one size table per class: class M6 (above) is the only class sold, offered and priced;
+    class M5, the operator's own devices, has the sizes 1, 2, 4, 8 and 16 cores (2 GiB per core up to 8, 48 GiB at 16; disk 25, 25, 50, 100, 200 GiB; decided on the owner's behalf, being verified),
+    is handed out several times over as today without the disk-sum check, so its devices hold no fewer VMs than before, and is never charged and never offered to another organization; the hub stores the class per device, derived once from its chip and set by a platform operator, and no member or device names it.
+    A class is one configured entry of the catalogue (size table, sold, handed out several times over; its price in the price list by class); a device of an undefined class gets no VM until the operator sets a defined class.
+    Exactly one class is sold today: a new class that is not sold needs no code change; a second sold class needs a code change in `agent_hub.vm_size`, the refusal sentence and the contract `vm_cpus_sold`.
+    Every consumption, in every class and also on own devices never charged, is computed and recorded with its USD equivalent at the hub's market prices; real costs (charged, class M6) and computed costs stay apart.
+  - Status: teils
+  - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md); the price list of 2026-12-14 is not in force and billing is not switched on (a separate order of the owner); the 12-core VM with all the device's VM memory on a device of its own is decided but not built ("What stays open")
+- ID: E-85
+  - Ref: [E-85](../KONZEPT.md#e-85)
+  - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
+  - Status: gebaut
+  - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
+- ID: E-86
+  - Ref: [E-86](../KONZEPT.md#e-86)
+  - Rule (short): A whole Mac mini is booked by a workgroup for at least 24 hours (Apple's macOS licence, section 3A(ii)) and charged for at least 24 hours to its organization; inside the booking one session of the workgroup holds it and any other session of the workgroup takes it at any time, without a new minimum and without an erase; it never goes to another workgroup during the booking.
+  - Status: teilweise
+  - Where: [ADR-1106](../adr/1106-whole-mac-mini-booked-24-hours-per-workgroup.md): `agent_hub.macbooking`, `agent_hub.billing.mac`, `agent_hub.scheduler.load`, `agent_runner.mac.manager`, `web/src/ui/screens/wg-settings/MacBookingSection.tsx`, `agent-platform wg mac-booking`; behind the feature switch `mac_booking` (`src/agent_hub/features.json`).
+    Open: conditions (i) and (iv) of the licence's section 3A in the platform's terms of service
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

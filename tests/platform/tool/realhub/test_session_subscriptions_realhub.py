@@ -55,8 +55,10 @@ def test_every_session_names_its_subscriptions(real: RealHub) -> None:
         subscriptions._create(account, team, {"name": "Team", "note": "for the reviews"})
     finally:
         account.close()
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     task = str(run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Quota study")["task_id"])
     ada_id = ada.id
     on_team = _session(real, task, "subscription", 1000)

@@ -1,7 +1,7 @@
 // Workgroups of an org (06-web.md section 7.2; 04-crypto.md section 4.7; 03-api.md sections 4.3, 4.4): the rows of the
 // list from the verified log (names from `wg.profile`), and the changes.
 //
-// - Create: one batch `wg_create` (the creating admin gets write), `grant` for the chosen members, `device_assign` for
+// - Create: one batch `wg_create` with the workgroup's `session_vm_cpus` (ADR-1085 D5; the creating admin gets write), `grant` for the chosen members, `device_assign` for
 //   the chosen devices of the org, the wraps of the new `WK_1` for every reader (built by `buildBatch`) and the
 //   `wg.profile` event sealed with the current `OK` at `lh` = the batch's last entry (the hub checks events against
 //   the log after the batch; the workgroup must exist at `lh`). Every other admin reads it by inheritance (ADR-058),
@@ -23,6 +23,7 @@ import type { Directory } from '../tasks/directory';
 import type { TasksContext } from '../tasks/pull';
 import { actorOf, keyRing, type OrgContext, type Planner, refuse } from './batch';
 import { type Access, workgroupOrder } from './members';
+import { checkVmSize } from '../vmsize';
 
 /** Workgroup names are 1–80 characters after trimming (like display names). */
 export const NAME_MAX = 80;
@@ -100,6 +101,9 @@ export interface NewWorkgroup {
   /** Members to grant access (the creating admin always has write). */
   readonly grants: Readonly<Record<string, Access>>;
   readonly devices: readonly string[];
+  /** The cores of the workgroup's session VM (ADR-1085 D5): one of `VM_CPUS`, chosen in the form (prefilled with
+   *  `SESSION_VM_CPUS_DEFAULT`); anything else is refused `vm_size_invalid` before anything is built. */
+  readonly sessionVmCpus: number;
 }
 
 /** The `wg.profile` event of `wg` sealed with the current `OK` of `state` at `lh`. */
@@ -137,6 +141,8 @@ export function createWorkgroupPlan(input: NewWorkgroup, now: () => number): Pla
     if (!state.isAdmin(me)) refuse('forbidden');
     if (state.workgroups.has(input.wg)) return null;
     const name = workgroupName(input.name) ?? refuse('params_invalid');
+    const size = checkVmSize(input.sessionVmCpus);
+    if (!size.ok) refuse(size.code);
     const members = Object.entries(input.grants)
       .filter(([user]) => user !== me)
       .sort(([a], [b]) => Number(a > b) - Number(a < b));
@@ -153,6 +159,7 @@ export function createWorkgroupPlan(input: NewWorkgroup, now: () => number): Pla
     ];
     return {
       entries,
+      extra: { session_vm_cpus: size.cpus },
       events: async (built, keys, actor) => [
         await profileEvent(
           built.log.state,

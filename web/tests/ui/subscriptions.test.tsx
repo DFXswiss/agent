@@ -29,11 +29,13 @@ import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/c
 import {
   account as sub,
   answer,
+  asked,
   entry,
   factor,
   figure,
   headline,
   part,
+  preview,
   ranked,
   section,
   SUMMARY,
@@ -125,6 +127,11 @@ async function operator(t: CredWorld) {
 
 /** Serves `body` as the summary. */
 const summary = (t: CredWorld, body: unknown) => t.client.on(SUMMARY, () => body);
+
+/** The reads of the summary of the variant the page shows (SUB-VARIANT): the other variant is read once behind the
+ *  first answer, so the switch shows it at once. */
+const shownReads = (t: CredWorld, shown = 'general') =>
+  t.client.of(SUMMARY).filter((call) => new URLSearchParams(call.target.split('?')[1]).get('variant') === shown);
 
 /** The query of the newest read of the summary. */
 const lastQuery = (t: CredWorld) => new URLSearchParams(t.client.of(SUMMARY).at(-1)!.target.split('?')[1] ?? '');
@@ -515,11 +522,11 @@ describe('the refresh', () => {
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
     // a new list reads the figures again
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
+    await waitFor(() => expect(shownReads(t)).toHaveLength(2));
     cleanup();
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     expect(t.client.of(LIST)).toHaveLength(2);
-    expect(t.client.of(SUMMARY)).toHaveLength(2);
+    expect(shownReads(t)).toHaveLength(2);
   });
 
   it('drops an answer or a failure that arrives after the page is gone', async () => {
@@ -751,7 +758,7 @@ describe('the page', () => {
     expect(screen.queryByTestId('subscriptions.login')).toBeNull();
     // every record was asked for already, side by side with the logs
     expect(t.client.of(`GET /v1/subscriptions/${id(7)}`)).toHaveLength(1);
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(shownReads(t)).toHaveLength(1);
     await act(async () => {
       logs.resolve(true);
       record.resolve({ owner_id: t.me.id, primary: false, record: team });
@@ -760,7 +767,7 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
     expect((await screen.findAllByText('Team')).length).toBeGreaterThan(0);
     // the figures were not read again for the names: only the operator sends them
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(shownReads(t)).toHaveLength(1);
   });
 
   it('reports a failed opening of the records with its code and opens them again on "Reload"', async () => {
@@ -799,7 +806,7 @@ describe('the page', () => {
     });
     await waitFor(() => expect(t.client.of(`GET /v1/subscriptions/${id(1)}`)).toHaveLength(1));
     await opened();
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(shownReads(t)).toHaveLength(1);
   });
 
   it('reports a failed load of the list and loads again on "Reload"', async () => {
@@ -835,7 +842,7 @@ describe('the page', () => {
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
     expect(t.client.of(LIST)).toHaveLength(1);
-    expect(t.client.of(SUMMARY)).toHaveLength(2);
+    expect(shownReads(t)).toHaveLength(2);
   });
 
   it('sends a locked user to the sign-in and back', async () => {
@@ -1057,9 +1064,15 @@ describe('the page', () => {
     fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'least-free' } });
     expect(shownKeys()[0]).toBe(id(1));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
+    // the other variant was read behind the shown one (SUB-VARIANT): the switch shows it at once, and the switch, the
+    // search and the order stay while it reads it again
+    await waitFor(() => expect(shownReads(t, 'fable')).toHaveLength(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    // the same read: the switch only chooses the variant
-    expect(t.client.of(SUMMARY)).toHaveLength(1);
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
     expect(within(category('workspace')).getByTestId('subscriptions.section.free')).toHaveTextContent('net 44.8% free');
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
     expect(shownKeys()[0]).toBe(id(2));
@@ -1071,6 +1084,128 @@ describe('the page', () => {
     ).toEqual(['five_hour', 'seven_day', 'weekly:Fable']);
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
+  });
+
+  it('keeps the switch, the search and the order while the variant switched to is still read (SUB-VARIANT)', async () => {
+    const t = await fullWorld();
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const body = answer(NOW, GENERAL, FABLE);
+    // the shown variant at once, the other one only once released
+    t.client.on(SUMMARY, async (_body: unknown, target: string) => {
+      if (target.includes('variant=fable')) await held;
+      return body;
+    });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    await act(async () => release());
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
+  });
+
+  it('keeps the shown figures when the other variant cannot be read, and reads it again with the switch', async () => {
+    const t = await fullWorld();
+    const body = answer(NOW, GENERAL, FABLE);
+    let fails = true;
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      if (target.includes('variant=fable') && fails) throw new HubError('unavailable', 503);
+      return body;
+    });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    await waitFor(() => expect(shownReads(t, 'fable')).toHaveLength(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    // no error for the variant not shown: the page stands with its figures
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    expect(screen.getByTestId('subscriptions.sections')).toBeInTheDocument();
+    fails = false;
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
+    expect(shownReads(t, 'fable').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('never shows a variant of an earlier read: an other answer that comes after the next read is left out', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await fullWorld();
+    const body = answer(NOW, GENERAL, FABLE);
+    // every read of the other variant waits until the test releases it, in the order of the reads
+    const others: ReturnType<typeof deferred<unknown>>[] = [];
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      if (!target.includes('variant=fable')) return body;
+      const held = deferred<unknown>();
+      others.push(held);
+      return held.promise;
+    });
+    const settle = () =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    await settle();
+    expect(others).toHaveLength(1);
+    // the next read (the refresh): its shown answer is there, its other read held as well
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await settle();
+    expect(others).toHaveLength(2);
+    // the other answer of the first read comes late: it is of an earlier read and is left out
+    await act(async () => others[0]!.resolve(body));
+    await settle();
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    // the switch's own read shows the variant
+    await settle();
+    for (const held of others.slice(1)) await act(async () => held.resolve(body));
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
+  });
+
+  it('never shows a variant of an earlier read: after a refresh whose other read failed, the switch reads it', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await fullWorld();
+    const body = answer(NOW, GENERAL, FABLE);
+    let other: 'answer' | 'fail' | 'hold' = 'answer';
+    const held = deferred<unknown>();
+    t.client.on(SUMMARY, (_body: unknown, target: string) => {
+      if (!target.includes('variant=fable') || other === 'answer') return body;
+      if (other === 'fail') throw new HubError('unavailable', 503);
+      return held.promise;
+    });
+    mount(t, ALL, '/subscriptions/all');
+    await openedSections();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(shownReads(t, 'fable')).toHaveLength(1);
+    // the next read: the shown variant again, its other read fails
+    other = 'fail';
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    // (`waitFor` polls with `setInterval`, which this test fakes: real time passes instead)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(shownReads(t, 'fable')).toHaveLength(2);
+    // the switch now has no variant of this read to show: it reads it, and shows none of the first read meanwhile
+    other = 'hold';
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    await act(async () => held.resolve(body));
+    await screen.findByTestId('subscriptions.sections');
+    toggle(category('workspace'), true);
+    expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
   it('shows on its levels everything the removed table showed, and "Log in now"', async () => {
@@ -1579,6 +1714,32 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.hash).toBe('#settings-credentials');
   });
 
+  it('keeps a running login and the switch while the variant switched to is read (SUB-VARIANT)', async () => {
+    const t = await needWorld();
+    const original = t.client.routes.get(SUMMARY)!;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // the variant not shown first (general) is held: switching to it waits for its own read
+    t.client.on(SUMMARY, async (body: unknown, target: string) => {
+      if (target.includes('variant=general')) await held;
+      return original(body, target);
+    });
+    mount(t, ALL, `/subscriptions/all?login=${id(1)}&fable=1`);
+    const flow = await screen.findByTestId('sublogin.flow');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.fable')).not.toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    // the same login, never a second one
+    expect(screen.getByTestId('sublogin.flow')).toBe(flow);
+    await act(async () => release());
+    await screen.findByTestId('subscriptions.sections');
+    expect(screen.getByTestId('sublogin.flow')).toBe(flow);
+  });
+
   it('opens the login from a link on the full list as well, and from the line of a subscription there', async () => {
     const t = await needWorld();
     const { router } = mount(
@@ -1655,31 +1816,76 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.pathname).toBe('/subscriptions');
   });
 
+  it('keeps the switch of an operator with token files only while the variant switched to is read', async () => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    const file = sub('operator:team-a', {
+      source: 'operator',
+      measured_at: iso(FRESH),
+      state: 'usable',
+      figure: figure(60, true, NOW + 3 * H),
+      factors: [factor('fullest', 40, NOW + 3 * H, 60)],
+      entry: FILE_A,
+    });
+    const body = answer(NOW, variant(NOW, [file]));
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    // the other variant (the one switched to) waits until the test releases it
+    t.client.on(SUMMARY, async (_body: unknown, target: string) => {
+      if (target.includes('variant=fable')) await held;
+      return body;
+    });
+    await operator(t);
+    mount(t, ALL, '/subscriptions/all');
+    // no own record: the page lists the token file of the figures only
+    fireEvent.click(await screen.findByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+    expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
+    await act(async () => release());
+    expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
+  });
+
   it('shows an unreadable token file among the open ones that need an action, without a button', async () => {
     const t = await needWorld();
-    summary(
-      t,
-      answer(
-        NOW,
-        variant(NOW, [
-          sub('operator:night-file', {
-            source: 'operator',
-            measured_at: iso(NOW - 30 * H),
-            unreadable: true,
-            entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
-          }),
-        ]),
-      ),
-    );
+    // as the hub sends them (`file_row`, `subscription`, `totals`): a file read 30 hours ago that was not readable (its
+    // reading unreadable, no figure, its part "unreadable"), and one no device has read yet (no reading, no figure, its
+    // part "unmeasured"); both in the state `usable`, which the hub counts as usable
+    const files = [
+      sub('operator:night-file', {
+        source: 'operator',
+        measured_at: iso(NOW - 30 * H),
+        unreadable: true,
+        state: 'usable',
+        entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
+      }),
+      sub('operator:new-file', {
+        source: 'operator',
+        state: 'usable',
+        entry: entry('new-file', { readable: false }),
+      }),
+    ];
+    const parts = [part('operator:night-file', null, 'unreadable'), part('operator:new-file', null, 'unmeasured')];
+    const counts = { counted: 2, unreadable: 1, usable: 2 };
+    summary(t, answer(NOW, variant(NOW, files, { sections: [section('workspace', parts, counts)] })));
     await operator(t);
     mount(t, [{ path: '/subscriptions', element: <SubscriptionsScreen /> }], '/subscriptions');
     const acting = await screen.findByTestId('subscriptions.acting.list');
-    // the figure "Action needed" counts it, so it stands in the open; the operator replaces a token file on the device
-    // (`rowAction`), so its row has no button
-    const file = acting.querySelector<HTMLElement>('[data-key="operator:night-file"]')!;
-    expect(file).not.toBeNull();
-    expect(within(file).queryByTestId('subscriptions.row.login')).toBeNull();
-    expect(screen.getByTestId('subscriptions.overview.figure.asking')).not.toHaveTextContent(/Action needed0$/);
+    // the figure "Action needed" counts them, so they stand in the open; the operator replaces a token file on the
+    // device (`rowAction`), so their rows have no button
+    const file = (label: string) => acting.querySelector<HTMLElement>(`[data-key="operator:${label}"]`)!;
+    for (const label of ['night-file', 'new-file']) {
+      expect(file(label)).not.toBeNull();
+      expect(file(label)).toHaveAttribute('data-status', 'login_needed');
+      expect(within(file(label)).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
+      expect(within(file(label)).queryByTestId('subscriptions.row.login')).toBeNull();
+    }
+    // the one read: in place of the time the cause of its need (the browser's, from the hub's `readable`)
+    expect(within(file('night-file')).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^the provider does not show the quota$/,
+    );
+    // the one never read has no need, so nothing stands there
+    expect(within(file('new-file')).getByTestId('subscriptions.row.when')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent(/Action needed2$/);
   });
 
   it('lists the subscriptions that ask their owner for "Needs your decision", token files of the summary too', async () => {
@@ -1737,7 +1943,384 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       }),
     );
     await waitFor(() => expect(t.client.of(LIST)).toHaveLength(2));
-    await waitFor(() => expect(t.client.of(SUMMARY)).toHaveLength(2));
+    await waitFor(() => expect(shownReads(t)).toHaveLength(2));
+  });
+
+  /** Refused: a further subscription the provider refused (`401`/`403`, the hub's `need` `provider_refused`): without
+   *  a used-up window the hub sends it not usable without a known release, the figure 0 % until a new login; the own
+   *  subscription, read and refused as well, without a used-up window too; Checked: its login ends soon and the provider asks for a check for humans while its reading
+   *  is still usable; Fine: nothing needed; with `expired` also that many further ones whose login ended (a stored need
+   *  with the blocker `manual`) before any reading (`id(5)` on). Every answer as the hub computes it from these rows
+   *  (`rows_for`, `need_of`, `subscription`, `totals`, `preview`, `owner_keys`). */
+  async function refusedWorld(expired = 0): Promise<CredWorld> {
+    const t = await world();
+    const ended = { cause: 'token_expired', blocker: 'manual', since: iso(NOW - 3 * H) };
+    const extra = Array.from({ length: expired }, (_, index) => index + 5);
+    const later = extra.map((n) => item(n, { need: ended }));
+    const need = { cause: 'provider_refused', blocker: 'manual', since: iso(NOW - 2 * H) };
+    // the list row's `state` of a blocked one without a used-up window (`further_state`, `own_usage` of the hub)
+    const blocked = { usable: false, binding: null, release: null };
+    const used = (percent: number, resets: number) => ({
+      windows: [{ window: 'five_hour', used_percent: percent, resets_at: iso(resets) }],
+    });
+    t.client.on(LIST, () => ({
+      subscriptions: [
+        item(1, { reading: measured(), need, state: blocked }),
+        item(2, { primary: true, reading: measured(), need, state: blocked }),
+        item(3, {
+          reading: measured(used(30, NOW + 3 * H)),
+          state: { usable: true, binding: 'five_hour', release: null },
+        }),
+        item(4, {
+          reading: measured(used(40, NOW + 2 * H)),
+          state: { usable: true, binding: 'five_hour', release: null },
+          need: { cause: 'token_expiring', blocker: 'human_check', since: iso(NOW - H) },
+        }),
+        ...later,
+      ],
+    }));
+    for (const n of extra) await serveRecord(t, n, { ...SUBSCRIPTION, name: `Ended ${n}`, use: POOL });
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Refused', use: POOL });
+    t.client.on(`GET /v1/subscriptions/${id(2)}`, async () => ({
+      owner_id: t.me.id,
+      primary: true,
+      record: await storedRecord(t, KIND, SUBSCRIPTION, { id: id(2) }),
+    }));
+    await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Fine', use: POOL });
+    await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Checked', use: POOL });
+    const subs = [
+      sub(id(1), { measured_at: iso(FRESH), state: 'exhausted', release: null, figure: figure(0, false, null) }),
+      sub(id(2), { measured_at: iso(FRESH), state: 'exhausted', release: null, figure: figure(0, false, null) }),
+      sub(id(3), {
+        measured_at: iso(FRESH),
+        state: 'usable',
+        figure: figure(70, true, NOW + 3 * H),
+        factors: [factor('five_hour', 30, NOW + 3 * H, 70)],
+      }),
+      sub(id(4), {
+        measured_at: iso(FRESH),
+        state: 'usable',
+        figure: figure(60, true, NOW + 2 * H),
+        factors: [factor('five_hour', 40, NOW + 2 * H, 60)],
+      }),
+      // without a reading: no state, no figure, no part of the headline
+      ...extra.map((n) => sub(id(n))),
+    ];
+    const parts = [
+      part(id(1), 0),
+      part(id(2), 0),
+      part(id(3), 70),
+      part(id(4), 60),
+      ...extra.map((n) => part(id(n), null, 'unmeasured')),
+    ];
+    // the mean of the four figures: (0 + 0 + 70 + 60) ÷ 4
+    const counts = { headline: headline(32.5, 4, FRESH), counted: 4 + expired, usable: 2 };
+    // the two refused ones count at now and leave the line just after it (`held`); the others recover at their resets
+    const line = {
+      category: 'workspace',
+      provider: 'claude',
+      values: [32.5, 65, 85, 100, 100],
+      milestones: [
+        { mark: 50, at: iso(NOW + 1) },
+        { mark: 75, at: iso(NOW + 2 * H) },
+        { mark: 100, at: iso(NOW + 3 * H) },
+      ],
+      held: [{ reason: 'blocked', count: 2, subscriptions: [id(1), id(2)] }],
+    };
+    // the ones without a figure last
+    const unfigured = expired > 0 ? [extra.map((n) => id(n))] : [];
+    const general = variant(NOW, subs, {
+      orders: {
+        least_free: ranked([[id(1), id(2)], id(4), id(3), ...unfigured]),
+        usable_again: ranked([[id(3), id(4)], [id(1), id(2)], ...unfigured]),
+      },
+      sections: [section('workspace', parts, counts)],
+      preview: preview(NOW, [line], [NOW, NOW + 1, NOW + 2 * H, NOW + 3 * H, NOW + 7 * DAY]),
+    });
+    // the hub names every own record it verifies whose need names a blocker, in the order of its rows
+    summary(t, asked(NOW, [id(1), id(2), id(4), ...extra.map((n) => id(n))], general));
+    return t;
+  }
+
+  it('lists a subscription the provider refused under the ones waiting for a login, with why and its login', async () => {
+    const t = await refusedWorld();
+    const { router } = mount(
+      t,
+      [...ALL, { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> }],
+      '/subscriptions',
+    );
+    const acting = await screen.findByTestId('subscriptions.acting.list');
+    await opened();
+    const shown = [...acting.querySelectorAll<HTMLElement>('[data-calm-item]')].map((node) => node.dataset.key);
+    expect(new Set(shown)).toEqual(new Set([id(1), id(2), id(4)]));
+    expect(screen.getByTestId('subscriptions.overview.figure.asking')).toHaveTextContent('Action needed3');
+    const refused = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(1)}"]`)!;
+    expect(refused).toHaveTextContent('Refused');
+    expect(refused).toHaveAttribute('data-status', 'login_needed');
+    // what it needs and why, by the hub's `need` – not "not usable" by its figure 0 %
+    expect(within(refused).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Login needed$/);
+    expect(within(refused).getByTestId('subscriptions.row.state')).toHaveAttribute('data-tone', 'bad');
+    expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^the provider refused the subscription$/,
+    );
+    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 0% free$/);
+    expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
+    // one that asks for a check while its figure is still usable: what it needs and why, not "usable" and a reset
+    const checked = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(4)}"]`)!;
+    expect(within(checked).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Check needed$/);
+    expect(within(checked).getByTestId('subscriptions.row.when')).toHaveTextContent(/^the login ends soon$/);
+    expect(within(checked).getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 60% free$/);
+    expect(within(checked).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
+    // the one that needs nothing stays in the closed list
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (1)');
+    // its login opens on the page; the own one's in its credentials
+    fireEvent.click(within(refused).getByTestId('subscriptions.row.login'));
+    const flow = await screen.findByTestId('subscriptions.login');
+    expect(flow).toHaveAttribute('data-key', id(1));
+    expect(flow).toHaveAttribute('data-mode', 'manual');
+    const own = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(2)}"]`)!;
+    expect(within(own).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      'the provider refused the subscription',
+    );
+    fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
+    expect(await screen.findByTestId('settings')).toBeVisible();
+    expect(router.state.location.hash).toBe('#settings-credentials');
+  });
+
+  /** The waiting list of the landing page is the section "Waiting for your login or check": its first three entries in
+   *  the open (`subscriptions.acting.list`) and the next ten behind its own closed line (`subscriptions.acting.rest`);
+   *  beyond those thirteen it is the sub-page its link "Show all {n}" opens (`/subscriptions/all?waiting=1`,
+   *  `subscriptions.waiting.list`), which lists every one of them. */
+  const waitingKeys = () =>
+    ['subscriptions.acting.list', 'subscriptions.acting.rest'].flatMap((testId) =>
+      [...(screen.queryByTestId(testId)?.querySelectorAll<HTMLElement>('[data-calm-item]') ?? [])].map(
+        (node) => node.dataset.key,
+      ),
+    );
+  const tile = () =>
+    screen.getByTestId('subscriptions.overview.figure.asking').querySelector('[data-tone]')!.textContent;
+
+  it('counts in "Action needed" exactly the entries of the waiting list the hub names, refused ones included', async () => {
+    const t = await refusedWorld();
+    mount(t, ALL, '/subscriptions');
+    await screen.findByTestId('subscriptions.acting.list');
+    await opened();
+    // the further and the own subscription the provider refused and the one asking for a check: all in the open
+    expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4)]));
+    expect(tile()).toBe(String(waitingKeys().length));
+    expect(screen.queryByTestId('subscriptions.acting.more')).toBeNull();
+  });
+
+  it('counts every waiting one also when more wait than stand in the open, the others behind its own line', async () => {
+    const t = await refusedWorld(2);
+    const { router } = mount(t, ALL, '/subscriptions');
+    await screen.findByTestId('subscriptions.acting.list');
+    await opened();
+    // three in the open, the hub's order (the least free first); the two without a figure behind the closed line
+    expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4)]));
+    const more = screen.getByTestId('subscriptions.acting.more');
+    expect(within(more).getByTestId('subscriptions.acting.more.toggle')).toHaveTextContent(
+      'Show the other waiting ones (2)',
+    );
+    expect(tile()).toBe('5');
+    fireEvent.click(within(more).getByTestId('subscriptions.acting.more.toggle'));
+    expect(router.state.location.search).toBe('?waiting=1');
+    // opened, the waiting list holds every subscription the figure counts, each with its login
+    expect(waitingKeys()).toHaveLength(5);
+    expect(new Set(waitingKeys())).toEqual(new Set([id(1), id(2), id(4), id(5), id(6)]));
+    expect(tile()).toBe(String(waitingKeys().length));
+    const rest = screen.getByTestId('subscriptions.acting.rest');
+    for (const node of rest.querySelectorAll<HTMLElement>('[data-calm-item]')) {
+      expect(within(node).getByTestId('subscriptions.row.login')).toHaveTextContent('Log in now');
+    }
+    // two behind the line: no way to a list of all of them
+    expect(screen.queryByTestId('subscriptions.acting.show-all')).toBeNull();
+    // the others hold only the one that needs nothing: no row is shown twice
+    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (1)');
+  });
+
+  it('shows ten waiting ones behind the line and leads to the list of all of them, which the figure counts', async () => {
+    // 16 waiting: the refused further and own one, the one asking for a check and 13 whose login ended
+    const t = await refusedWorld(13);
+    const all = [id(1), id(2), id(4), ...Array.from({ length: 13 }, (_, index) => id(index + 5))];
+    const { router } = mount(t, ALL, '/subscriptions');
+    await screen.findByTestId('subscriptions.acting.list');
+    await opened();
+    const counted = tile();
+    expect(counted).toBe('16');
+    fireEvent.click(screen.getByTestId('subscriptions.acting.more.toggle'));
+    // three in the open, ten behind the line (the cap of a list of a landing page, ADR-796 C3), none twice
+    expect(screen.getByTestId('subscriptions.acting.list').querySelectorAll('[data-calm-item]')).toHaveLength(3);
+    expect(screen.getByTestId('subscriptions.acting.rest').querySelectorAll('[data-calm-item]')).toHaveLength(10);
+    expect(new Set(waitingKeys()).size).toBe(13);
+    // the way to all of them, with their full number
+    const link = screen.getByTestId('subscriptions.acting.show-all');
+    expect(link).toHaveTextContent('Show all 16');
+    expect(link).toHaveAttribute('data-total', '16');
+    expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
+    fireEvent.click(link);
+    // the sub-page: exactly the 16 the figure counts, each with its action, and its number
+    const list = await screen.findByTestId('subscriptions.waiting.list');
+    await opened();
+    expect(router.state.location.pathname + router.state.location.search).toBe('/subscriptions/all?waiting=1');
+    expect(screen.getByTestId('subscriptions.all.title')).toHaveTextContent('Waiting for your login or check');
+    expect(screen.getByTestId('subscriptions.waiting.count')).toHaveTextContent('16 entries');
+    const rows = [...list.querySelectorAll<HTMLElement>('[data-key]')];
+    expect(new Set(rows.map((node) => node.dataset.key))).toEqual(new Set(all));
+    // the figure "Action needed" is the number of entries of this list
+    expect(rows).toHaveLength(Number(counted));
+    for (const node of rows) expect(within(node).getByTestId('subscriptions.row.login')).toBeInTheDocument();
+    expect(
+      within(rows.find((node) => node.dataset.key === id(4))!).getByTestId('subscriptions.row.login'),
+    ).toHaveTextContent('Check now');
+    // the one that needs nothing is not in it, and the three levels are not shown; the search and "Sort by" of the
+    // full list stay (ADR-796 C4), the least free first without a choice
+    expect(rows.some((node) => node.dataset.key === id(3))).toBe(false);
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(screen.getByTestId('subscriptions.all.sort')).toHaveValue('least-free');
+    expect(screen.getByTestId('calm.filter.search')).toBeInTheDocument();
+    // its action opens the login on the sub-page
+    fireEvent.click(within(rows.find((node) => node.dataset.key === id(5))!).getByTestId('subscriptions.row.login'));
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(5));
+  });
+
+  it("searches and orders the list of all waiting ones as the full list, never beyond the hub's set", async () => {
+    const t = await refusedWorld(13);
+    mount(t, ALL, '/subscriptions/all?waiting=1');
+    await screen.findByTestId('subscriptions.waiting.list');
+    await opened();
+    // the rows of the list (a list without a row shows only its empty text)
+    const keys = () =>
+      [...(screen.queryByTestId('subscriptions.waiting.list')?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].map(
+        (node) => node.dataset.key,
+      );
+    const count = () => screen.getByTestId('subscriptions.waiting.count');
+    // without a choice the hub's order "least free first" (one rank by name, the own subscription first), its first
+    // choice of "Sort by"
+    expect(screen.getByTestId('subscriptions.all.sort')).toHaveValue('least-free');
+    expect(keys().slice(0, 3)).toEqual([id(2), id(1), id(4)]);
+    expect(keys()).toHaveLength(16);
+    // alphabetical: the own subscription first, then by name ("Checked", "Ended 10", … "Refused" last)
+    fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(keys().slice(0, 3)).toEqual([id(2), id(4), id(10)]));
+    expect(keys().at(-1)).toBe(id(1));
+    // usable again first: the one asking for a check is usable now, then the refused ones; the one that needs nothing
+    // (usable now as well) is no waiting one and stays out
+    fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'usable-again' } });
+    await waitFor(() => expect(keys().slice(0, 3)).toEqual([id(4), id(2), id(1)]));
+    expect(keys()).not.toContain(id(3));
+    // the search narrows the hub's set only: the one that needs nothing is never found here
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Fine' } });
+    await waitFor(() => expect(keys()).toEqual([]));
+    expect(screen.getByTestId('subscriptions.waiting.none')).toHaveTextContent('No entry matches this selection.');
+    expect(count()).toHaveTextContent('0 of 16 entries');
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Ended 1' } });
+    await waitFor(() => expect(keys()).toHaveLength(8));
+    expect(new Set(keys())).toEqual(new Set([10, 11, 12, 13, 14, 15, 16, 17].map(id)));
+    expect(count()).toHaveTextContent('8 of 16 entries');
+  });
+
+  it('shows the waiting ones as a filter of the full list, with its chip and "Reset" back to the whole list', async () => {
+    const t = await refusedWorld(13);
+    const { router } = mount(t, ALL, '/subscriptions/all?waiting=1');
+    await screen.findByTestId('subscriptions.waiting.list');
+    await opened();
+    const chip = screen.getByTestId('calm.filter.chip');
+    expect(chip).toHaveTextContent('Action needed: Waiting for your login or check');
+    expect(chip).toHaveAttribute('data-key', 'waiting');
+    // the chip removes the filter: the whole full list in its three levels
+    fireEvent.click(chip);
+    expect(await screen.findByTestId('subscriptions.sections')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByTestId('subscriptions.all.title')).toHaveTextContent('All subscriptions');
+    expect(screen.queryByTestId('subscriptions.waiting.list')).toBeNull();
+    // the filter of the full list sets it again
+    fireEvent.change(screen.getByTestId('calm.filter.select'), { target: { value: '1' } });
+    expect(await screen.findByTestId('subscriptions.waiting.list')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('?waiting=1');
+    // "Reset" clears it with the search
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(await screen.findByTestId('subscriptions.sections')).toBeInTheDocument();
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('keeps the switch "Fable" on the way to the list of all waiting ones', async () => {
+    const t = await refusedWorld(13);
+    mount(t, ALL, '/subscriptions?fable=1');
+    expect(await screen.findByTestId('subscriptions.acting.show-all')).toHaveAttribute(
+      'href',
+      '/subscriptions/all?waiting=1&fable=1',
+    );
+  });
+
+  it('names one waiting one on its list as one entry', async () => {
+    const t = await world();
+    // one further subscription whose login ended before any reading: the hub names it
+    const ended = { cause: 'token_expired', blocker: 'manual', since: iso(NOW - 3 * H) };
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { need: ended })] }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ended', use: POOL });
+    const parts = [part(id(1), null, 'unmeasured')];
+    summary(
+      t,
+      asked(NOW, [id(1)], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })),
+    );
+    mount(t, ALL, '/subscriptions/all?waiting=1');
+    const list = await screen.findByTestId('subscriptions.waiting.list');
+    await opened();
+    expect(screen.getByTestId('subscriptions.waiting.count')).toHaveTextContent('1 entry');
+    expect([...list.querySelectorAll<HTMLElement>('[data-key]')].map((node) => node.dataset.key)).toEqual([id(1)]);
+  });
+
+  it('lists none on the list of the waiting ones when nothing waits', async () => {
+    const t = await world();
+    // one further subscription logged in and not read yet: it asks nobody, so the hub names none
+    t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Fresh', use: POOL });
+    const parts = [part(id(1), null, 'unmeasured')];
+    summary(t, asked(NOW, [], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })));
+    mount(t, ALL, '/subscriptions/all?waiting=1');
+    expect(await screen.findByTestId('subscriptions.waiting.none')).toHaveTextContent(
+      'No subscription is waiting for your login or check.',
+    );
+    expect(screen.getByTestId('subscriptions.waiting.count')).toHaveTextContent('0 entries');
+  });
+
+  it('says on the full list that the provider refused it, with its login', async () => {
+    const t = await refusedWorld();
+    mount(t, ALL, '/subscriptions/all');
+    toggle(await openedSection(), true);
+    const need = within(account(id(1))).getByTestId('subscriptions.need');
+    expect(need).toHaveAttribute('data-status', 'login_needed');
+    expect(within(need).getByTestId('subscriptions.need.status')).toHaveTextContent('Login needed');
+    expect(within(need).getByTestId('subscriptions.need.action')).toHaveTextContent('log in now');
+    expect(within(need).getByTestId('subscriptions.need.why')).toHaveTextContent(
+      /^the provider refused the subscription · this subscription is logged in your own way$/,
+    );
+    fireEvent.click(within(need).getByTestId('subscriptions.need.action'));
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
+  });
+
+  it('says so in German as well', async () => {
+    const t = await refusedWorld();
+    mount(t, ALL, '/subscriptions', 'de');
+    const acting = await screen.findByTestId('subscriptions.acting');
+    await opened();
+    expect(within(acting).getByRole('heading', { level: 2 })).toHaveTextContent(
+      'Warten auf deine Anmeldung oder Prüfung',
+    );
+    const refused = acting.querySelector<HTMLElement>(`[data-calm-item][data-key="${id(1)}"]`)!;
+    expect(within(refused).getByTestId('subscriptions.row.state')).toHaveTextContent(/^Anmeldung nötig$/);
+    expect(within(refused).getByTestId('subscriptions.row.when')).toHaveTextContent(
+      /^der Anbieter hat das Abo abgewiesen$/,
+    );
+    expect(within(refused).getByTestId('subscriptions.row.free')).toHaveTextContent(/^netto 0\s?% frei$/);
+    expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Jetzt anmelden');
+    cleanup();
+    mount(t, ALL, '/subscriptions/all', 'de');
+    toggle(await openedSection(), true);
+    expect(within(account(id(1))).getByTestId('subscriptions.need.why')).toHaveTextContent(
+      /^der Anbieter hat das Abo abgewiesen · dieses Abo meldest du auf deinem eigenen Weg an$/,
+    );
   });
 });
 

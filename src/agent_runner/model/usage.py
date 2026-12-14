@@ -35,8 +35,11 @@ deferred and moves no session - the pool's refusals and the exhaustion check, wh
 removed. What the provider answered goes to the hub as the outbox item `access_observation`
 (`model.orders.observed`: `401`, `403`, `429`, `402` or `model_not_in_plan` with the model, under the `seq` of the
 order the session's gateway holds; only towards a hub that sends orders); a success needs no item, the hub takes it
-from the `usage` item. The record of a main session on a `subscription` access also goes to
-`model.revocation.observe` (HOT-26): it holds the prompts of a session whose access was refused (`401`, or
+from the `usage` item. A record the gateway answered itself (`gateway_refusal`: its turn gate's `403`, its budget's
+`429`, a missing credential, a model off the allow-list, a provider it could not reach) is no answer of the provider:
+it becomes no `access_observation` and starts no quota read; it still counts as a request, and the gateway's
+`model_not_allowed` still marks a foreign model (below). The record of a main session on a `subscription` access also
+goes to `model.revocation.observe` (HOT-26): it holds the prompts of a session whose access was refused (`401`, or
 `model_not_in_plan` for its own model) until its gateway holds a valid one - which the renewed record or the hub's
 next order brings - and decides nothing about the access. The same record goes to `quota.after_limit.observe`: after
 a `429` the quota of that access is read at once and reported with the items of the quota polls - measurement, which
@@ -231,8 +234,10 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         # the binding only names the entry the session's gateway was provisioned from
         bound = await operator.bound(context, session.id, conn)
         label = "subscription" if bound is None else access.OPERATOR
-        # measurement only: after a `429` the quota of this access is read at once and reported (ADR-818 section 10)
-        after_limit.observe(journal.env, body.get("status"), limits.access_key(journal.env, session, bound))
+        # measurement only: after a `429` the quota of this access is read at once and reported (ADR-818 section 10);
+        # the gateway's own `429` of the daily budget is no limit of the provider, so no read is brought forward for it
+        if body.get(orders.GATEWAY_REFUSAL) is not True:
+            after_limit.observe(journal.env, body.get("status"), limits.access_key(journal.env, session, bound))
         seen = revocation.Seen(body.get("status"), stamp, label, body.get("refusal"), body.get("model"))
         revocation.observe(journal.env, session, seen)
     provider = item["last_provider"]

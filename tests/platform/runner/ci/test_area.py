@@ -5,6 +5,7 @@ rows (spec 16 section 18.1). Real PostgreSQL, fake Lima and job helper (`tests/p
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import hashlib
 import io
 import stat
@@ -20,8 +21,22 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from psycopg.types.json import Jsonb
 
+from agent_hub.capacity import ci_retry
+from agent_runner import vm_size
 from agent_runner.admission import CI
-from agent_runner.ci.area import NOT_READY, TIME, UNPACK_SCRIPT, Area, Owner, bearer, owner_of
+from agent_runner.ci.area import (
+    NOT_READY,
+    TIME,
+    UNPACK_SCRIPT,
+    Area,
+    Owner,
+    bearer,
+    cpus_in,
+    memory_mib,
+    owner_of,
+    schedule_of,
+    spec_of,
+)
 from agent_runner.ci.build import IMAGE_PATH
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
@@ -55,6 +70,7 @@ from .kit import (
     PR_TASK,
     REPO,
     SHA,
+    SIZES,
     WG,
 )
 
@@ -68,7 +84,7 @@ TAIL = b"collected 3 items\n...\n============ 3 passed in 0.12s ============\n"
 
 
 def check(name: str = "unit", command: str = PASSING, **changes: Any) -> dict[str, Any]:
-    spec: dict[str, Any] = {"name": name, "command": command, "cwd": ".", "size": "standard", "timeout_seconds": 600}
+    spec: dict[str, Any] = {"name": name, "command": command, "cwd": ".", "cpus": 4, "timeout_seconds": 600}
     spec.update(changes)
     return spec
 
@@ -209,6 +225,64 @@ def test_the_controller_names_the_app_whose_statuses_count(world: World) -> None
     _run(world, body)
 
 
+HUB_SCHEDULE = {"api": 1, "attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]}
+
+
+def test_the_area_hands_the_hubs_retry_schedule_on_unchanged(world: World) -> None:
+    """Op `retry` (contracts/changes/CI-RETRY.md): the field `ci_retry` of the hub's latest device state, as it came,
+    once its shape fits the contract; None without it (an older hub, no session environment); `not_ready` while the
+    runner has no device state yet (after its start)."""
+    env = SimpleNamespace(desired={"ci_retry": dict(HUB_SCHEDULE)})
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> list[Any]:
+        found = [(await area.handle("retry", {}))["retry"]]
+        env.desired = {"state": "active"}
+        found.append((await area.handle("retry", {}))["retry"])
+        env.desired = None  # a runner that started and has no device state yet: not known, never "none"
+        with pytest.raises(LinkRefused, match=NOT_READY):
+            await area.handle("retry", {})
+        return found
+
+    assert _run(world, body, env=env) == [
+        {"attempts": 3, "backoff_s": [60, 300], "reasons": ["vm_lost", "workvm_unavailable"]},
+        None,
+    ]
+
+    async def bare(area: Area, _audits: list[Mapping[str, Any]]) -> Any:
+        return (await area.handle("retry", {}))["retry"]
+
+    assert _run(world, bare) is None  # an area without the session environment
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"api": 2},
+        {"attempts": 0},
+        {"attempts": 11},
+        {"attempts": True},
+        {"backoff_s": []},
+        {"backoff_s": [3601]},
+        {"backoff_s": [-1]},
+        {"backoff_s": "60"},
+        {"reasons": []},
+        {"reasons": ["Vm Lost"]},
+        {"reasons": ["_vm_lost"]},  # the contract's pattern: a reason starts with a letter
+        {"reasons": ["vm_lost", "9_lost"]},
+        {"reasons": [5]},
+        {"reasons": "vm_lost"},
+    ],
+)
+def test_a_schedule_off_the_contract_is_not_handed_on(change: dict[str, Any]) -> None:
+    assert schedule_of({**HUB_SCHEDULE, **change}) is None
+    assert schedule_of([HUB_SCHEDULE]) is None
+    assert schedule_of(HUB_SCHEDULE) == {
+        "attempts": 3,
+        "backoff_s": [60, 300],
+        "reasons": ["vm_lost", "workvm_unavailable"],
+    }
+
+
 def test_a_request_that_found_the_pull_request_open_neither_counts_nor_takes_it_over(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         # pull request 7 was opened on GitHub; a session's request only found it open
@@ -303,9 +377,10 @@ def test_a_check_runs_on_the_head_in_a_fresh_ci_vm_billed_to_the_pull_request(wo
     world.scripts[PASSING] = (TAIL, "exited", 0)
 
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
-        assert (await area.handle("capacity", {"size": "standard"}))["fits"] is True
-        with pytest.raises(LinkRefused, match="request_invalid"):
-            await area.handle("capacity", {"size": "huge"})
+        assert (await area.handle("capacity", {"cpus": 4}))["fits"] is True
+        for refused in ({}, {"cpus": 0}, {"cpus": 13}, {"cpus": None}, {"cpus": "4"}, {"size": "huge"}):
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("capacity", refused)
         check_id = (await area.handle("check", request(cwd="service")))["check_id"]
         assert (await area.handle("result", {"check_id": check_id}))["state"] in ("queued", "running")
         answer = await _ended(area, check_id)
@@ -522,7 +597,10 @@ def test_a_ci_vm_is_admitted_as_kind_ci_and_metered_for_the_owner(world: World, 
         assert (await area.workvms.deps.admission.active())[CI] == 1
         async with area.db.connection() as conn:
             metered = await work_vms(None, conn)
-        assert [(m.vm_kind, m.size, m.sessions) for m in metered] == [("ci", "standard", (PR_SESSION,))]
+        # metered by the cores the check named and the catalogue's RAM and disk, no size name
+        assert [(m.vm_kind, m.size, m.capacity, m.sessions) for m in metered] == [
+            ("ci", None, vm_size.catalogue()[4], (PR_SESSION,))
+        ]
         assert (await area.handle("vms", {}))["vms"] == [{"workvm_id": vm.id, "state": "running"}]
         assert await area.handle("cancel", {"check_id": check_id, "reason": "superseded"}) == {}
         answer = await _ended(area, check_id)
@@ -532,6 +610,40 @@ def test_a_ci_vm_is_admitted_as_kind_ci_and_metered_for_the_owner(world: World, 
 
     _run(world, body, spool=spool)
     assert any(job.state == "killed" for job in world.helper.jobs.values())
+
+
+def test_calls_of_one_key_wait_for_each_other_and_release_the_key_after_the_last(world: World) -> None:
+    """`Area._locked`: a second call of a key waits while the first holds it; the key stays reserved until the last
+    call of it ended, and is released then."""
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        order: list[str] = []
+        first_in = asyncio.Event()
+        release = asyncio.Event()
+
+        async def first() -> Mapping[str, Any]:
+            order.append("first in")
+            first_in.set()
+            await release.wait()
+            order.append("first out")
+            return {"check_id": "first"}
+
+        async def second() -> Mapping[str, Any]:
+            order.append("second in")
+            return {"check_id": "second"}
+
+        one = asyncio.create_task(area._locked("k", first))
+        await first_in.wait()
+        two = asyncio.create_task(area._locked("k", second))
+        await asyncio.sleep(0)
+        assert area._keys["k"][1] == 2  # both hold the reservation, the second waits for the lock
+        release.set()
+        assert await one == {"check_id": "first"}  # it left while the second still held the reservation
+        assert await two == {"check_id": "second"}
+        assert "k" not in area._keys
+        assert order == ["first in", "first out", "second in"]
+
+    _run(world, body)
 
 
 def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool: Path) -> None:
@@ -545,6 +657,20 @@ def test_a_restarted_controller_joins_the_check_it_asked_for(world: World, spool
         await _ended(area, first)
         await _ended(area, other)
         assert (await area.handle("check", request()))["check_id"] == first  # ended, still kept
+
+    _run(world, body, spool=spool)
+
+
+def test_two_overlapping_checks_of_one_key_start_one_check(world: World, spool: Path) -> None:
+    """A second `check` of a key that arrives while the first is still being decided (`Area._locked`) waits for the
+    key and joins the same check; the key is released once both are done."""
+    world.scripts[PASSING] = (b"", "exited", 0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        first, second = await asyncio.gather(area.handle("check", request()), area.handle("check", request()))
+        assert first["check_id"] == second["check_id"]
+        assert area._keys == {}
+        await _ended(area, first["check_id"])
 
     _run(world, body, spool=spool)
 
@@ -869,7 +995,7 @@ def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, sp
         world.exhausted.add(ORG)
         found.append(await _ended(area, (await area.handle("check", request("a")))["check_id"]))
         world.exhausted.clear()
-        found.append(await _ended(area, (await area.handle("check", request("b", size="xlarge")))["check_id"]))
+        found.append(await _ended(area, (await area.handle("check", request("b", cpus=12)))["check_id"]))
         world.fail.add("start")
         found.append(await _ended(area, (await area.handle("check", request("c")))["check_id"]))
         world.fail.clear()
@@ -878,19 +1004,111 @@ def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, sp
     assert _run(world, body, spool=spool) == [
         ("error", "credit_exhausted", None),
         ("error", "limit_exceeded", None),
-        ("error", "workvm_unavailable", None),
+        ("error", "upstream_error", None),  # a start Lima failed is no missing VM: never `workvm_unavailable`
     ]
 
 
-def test_an_unknown_refusal_of_the_work_vms_is_workvm_unavailable(world: World, spool: Path) -> None:
+@pytest.mark.parametrize("code", ["device_short", "upstream_error", "timeout", "workvm_unavailable", "params_invalid"])
+def test_every_refusal_of_the_work_vms_ends_the_check_with_its_own_code(world: World, spool: Path, code: str) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         async def refuse(*_args: Any, **_kwargs: Any) -> Any:
-            raise OperationFailed("params_invalid", message="x")
+            raise OperationFailed(code, message="x")
 
         area.workvms.obtain = refuse  # type: ignore[method-assign]
         return await _ended(area, (await area.handle("check", request()))["check_id"])
 
-    assert _run(world, body, spool=spool)["reason"] == "workvm_unavailable"
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"]) == ("error", code)
+    assert any(line.startswith("runner.ci vm_refused ") and line.endswith(f" code={code}") for line in world.logs)
+
+
+def test_a_task_volume_that_did_not_open_ends_the_check_volume_failed(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        world.helper_fail["crypt"] = ShellResult(1, b"", False)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"], found["workvm_id"]) == ("error", "volume_failed", None)
+
+
+async def _no_boundary(world: World, _area: Area) -> None:
+    world.boundary = False  # the network boundary does not hold: no work VM may start (`NO_BOUNDARY`)
+
+
+async def _start_fails(world: World, _area: Area) -> None:
+    world.fail.add("start")  # Lima's start fails (`upstream_error`, HOT-42)
+
+
+async def _session_leaves(_world: World, area: Area) -> None:
+    area.workvms.deps.moves.leaving[PR_SESSION] = PR_TASK  # the owner's session leaves the device (ADR-631)
+
+
+async def _volume_fails(world: World, _area: Area) -> None:
+    world.helper_fail["crypt"] = ShellResult(1, b"", False)  # the task volume does not open
+
+
+async def _no_slot(_world: World, area: Area) -> None:
+    # the one slot is held by a test run's VM (it never gives way) and the queue time is 0 s
+    await area.workvms.obtain(bearer(Owner(ORG, WG, PR_TASK, PR_SESSION), START), scope="run", cpus=4)
+
+
+async def _job_unknown(world: World, _area: Area) -> None:
+    world.helper_fail["wait"] = ShellResult(1, b"", False)  # the VM no longer answers for the job
+
+
+async def _transfer_fails(world: World, _area: Area) -> None:
+    world.browser.upload_result = ShellResult(2, b"", False)  # the head archive does not go in
+
+
+async def _start_job_fails(world: World, _area: Area) -> None:
+    world.helper_fail["start"] = ShellResult(1, b"", False)  # the command's job does not start
+
+
+PRODUCERS: dict[str, Callable[[World, Area], Awaitable[None]]] = {
+    "workvm_unavailable": _no_boundary,
+    "upstream_error": _start_fails,
+    "device_short": _session_leaves,
+    "volume_failed": _volume_fails,
+    "timeout": _no_slot,
+    "vm_lost": _job_unknown,
+    "transfer_failed": _transfer_fails,
+    "start_failed": _start_job_fails,
+}
+"""How the area really ends a check with each reason of the hub's retry schedule; `runner_restarted` is the
+controller's (`test_again.py`, the runner answers `not_found`)."""
+
+
+def test_a_reason_the_contract_allows_is_handed_on() -> None:
+    """Review 1 round 5 of #1061: the area checks a reason with exactly the contract's pattern - a digit is allowed, so
+    a schedule with a reason like `http_502` is handed on, not dropped whole."""
+    found = schedule_of({**HUB_SCHEDULE, "reasons": ["vm_lost", "http_502"]})
+    assert found is not None
+    assert found["reasons"] == ["vm_lost", "http_502"]
+
+
+def test_every_reason_of_the_hubs_schedule_has_a_producer() -> None:
+    """A reason no producer writes would be dead weight on the hub's list (Review 1 of #1061)."""
+    assert {*PRODUCERS, "runner_restarted"} == set(ci_retry.REASONS)
+
+
+@pytest.mark.parametrize("reason", sorted(PRODUCERS))
+def test_the_area_ends_a_check_with_each_reason_of_the_hubs_schedule(world: World, spool: Path, reason: str) -> None:
+    if reason == "timeout":
+        world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=0)
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        await PRODUCERS[reason](world, area)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool, lost_s=0.0)
+    assert (found["state"], found["reason"]) == ("error", reason)
+
+
+def test_the_cause_of_a_refusal_is_never_its_operation_error() -> None:
+    plain = OperationFailed("workvm_unavailable", message="x")
+    assert (plain.code, plain.cause) == ("workvm_unavailable", None)
+    caused = OperationFailed("workvm_unavailable", message="x", cause="volume_failed")
+    assert (caused.code, caused.cause, str(caused)) == ("workvm_unavailable", "volume_failed", "workvm_unavailable")
 
 
 def test_a_check_waiting_for_its_vm_is_cancelled_without_a_vm(world: World, spool: Path) -> None:
@@ -941,13 +1159,25 @@ def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None
             request(cwd="/abs"),
             request(cwd="a/../b"),
             request(cwd="bad dir"),
-            request(size="huge"),
             request(timeout_seconds=5),
             request(timeout_seconds=True),
         ]
         for bad in bad_requests:
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("check", bad)
+        unsized = {key: value for key, value in check().items() if key != "cpus"}
+        for bad_check in (
+            unsized,
+            {**unsized, "cpus": 0},
+            {**unsized, "cpus": 13},
+            {**unsized, "cpus": None},
+            {**unsized, "cpus": True},
+            {**unsized, "size": "huge"},  # an older controller's size: only its three names are read as cores
+            {**unsized, "size": None},
+            {**unsized, "cpus": 4, "size": "standard"},  # both: which one counts would be a guess
+        ):
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("check", {**request(), "check": bad_check})
         for bad_id in ({"check_id": "nope"}, {"check_id": 5}):
             with pytest.raises(LinkRefused, match="request_invalid"):
                 await area.handle("result", bad_id)
@@ -964,6 +1194,42 @@ def test_requests_that_do_not_fit_are_refused(world: World, spool: Path) -> None
     _run(world, body, spool=spool)
 
 
+@pytest.mark.parametrize("cpus", SIZES)
+def test_every_one_of_the_twelve_sizes_is_taken_by_the_area(cpus: int) -> None:
+    """A VM size is the number of CPU cores (owner rule of 2026-12-14): every size of the catalogue is taken."""
+    assert cpus_in({"cpus": cpus}) == cpus
+    assert spec_of(check(cpus=cpus)).cpus == cpus
+    assert memory_mib(cpus) == vm_size.catalogue()[cpus][1]  # the catalogue's RAM, never a number of the CI
+
+
+def test_the_area_takes_the_sizes_of_its_device_class() -> None:
+    """ADR-1085 D15: 12 cores only on M6, 16 only on M5; the RAM of the class's table."""
+    assert cpus_in({"cpus": 16}, vm_size.M5) == 16
+    assert memory_mib(16, vm_size.M5) == 49152
+    for body, vm_class in (({"cpus": 12}, vm_size.M5), ({"cpus": 16}, vm_size.M6)):
+        with pytest.raises(LinkRefused, match="vm_size_invalid"):
+            cpus_in(body, vm_class)
+
+
+@pytest.mark.parametrize(
+    ("name", "vm_class", "cpus"),
+    [("standard", "M6", 4), ("large", "M6", 8), ("xlarge", "M6", 12), ("xlarge", "M5", 16)],
+)
+def test_the_size_of_an_earlier_controller_is_read_as_cores(name: str, vm_class: str, cpus: int) -> None:
+    """D4, D10: a controller not updated yet, or a check of `.agent/ci.json` that still names a former size during the
+    transition, names `size`: its three names are read by the `legacy_names` of the device's class, so the device keeps
+    running."""
+    unsized = {key: value for key, value in check().items() if key != "cpus"}
+    assert spec_of({**unsized, "size": name}, vm_class).cpus == cpus
+    assert cpus_in({"size": name}, vm_class) == cpus
+
+
+@pytest.mark.parametrize("body", [{}, {"cpus": 0}, {"cpus": 13}, {"cpus": None}, {"size": "huge"}, {"size": 4}])
+def test_cores_out_of_range_are_refused_vm_size_invalid(body: dict[str, Any]) -> None:
+    with pytest.raises(LinkRefused, match="vm_size_invalid"):
+        cpus_in(body)
+
+
 def test_without_a_spool_the_device_runs_no_checks(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         with pytest.raises(LinkRefused, match="checks_unavailable"):
@@ -974,7 +1240,7 @@ def test_without_a_spool_the_device_runs_no_checks(world: World) -> None:
 
 def test_a_work_vm_is_no_ci_vm(world: World) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
-        await area.workvms.obtain(bearer(PR_OWNER, START), scope="session", size="standard")
+        await area.workvms.obtain(bearer(PR_OWNER, START), scope="session", cpus=4)
         assert (await area.handle("vms", {}))["vms"] == []
 
     _run(world, body)
@@ -1123,7 +1389,7 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         "basis": None,
         "reason": "pull_request_not_from_agent",
         "result": None,
-        "size": None,
+        "cpus": None,
         "duration_ms": None,
         "workvm_id": None,
     }
@@ -1142,10 +1408,23 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
             }
         ]
         # JOB-TIMELINE: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
-        ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "job_id": "j-0123456789ab"}
+        ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "cpus": 8, "job_id": "j-0123456789ab"}
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": ended})
         assert audits[-1]["detail"] == ended
+        # a controller of an earlier version names the size: the hub gets its cores (D4), never the name
+        older = {key: value for key, value in ended.items() if key != "cpus"} | {"size": "large"}
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": older})
+        assert audits[-1]["detail"] == ended
+        unsized = {key: value for key, value in detail.items() if key != "cpus"}
+        await area.handle(
+            "audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": unsized | {"size": None}}
+        )
+        assert audits[-1]["detail"] == detail
+        for wrong in ({**ended, "cpus": 13}, {**ended, "cpus": "8"}, unsized | {"size": "huge"}):
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": wrong})
         for bad in (
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "size": "large"}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": "tr-0123456789ab"}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": 5}},
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
@@ -1386,7 +1665,7 @@ def build_request(key: str | None = None, **changes: Any) -> dict[str, Any]:
         "repo": REPO,
         "branch": "develop",
         "sha": SHA,
-        "size": "large",
+        "cpus": 8,
         "timeout_seconds": 1800,
         "max_bytes": 1024**2,
     }
@@ -1535,7 +1814,6 @@ def test_a_build_cancelled_while_its_archive_is_copied_leaves_no_file(world: Wor
         build_request(branch=5),
         build_request(sha="a" * 64),
         build_request(sha=None),
-        build_request(size="huge"),
         build_request(timeout_seconds=True),
         build_request(timeout_seconds="60"),
         build_request(timeout_seconds=59),
@@ -1553,6 +1831,19 @@ def test_a_build_request_that_does_not_fit_is_refused(world: World, spool: Path,
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
         with pytest.raises(LinkRefused, match="request_invalid"):
             await area.handle("build", bad)
+        assert area.checks == {}
+
+    _run(world, body, spool=spool, images=images)
+
+
+@pytest.mark.parametrize("cpus", [None, 0, 13, True, "8"])
+def test_a_build_without_its_cores_is_refused_vm_size_invalid(
+    world: World, spool: Path, images: Path, cpus: object
+) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> None:
+        for bad in (build_request(cpus=cpus), build_request(size="large")):  # `size` next to `cpus`: refused as well
+            with pytest.raises(LinkRefused, match="vm_size_invalid"):
+                await area.handle("build", bad)
         assert area.checks == {}
 
     _run(world, body, spool=spool, images=images)

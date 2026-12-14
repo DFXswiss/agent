@@ -3,7 +3,7 @@
 // resources and, once stopped or deleted, its runtime in h/min/s. A body that does not follow the contract is a
 // neutral row with a code, never content.
 import type { TimelineItem } from '../../core/chat/timeline';
-import { formatRuntime, parseWorkvmState, type WorkvmState } from '../../core/chat/workvm';
+import { formatRuntime, parseWorkvmState, sizeText, type WorkvmState } from '../../core/chat/workvm';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
@@ -44,7 +44,7 @@ function State({ item }: ChatItemProps) {
       </span>
       <span data-testid="chat.workvm.state.resources">
         {t('workvm.state.resources', {
-          size: t(`workvm.state.size.${vm.size}`),
+          size: t(sizeText(vm).key, sizeText(vm).values),
           cpus: vm.cpus,
           memory: gib.format(vm.memory_mib / 1024),
           disk: vm.disk_gib,

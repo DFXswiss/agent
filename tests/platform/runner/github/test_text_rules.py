@@ -63,7 +63,23 @@ REPORT_PAYLOAD = {
 def test_the_rule_of_this_repository_is_read_from_its_contributing_md() -> None:
     text = (ROOT / "CONTRIBUTING.md").read_text("utf-8")
     # the owner's decision of 2026-12-14: the title prefix and the sections are required here (ADR-702 amendment)
-    assert repo_rule(text, "here") == Rule(en=4, de=4, labels=True, source="here", title_prefix=True, sections=True)
+    # and every line of the pull request template (ADR-702 second amendment of 2026-12-14)
+    lines = (
+        (
+            "Production impact",
+            (
+                "Running processes",
+                "Customers and partners",
+                "Data changes",
+                "Deploy concerns",
+                "Who has to act after the merge",
+            ),
+        ),
+        ("Depends on", ("Companion PRs", "PRs touching the same files or functions", "Merge order")),
+    )
+    assert repo_rule(text, "here") == Rule(
+        en=4, de=4, labels=True, source="here", title_prefix=True, sections=True, lines=lines
+    )
 
 
 @pytest.mark.parametrize(
@@ -529,6 +545,10 @@ def test_the_refusal_names_every_code_once_in_order_in_printable_ascii() -> None
         "section_repeated",
         "section_too_long",
         "section_missing",
+        "section_line_missing",
+        "section_line_repeated",
+        "section_line_empty",
+        "section_line_none_reason",
         "docs_only_impact",
         "title_prefix",
         "review_mixed",

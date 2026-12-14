@@ -19,6 +19,7 @@ import { type Capacity, isCapacity } from '../org/devices';
 import { withNameHint } from '../org/name-hint';
 import type { TasksContext } from './pull';
 import { upgradeOf, type VmUpgrade } from './vmswitch';
+import { checkVmSize } from '../vmsize';
 
 /** A chosen device and optionally one of its VMs (`null` VM = any VM of the device). */
 export interface Placement {
@@ -59,6 +60,9 @@ export interface WorkgroupDevices {
   readonly effective: Placement | null;
   readonly stale: boolean;
   readonly vmPerTask: boolean;
+  /** The cores of the workgroup's session VM (`session_vm_cpus`, ADR-1085 D5) as the hub sends them; null from an
+   *  older hub or for a malformed value. */
+  readonly sessionVmCpus: number | null;
 }
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -111,6 +115,7 @@ export async function loadWorkgroupDevices(
     effective: placementOf(body.effective_placement),
     stale: body.default_stale === true,
     vmPerTask: body.vm_per_task === true,
+    sessionVmCpus: count(body.session_vm_cpus) && body.session_vm_cpus > 0 ? body.session_vm_cpus : null,
   };
 }
 
@@ -121,14 +126,22 @@ export const placementBody = (placement: Placement | null) => ({
 });
 
 /** `PUT /v1/workgroups/{wg}/placement` with no device (the only form the hub accepts, rule E-78; it clears a default
- * stored before); returns the stored default. `vmPerTask` (ADR-112) is sent only when given. */
+ * stored before); returns the stored default. `vmPerTask` (ADR-112) and `sessionVmCpus` (ADR-1085 D5, admins of the
+ * organization; a size off the list is refused `vm_size_invalid` before anything is sent) are sent only when given. */
 export async function setWorkgroupPlacement(
   context: Pick<TasksContext, 'client'>,
   wg: string,
   vmPerTask?: boolean,
+  sessionVmCpus?: number,
 ): Promise<Placement | null> {
+  let size: Record<string, number> = {};
+  if (sessionVmCpus !== undefined) {
+    const checked = checkVmSize(sessionVmCpus);
+    if (!checked.ok) throw new HubError(checked.code, 400);
+    size = { session_vm_cpus: checked.cpus };
+  }
   const answer = await context.client.request('PUT', `/v1/workgroups/${encodeURIComponent(wg)}/placement`, {
-    body: { ...placementBody(null), ...(vmPerTask === undefined ? {} : { vm_per_task: vmPerTask }) },
+    body: { ...placementBody(null), ...(vmPerTask === undefined ? {} : { vm_per_task: vmPerTask }), ...size },
   });
   if (!isRecord(answer) || !Object.hasOwn(answer, 'placement')) throw new HubError('unavailable', 200);
   return placementOf(answer.placement);

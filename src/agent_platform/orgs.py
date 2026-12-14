@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from urllib.parse import urlencode
 
+from agent_platform import vmsize
 from agent_platform.account import Account, Names, check_package_head, needs_platform, unverified
 from agent_platform.batch import Built, build_batch, make_wrap
 from agent_platform.deviceretire import retired_devices
@@ -280,14 +281,28 @@ def invite_states(account: Account, org: str, state: OrgState, names: Names | No
 # --- org create ---
 
 
-def org_create(account: Account, name: str, given_display_name: str | None) -> dict[str, Any]:
-    return genesis(account, display_name(name), own_display_name(account, given_display_name))
+def org_create(
+    account: Account, name: str, given_display_name: str | None, session_vm_cpus: object = None
+) -> dict[str, Any]:
+    """`org create`: `session_vm_cpus` (the size of the default workgroup's session VM, ADR-1085 D5) is required; it is
+    checked before anything is built (`vm_size_invalid`)."""
+    cpus = vmsize.cpus_of(session_vm_cpus)
+    return genesis(account, display_name(name), own_display_name(account, given_display_name), session_vm_cpus=cpus)
 
 
-def genesis(account: Account, org_name: str, member_name: str, platform_invite: str | None = None) -> dict[str, Any]:
+def genesis(
+    account: Account,
+    org_name: str,
+    member_name: str,
+    platform_invite: str | None = None,
+    *,
+    session_vm_cpus: int = vmsize.SESSION_DEFAULT,
+) -> dict[str, Any]:
     """A new organization with this user as its founder; with `platform_invite` the private organization of a
     registration through that platform invitation (04-crypto.md section 5.3). The default workgroup is named like the
-    organization."""
+    organization; its session VM has `session_vm_cpus` cores (ADR-1085 D5: `org create` names them; a registration
+    of an agent alone, which no person fills in, takes `vmsize.SESSION_DEFAULT`, the value the web form shows
+    first)."""
     org, wg = uuid7(), uuid7()
     first = {"type": "genesis", "subject": account.user_id, "pub": account.user_pub, "default_wg": wg}
     built = build_batch(
@@ -308,14 +323,14 @@ def genesis(account: Account, org_name: str, member_name: str, platform_invite: 
             account, org, key, "member.profile", {"display_name": member_name}, epoch=1, lh=0, ref=account.user_id
         ),
     ]
-    body = {"genesis": built.entries[0], "wraps": built.wraps, "events": events}
+    body = {"genesis": built.entries[0], "wraps": built.wraps, "events": events, "session_vm_cpus": session_vm_cpus}
     if platform_invite is not None:
         body["platform_invite_id"] = platform_invite
     answer = account.call("POST", "/v1/orgs", body)
     if answer.get("org_id") != org or answer.get("default_wg") != wg:
         raise unverified("response_invalid")
     account.remember(org, built.log)
-    return {"org_id": org, "default_wg": wg, "name": org_name}
+    return {"org_id": org, "default_wg": wg, "name": org_name, "session_vm_cpus": session_vm_cpus}
 
 
 # --- invitations ---
@@ -676,7 +691,11 @@ def _append(
     events_of: Callable[[Built], list[dict[str, object]]] | None = None,
     *,
     held_only: bool = False,
+    extra: dict[str, object] | None = None,
 ) -> Built:
+    """Append `fields` (and the events of `events_of`) to the org's log; `extra` are further top-level fields of the
+    request (`session_vm_cpus` with a `wg_create`, ADR-1085 D5)."""
+
     def attempt() -> Built:
         log = account.org_log(org)
         if not log.state.is_admin(account.user_id):
@@ -699,7 +718,7 @@ def _append(
         except CryptoError as error:
             raise crypto_refusal(error) from None
         events = [] if events_of is None else events_of(built)
-        answer = account.call("POST", f"/v1/orgs/{segment(org)}/log", built.body(events))
+        answer = account.call("POST", f"/v1/orgs/{segment(org)}/log", {**built.body(events), **(extra or {})})
         require_head(answer, built.log)
         account.remember(org, built.log)
         return built
@@ -707,7 +726,10 @@ def _append(
     return with_retry(account, org, attempt)
 
 
-def wg_create(account: Account, org: str, name: str) -> dict[str, Any]:
+def wg_create(account: Account, org: str, name: str, session_vm_cpus: object = None) -> dict[str, Any]:
+    """`wg create`: `session_vm_cpus` (the size of the workgroup's session VM, ADR-1085 D5) is required and checked
+    before anything is built (`vm_size_invalid`)."""
+    cpus = vmsize.cpus_of(session_vm_cpus)
     wg_name = display_name(name)
     wg = uuid7()
 
@@ -720,8 +742,9 @@ def wg_create(account: Account, org: str, name: str) -> dict[str, Any]:
         lh = built.log.head.seq
         return [profile_event(account, org, key, "wg.profile", {"name": wg_name}, epoch=epoch, lh=lh, wg=wg)]
 
-    built = _append(account, org, [{"type": "wg_create", "wg": wg, "epoch": 1}], events_of=events)
-    return {"org_id": org, "wg_id": wg, "name": wg_name, "seq": built.log.head.seq}
+    fields: list[dict[str, object]] = [{"type": "wg_create", "wg": wg, "epoch": 1}]
+    built = _append(account, org, fields, events_of=events, extra={"session_vm_cpus": cpus})
+    return {"org_id": org, "wg_id": wg, "name": wg_name, "seq": built.log.head.seq, "session_vm_cpus": cpus}
 
 
 def find_org(account: Account, wg: str) -> str:
@@ -867,16 +890,22 @@ def _shown_placement(answer: dict[str, Any], name: str = "placement") -> dict[st
     return None if placement is None else {"device_id": placement.get("device_id"), "vm_id": placement.get("vm_id")}
 
 
-def wg_placement(account: Account, wg: str, auto: bool, *, vm_per_task: bool | None = None) -> dict[str, Any]:
+def wg_placement(
+    account: Account, wg: str, auto: bool, *, vm_per_task: bool | None = None, session_vm_cpus: object = None
+) -> dict[str, Any]:
     """The workgroup's placement: shown without options; `--auto` clears a default device stored before rule E-78
     (the hub never applies one any more and refuses a new one, `placement_forbidden`); `--vm-per-task on|off` marks a
     test workgroup whose every task runs in a fresh VM of its own (ADR-112), which clears such a default as well.
     Printed with the hub's `effective_placement` (always null now) and `default_stale` (KONZEPT E-58: the hub
-    decides)."""
+    decides). `--session-vm-cpus N` changes the size of the workgroup's session VM (ADR-1085 D5, admins of the
+    organization; one of the sizes on offer, else `vm_size_invalid` before anything is sent); `session_vm_cpus` shows
+    the hub's value, null from an older hub."""
     if not is_uuid7(wg):
         raise PlatformError("invalid_argument")
     target = f"/v1/workgroups/{segment(wg)}/placement"
-    extra = {} if vm_per_task is None else {"vm_per_task": vm_per_task}
+    extra: dict[str, object] = {} if vm_per_task is None else {"vm_per_task": vm_per_task}
+    if session_vm_cpus is not None:
+        extra["session_vm_cpus"] = vmsize.cpus_of(session_vm_cpus)
     if not auto and not extra:
         answer = account.call("GET", target)
     else:
@@ -887,6 +916,7 @@ def wg_placement(account: Account, wg: str, auto: bool, *, vm_per_task: bool | N
         "effective_placement": _shown_placement(answer, "effective_placement"),
         "default_stale": answer.get("default_stale") is True,
         "vm_per_task": answer.get("vm_per_task") is True,
+        "session_vm_cpus": answer.get("session_vm_cpus") if type(answer.get("session_vm_cpus")) is int else None,
     }
 
 
