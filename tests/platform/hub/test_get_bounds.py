@@ -211,6 +211,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/costs": "capped:10000",
     # ADR-1010: 50 tasks a page (PAGE_MAX, after `before`), at most 1000 models (MODELS_MAX)
     "/v1/orgs/{org}/costs/people/{user}": "capped:1000",
+    # ADR-1012: the organization's task handling, its four values
+    "/v1/orgs/{org}/task-handling": ONE,
     "/v1/orgs/{org}/devices": "paged",
     "/v1/orgs/{org}/invites": "paged",
     "/v1/orgs/{org}/log": "paged",

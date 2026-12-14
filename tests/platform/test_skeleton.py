@@ -48,6 +48,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "failover",
         "github",
         "github_budgets",
+        "handling",
         "handover",
         "health",
         "hostbridge",
@@ -97,6 +98,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "whiteboards",
         "workflows",
         "workgroups",
+        "workitems",
         "wraps",
     ],
     agent_runner: [

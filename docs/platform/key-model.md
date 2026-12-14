@@ -1318,6 +1318,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-82](KONZEPT.md#e-82)
+  - Bearing on the key model: Whoever creates a task chooses how it is handled - to-do only, one session or an orchestrator session - and the models of the roles are a setting of the organization ([ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md)): metadata the hub stores in clear.
+    The orchestrator session's restriction is a rights profile, no key.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

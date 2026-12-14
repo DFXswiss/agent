@@ -185,9 +185,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # much", the full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device
     # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e); the repository
     # overview (ADR-1035): its landing page, every repository, the watched list and one repository; cost monitoring
-    # (ADR-1010, 06-web.md section 9.3): its six routes
-    assert len(SPA_ROUTES) == 64
+    # (ADR-1010, 06-web.md section 9.3): its six routes; the organization's task handling (ADR-1012, 06-web.md section
+    # 8.6)
+    assert len(SPA_ROUTES) == 65
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
+    assert "/o/{org}/settings/task-handling" in SPA_ROUTES
     assert {
         "/o/{org}/costs",
         "/o/{org}/costs/people",

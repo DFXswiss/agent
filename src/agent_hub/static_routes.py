@@ -79,6 +79,7 @@ SPA_ROUTES = (
     "/o/{org}/costs/tasks",
     "/o/{org}/costs/models",
     "/o/{org}/skills",
+    "/o/{org}/settings/task-handling",
     "/notifications",
     "/orchestrator",
     "/community",
