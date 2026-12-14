@@ -73,7 +73,7 @@ from pathlib import Path
 from typing import Any
 from xml.parsers.expat import ExpatError
 
-from agent_platform import sessions, tasks, terminal, windowfiles
+from agent_platform import sessions, tasks, terminal, weblinks, windowfiles
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
@@ -544,6 +544,7 @@ def window_new(account: Account, local: Local, wg: str | None, model: str | None
     _org, chosen = choose_workgroup(account, local, None, wg)
     title = TITLE.format(when=time.strftime("%Y-%m-%d %H:%M", time.localtime(local.now())))
     created = _create(account, local, chosen, title, model)
+    # also after a lost answer, when the task was looked up instead (`_create`): its window names its link
     return {**created, **window_open(account, local, str(created["task_id"]))}
 
 
@@ -598,14 +599,16 @@ def window_open(account: Account, local: Local, task: str, session: str | None =
     answer = tasks.task_answer(account, _task_id(task))
     if session is not None:
         named(account, task, session)  # one of the task's sessions, else refused before anything opens
+    # the task's page (`agent_platform.weblinks`), resolved before anything opens
+    link = {weblinks.FIELD: weblinks.task_url(account, weblinks.org_of(account, answer["task"]), task)}
     if not local.isatty():
         words = [local.program, "window", "open", task, *([] if session is None else ["--session", session])]
         # no terminal: a new Terminal window, or without the Terminal app (not a Mac) the command to run by hand
-        return {"task_id": task, **_in_terminal(local, shlex.join(words))}
+        return {"task_id": task, **link, **_in_terminal(local, shlex.join(words))}
     ssh = local.ssh()
     if ssh is None:
         raise PlatformError("ssh_missing")
-    return Window(account, local, task, ssh, uuid7(), session=session).run(answer)
+    return weblinks.beside(Window(account, local, task, ssh, uuid7(), session=session).run(answer), link)
 
 
 def named(account: Account, task: str, session: str) -> dict[str, Any]:
@@ -937,7 +940,7 @@ def window_log(account: Account, local: Local, task: str, rounds: int | None = N
             log.read()
         except KeyboardInterrupt:
             local.say(INTERRUPTED)
-    return {"task_id": task, "rounds": count, "next_after": log.after}
+    return {"task_id": task, "url": log.url, "rounds": count, "next_after": log.after}
 
 
 @dataclass
@@ -950,6 +953,8 @@ class Log:
     after: int = 0
     shown: str = ""
     view: View | None = None
+    url: str | None = None
+    """The link of the task's page, as the last read named it (`tasks.task_follow`, `agent_platform.weblinks`)."""
 
     def say(self, line: str, stamp: str = "") -> None:
         """Says the situation `line` when it is not the one said last."""
@@ -970,6 +975,7 @@ class Log:
             self.local.sleep(RETRY_S)
             return
         self.view = view
+        self.url = found["url"]
         for event in found["events"]:
             self.local.say(render(view, event))
         self.after = found["next_after"]

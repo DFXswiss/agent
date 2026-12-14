@@ -374,7 +374,10 @@ def test_cells_and_their_order() -> None:
     view["sort"] = {"column": "labels", "direction": "asc"}
     empty = [{**row, "task_id": A, "labels": []}, {**row, "task_id": B}]
     assert [item["task_id"] for item in taskviews.projected(empty, view, names)] == [B, A]
-    assert taskviews.projected(rows[:1], view, names) == [{"task_id": A, "number": 2, "title": "T"}]
+    assert taskviews.projected(rows[:1], view, names) == [{"task_id": A, "url": None, "number": 2, "title": "T"}]
+    # the link the dashboard row carries (`sessions.task_overview`) stays beside the task's ID
+    linked = [{**rows[0], "url": f"https://hub.example/o/{UNKNOWN}/t/{A}"}]
+    assert taskviews.projected(linked, view, names)[0]["url"] == f"https://hub.example/o/{UNKNOWN}/t/{A}"
     # codes in their order, not by their text
     view["sort"] = {"column": "urgency", "direction": "desc"}
     urgent = [{**row, "task_id": task, "urgency": code} for task, code in ((A, "low"), (B, "urgent"), (C, "normal"))]
@@ -537,6 +540,9 @@ def test_a_link_seen_from_either_task() -> None:
 class Hub:
     """An account whose hub answers from a table (`(method, path)` -> answer or error)."""
 
+    origin = "https://hub.example"
+    """The address the account signs in with: the origin of the tasks' links (`agent_platform.weblinks`)."""
+
     def __init__(self, answers: dict[tuple[str, str], Any]) -> None:
         self.answers = answers
         self.calls: list[tuple[str, str, object]] = []
@@ -555,7 +561,12 @@ def _missing() -> PlatformError:
 
 
 def _tasks(*tasks: str) -> dict[tuple[str, str], Any]:
-    return {("GET", f"/v1/tasks/{task}"): {"task": {"task_id": task, "wg_id": F1}} for task in tasks}
+    return {("GET", f"/v1/tasks/{task}"): {"task": {"task_id": task, "wg_id": F1, "org_id": UNKNOWN}} for task in tasks}
+
+
+def _url(task: str) -> str:
+    """The link of a task of `_tasks` (`agent_platform.weblinks`)."""
+    return f"https://hub.example/o/{UNKNOWN}/t/{task}"
 
 
 def test_a_link_between_two_organizations_is_refused_before_it_is_sent() -> None:
@@ -592,6 +603,8 @@ def test_links_on_an_older_hub_and_their_answers() -> None:
         "blocked-by",
         B,
     )
+    # the task's link and the other task's (`agent_platform.weblinks`)
+    assert (made["url"], made["link"]["other_url"]) == (_url(A), _url(B))
     sent = {"link_id": made["link"]["link_id"], "to_task_id": B, "kind": "blocks", "direction": "in"}
     assert new.calls[-1][2] == sent
     # a hub that does not know `direction` refuses it by its pointer: an older hub
@@ -715,6 +728,7 @@ def _join() -> taskhistory.Join:
     join.labels = {L1: {"name": "security", "color": None, "archived": False}}
     join.entries = []
     join.account = Hub({**_tasks(B), ("GET", f"/v1/tasks/{C}"): _missing()})  # type: ignore[assignment]
+    join.org = UNKNOWN
     join.reads = {}
     join.links_checked = True
     return join
@@ -784,10 +798,11 @@ def test_history_from_the_audit_rows() -> None:
         ("status", "todo", "completed"),
         ("person", "Ada", None),
         ("state", "open", "closed"),
-        ("link", None, {"link_id": C, "relation": "blocked-by", "task_id": B}),
-        ("link", {"link_id": C, "relation": "relates", "task_id": B}, None),
-        ("link", None, {"link_id": A, "relation": "relates", "task_id": "unreadable"}),
-        ("link", {"link_id": A, "relation": "relates", "task_id": "unreadable"}, None),
+        # the other task's link only when this user reads it (`agent_platform.weblinks`)
+        ("link", None, {"link_id": C, "relation": "blocked-by", "task_id": B, "url": _url(B)}),
+        ("link", {"link_id": C, "relation": "relates", "task_id": B, "url": _url(B)}, None),
+        ("link", None, {"link_id": A, "relation": "relates", "task_id": "unreadable", "url": None}),
+        ("link", {"link_id": A, "relation": "relates", "task_id": "unreadable", "url": None}, None),
         ("status", "completed", "todo"),
         ("state", "closed", "open"),
     ]
@@ -880,9 +895,9 @@ def test_the_history_asks_about_at_most_fifty_other_tasks() -> None:
     join.link_row("2026-12-01T10:01:00.000Z", {}, {"link_id": A, "kind": "relates", "other_task_id": C}, False)
     join.link_row("2026-12-01T10:02:00.000Z", {}, {"link_id": A, "kind": "relates", "other_task_id": 3}, False)
     assert [entry["new"] or entry["old"] for entry in join.sorted()] == [
-        {"link_id": A, "relation": "relates", "task_id": "unchecked"},
-        {"link_id": A, "relation": "relates", "task_id": "unreadable"},
-        {"link_id": A, "relation": "relates", "task_id": "unreadable"},
+        {"link_id": A, "relation": "relates", "task_id": "unchecked", "url": None},
+        {"link_id": A, "relation": "relates", "task_id": "unreadable", "url": None},
+        {"link_id": A, "relation": "relates", "task_id": "unreadable", "url": None},
     ]
 
 

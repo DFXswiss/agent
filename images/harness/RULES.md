@@ -194,6 +194,17 @@ Release it with type
 It is then erased completely before another task gets it: bring what you need into your workspace, and keep what
 must survive in a repository (committed and pushed), in your answer or in the task.
 
+Where the platform books Macs per workgroup (the answer of `mac.request` names `scope` `workgroup`), the Mac is the
+workgroup's booking, not yours: it is booked for at least 24 hours (Apple's macOS licence allows no shorter lease) and
+charged for at least 24 hours to the organization, however briefly you use it.
+Your `mac.request` takes the workgroup's booked Mac for you at once, also from another agent of the workgroup, without
+a new booking; the other agent's running jobs end, and its files stay on the Mac, as yours stay for the next agent.
+`mac.release` gives it back to the workgroup; it neither ends the booking nor erases the Mac.
+The booking ends at its end time or when a member of the workgroup ends it after the 24 hours; only then is the Mac
+erased.
+A `mac.request` refused with `workvm_unavailable` while your workgroup holds a Mac means the Mac is steered by another
+device than your session's: tell the person.
+
 ## The platform browser
 
 For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page on the
@@ -395,7 +406,9 @@ Operation types and parameter examples:
   identity's commits are signed; prefer such an identity.
   Never write co-author, sign-off or committer lines into a commit message yourself:
   `{"type": "github.list_identities", "params": {}}`
-- `github.merge_base` – bring a pull request up to date with its base: merges the base into the pull request's branch
+- `github.merge_base` – take the base into a pull request when GitHub reports a conflict, the platform names a
+  migration your branch must change, or the owner orders it (never only because the base moved; every merge is a new
+  head to review): merges the base into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`; `discard: true` replaces them on purpose).
@@ -760,6 +773,16 @@ A new head needs a new Review 1 comment before its next full run.
   set a label to start a heavy suite, and never start one yourself: start it by hand, or post the platform command,
   only when a person asks you to.
 - A pull request that changes only markdown files runs no suite at all.
+- A later head that only merged the base or only changed Markdown since the last reviewed head gets one reduced review,
+  not two full runs (`docs/a38.md` of DFXswiss/agent, "Reduced review of a later head").
+  In a clone of the head from `github.bundle` (with the base and the last reviewed head), run `agent a38 review-scope
+  --repo <clone> --reviewed <head of the last Review 2> --head <head> --base-sha <base> --pr <n> --prompt <file>`.
+  When it prints the class `merge` or `markdown`, start one review subagent with the text of that file as its prompt
+  and post its defect-free result as the Review 1 comment of the head; the earlier Review 2 stays valid, and the guard
+  decides that from the commits.
+  For the class `full`, run Review 1 and Review 2 in full as before.
+  With the working mode `auto_merge`, also run Review 2 in full on a `merge` head: auto-merge still asks for a
+  Review 2 that names the head itself.
 
 ## A task that changes a repository
 

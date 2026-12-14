@@ -37,6 +37,9 @@ SPEC: dict[str, Any] = {
 class _Hub:
     """An account whose hub answers what the test scripted: `(method, path)` -> an answer, or an error to raise."""
 
+    origin = "https://hub.example"
+    """The address the account signs in with: the origin of the tasks' links (`agent_platform.weblinks`)."""
+
     def __init__(self, answers: dict[tuple[str, str], Any]) -> None:
         self.answers = answers
         self.calls: list[tuple[str, str, Any]] = []
@@ -361,6 +364,11 @@ def test_the_moves_and_the_moved_task_must_be_the_tasks(sealed: list[Any], monke
     moved = workflows.task_move(hub, TASK, REVIEW, RESOLUTION)
     assert hub.calls[-1] == ("PUT", f"/v1/tasks/{TASK}/fields", {"status_id": REVIEW, "resolution_id": RESOLUTION})
     assert (moved["status_id"], moved["status_name"], moved["resolution_id"]) == (REVIEW, None, None)
+    # the moved task and the task of its moves with the link of its page (`agent_platform.weblinks`)
+    url = f"https://hub.example/o/{ORG}/t/{TASK}"
+    assert list(moved)[:2] == ["task_id", "url"]
+    assert moved["url"] == url
+    assert workflows.task_transitions(Hub({moves: built_in}), TASK)["url"] == url
 
 
 class _Keys:
@@ -583,6 +591,8 @@ def _mutated(random: Random, value: Any) -> Any:
 
 class _AnyHub:
     """A hub that answers every request with its valid answer or, by chance, with that answer changed at one place."""
+
+    origin = "https://hub.example"
 
     def __init__(self, random: Random) -> None:
         self.random = random

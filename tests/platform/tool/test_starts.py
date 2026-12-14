@@ -86,7 +86,9 @@ def test_starts_prints_the_tree_from_one_read(tool: Tool, hub: HubFake, account:
         "number": hub.tasks[first]["task"]["number"],
         "pinned": False,
         "title": None,
+        "url": f"{hub.origin}/o/{world.org}/t/{first}",  # the task's page (`agent_platform.weblinks`)
     }
+    assert shown["url"] is None  # the tree of the whole organization names no one task
     assert nodes[main]["title"] == "Review the login flow"
     assert nodes[other]["title"] == "Draft the release notes"
     assert nodes[great]["model"] is None
@@ -121,6 +123,7 @@ def test_pin_orders_the_tasks_and_is_kept_at_the_hub(tool: Tool, hub: HubFake, a
     code, pinned = tool.run("task", "pin", "--task", older)
     assert code == 0, pinned
     assert pinned["task_id"] == older
+    assert pinned["url"] == f"{hub.origin}/o/{world.org}/t/{older}"
     assert pinned["pinned"] is True
     assert isinstance(pinned["pinned_at"], str)
     assert order() == [None, older, newer]

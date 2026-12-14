@@ -254,6 +254,8 @@ def test_adopt_on_the_workgroup_board(tool: Tool, hub: HubFake, account: User) -
     assert code == 0, adopted
     assert (adopted["level"], adopted["org_id"], adopted["wg_id"], adopted["task_id"]) == ("workgroup", org, wg, None)
     assert adopted["analysis_task_id"] == task
+    # the analysis task's page (`agent_platform.weblinks`); the board of a workgroup names no task
+    assert (adopted["analysis_url"], adopted["url"]) == (f"{hub.origin}/o/{org}/t/{task}", None)
     assert all(adopted[key] for key in ("entry_id", "event_id", "output_event_id"))
     assert "notice" not in adopted
     assert extra(hub).entries[adopted["entry_id"]]["notify"] is False
