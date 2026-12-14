@@ -80,6 +80,35 @@ describe('event reader', () => {
     expect(org.map((e) => [e.status, e.code])).toEqual([['unverifiable', 'header_invalid']]);
   });
 
+  it('keeps an event it holds settled when a second pull brings it again, and reads a held pending one again', async () => {
+    await runner.trigger('login', hub.world.org);
+    await runner.trigger('wraps', hub.world.org);
+    const first = await prompt('kept');
+    await reader.ingest(hub.world.org, hub.world.defaultWg, [stored(1, first)]);
+    expect(summary()).toEqual([[1, 'verified', null]]);
+    const kept = entries()[0]!;
+    // another page that reads the same kinds brings it again: it is never pending meanwhile, and stays the same entry
+    const seen: string[] = [];
+    const stop = store.subscribe(() => seen.push(entries()[0]!.status));
+    await reader.ingest(hub.world.org, hub.world.defaultWg, [stored(1, first), stored(2, await prompt('new'))]);
+    stop();
+    expect(seen).not.toContain('pending');
+    expect(entries()[0]).toBe(kept);
+    expect(summary()).toEqual([
+      [1, 'verified', null],
+      [2, 'verified', null],
+    ]);
+    // a held unverifiable entry stays as it is, too; another event delivered at a held position is read (and refused)
+    await reader.ingest(hub.world.org, hub.world.defaultWg, [stored(3, first)]);
+    const refused = entries()[2]!;
+    expect(refused.code).toBe('event_conflict');
+    await reader.ingest(hub.world.org, hub.world.defaultWg, [stored(3, first)]);
+    expect(entries()[2]).toBe(refused);
+    const second = entries()[1]!;
+    await reader.ingest(hub.world.org, hub.world.defaultWg, [stored(2, await prompt('other'))]);
+    expect(entries()[1]).not.toBe(second);
+  });
+
   it('does not block the org when the log refresh fails; the event stays pending', async () => {
     await runner.trigger('login', hub.world.org);
     await hub.world.admitUser(alice, bob);

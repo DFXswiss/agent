@@ -39,6 +39,7 @@
     "mode_needs",
     "device_short",
     "host_offline",
-    "label_forbidden"
+    "label_forbidden",
+    "vm_size_invalid"
   ]
 }

@@ -47,7 +47,8 @@ is usable again; subscriptions of one rank and the order by name are the client'
 **Preview** (`preview`, ADR-091 section 3d): per line (category and provider) its value from now to 7 days later if
 nothing more is used (`outlook`: a value changes only at the latest resets of the counted windows and the releases,
 `changes`), when it reaches 50, 75 and 100 % (`milestones`) and the subscriptions that do not recover without an
-action (`held`: refused by the provider, or not usable without any known end), which leave the line just after now
+action (`held`: refused by the provider, or not usable without any known end; per reason their number and their keys),
+which leave the line just after now
 (2026-12-12: the line stayed at about 92 % because they counted 0 % for ever). With `ahead` (seconds, only with a
 span) the same preview as long as the chart's range comes as `ahead` (2026-12-04: "Wenn ich 24 Stunden auswähle, will
 ich 24 Stunden links, 24 Stunden rechts."): the page draws it after the course, "now" in the middle of the axis; the
@@ -60,6 +61,11 @@ bisection, `measured`; `course_charts` computes both variants from one lookup pe
 where its sample or one of its `thresholds` changes), null for a step in which no subscription of the line was measured
 in the step or at most `STALE_MS` before its end and for a step that starts after now. The route reads in its
 transaction (`read`) and computes afterwards (`compute`).
+
+**Requests** (`owner_requests`, once for both variants and in every answer, also one with `variant`): the keys of the
+subscriptions that ask the caller to act (`owner_keys`) and their number, the figure "Action needed" of the page and
+its list "Waiting for your login or check"; the tile "Needs a decision" counts by the same rule (`owner_requests`),
+without the keys of the sealed names, so there a token file is never taken for the record of its name.
 
 Every figure comes twice: `general` and `fable` (the switch "Fable" of the page, ADR-091 section 3a: on, only what is
 left for Fable counts). With `variant` (SUB-VARIANT) only the one asked for is computed and the other one is null: the
@@ -249,11 +255,18 @@ class Row:
     window is the file's fullest, also when the file names none)."""
     blocked: bool = False
     """The provider refused it (`401`/`403`: a `blocked` limit of `agent_hub.models.limits`, a token file in the state
-    `blocked`): it is usable again only after a new login or reading, never by a reset - the preview names it apart
-    (`HELD_BLOCKED`)."""
+    `blocked`): it is usable again only after a new login, a reading of a token file or - for a record whose block is
+    not confirmed - when its current version is shown to work after the block (a reading or an answered request,
+    `limits.read`, `limits.worked`), never by a reset - the preview names it apart (`HELD_BLOCKED`)."""
     deferred_until: int | None = None
     """The end of the hub's deferral of a token file in the state `deferred` (its `until`), also on a record that takes
     the file's reading: the preview counts it from then on (`outlook`); None otherwise."""
+    asks: bool = False
+    """It asks the caller to act (`owner_keys`): an own record the hub verifies whose need names a blocker
+    (`store.need_of`: a login or the provider's check for humans, also the login a record the provider refuses needs;
+    one the platform logs in itself has none), or a token file that cannot be read (its operator logs it in on the
+    device). A record that takes a token file's reading keeps its own; a subscription of another owner never asks
+    the caller."""
 
 
 def _order(window: Window) -> tuple[int, str]:
@@ -322,6 +335,7 @@ def file_row(entry: dict[str, Any]) -> Row:
         by_file=True,
         blocked=state == limits.BLOCKED,
         deferred_until=until if state == limits.DEFERRED else None,
+        asks=not entry["readable"],
     )
 
 
@@ -632,8 +646,10 @@ subscription leaving its line - happens this long after now, so the preview star
 (2026-12-12)."""
 HELD_BLOCKED, HELD_UNKNOWN = "blocked", "unknown_release"
 HELD_REASONS = (HELD_BLOCKED, HELD_UNKNOWN)
-"""Why a subscription does not recover without further use (`Outlook.held`): the provider refused it (a new login or
-reading is needed), or it is not usable without any known end that a reset or a release would bring."""
+"""Why a subscription does not recover without further use (`Outlook.held`): the provider refused it (a new login, a
+reading of a token file, or for a record whose block is not confirmed a reading or an answered request that shows its
+current version works ends it: `Row.blocked`), or it is not usable without any known end that a reset or a release
+would bring."""
 
 
 def period(window: str) -> int:
@@ -741,13 +757,14 @@ def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int
 
 
 def held_of(rows: Sequence[Row], outlooks: Sequence[Outlook | None], category: str) -> list[dict[str, Any]]:
-    """The subscriptions of a category that do not recover without further use (`Outlook.held`), counted per reason in
-    the order of `HELD_REASONS`; a reason without one is left out."""
-    counts = dict.fromkeys(HELD_REASONS, 0)
+    """The subscriptions of a category that do not recover without further use (`Outlook.held`), per reason in the
+    order of `HELD_REASONS`: their number and their keys (`Row.key`, as `subscriptions[].key` names them) in the order
+    of the rows; a reason without one is left out."""
+    keys: dict[str, list[str]] = {reason: [] for reason in HELD_REASONS}
     for row, found in zip(rows, outlooks, strict=True):
         if row.category == category and found is not None and found.held is not None:
-            counts[found.held] += 1
-    return [{"reason": reason, "count": count} for reason, count in counts.items() if count]
+            keys[found.held].append(row.key)
+    return [{"reason": reason, "count": len(held), "subscriptions": held} for reason, held in keys.items() if held]
 
 
 class _Lines:
@@ -1146,7 +1163,8 @@ def _records(
     # the hub's own verdict from the stored records and keys (`verdict_rule`), never what the client could open
     stored = owner_records(connection, user)
     verdicts = {str(key): found for key, found in verdict_rule.verdicts(connection, user, stored, platform).items()}
-    # the limits the hub keeps centrally (ADR-818 section 6): a block ends only with a new login (`Row.blocked`)
+    # the limits the hub keeps centrally (ADR-818 section 6): a block ends with a new login or, for a further record,
+    # unless the block is confirmed, when its current version is shown to work after the block (`Row.blocked`)
     own = limits.own_key(user)
     held = limits.states(connection, [own, *(str(identity.id) for identity in stored)], now)
     rows = []
@@ -1169,6 +1187,7 @@ def _records(
                 name=query.names.get(record) if known else None,
                 entry=None,
                 blocked=_blocked(held.get(own if item["primary"] else record)),
+                asks=known and item["need"] is not None and item["need"]["blocker"] is not None,
             )
         )
     return rows
@@ -1388,22 +1407,25 @@ def read(connection: Connection, user: UUID, query: Query, platform: PlatformSta
     return Inputs(rows, records, files)
 
 
+def owner_keys(rows: Sequence[Row]) -> list[str]:
+    """The keys of the subscriptions that ask the caller to act (`Row.asks`), in the order of the rows: the one rule
+    behind the figure "Action needed" and the list "Waiting for your login or check" of the page (`owner_requests` of
+    `GET /v1/me/subscriptions/summary`) and behind the tile "Needs a decision" (`owner_requests`). The rows of the page
+    fold a token file named like one of the caller's records into that record (`subscription_rows` with the keys of the
+    sealed names); the tile's rows have no names, so there such a file is a row of its own and the numbers can
+    differ."""
+    return [row.key for row in rows if row.asks]
+
+
 def owner_requests(connection: Connection, user: UUID, platform: PlatformState | None, now: datetime) -> int:
     """How many of the caller's subscriptions ask their owner to act (`subscription_requests` of `GET
-    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): every own record
-    the hub verifies (`verdict_rule`) whose need names a blocker (a login or the provider's check for humans; one the
-    platform logs in itself has none), and for the holder of the role `operator` every token file of a granted
-    organization that cannot be read (its operator logs it in)."""
-    stored = owner_records(connection, user)
-    verdicts = verdict_rule.verdicts(connection, user, stored, platform)
-    # the need as `GET /v1/me/subscriptions` names it (`store.need_of`), so the tile and the list agree
-    records = sum(
-        1
-        for row in rows_for(connection, user, now, stored)
-        if verdicts.get(UUID(row["id"])) == VERIFIED and row["need"] is not None and row["need"]["blocker"] is not None
-    )
-    files = sum(1 for entry in _files(connection, _granted(connection, user, platform), now) if not entry["readable"])
-    return records + files
+    /v1/me/attention/summary`, the tile "Needs a decision"), from the database (owner rule 2026-12-10): `owner_keys`
+    of the caller's records and, for the holder of the role `operator`, the token files of the granted organizations.
+    Without the keys of the sealed names no token file is matched to a record - an unreadable token file named like
+    one of the caller's records counts on its own here, while the page folds it into that record (`owner_keys`) - and
+    the subscriptions of other owners are not read: they never ask the caller."""
+    records = _records(connection, user, Query({}, None), now, platform)
+    return len(owner_keys(subscription_rows(records, _files(connection, _granted(connection, user, platform), now))))
 
 
 def course_of(inputs: Inputs, span: history.Query) -> Course | None:
@@ -1425,8 +1447,11 @@ def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
             **charts,
             **course_charts(course, countable, lines_of(rows, at), query.span, at, variants=query.variants),
         }
+    # the same for both variants: in every answer, also one that computes only one variant (SUB-VARIANT)
+    asking = owner_keys(rows)
     return {
         "at": when(at),
+        "owner_requests": {"count": len(asking), "subscriptions": asking},
         "general": variant(rows, False, at, charts[False], query.ahead) if False in query.variants else None,
         "fable": variant(rows, True, at, charts[True], query.ahead) if True in query.variants else None,
     }

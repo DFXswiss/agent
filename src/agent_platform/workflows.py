@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import work
+from agent_platform import weblinks, work
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -640,10 +640,11 @@ def task_transitions(account: Account, task: str) -> dict[str, Any]:
     """`task transitions`: the moves the task may take now, as the hub answers them, with the names of the target
     statuses (null under the built-in default workflow, whose statuses are the three categories, and where the names
     are locked: `names_locked`)."""
-    _org, moves, names, locked = _task_place(account, task)
+    org, moves, names, locked = _task_place(account, task)
     listed = [{**row, "name": names.get(str(row.get("to_status_id")))} for row in moves["transitions"]]
     shown = {"status_name": names.get(str(moves.get("status_id"))), "names_locked": locked}
-    return {**moves, **shown, "transitions": listed}
+    # the task's page (`agent_platform.weblinks`) after its `task_id`
+    return weblinks.beside({**moves, **shown, "transitions": listed}, weblinks.linked(account, org, moves))
 
 
 def refused_move(error: PlatformError) -> PlatformError:
@@ -675,6 +676,7 @@ def task_move(account: Account, task: str, to: str, resolution: str | None = Non
         raise refused_move(error) from None
     row = _checked_task(answer.get("task"), task)
     shown = {key: row.get(key) for key in ("task_id", "status", "status_id", "resolution_id", "status_at", "state")}
+    shown = weblinks.beside(shown, weblinks.linked(account, org, row))  # resolved before the write
     return {**shown, "status_name": names.get(str(row.get("status_id"))), "names_locked": locked}
 
 

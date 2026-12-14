@@ -1,0 +1,103 @@
+"""The CI rollup and the fields computed at write time of a core pull request (ADR-1137 section 5,
+`agent_hub.pulls.derive`)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from agent_hub.pulls import derive
+
+HEAD = "a" * 40
+OLD = "b" * 40
+READY = derive.Facts(
+    state="open",
+    draft=False,
+    title="01a273cf - A change",
+    labels=["ci"],
+    base="develop",
+    head="feature",
+    head_sha=HEAD,
+    mergeable="clean",
+    mergeable_current=True,
+    ci="success",
+    review1_result="no_defect",
+    review1_head_sha=HEAD,
+    review2_result="no_defect",
+    review2_head_sha=HEAD,
+)
+
+
+@pytest.mark.parametrize(
+    ("results", "state", "counts"),
+    [
+        ([], "none", {}),
+        (["success", "skipped", "neutral"], "success", {"success": 1, "skipped": 1, "neutral": 1}),
+        (["success", None], "pending", {"success": 1, "pending": 1}),
+        (["success", "stale"], "pending", {"success": 1, "stale": 1}),
+        ([None, "cancelled"], "failure", {"pending": 1, "cancelled": 1}),
+        (["error", "success"], "failure", {"error": 1, "success": 1}),
+    ],
+)
+def test_the_rollup_of_a_head(results: list[str | None], state: str, counts: dict[str, int]) -> None:
+    assert derive.rollup(results) == (state, counts)
+
+
+def test_a_pull_request_with_every_condition_is_merge_ready_and_counted() -> None:
+    found = derive.derive(READY, "develop")
+    assert found == derive.Derived("merge_ready", True, True, False, True, True)
+    assert found.columns() == {
+        "class": "merge_ready",
+        "counted": True,
+        "merge_ready": True,
+        "release": False,
+        "review1_on_head": True,
+        "review2_on_head": True,
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "pull_class", "merge_ready"),
+    [
+        ({"head": "develop"}, "release", True),
+        ({"head": "staging", "draft": True}, "release", False),
+        ({"title": "Superseded by #2"}, "superseded", True),
+        ({"labels": ["SUPERSEDED"]}, "superseded", True),
+        ({"draft": True}, "draft", False),
+        ({"mergeable": "conflict"}, "conflict", False),
+        ({"ci": "failure"}, "red", False),
+        ({"ci": "pending"}, "waiting", False),
+        ({"mergeable_current": False}, "waiting", False),
+        ({"mergeable": None}, "waiting", False),
+        ({"state": "closed"}, "waiting", False),
+        ({"review1_result": "defects"}, "waiting", False),
+        ({"review1_head_sha": OLD}, "waiting", False),
+        ({"review2_result": None}, "waiting", False),
+        ({"review2_head_sha": OLD}, "waiting", False),
+    ],
+)
+def test_the_first_class_that_applies(change: dict[str, Any], pull_class: str, merge_ready: bool) -> None:
+    found = derive.derive(replace(READY, **change), "develop")
+    assert (found.pull_class, found.merge_ready) == (pull_class, merge_ready)
+
+
+def test_the_one_review_waiver_needs_only_review_1() -> None:
+    alone = replace(READY, review2_result=None, review2_head_sha=None)
+    assert derive.derive(alone, "develop").pull_class == "waiting"
+    found = derive.derive(alone, "develop", one_review=True)
+    assert (found.pull_class, found.merge_ready, found.review2_on_head) == ("merge_ready", True, False)
+
+
+def test_counted_needs_the_counting_base_and_no_release() -> None:
+    assert derive.derive(replace(READY, base="main"), "develop").counted is False
+    assert derive.derive(READY, None).counted is False
+    assert derive.derive(replace(READY, head="develop", base="staging"), "staging").counted is False
+    assert derive.derive(replace(READY, base="main"), "main").counted is True
+
+
+def test_the_counting_base_is_develop_where_listed_else_the_default_branch() -> None:
+    assert derive.counting_base(["main", "develop"], "main") == "develop"
+    assert derive.counting_base(["main"], "main") == "main"
+    assert derive.counting_base([], None) is None

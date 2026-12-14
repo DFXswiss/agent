@@ -25,7 +25,7 @@ from .hubfake import HubFake, Json, Request, User
 
 
 def team(tool: Tool, name: str = "Acme") -> str:
-    code, document = tool.run("org", "create", "--name", name)
+    code, document = tool.run("org", "create", "--session-vm-cpus", "4", "--name", name)
     assert code == 0, document
     return str(document["org_id"])
 
@@ -66,8 +66,8 @@ def test_admit_by_user_id_with_workgroups(tool: Tool, hub: HubFake, account: Use
     hub.anchor_user(account)
     org = team(tool)
     default_wg = hub.orgs[org].log.state.default_wg
-    held = tool.run("wg", "create", "--org", org, "--name", "Research")[1]["wg_id"]
-    unheld = tool.run("wg", "create", "--org", org, "--name", "Finance")[1]["wg_id"]
+    held = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")[1]["wg_id"]
+    unheld = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Finance")[1]["wg_id"]
     # the admin is no reader of `unheld` any more on this computer: its key arrives for Bob by catch-up
     hub.wraps = [wrap for wrap in hub.wraps if not (wrap["scope_id"] == unheld and wrap["recipient_id"] == account.id)]
     bob, bob_tool = paired(hub, tmp_path, "Bob")
@@ -205,7 +205,7 @@ def test_admit_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: Path)
         == "identity_unproven"
     )
     # an archived workgroup
-    wg = tool.run("wg", "create", "--org", org, "--name", "Old")[1]["wg_id"]
+    wg = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Old")[1]["wg_id"]
     hub.append(org, account, [{"type": "wg_archive", "wg": wg}])
     assert (
         tool.run("org", "admit", "--name", "X", "--org", org, "--user", bob.id, "--wg", wg)[1]["error"]
@@ -335,7 +335,7 @@ def test_invitees_answers_are_verified(tool: Tool, hub: HubFake, account: User, 
 def test_admins_read_every_workgroup_by_inheritance(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     hub.anchor_user(account)
     org = team(tool)
-    research = tool.run("wg", "create", "--org", org, "--name", "Research")[1]["wg_id"]
+    research = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")[1]["wg_id"]
     bob, bob_tool = paired(hub, tmp_path, "Bob")
     assert tool.run("org", "admit", "--name", "X", "--org", org, "--user", bob.id, "--role", "admin")[1]["ok"] is True
     # Bob reads Research only as admin: shown as inherited, as the web's member list does

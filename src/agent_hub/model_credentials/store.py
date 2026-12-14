@@ -1,11 +1,19 @@
 """Model-access records that only the central executor opens (ADR-1027; ADR-538 sections 1 to 4, rule E-62).
 
-The kinds `openai_api_key`, `openai_subscription`, `google_api_key` and `google_subscription`
-(`agent_hub.crypto.central_credential.KINDS`) are owner decision 1 of 2026-12-12: these keys and logins never go
-through a runner device - the runner never opens, checks, stores or provisions them, with no exception. They are
-therefore no records of `hub.credential` (sealed under the owner's `CK`, which every eligible device and every platform
-device holds) but rows of `hub.central_credential`, sealed to the device key of every valid central executor
-(`agent_hub.crypto.central_credential`, "sealed to the central executor" of ADR-538 section 1 before step P5).
+The kinds `google_api_key` and `google_subscription` (`WRITE_KINDS`) are owner decision 1 of 2026-12-12: these keys
+and logins never go through a runner device - the runner never opens, checks, stores or provisions them, with no
+exception. They are therefore no records of `hub.credential` (sealed under the owner's `CK`, which every eligible
+device and every platform device holds) but rows of `hub.central_credential`, sealed to the device key of every valid
+central executor (`agent_hub.crypto.central_credential`, "sealed to the central executor" of ADR-538 section 1 before
+step P5).
+
+**The second program's kinds** (`MOVED_KINDS`: `openai_api_key`, `openai_subscription`). The owner decision of
+2026-12-14 (recorded in ADR-1027 and ADR-538) handles the second agent program's credentials exactly like the first
+program's: they are records of `hub.credential` under the owner's `CK` (`agent_hub.credentials.records`), read by the
+same devices as `anthropic_api_key` and `claude_subscription`. A row of these kinds written here before is kept (E-66):
+it is still listed (`list_meta`), removable (`remove`) and readable by a central executor it is sealed to
+(`for_executor`), but no new version is taken (`put`: `404 not_found`, as for a kind this store does not know) and it
+counts for no access (`has_usable`).
 
 **Recipients.** A write is taken only when the record is sealed to exactly the devices named in a valid central
 certificate now (`agent_hub.central.store.executors`, which never names a runner device): without one the write is
@@ -14,7 +22,8 @@ key path. A record sealed to another set is `409 conflict` with reason `recipien
 executors again and seals anew). `executor_keys` gives the client the devices with their certificates and key IDs to
 seal to; the client checks them itself against the verified platform log (zero trust).
 
-**Writes** (`put`) refuse the subscription kinds until the owner decides (`OPEN_KINDS`: `409 combination_unavailable`
+**Writes** (`put`) take only `WRITE_KINDS` and refuse the subscription kind until the owner decides (`OPEN_KINDS`:
+`409 combination_unavailable`
 with the reason `owner_decision_open`, ADR-1027 section 12), then check, in this order: the record form and the
 author's signature (the owner's identity or the owner's own-identity agent for a browser write; a valid central
 executor answering the owner's active `model.login`
@@ -31,9 +40,9 @@ whether it is usable now). Only a valid central executor that is a recipient rea
 (`for_executor`); every other device - every runner device - gets `403 forbidden` and is never noticed of a change:
 no row of `hub.credential_notice` and no `credentials` hint names these kinds.
 
-**Usable** (`has_usable`): the owner has a live record of the kind that is sealed to at least one valid central
-executor now. The access order of the hub (ADR-1027, families `openai` and `google`, route `relay`) asks this before
-it names the relay; without it the order fails with `combination_unavailable` detail `credential`.
+**Usable** (`has_usable`): the owner has a live record of a kind of `WRITE_KINDS` that is sealed to at least one valid
+central executor now. The access order of the hub (ADR-1027, family `google`, route `relay`) asks this before it names
+the relay; without it the order fails with `combination_unavailable` detail `credential`.
 """
 
 from __future__ import annotations
@@ -59,16 +68,22 @@ from agent_hub.errors import ERROR_STATUSES, HubError
 
 Connection = psycopg.Connection[Any]
 KINDS = fmt.KINDS
-RELAY_KINDS = frozenset({fmt.OPENAI_API_KEY, fmt.GOOGLE_API_KEY})
-"""The kinds the central model relay injects for a session (ADR-538 section 3, ADR-1027): only the API keys. A
-subscription login of the families `openai` and `google` is stored and logged in centrally, but it cannot carry a
-session through the relay without its token reaching the session's VM (the agent program sends its own login from the
-VM, or talks to the provider directly) - an open point of the owner. Until it is decided a session with access kind
-`subscription` of these families fails with `combination_unavailable` detail `relay` (`relay_serves`); the token never
-goes into a VM or onto a runner device."""
-OPEN_KINDS = KINDS - RELAY_KINDS
-"""The subscription logins of the relayed families: no record of them is taken until the owner decides (ADR-1027
-section 12 b and c; `409 combination_unavailable` with the reason `owner_decision_open`, `put`)."""
+"""Every kind a row of `hub.central_credential` may have (listed, removed and read by a central executor)."""
+MOVED_KINDS = frozenset({fmt.OPENAI_API_KEY, fmt.OPENAI_SUBSCRIPTION})
+"""The second agent program's kinds, records under the owner's `CK` since the owner decision of 2026-12-14 (module
+docstring): their rows here are kept, never written again, and count for no access."""
+WRITE_KINDS = KINDS - MOVED_KINDS
+"""The kinds this store takes a new version of: the family `google`."""
+RELAY_KINDS = frozenset({fmt.GOOGLE_API_KEY})
+"""The kinds the central model relay injects for a session (ADR-538 section 3, ADR-1027): only the API key. A
+subscription login of the family `google` is stored and logged in centrally, but it cannot carry a session through
+the relay without its token reaching the session's VM (the agent program sends its own login from the VM, or talks to
+the provider directly) - an open point of the owner. Until it is decided a session with access kind `subscription` of
+this family fails with `combination_unavailable` detail `relay` (`relay_serves`); the token never goes into a VM or
+onto a runner device."""
+OPEN_KINDS = WRITE_KINDS - RELAY_KINDS
+"""The subscription login of the relayed family: no record of it is taken until the owner decides (ADR-1027 section 12
+b and c; `409 combination_unavailable` with the reason `owner_decision_open`, `put`)."""
 CENTRAL_UNAVAILABLE = "central_unavailable"
 RECIPIENTS_STALE = "recipients_stale"
 _LIVE = "removed_at IS NULL"
@@ -177,8 +192,9 @@ def put(
     now: datetime,
     root_key: bytes,
 ) -> int:
-    """Store a new version of the owner's record of `kind` (module docstring, `Writes`); the version now stored."""
-    if kind not in KINDS:
+    """Store a new version of the owner's record of `kind` (module docstring, `Writes`); the version now stored. A kind
+    of `MOVED_KINDS` is `404 not_found`: its records live under the owner's `CK` (`PUT /v1/me/credentials/{kind}`)."""
+    if kind not in WRITE_KINDS:
         raise HubError("not_found")
     if kind in OPEN_KINDS:
         raise combinations.unavailable(combinations.OWNER_DECISION_OPEN)
@@ -264,15 +280,17 @@ def list_meta(connection: Connection, owner: UUID, root_key: bytes) -> list[dict
 
 def relay_serves(kind: str) -> bool:
     """The central model relay can carry a session on the owner's record of `kind` (`RELAY_KINDS`): the access order
-    names `relay` for an API key only; for a subscription kind it fails with `combination_unavailable` detail `relay`
-    until the owner decides how such a login reaches the provider without its token entering the VM (ADR-1027)."""
+    names `relay` for the API key of `google` only; for its subscription kind it fails with `combination_unavailable`
+    detail `relay` until the owner decides how such a login reaches the provider without its token entering the VM
+    (ADR-1027)."""
     return kind in RELAY_KINDS
 
 
 def has_usable(connection: Connection, owner: UUID, kind: str, root_key: bytes) -> bool:
     """The owner has a live record of `kind` sealed to at least one valid central executor now (module docstring,
-    `Usable`): the question of the access order for the families `openai` and `google` (ADR-1027)."""
-    if kind not in KINDS:
+    `Usable`): the question of the access order for the family `google` (ADR-1027). A row of `MOVED_KINDS` counts for
+    nothing: the second program's access is the owner's record under `CK` (`agent_hub.models.access`)."""
+    if kind not in WRITE_KINDS:
         return False
     stored = _stored(connection, owner, kind)
     return stored is not None and _usable(stored.recipients, set(central.executors(connection, root_key)))

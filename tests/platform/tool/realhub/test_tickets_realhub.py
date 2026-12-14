@@ -14,8 +14,10 @@ from .support import RealHub, pair, person, run_ok
 def _setup(real: RealHub) -> tuple[Any, str, str]:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--name", "Acme", "--display-name", "Ada")["org_id"])
-    wg = str(run_ok(ada.tool, "wg", "create", "--org", org, "--name", "Research")["wg_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     return ada, org, wg
 
 
@@ -141,8 +143,12 @@ def test_the_dashboard_over_organizations(real: RealHub) -> None:
     """ADR-108 section 4: `task overview` lists the tasks of every readable workgroup of every organization,
     filtered, searched and sorted, with the counters; `task list --org` is the same for one organization."""
     ada, org, wg = _setup(real)
-    other_org = str(run_ok(ada.tool, "org", "create", "--name", "Beta", "--display-name", "Ada")["org_id"])
-    other_wg = str(run_ok(ada.tool, "wg", "create", "--org", other_org, "--name", "Ops")["wg_id"])
+    other_org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Beta", "--display-name", "Ada")["org_id"]
+    )
+    other_wg = str(
+        run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", other_org, "--name", "Ops")["wg_id"]
+    )
     urgent = run_ok(ada.tool, "task", "capture", "--wg", wg, "--title", "Fix payments", "--urgency", "urgent")
     mine = run_ok(
         ada.tool, "task", "capture", "--wg", other_wg, "--title", "Write docs", "--assignee", "me", "--repo", "acme/d"

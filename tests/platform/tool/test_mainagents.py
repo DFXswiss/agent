@@ -388,7 +388,7 @@ def test_attention_entries_name_their_main_agent(tool: Tool, hub: HubFake, accou
 def test_audit_names_agent_actors_on_behalf_of_people(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     other, bob, org, wg = reader(tool, hub, tmp_path)
     task = tool.run("task", "create", "--wg", wg, "--text", TITLE)[1]["task_id"]
-    secret = str(tool.run("wg", "create", "--org", org, "--name", "Secret")[1]["wg_id"])
+    secret = str(tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Secret")[1]["wg_id"])
     hidden = tool.run("task", "create", "--wg", secret, "--text", "Hidden")[1]["task_id"]
     main, sub, unknown, broken, nowhere, elsewhere = (uuid7() for _ in range(6))
     someone = uuid7()

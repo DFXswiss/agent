@@ -21,7 +21,9 @@ import {
   logRef,
   matches,
   nullable,
+  oldSize,
   oneOf,
+  packageCpus,
   pattern,
   resources,
   text,
@@ -29,6 +31,7 @@ import {
   uuid,
   integer,
   type WorkvmResources,
+  type WorkvmSize,
 } from './shape';
 import type { OperationRow } from '../store/slices/operations';
 
@@ -83,7 +86,12 @@ export interface TestRun extends TestRunResult, CommandMeasures {
   readonly kind: TestKind;
   readonly command: string;
   readonly cwd: string;
-  readonly size: 'standard' | 'large' | 'xlarge';
+  /** The size name of a run written before the VM packages (history); a run written since names `cpus`,
+   *  `memory_mib` and `disk_gib` instead (owner rule of 2026-12-14); exactly one of the two. */
+  readonly size?: WorkvmSize;
+  readonly cpus?: number;
+  readonly memory_mib?: number;
+  readonly disk_gib?: number;
   readonly started_at: string;
   readonly ended_at: string | null;
 }
@@ -108,22 +116,40 @@ const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | '
 
 const OPTIONAL = { resources, tail: text(8192) };
 
-const RUN_OPTIONAL = { ...OPTIONAL, ...COMMAND_MEASURES };
+const PACKAGE_FIELDS = ['cpus', 'memory_mib', 'disk_gib'] as const;
+const RUN_OPTIONAL = {
+  ...OPTIONAL,
+  ...COMMAND_MEASURES,
+  size: oldSize,
+  cpus: packageCpus,
+  memory_mib: integer(1, 4194304),
+  disk_gib: integer(1, 65536),
+};
 
-const RUN_SHAPE: Readonly<Record<Exclude<keyof TestRun, 'resources' | 'tail' | keyof CommandMeasures>, Check>> = {
+const RUN_SHAPE: Readonly<
+  Record<
+    Exclude<keyof TestRun, 'resources' | 'tail' | keyof CommandMeasures | 'size' | (typeof PACKAGE_FIELDS)[number]>,
+    Check
+  >
+> = {
   ...RESULT_SHAPE,
   operation_id: uuid,
   kind: oneOf(...TEST_KINDS),
   command: text(4096),
   cwd: text(4096),
-  size: oneOf('standard', 'large', 'xlarge'),
   started_at: time,
   ended_at: nullable(time),
 };
 
+/** The size of a run: the old size name alone, or all of `cpus`, `memory_mib` and `disk_gib` (`TestRun.size`). */
+const sized = (body: Record<string, unknown>): boolean =>
+  Object.hasOwn(body, 'size')
+    ? PACKAGE_FIELDS.every((key) => !Object.hasOwn(body, key))
+    : PACKAGE_FIELDS.every((key) => Object.hasOwn(body, key));
+
 /** A `test.run` body, or null when it does not follow the contract. */
 export const parseTestRun = (body: unknown): TestRun | null =>
-  matches(body, RUN_SHAPE, RUN_OPTIONAL) ? (body as unknown as TestRun) : null;
+  matches(body, RUN_SHAPE, RUN_OPTIONAL) && sized(body) ? (body as unknown as TestRun) : null;
 
 /** A `test.run` operation result, or null when it does not follow the contract. */
 export const parseTestRunResult = (result: unknown): TestRunResult | null =>

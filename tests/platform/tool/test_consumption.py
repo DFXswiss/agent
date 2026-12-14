@@ -113,13 +113,14 @@ def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("fixed_now")
 def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, wg, device = assign_device(tool, hub, account)
+    org, wg, device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     code, shown = tool.run("task", "usage", "--task", task)
     assert code == 0, shown
     assert shown == {
         "ok": True,
         **empty(task) | {"at": shown["at"]},
+        "url": f"{hub.origin}/o/{org}/t/{task}",  # the task's page (`agent_platform.weblinks`)
         "runtime": {"sessions_ms": 0, "workvms_ms": 0, "workvms": 0, "macs_ms": 0, "macs": 0, "running": False},
         "machines": machines.machines([], [], [], NOW_MS, sizes=SIZES),
         "locked": 0,
@@ -205,10 +206,13 @@ def test_task_usage_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: 
         {**answer, "total": {"tokens": 1}},
         without_equivalent,
         no_total,
-        {key: value for key, value in answer.items() if key != "sizes"},
+        {**answer, "sizes": ["standard"]},
     ):
         consumption(hub).answers[task] = broken
         assert tool.run("task", "usage", "--task", task)[1]["reason"] == "response_invalid"
+    # a hub of the VM packages (owner rule of 2026-12-14) names no sizes: the records carry their cores themselves
+    consumption(hub).answers[task] = {key: value for key, value in answer.items() if key != "sizes"}
+    assert tool.run("task", "usage", "--task", task)[0] == 0
 
 
 @pytest.mark.usefixtures("fixed_now")

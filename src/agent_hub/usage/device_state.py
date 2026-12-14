@@ -22,7 +22,7 @@ from agent_hub.central.store import measuring
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.usage import binding
 from agent_hub.usage.budget import MICRO, utc_day
-from agent_hub.usage.polling import poll_owners
+from agent_hub.usage.polling import poll_owners, subscription_kinds
 
 
 def usd(micro: int) -> float:
@@ -50,7 +50,12 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     binding.bind(request.config)
     central = measuring(request.connection, request.config.platform_root_key)
     owners = poll_owners(
-        request.connection, request.device_id, request.now, request.config.device_online_seconds, central=central
+        request.connection,
+        request.device_id,
+        request.now,
+        request.config.device_online_seconds,
+        central=central,
+        kinds=subscription_kinds(request.config.features),
     )
     return {"quota_poll_owners": [str(owner) for owner in owners], "platform_budget": platform_budget(request)}
 

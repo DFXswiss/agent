@@ -494,7 +494,10 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 ```
 
 `kind` ∈ {`github`, `anthropic_api_key`, `claude_subscription`, `mailbox`, `dfx_debug`, `personal_rules`, `kas`,
-`cloudflare_pages`, `telegram_bot`}; `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
+`cloudflare_pages`, `telegram_bot`, `openai_api_key`, `openai_subscription`}; `openai_api_key {key}` and
+`openai_subscription {token?, refresh_token?, account_id?, expires_at?, kind?:"oauth_login", relogin?}` are the second agent program's API key and subscription login, handled
+exactly like `anthropic_api_key` and `claude_subscription` (the owner decision of 2026-12-14, ADR-1027 and ADR-538:
+the same readers, every device the owner's `CK` reaches); `cloudflare_pages {api_token, account_id, projects, use?}` is a Cloudflare API
 token for Pages deployments with its account, the owner's list of projects and the release (ADR-524; only the device
 opens it, for `cloudflare.pages_deploy` and `cloudflare.pages_rollback`).
 Bodies (`contracts/credentials/`): `github {token, login, user_id, scopes, created_at}` (or, for a company record
@@ -2028,6 +2031,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: counts, totals, filters and the change feed of the overview without opening anything; the task of a pull request
 - Data: Pull requests of the core repositories (ADR-1137 section 4, every column; rule E-83), only for the repositories `docs/a38.md` lists as core repositories: per repository its name (also of a private one), alias, GitHub's ID, whether it is private, its default branch, when it was listed and unlisted, the count of open issues, the time, error and reader state of its newest read;
   the details of its reader state: the reconciliation interval (`reconcile_seconds`) while `ok` and the reset time (`reader_reset_at`) while `throttled`;
+  the GitHub logins of the one-review waiver of its `.github/pr-guard.json` (`one_review_authors`);
   per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
   its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;

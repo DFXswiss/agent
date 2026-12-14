@@ -36,6 +36,10 @@ The hub decides which model access a session runs on; this device carries the or
 - `refused(env, conn, ...)` and `observed(env, conn, ...)`: the outbox items `access_refused` (once per order of a
   session; marked as reported only once the item is stored, `unreported` for a transaction that did not commit) and
   `access_observation`, only towards a hub that decides.
+- `provisioned` / `version_at`: the version of the further subscription record each session's gateway holds, since
+  when, and the one of the same record before it (`Memory.versions`), so that a `401`, `403` or `402` names the
+  version the gateway held when the guest journaled the answer (`record_version`, ADR-818 section 6, amendment
+  2026-12-14). The device measures and reports it; the hub judges the refusal by it.
 """
 
 from __future__ import annotations
@@ -69,6 +73,10 @@ ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served"
 """The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
 of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
 STATUSES = frozenset({401, 403, 429, 402})
+GATEWAY_REFUSAL = "gateway_refusal"
+"""The field of a usage record the gateway answered itself (its turn gate, its budget, a missing credential, a model
+off the allow-list, a provider it could not reach; guest change OWN-REFUSAL): its status is no answer of the
+provider."""
 WAIT_API = 4
 """`model_fallback.api` of a hub that takes `retry_after` of a `429` in `access_observation` (FIX-02, 2026-12-11)."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
@@ -269,18 +277,35 @@ class Refusal:
     at: float
 
 
+@dataclass(frozen=True)
+class Version:
+    """The version of the further subscription record (`entry`, `sub-<record ID>`) a session's gateway holds, since
+    when (`since`, the wall time of the provisioning that put it there) and the version of the same record it held
+    before and since when (`former`, `former_since`; None: none of that record)."""
+
+    entry: str
+    version: int
+    since: float
+    former: int | None = None
+    former_since: float | None = None
+
+
 @dataclass
 class Memory:
     """Per daemon: the orders of child sessions from their registration answers and the models those orders were
     decided for (`models`, kept and dropped with them), the refusals already reported (session ID -> `seq`), the
-    `seq` of the order each session's gateway was last provisioned under and the refused orders of the starts and
-    resumes that take the hub's next one (`Refusal`)."""
+    `seq` of the order each session's gateway was last provisioned under, the record version it holds (`Version`, a
+    further subscription only) and the refused orders of the starts and resumes that take the hub's next one
+    (`Refusal`)."""
 
     children: dict[str, Order | None] = field(default_factory=dict)
     models: dict[str, ChildModel] = field(default_factory=dict)
     reported: dict[str, int] = field(default_factory=dict)
     held: dict[str, int] = field(default_factory=dict)
     refusals: dict[str, Refusal] = field(default_factory=dict)
+    versions: dict[str, Version] = field(default_factory=dict)
+    cpus: dict[str, int] = field(default_factory=dict)
+    """The size of a new VM the registration answer named for a child (`child_vm_cpus`, ADR-1085)."""
 
 
 def memory(context: Any) -> Memory:
@@ -309,6 +334,23 @@ def remember(context: Any, session_id: str, order: Order | None, model: ChildMod
         del children[next(iter(children))]
 
 
+def remember_cpus(context: Any, session_id: str, cpus: int) -> None:
+    """Keep the size of a new VM the registration answer named for a child (`child_vm_cpus`, ADR-1085): the child
+    starts before a device state lists it with its `vm_cpus`. Bounded like the orders (`MAX_CHILDREN`)."""
+    if context is None:
+        return
+    found = memory(context).cpus
+    found.pop(session_id, None)
+    found[session_id] = cpus
+    while len(found) > MAX_CHILDREN:
+        del found[next(iter(found))]
+
+
+def remembered_cpus(context: Any, session_id: str) -> int | None:
+    """The size of a new VM a registration answer named for the child, None without one."""
+    return None if context is None else memory(context).cpus.get(session_id)
+
+
 def remembered(context: Any, session_id: str) -> Order | None:
     """The order a registration answer named for the child, None without one."""
     return None if context is None else memory(context).children.get(session_id)
@@ -325,6 +367,7 @@ def drop(context: Any, session_id: str) -> None:
     if context is not None:
         memory(context).children.pop(session_id, None)
         memory(context).models.pop(session_id, None)
+        memory(context).cpus.pop(session_id, None)
 
 
 def _entries(desired: Mapping[str, Any] | None) -> set[str]:
@@ -344,11 +387,15 @@ def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = Non
     whatever else a start that never comes leaves behind."""
     found = memory(context)
     listed_now = _entries(desired)
-    ended = {session for session in found.children if session in found.held and session not in keep}
+    ended = {session for session in found.held if session not in keep}
     for stale in [session for session in found.children if session in listed_now or session in ended]:
         del found.children[stale]
         found.models.pop(stale, None)
-    for kept in (found.reported, found.held, found.refusals):
+    # the size of a child's new VM (ADR-1085, kept until the device state lists the child): the listed entry's
+    # `vm_cpus` counts from then on, and a child that ended starts no VM any more
+    for stale in [session for session in found.cpus if session in listed_now or session in ended]:
+        del found.cpus[stale]
+    for kept in (found.reported, found.held, found.refusals, found.versions):
         for stale in [session for session in kept if session not in keep]:
             del kept[stale]
 
@@ -397,12 +444,23 @@ def unreported(context: Any, session_id: str, seq: int) -> None:
 
 
 def observation(
-    session_id: str, seq: int, record: Mapping[str, Any], at: str, *, wait: bool = False
+    session_id: str,
+    seq: int,
+    record: Mapping[str, Any],
+    at: str,
+    *,
+    wait: bool = False,
+    version: int | None = None,
 ) -> dict[str, Any] | None:
     """The body of `access_observation` for one answer of the provider (`status`, `refusal` and `model` of the
-    gateway's usage record), None for an answer that is no fact about the access. With `wait` (a hub that takes it,
-    `WAIT_API`) a `429` carries the provider's `Retry-After` of the record (`retry_after`, FIX-02 amendment
-    2026-12-11): the hub decides from it whether the access is used up."""
+    gateway's usage record), None for an answer that is no fact about the access - also for every answer the gateway
+    gave itself (`GATEWAY_REFUSAL`): its `403` outside a confirmed turn or its `429` of the daily budget says nothing
+    about the provider's access. With `wait` (a hub that takes it, `WAIT_API`) a `429` carries the provider's
+    `Retry-After` of the record (`retry_after`, FIX-02 amendment 2026-12-11): the hub decides from it whether the access
+    is used up. A `401`, `403` or `402` carries `version`, the record version the gateway held (`record_version`,
+    `version_at`; ADR-818 section 6, amendment 2026-12-14): the hub judges the refusal by it."""
+    if record.get(GATEWAY_REFUSAL) is True:
+        return None
     status, refusal, model = record.get("status"), record.get("refusal"), record.get("model")
     body: dict[str, Any] = {"session_id": session_id, "seq": seq, "at": at}
     if refusal == MODEL_NOT_IN_PLAN:
@@ -416,18 +474,63 @@ def observation(
     # the contract takes the provider's wait with the status `429` only: relayed as it came, never judged here
     if wait and body["status"] == "429" and isinstance(seconds, int) and not isinstance(seconds, bool) and seconds >= 0:
         body["retry_after"] = seconds
+    if version is not None and body["status"] in REFUSALS:
+        body["record_version"] = version
     return body
+
+
+REFUSALS = frozenset({"401", "403", "402"})
+"""The statuses whose observation carries the record version the gateway held (`record_version`)."""
+VERSION_API = 5
+"""`model_fallback.api` of a hub that takes `record_version` in `access_observation` (ADR-818 section 6, amendment
+2026-12-14)."""
+MAX_VERSION = 2**31 - 1
+"""The highest record version the contract takes (the hub's `integer` column)."""
+
+
+def provisioned(context: Any, session_id: str, operator: tuple[str, tuple[int, ...]] | None, at: float) -> None:
+    """The gateway of a session was provisioned at `at` (wall time) from the pool entry `operator` (name and identity
+    of `model.access.Stamp.operator`, None: no entry of the pool): for a further subscription (`sub-<record ID>`,
+    whose identity carries the record version, `model.operator`) the version it holds now is kept with the version of
+    the same record it held before (`Version`); for any other access nothing is kept. A provisioning of the version
+    it holds already changes nothing: the gateway held that version all along."""
+    found = memory(context).versions
+    name, identity = operator if operator is not None else ("", ())
+    version = identity[2] if len(identity) > 2 else 0
+    if not name.startswith(SHARED_PREFIX) or not 1 <= version <= MAX_VERSION:
+        found.pop(session_id, None)
+        return
+    held = found.get(session_id)
+    if held is None or held.entry != name:
+        found[session_id] = Version(name, version, at)
+    elif held.version != version:
+        found[session_id] = Version(name, version, at, held.version, held.since)
+
+
+def version_at(context: Any, session_id: str, at: float) -> int | None:
+    """The record version the session's gateway held at `at` (wall time): the one it holds now when it got that at
+    `at` or before, else the one of the same record it held before when it got that one at `at` or before
+    (`Version.former`); None for a gateway that holds no further subscription, or none known at that time. A
+    measurement of what the gateway held, nothing judged."""
+    held = memory(context).versions.get(session_id)
+    if held is None:
+        return None
+    if at >= held.since:
+        return held.version
+    return held.former if held.former_since is not None and at >= held.former_since else None
 
 
 async def observed(env: Any, conn: Any, session_id: str, record: Mapping[str, Any], at: str) -> bool:
     """The outbox item `access_observation` for a usage record of a session's gateway: what the provider answered on
-    the access of the order the gateway holds. The runner marks nothing and moves nothing (ADR-818 section 6). False
-    when the record is no such fact, the hub does not decide or the gateway holds no order."""
+    the access of the order the gateway holds. The runner marks nothing and moves nothing (ADR-818 section 6). Towards
+    a hub that takes it (`VERSION_API`) a refusal names the record version the gateway held at the record's time
+    (`version_at`). False when the record is no such fact, the hub does not decide or the gateway holds no order."""
     seq = None if env.context is None else memory(env.context).held.get(session_id)
     if not obeys(env.desired) or seq is None:
         return False
     stamp = at if _TIME_RE.fullmatch(at) else env.at()
-    body = observation(session_id, seq, record, stamp, wait=policy.api(env.desired, WAIT_API))
+    version = version_at(env.context, session_id, _time(stamp)) if policy.api(env.desired, VERSION_API) else None
+    body = observation(session_id, seq, record, stamp, wait=policy.api(env.desired, WAIT_API), version=version)
     if body is None:
         return False
     await env.outbox.enqueue(conn, "access_observation", body)

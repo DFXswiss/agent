@@ -1,0 +1,33 @@
+{
+  "description": "The one catalogue of the VM sizes (rule E-84, ADR-1085 D1, D3, D14, D15, D16): one size table per device class, the only configured list of what can be ordered on every path. A VM request names only cpus, one of the cpus of the sizes of the class of the device the VM runs on; its memory_mib and disk_gib follow from that row of the table (owner decision of 2026-12-14: \"sowas wie 11 CPU oder 9 wird eh niemand kaufen\"; the owner changes the offer here, in one place). memory_mib \"device_budget\" is all the memory the device makes available to VMs (its reported vm_memory_budget_mib; owner decision of 2026-12-14, \"wer 12 Kerne kauft bekommt allen RAM\"): such a VM is to occupy the whole device, its price stays its cpus in packages (ADR-1085 \"What stays open\": the runner gives it 2 GiB per core until that is built). sold: the class is sold to every organization and charged by the price list (keyed by class); a class that is not sold is the operator's own workspace devices, never charged, but its consumption is computed in USD all the same. overcommit false: the disks of the VMs a device hands out must fit on the device together (ADR-1085 D3); true: handed out several times over, as before the packages. chips: the chip families of the devices of the class (the hub derives a device's class once, from the chip of the first hardware name its runner reports, and stores it; later names change nothing, and a platform operator can set another class; a device whose chip is in no class has no class and gets no new VM until an operator sets one). A class name is an upper-case letter and up to 15 upper-case letters or digits; a new class is a new entry here, no code change. legacy_names: the cores of the former size names of the class, read from the CI file of a repository (.agent/ci.json) during the transition and from stored history; never a request. error_code and message are the code and the fixed first sentence of every refused size (D2); the sentence names the sizes of the class sold, M6.",
+  "classes": {
+    "M6": {
+      "sold": true,
+      "overcommit": false,
+      "chips": ["M6"],
+      "sizes": [
+        { "cpus": 1, "memory_mib": 2048, "disk_gib": 15 },
+        { "cpus": 2, "memory_mib": 4096, "disk_gib": 30 },
+        { "cpus": 4, "memory_mib": 8192, "disk_gib": 60 },
+        { "cpus": 8, "memory_mib": 16384, "disk_gib": 120 },
+        { "cpus": 12, "memory_mib": "device_budget", "disk_gib": 180 }
+      ],
+      "legacy_names": { "standard": 4, "large": 8, "xlarge": 12 }
+    },
+    "M5": {
+      "sold": false,
+      "overcommit": true,
+      "chips": ["M5"],
+      "sizes": [
+        { "cpus": 1, "memory_mib": 2048, "disk_gib": 25 },
+        { "cpus": 2, "memory_mib": 4096, "disk_gib": 25 },
+        { "cpus": 4, "memory_mib": 8192, "disk_gib": 50 },
+        { "cpus": 8, "memory_mib": 16384, "disk_gib": 100 },
+        { "cpus": 16, "memory_mib": 49152, "disk_gib": 200 }
+      ],
+      "legacy_names": { "standard": 4, "large": 8, "xlarge": 16 }
+    }
+  },
+  "error_code": "vm_size_invalid",
+  "message": "A VM size is one of 1, 2, 4, 8 or 12 CPU cores; RAM is 2 GiB per core: 1/2, 2/4, 4/8, 8/16 or 12/24 (cores/GiB)."
+}

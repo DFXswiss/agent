@@ -258,6 +258,25 @@ describe('mac.restore (ADR-325)', () => {
   });
 });
 
+describe('program.login (the owner decision of 2026-12-14)', () => {
+  it("takes only the second program's subscription and a token-free device-code login", () => {
+    expect(isRequestKind('program.login')).toBe(true);
+    expect(validRequestBody('program.login', { kind: 'openai_subscription' }, false)).toBe(true);
+    expect(validRequestBody('program.login', { kind: 'openai_subscription' }, true)).toBe(false);
+    expect(validRequestBody('program.login', { kind: 'google_subscription' }, false)).toBe(false);
+    expect(validRequestBody('program.login', { kind: 'openai_api_key' }, false)).toBe(false);
+    expect(validRequestBody('program.login', { kind: 'openai_subscription', mode: 'manual' }, false)).toBe(false);
+    const authorize = { step: 'authorize', url: 'https://auth.example/device', user_code: 'ABCD-1234' };
+    expect(checkResponseBody('program.login', authorize)).toEqual(authorize);
+    expect(checkResponseBody('program.login', { step: 'authorize', url: 'https://auth.example/d' })).not.toBeNull();
+    expect(checkResponseBody('program.login', { step: 'authorize', url: 'http://plain' })).toBeNull();
+    expect(checkResponseBody('program.login', { step: 'authorize', url: 'https://x', user_code: 'a b' })).toBeNull();
+    expect(checkResponseBody('program.login', { step: 'done' })).toEqual({ step: 'done' });
+    expect(checkResponseBody('program.login', { step: 'done', token: 'never' })).toBeNull();
+    expect(checkResponseBody('program.login', { step: 'failed', code: 'login_cli_failed' })).not.toBeNull();
+  });
+});
+
 describe('telegram.link without its checks (ADR-706)', () => {
   // the checks of the request and of `done` load with `core/credentials/telegram.ts` (tests/core/credentials/
   // telegram.test.ts); a failure is checked here, as for every kind

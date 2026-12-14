@@ -522,6 +522,21 @@ export interface Shown extends Ordering {
   readonly query: string;
 }
 
+/** The entries of `keys` in the order of "Sort by" (`sorted`), narrowed by the search of the page (`Shown.query`): by
+ *  the name the line shows and by its address. The full list's three levels and its list of the waiting ones
+ *  (`WaitingBody` of `SubscriptionsScreen.tsx`) search and order alike. */
+export function shownEntries(
+  shown: Shown,
+  keys: readonly string[],
+  rowTitle: (row: SubscriptionRow) => string,
+  locale: Parameters<typeof searchMatches>[2],
+): Entry[] {
+  const { query } = shown;
+  return sorted(shown.entries, keys, shown.order, shown.orders).filter(
+    (entry) => query === '' || searchMatches(`${rowTitle(entry.row)} ${entry.row.email ?? ''}`, query, locale),
+  );
+}
+
 /** The subscriptions of a total (level 2), in the order of "Sort by": the user's own first, then apart those of
  *  other owners the user's sessions may use (ADR-703, "Used by your tasks, owned by others") – the hub counts them in
  *  the same total. */
@@ -547,9 +562,7 @@ function Accounts({
   const keys = totals.parts.map((part) => part.key);
   const { query } = shown;
   // the search of the page: by the name the line shows and by its address
-  const found = sorted(shown.entries, keys, shown.order, shown.orders).filter(
-    (entry) => query === '' || searchMatches(`${rowTitle(entry.row)} ${entry.row.email ?? ''}`, query, locale),
-  );
+  const found = shownEntries(shown, keys, rowTitle, locale);
   const items = (entries: readonly Entry[]) =>
     entries.map((entry) => <Account key={entry.row.key} entry={entry} now={now} fable={fable} onLogin={onLogin} />);
   const own = found.filter((entry) => entry.row.source !== 'shared');

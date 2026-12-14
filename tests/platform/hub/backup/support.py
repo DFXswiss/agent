@@ -247,7 +247,8 @@ class Estate:
         repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
-        milestone = new_id()
+        milestone, mac_booking = new_id(), new_id()
+        mac_end = now + timedelta(hours=24)
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -541,6 +542,28 @@ class Estate:
                 "INSERT INTO hub.milestone_operation (operation_id, milestone_id, link_id, created, state, at)"
                 " VALUES (%s, %s, %s, true, 'open', %s)",
                 (operation, milestone, new_id(), now),
+            ),
+            # a dedicated Mac the workgroup booked by a session's request, active for its minimum, held by the task's
+            # session through a member's assignment (ADR-1106, migration 20261214091252_mac_booking)
+            (
+                "INSERT INTO hub.mac_booking (id, org_id, wg_id, device_id, operation_id, state, minimum_hours,"
+                " created_at, started_at, minimum_until, ends_at, minimum_charged)"
+                " VALUES (%s, %s, %s, %s, %s, 'active', 24, %s, %s, %s, %s, true)",
+                (mac_booking, org, wg, device.id, operation, now, now, mac_end, mac_end),
+            ),
+            (
+                "INSERT INTO hub.mac_booking_holder (id, booking_id, seq, session_id, task_id, assigned_by,"
+                " assigned_at) VALUES (%s, %s, 1, %s, %s, %s, %s)",
+                (new_id(), mac_booking, self.session, self.task, writer.id, now),
+            ),
+            (
+                # the vCPU time of the workgroup's VM while no session held it, per UTC hour (ADR-1085 D15, migration
+                # 20261214122510_unheld_cost_hour)
+                "INSERT INTO hub.unheld_cost_hour (hour, device_id, bearer_kind, bearer_id, org_id, wg_id, vm_id,"
+                " vm_kind, vm_class, resource, price_id, quantity)"
+                " VALUES (to_timestamp(floor(extract(epoch FROM %s::timestamptz) / 3600) * 3600), %s, 'workgroup', %s,"
+                " %s, %s, 'vm-0000000a', 'session', 'M6', 'vcpu', 1, 60000)",
+                (now, device.id, str(wg), org, wg),
             ),
             (
                 # a CI check the device handed away that ended, kept with its outcome (ADR-631 section 8, E-66)
@@ -1315,9 +1338,7 @@ class Estate:
                 " VALUES (%s, '0.1.0', 'home', 1, 1, 300, 1)",
                 (date(2026, 11, 21),),
             ),
-            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took: the two objects move to
-            # their archives, the chunks, the receipt and the monitoring rows are deleted (owner's decision of
-            # 2026-12-14, migration 20261214104832_drop_unneeded_archives)
+            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took (moved to archives)
             (
                 "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
                 " size, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', 1, 40, %s, %s)",
@@ -1356,7 +1377,7 @@ class Estate:
                 (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
             ),
             ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
-            # a nonce that left the replay window (deleted)
+            # a nonce that left the replay window (moved to its archive)
             (
                 "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'old-nonce', %s)",
                 (now - timedelta(hours=1),),
@@ -1437,7 +1458,7 @@ class Estate:
         }
         for key in [*keys["own"], *keys["foreign"]]:
             assert insert_nonce(self.hub.pool, key, f"estate-{len(key)}-{key[-6:]}", now - timedelta(seconds=1))
-        # the other org's session nonce left the window: it is deleted and in no export
+        # the other org's session nonce left the window: it is in the archive, still the other org's
         with self.hub.pool.connection() as connection, connection.transaction():
             connection.execute("DELETE FROM hub.request_nonce WHERE key_id = %s", (keys["foreign"][0],))
         NONCE_KEYS.update(keys)

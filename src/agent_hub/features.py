@@ -82,6 +82,16 @@ REFERRAL = "referral"
 referrer, whose own settle books it (`agent_hub.billing.referral`). The relation of an invitation and the purchased
 and other credit of every organization are recorded whatever the switch: a period switched on later must already know
 them."""
+TASK_GLANCE = "task_glance"
+"""The task at a glance (contracts/changes/TASK-GLANCE.md): the route `GET /v1/tasks/{task}/glance`, the job
+`glance.stages` that checks the stages of the merged core pull requests at GitHub, the `glance` of
+`agent-platform task show` and the page that reads it."""
+VM_CLASSES = "vm_classes"
+"""The organization rule of the device classes (ADR-1085 D12, D15): a device of a class that is not sold serves only the
+workgroups of the organization that owns it (`agent_hub.scheduler.load.class_allows`). While it is off such a device
+serves every workgroup assigned to it, as before the classes. Not behind it: the classes themselves - the class of a
+device, the sizes, RAM and disk, the device state, the prices - and the rule that a device's class must offer the
+session VM size (a device without a class takes nothing), which moves no organization."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -94,6 +104,8 @@ FEATURES = (
     MILESTONES,
     MAC_BOOKING,
     REFERRAL,
+    TASK_GLANCE,
+    VM_CLASSES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

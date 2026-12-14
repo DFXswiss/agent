@@ -565,6 +565,15 @@ Other writes name nothing beyond the `request_id` every device
 request names when it may exist (`devicereq.submit`): a repeated `task prompt` after such a
 failure may post the prompt twice, so the caller reads `task show` first.
 
+Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+These are the answers of every `task` command about one task, also its queue, operations, links, modes, history, watchers, work logs, pins, handling, identity, model, profile, verdicts, charges and usage, and every task row of `task list`, `task overview`, `task search`, `task children`, `task view apply` and `task import`.
+So are the answers of `monitor`, `whiteboard` on a task, `session starts`, `browser`, `test`, the work VM and Mac answers of a session, `window new|open|log`, `agents list|show|rename` and `pr list|show|link|unlink|who|responsible|auto-merge`.
+So are `task transitions|move`, `milestone show|link-task|unlink-task`, every row of a task in `notifications list` and `audit`, the task of a pull request of `repo overview` and every session of a task the user reads in `subscriptions usage`; `optimize adopt` names its analysis task's link as `analysis_url`.
+A link between two tasks carries the other task's link as `other_url`, and a link entry of `task history` its `url` when the user reads that task.
+A command that writes reads the link before its write, so a refused read writes nothing (`weblinks.first`, `weblinks.of_task`).
+Two local answers name a task without it: `window url` (it only hands the link of the button to `window open`, which names it) and the host permissions of `hostgate`, which never ask the hub.
+An agent gives its user this link when it reports a task, never the bare ID; the next step of `task create`, `task capture` and `task start` says so.
+
 ### 8.4 Commands
 
 Parity (rules E-04 and E-19 of KOR-42): every action and view of the web client has a row in
@@ -642,7 +651,15 @@ commands and options as `agent-platform <group> --help` lists them):
     the query names the records that do not verify and the keys of the names): per category one line as the page shows it (number of subscriptions, "usable now: x of y", "net x% free", the next release, when it is 50, 75 and 100 % free again, and - as the sentence below the page's chart - the subscriptions that do not recover without an action, per reason:
     "not recovering without an action (left out of the preview): 3 refused by the provider (a new login), 1 not usable without a known end"; `free_again` and `not_recovering` give both as data, the hub's milestones and `held`, ADR-091 §3d) and every subscription with its figure, usable or not and when, its windows;
     `--sort` as "Sort by" of the page's full list `/subscriptions/all` (until [ADR-796](../adr/796-calm-pages.md) the control "Sorted by" of "My subscriptions"; `name` the default, `least-free` and `usable-again` the hub's orders); `list` carries the same lines (`summary`); an agent answers "how much is left" with `summary`, never with a figure of its own.
+    In that line each subscription behind a reason is named as in `accounts` (a token file by its label, one of another owner as `shared-<last 8 of its ID>`), in the hub's order, for example "3 refused by the provider (a new login: seat-a, seat-b, seat-c), 1 not usable without a known end (seat-d)".
+    These names and the `next` below are the tool's own: the page's sentence below the chart gives the count per reason, a written exception of [agent-parity.md](../agent-parity.md) (`subscriptions-summary`, `subscriptions-preview`); every figure stays the page's.
+    Each item of `not_recovering` is `{reason, count, subscriptions: [{id, name, next?}]}` with `id` the hub's key; from a hub that sends no keys in `held` the item has no `subscriptions` and the line names no subscription.
+    `next` is the command that logs the subscription in again (`agent-platform subscriptions login --id <id>`), exactly when the entry of that record in `list` has that command as `next`: never for one the platform renews (`renewing`), the primary record, a token file or one of another owner.
+    From a hub that sends `owner_requests` (SUB-REFUSED) `summary` gives it as `owner_requests: {count, subscriptions: [{id, name, next?}]}` – the hub's `count` as it is and each key named as in `not_recovering`, in the hub's order – and ends `lines` with "Action needed: 2 (seat-a, Team)", "Action needed: 0" when none asks; `list` carries that line in `summary` as well.
+    From an older hub there is neither, and a malformed `owner_requests` is `response_invalid`.
+    The page's figure "Action needed" counts the rows of the page whose key the hub names, the tool prints the hub's `count`: a written exception of [agent-parity.md](../agent-parity.md) (`subscriptions-summary`).
     `history` gives the hub's course of "net x% free" per category and provider over the range, one point per step and `null` where nothing was measured (ADR-091 §3c), with `--preview` the next 7 days (§3d): per line its points, its milestones and `held`, the subscriptions that do not recover without an action per reason (`blocked`, `unknown_release`; none from a hub that names none).
+    The items of that `held` have the form of the items of `not_recovering` of `summary`.
     ADR-703: `list` also gives, under `shared`, every subscription of another owner the user's sessions may use (label `shared-<last 8 of its ID>`, use, reading, state, the user's own use per running window and the tasks the user reads, `tasks_truncated` when the hub's bound of 100 sessions cut them), grouped by the organization it is usable through (ADR-754:
     `{org_id, org, subscriptions}`, the first organization its use names, ordered by organization ID, the operator's pool last with `org_id` null;
     each subscription once), one shared with an organization with `owner_id` and `owner`, the owner's member name in that organization's verified names (the pool's with neither), `usage` and `session show`/`task usage` name every further subscription of another owner by that label without its `owner_id` (ADR-703 §6, also one the list does not hold;
@@ -711,8 +728,10 @@ commands and options as `agent-platform <group> --help` lists them):
     Errors `ssh_missing`, `install_failed` (the handler, see above), `terminal_refused` (`osascript` failed, mostly a refused macOS question whether the program may control Terminal; the handler's applet then shows an alert)
 - Command: `credentials list|set-api-key|set-mailbox|set-kas|check|delete|rotate`, `credentials provider list|set|remove|check`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
   - Effect: credentials sealed under `CK` on this computer (`set-kas --login` stores the login of the KAS account at the mail provider with its password from stdin; `list` shows the login only), checks and logins through a device request, the `CK` rotation the web client's job runs;
-    `credentials provider list|set|remove|check` (ADR-1027) the model access of the families `openai` and `google`, never under `CK`: `set` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one, `hub_refused` `device_not_assigned` for one that does not verify),
-    `list` shows kind, version and whether a central executor can use it now (never a key), `check` is the device request `model.check` to the central executor the hub prefers for `model_access`;
+    `credentials provider list|set|remove|check` (ADR-1027) the model access of the family `google`, never under `CK`: `set --kind google_api_key` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one,
+    `hub_refused` `device_not_assigned` for one that does not verify),
+    `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
+    the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
     `github connect --token -` (ADR-065) reads an existing GitHub token from stdin only and sends it only inside the `github.connect` request sealed to the device, which checks and stores it; `github connect --from-gh` (KOR-65) does the same with the token of this computer's GitHub CLI login (`gh auth token --hostname github.com`;
     none: `github_login_missing`), so an agent connects GitHub without a browser in one command; `github connect --app oauth_app|github_app` names the device flow (default: the device's preferred one, the OAuth App when set up); `github status` names login, scopes, source and whether the platform minted the token, `disconnect` whether the devices revoke it at GitHub
 - Command: `org skills show|set|clear --org [--wg]`
@@ -731,8 +750,10 @@ commands and options as `agent-platform <group> --help` lists them):
     `github accounts` names such a record `kind` `github_app` with `slug`, `app_id` and its enabled workgroups (`wg_ids`)
 - Command: `credentials list|set-api-key|set-mailbox|set-kas|check|delete|rotate`, `credentials provider list|set|remove|check`, `claude login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`
   - Effect: credentials sealed under `CK` on this computer (`set-kas --login` stores the login of the KAS account at the mail provider with its password from stdin; `list` shows the login only), checks and logins through a device request, the `CK` rotation the web client's job runs;
-    `credentials provider list|set|remove|check` (ADR-1027) the model access of the families `openai` and `google`, never under `CK`: `set` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one, `hub_refused` `device_not_assigned` for one that does not verify),
-    `list` shows kind, version and whether a central executor can use it now (never a key), `check` is the device request `model.check` to the central executor the hub prefers for `model_access`;
+    `credentials provider list|set|remove|check` (ADR-1027) the model access of the family `google`, never under `CK`: `set --kind google_api_key` seals the API key from stdin to every central executor the hub lists, each verified first against the platform log and its central certificate (`no_device` `central_unavailable` without one,
+    `hub_refused` `device_not_assigned` for one that does not verify),
+    `list` shows kind, version and whether a central executor can use it now (never a key), `check --kind google_api_key|google_subscription` is the device request `model.check` to the central executor the hub prefers for `model_access`;
+    the second program's family `openai` is no part of it since the owner decision of 2026-12-14 (its key and subscription login are records under `CK`: `credentials set-api-key --family openai`, `credentials set-subscription --family openai`), only a row of it stored before is listed and removable (`remove` takes every kind);
     every reader (`credentials list`, `github status`/`accounts`, `subscriptions list`, `mailbox list`) accepts as author only the user, the active agent, another active agent of the user that no verified log revokes (ADR-432) or a device the verified logs entitle to the user's `CK` (`author_key`);
     the other reads of a primary record (`read_record`) accept the user, the active agent and another active agent of the user (ADR-432), and for the kind `telegram_bot` only also a device entitled to the user's `CK`, which writes its next version when it links a Telegram account (ADR-706 §3, the addendum of ADR-082 §9.14) (ADR-082 §9.5);
     a record a replaced agent of the user wrote last is `unverifiable` `author_not_writer` with `next` `credentials rotate --force` (only such a record: a foreign or revoked author gets no `next`), whose rotation re-signs it: the primary records in the rotation (§9.5's rule;
@@ -929,6 +950,13 @@ Without the options the output is unchanged.
 No command holds the whole chat of a long task (HOT-29): `task show` reads only the newest chat events from the end
 of the chat (`--limit`, default 200) and names `next_before`, which `--before` takes for the older ones; `task wait`
 reads the chat page by page for the pull requests and its answer, the newest output, from the end.
+The answer of `task wait` is the newest output of a main session, never a subagent's.
+A task that waits after a turn is waited for until its main session's final message of that turn (an output whose `stop_reason` does not hand the turn on to a tool) reached the hub, at most 300 seconds.
+When that message did not arrive in time, `timed_out` is true.
+`task wait` names `agent_state` and `next_action` of the task's attention record, as `task show` does.
+A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once and is not held for the final message of its turn.
+Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
+While the task still works with such an open question (its agent works on in a turn the platform started), `task wait` waits as for every task and names the two fields once the task settled.
 The hub bounds a
 page of events in bytes as well as in count (03-api.md section 4.4); against an older hub, which bounds it by count
 only, the tool asks for a page that is too large for its signed client again with half the count.
@@ -1106,7 +1134,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 `subscription_duplicate_account` (HOT-39), `ssh_missing`, `terminal_refused` (ADR-544),
 `kas_refused`, `kas_incomplete` (`subscriptions mailbox --from-kas`), `github_app_refused` (ADR-681, `github connect
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
-`mailbox signin`).
+`mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
+size that is not on offer, with the fixed sentence of the package catalogue and the reason).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 

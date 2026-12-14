@@ -19,12 +19,12 @@ Amends:
 
 ## Context
 
-### The owner's decision (2026-12-14, verbatim)
+### The owner's decision (2026-12-14, verbatim except for one elision: `[…]` stands for an internal name the name scan refuses)
 
 > Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
 > Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
 > Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
-> Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+> Wenn sich an einem […] Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
 > In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
 > Nicht ein veralteter Zustand, immer der aktuellste Zustand.
 > Und wenn ich frage, wie viele offene Pull Requests haben wir?
@@ -141,6 +141,8 @@ What they cost:
 - Comments and reviews: about 200 such deliveries an hour, one read each of about 1.5 points, 300 points.
 - Merge state after pushes to a base: one batched query of 50 pull requests costs about 1 point; 30 pushes to bases an hour with retries cost about 300 points.
 - Together 1,800 + 960 + 300 + 300 = 3,360 points per hour at a busy hour, 67 % of the bound; at 120 pushes an hour 4,320 points (86 %), where the guard below stretches the reconciliation.
+- The stages of merged pull requests (the job `glance.stages` of TASK-GLANCE, `agent_hub.glance.check`) use the same installation: one pass every 150 seconds with at most 5 pull requests of at most 5 queries of about 1 point, at most 600 points per hour, so 3,960 (79 %) at a busy hour and 4,920 (98 %) at 120 pushes.
+  The job runs only while the guard is `ok`: below 1,000 remaining points and while throttled it sends nothing, so it never takes the points the stretched reconciliation saves.
 
 The guard: every query asks GitHub's `rateLimit { remaining resetAt }`.
 
@@ -160,6 +162,8 @@ This list is the complete set of columns; section 8 and 04-crypto.md section 7 n
 
 - `hub.core_repo`: ID, organization, `full_name` (lower case), alias, GitHub's repository ID, `private`, default branch, `listed_at`, `unlisted_at`, `read_at`, `read_error`, `open_issues`, the reader's state.
   - The reader's state with its details of section 2: `reader` (`ok`, `throttled`, `not_configured`), `reconcile_seconds` (60 or 300, exactly while `ok`) and `reader_reset_at` (exactly while `throttled`), so every answer shows what the database holds.
+  - `one_review_authors`: the logins of `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch, which the reader reads (section 5); NULL while it has not read them.
+  - While the list is NULL, a write of the webhook hand-off (section 3) keeps only the stored `merge_ready` where the waiver alone would decide it, takes the class derived without the waiver (`waiting` becomes `merge_ready` when the kept flag is true) and writes a class change row for every real class change.
 - `hub.core_branch`: per repository and listed branch its name, head SHA, its CI state and counts per conclusion, `read_at`, `listed_at` and `unlisted_at` (a branch no longer in `core_repos.json` is unlisted, never deleted, E-66).
 - `hub.core_pull`: one current row per repository and number.
   - GitHub's facts: number, title (300 characters at most), author login, `draft` (`isDraft`), `labels` (their names), `state` (`open`, `merged`, `closed`), base and head branch, head SHA, `merged_by`, `created_at`, `updated_at`, `merged_at`, `closed_at`, and GitHub's `review_decision` (`reviewDecision`, stored for display only, no rule reads it).
@@ -236,6 +240,7 @@ In the clear, every column of section 4:
 
 - per repository: its name (also of a private core repository), alias, GitHub's ID, whether it is private, its default branch, the times it was listed and unlisted, the time, error and reader state of its newest read, the count of open issues;
   the details of its reader state: the reconciliation interval (`reconcile_seconds`) while `ok` and the reset time (`reader_reset_at`) while `throttled`;
+  the GitHub logins of the one-review waiver of its `.github/pr-guard.json` (`one_review_authors`);
 - per listed branch: its name, head SHA, CI state and counts, the time of its read, the times it was listed and unlisted;
 - per pull request: number, title, author, the names of its labels, draft, state, base and head branch, head SHA, who merged it, GitHub's times, GitHub's review decision (`reviewDecision`);
   the merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state, the count of comments and the newest comment's ID, author and time, `release`, `counted`, `merge_ready`, the class, and what wrote the row when;
@@ -314,4 +319,5 @@ The documents of these rules are changed with this ADR (pull request #1137): `KO
 - A change at GitHub is in the hub's database within seconds while webhooks are delivered, and within about 65 seconds without them.
 - The hub holds a GitHub App key that reads the code of the installed repositories; its loss lets a reader read those repositories until the key is revoked at GitHub.
 - About 3,360 of at least 5,000 GraphQL points per hour of the App's installation are used at a busy hour of 60 pushes (section 3); CI deliveries cost no point.
+  The stage check of TASK-GLANCE adds at most 600 points per hour and only while at least 1,000 points remain (section 3).
 - Seven small tables more; their size shows in `agent_hub_table_bytes`.

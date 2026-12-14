@@ -57,6 +57,9 @@ import {
 const START = Date.parse('2026-11-21T11:00:00.000Z');
 const AFTER = '2026-11-21T12:30:00.000Z';
 const BEFORE = '2026-11-21T10:00:00.000Z';
+/** The second agent program's API key and subscription login (contracts/credentials/openai_*.json). */
+const PROGRAM_KEY = { key: 'test-program-key-not-real-0201' };
+const PROGRAM_LOGIN = { token: 'test-program-login-not-real-0202', expires_at: '2026-12-31T12:00:00.000Z' };
 
 async function unassign(t: CredWorld, ts = AFTER, device = t.device.id) {
   await t.world.batch(t.me, [{ type: 'device_unassign', device, wg: t.wg }], { ts });
@@ -321,6 +324,13 @@ describe('rotateCredentialKey', () => {
     await t.world.admitDevice(t.me, stay, [t.wg]);
     await seed(t, 'anthropic_api_key', API_KEY);
     await seed(t, 'claude_subscription', SUBSCRIPTION, { author: stay, version: 3 });
+    // the second agent program's records are re-sealed under the new CK like the first program's (owner decision
+    // of 2026-12-14)
+    for (const kind of ['openai_api_key', 'openai_subscription']) {
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    }
+    await seed(t, 'openai_api_key', PROGRAM_KEY);
+    await seed(t, 'openai_subscription', PROGRAM_LOGIN, { author: stay, version: 2 });
     await seed(t, 'mailbox', MAILBOX, { author: t.device, ts: BEFORE });
     await unassign(t);
     t.clock.now = T0 + 3600_000;
@@ -328,7 +338,7 @@ describe('rotateCredentialKey', () => {
     expect(await rotateCredentialKey(t.context, handled)).toEqual({
       status: 'rotated',
       epoch: 2,
-      records: 2,
+      records: 4,
       dropped: 1,
     });
     expect(handled.has(`${t.device.id} ${Date.parse(AFTER)}`)).toBe(true);
@@ -347,6 +357,13 @@ describe('rotateCredentialKey', () => {
       ts: formatTime(T0 + 3600_000),
     });
     expect(parseJson(await openCredential(key, byKind.anthropic_api_key, t.me.identity.sigPublic()))).toEqual(API_KEY);
+    expect(byKind.openai_subscription!.header).toMatchObject({ version: 3, epoch: 2, author: t.me.id });
+    const sigPublic = t.me.identity.sigPublic();
+    expect(parseJson(await openCredential(key, byKind.openai_api_key, sigPublic))).toEqual(PROGRAM_KEY);
+    expect(parseJson(await openCredential(key, byKind.openai_subscription, sigPublic))).toEqual(PROGRAM_LOGIN);
+    for (const secret of [API_KEY.key, SUBSCRIPTION.token, PROGRAM_KEY.key, PROGRAM_LOGIN.token]) {
+      expect(JSON.stringify(rotation)).not.toContain(secret);
+    }
     // the next run finds the epoch newer than the loss
     expect(await rotateCredentialKey(t.context)).toBeNull();
   });

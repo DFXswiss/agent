@@ -2,25 +2,30 @@
 
 `TestRuns.execute` is the executor of `test.run`. One run:
 
-1. **Checks** (the operation fails, nothing ran): credit on a platform device (`credit_exhausted`), size cap of the
-   one VM, a ready work image and boundary (`workvm_unavailable`); no number of VMs per organization or owner - the
-   run VM waits in the queue until the free resources admit it (ADR-075 addendum 2). Vault items of the run (`vault`,
-   ADR-904 stage S1c) are asked from the hub before the run VM is obtained without being opened
-   (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's turn, right
-   before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end of the release
+1. **Checks** (the operation fails, nothing ran): the requested cores (`cpus`, a size of the device class's table: 1,
+   2, 4, 8, 12 on M6; 1, 2, 4, 8, 16 on M5, with RAM and disk from that row; a size name `size` or other cores are
+   `vm_size_invalid`, `agent_runner.vm_size`), credit on a platform device (`credit_exhausted`), the cores
+   cap of the one VM (`WORKVM_MAX_CPUS`), a ready work image and boundary (`workvm_unavailable`); no number of VMs per
+   organization or owner - the run VM waits in the queue until the free resources admit it (ADR-075 addendum 2).
+   Vault items of the run (`vault`, ADR-904 stage S1c) are asked from the hub before the run VM is obtained without
+   being opened (`_vault_precheck`): a refusal fails the operation with its reason. They are opened only in the VM's
+   turn, right before the job starts (`_open_vault`): the hub decides each use again then, so a revocation, the end
+   of the release
    or a further writer during the queue wait is honoured (the run ends `error`, `vault_refused`, unstarted, the
    reason as its tail); a run VM whose helper cannot place them ends `error`, `vault_helper`, with `OLD_HELPER`.
 2. **Workspace**: the guest exports the session workspace; its digest (SHA-256 over the export manifest: each file's
-   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `size`, `timeout_seconds` and `vault`
+   content and, HOT-62, execute bit) together with `kind`, `command`, `cwd`, `cpus`, `timeout_seconds` and `vault`
    (the items as named, ADR-904 stage S1c) is the
    **duplicate key**: a request of the same session with the same key while a run is queued, starting or running joins
    that run (same `run_id`, same result). A finished run is never joined.
 3. **VM**: a fresh VM of scope `run` (`WorkVms.obtain`: warm pool, else the FIFO queue and a cold clone); a failed
-   start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its size is the requested
-   `size` (default `standard`), enlarged to what the resource declaration of the command's script in the exported
-   workspace needs (`resources.declared`, ADR-390): the result and the `test.run` event carry `resources` (declared
-   need, chosen size, reason `declared`, `not_declared` or `enlarged`); an invalid declaration fails the operation
-   `params_invalid`, one the device cannot give `limit_exceeded` (nothing ran).
+   start fails the operation (retryable: nothing ran). `ready_ms` is measured from here. Its cores are the larger of
+   the requested `cpus` and what the resource declaration of the command's script in the exported workspace needs
+   (`resources.declared`, ADR-390); neither is `vm_size_invalid`, there is no default size. The result and the
+   `test.run` event carry `resources` (declared need, cores, reason `declared` or `requested`), the event also
+   `cpus`; an invalid declaration fails the operation `params_invalid`
+   (`vm_size_invalid` for cores or RAM that are no package), more cores than the device gives `limit_exceeded`
+   (nothing ran).
 4. The run row (`runner.test_run`, state `running`) and the `test.run` event `running` are written; the workspace is
    mirrored into `/workspace` and the command started (`bash -lc` as root, `cwd`). Then the runner waits in steps of
    `POLL_SECONDS` until the job ended, the time limit passed on the **host clock** (`timed_out`: the job is killed and
@@ -82,7 +87,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner import bulkio, sealfile
+from agent_runner import bulkio, sealfile, vm_size
 from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
@@ -93,12 +98,12 @@ from agent_runner.workvm.manager import (
     OLD_HELPER,
     RUN_COMMAND_LIMIT,
     RUN_SCOPE,
-    SIZE_ORDER,
     WORKSPACE,
     CallFailed,
     Identity,
     WorkVms,
     export_workspace,
+    requested_cpus,
 )
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.resources import Choice
@@ -331,8 +336,9 @@ class TestRuns:
 
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
-        size = str(params.get("size", "standard"))
-        await self.workvms.check_new(session, size=size)
+        requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
+        # only a declaration may name the cores: they are known after the export, and `obtain` checks them again
+        await self.workvms.check_new(session, cpus=requested or vm_size.MIN_CPUS)
         # one export and registration per session at a time: two identical requests arriving together join
         async with self.locks.setdefault(session.id, asyncio.Lock()):
             await self.export(ctx.env, session, exported)
@@ -343,13 +349,13 @@ class TestRuns:
                     {path: sync.mirror_value(entry) for path, entry in manifest.items()}, sort_keys=True
                 ).encode()
             ).hexdigest()
-            choice = await self._choice(exported, params, size)
+            choice = await self._choice(exported, params, requested)
             key = (
                 session.id,
                 str(params["kind"]),
                 str(params["command"]),
                 str(params.get("cwd", WORKSPACE)),
-                size,
+                str(requested),
                 str(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
                 digest,
                 json.dumps(params.get("vault", []), sort_keys=True),
@@ -379,10 +385,11 @@ class TestRuns:
         active.result.set_result(result)
         return result
 
-    async def _choice(self, exported: Path, params: Mapping[str, Any], size: str) -> Choice:
-        """The size of the run (ADR-390): the requested `size`, enlarged to what the resource declaration of the
-        command's script in the exported workspace needs; an invalid declaration is `params_invalid`, one the device
-        cannot give `limit_exceeded`."""
+    async def _choice(self, exported: Path, params: Mapping[str, Any], requested: int | None) -> Choice:
+        """The cores of the run (ADR-390): the `requested` cores and what the resource declaration of the command's
+        script in the exported workspace needs, the larger of both (`enlarged` when the request named fewer); neither
+        is `vm_size_invalid` (no default size), an invalid declaration `params_invalid` (`vm_size_invalid` for cores or
+        RAM that are no package), more cores than the device gives `limit_exceeded`."""
 
         async def read(paths: Sequence[str]) -> Mapping[str, bytes]:
             wanted = [path for path in paths if sync.valid_path(path)]
@@ -391,25 +398,25 @@ class TestRuns:
         try:
             need = await resources.declared(str(params["command"]), str(params.get("cwd", WORKSPACE)), read)
         except resources.DeclarationError as error:
-            raise OperationFailed("params_invalid", message=resources.printable(str(error))) from None
-        choice = self.workvms.size_for(need, floor=size)
-        if "size" in params and resources.larger(choice.size, size, SIZE_ORDER):
-            choice = resources.enlarged(choice, size)  # the size asked for was smaller than the declaration
+            raise OperationFailed(error.code, message=resources.printable(str(error))) from None
+        choice = self.workvms.size_for(need, requested)
+        if choice is None:
+            raise OperationFailed(vm_size.CODE, message=vm_size.message(vm_size.CORES_MISSING))
         return choice
 
     async def _run(
         self, ctx: OperationContext, active: Active, exported: Path, digest: str, choice: Choice
     ) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
-        size = choice.size
+        cpus = choice.cpus
         vault: Sequence[Mapping[str, Any]] = params.get("vault") or []
         if vault:
             await self._vault_precheck(ctx, vault)
         begun = self.clock()
-        vm = await self.workvms.obtain(session, scope=RUN_SCOPE, size=size, triggered_by=ctx.operation.actor_id)
+        vm = await self.workvms.obtain(session, scope=RUN_SCOPE, cpus=cpus, triggered_by=ctx.operation.actor_id)
         ready_ms = int((self.clock() - begun) * 1000)
         self.store.log(
-            f"runner.testrun sized run_id={active.run_id} size={size} reason={choice.reason}"
+            f"runner.testrun sized run_id={active.run_id} cpus={cpus} reason={choice.reason}"
             f" declared={json.dumps(None if choice.need is None else choice.need.text())}"
         )
         run = Run(
@@ -419,7 +426,7 @@ class TestRuns:
             kind=str(params["kind"]),
             command=str(params["command"]),
             cwd=str(params.get("cwd", WORKSPACE)),
-            size=size,
+            cpus=cpus,
             timeout=int(params.get("timeout_seconds", DEFAULT_TIMEOUT)),
             started_at=self.store.now(),
             ready_ms=ready_ms,
@@ -738,7 +745,7 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             cursor = await conn.execute(
                 "SELECT run_id, operation_id::text, session_id::text, task_id::text, org_id::text, wg_id::text, kind,"
-                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources FROM runner.test_run"
+                " command, cwd, size, timeout_seconds, started_at, workvm_id, resources, cpus FROM runner.test_run"
                 " WHERE state = 'running' ORDER BY started_at, run_id"
             )
             rows = [row for row in await cursor.fetchall() if row[0] not in self.active]
@@ -753,7 +760,9 @@ class TestRuns:
                 kind=kind,
                 command=command,
                 cwd=cwd,
-                size=size,
+                # a run of an older runner names only its size: the cores its VM really had (standard 4, large 8,
+                # xlarge 16; `vm_size.history_cpus`), never a size of today
+                cpus=row[14] if row[14] is not None else vm_size.history_cpus(size),
                 timeout=timeout,
                 started_at=at,
                 ready_ms=0,
@@ -851,7 +860,7 @@ class TestRuns:
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, workvm_id,"
-                " kind, command, cwd, size, timeout_seconds, digest, state, started_at, resources)"
+                " kind, command, cwd, cpus, timeout_seconds, digest, state, started_at, resources)"
                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'running', %s, %s::jsonb)",
                 (
                     run.run_id,
@@ -864,7 +873,7 @@ class TestRuns:
                     run.kind,
                     run.command,
                     run.cwd,
-                    run.size,
+                    run.cpus,
                     run.timeout,
                     digest,
                     run.started_at,
@@ -895,7 +904,7 @@ class TestRuns:
             "kind": run.kind,
             **contentfree.run_command(run.command),
             "cwd": run.cwd[:RUN_COMMAND_LIMIT],
-            "size": run.size,
+            "cpus": run.cpus,
             "state": state,
             "exit_code": result.get("exit_code"),
             "started_at": _iso(run.started_at),
@@ -922,13 +931,15 @@ class Run:
     kind: str
     command: str
     cwd: str
-    size: str
+    cpus: int
+    """The cores of the run's VM (`vm_size`); a row of an older runner names a size, read as the cores its VM really had
+    (`vm_size.history_cpus`: xlarge 16)."""
     timeout: int
     started_at: datetime
     ready_ms: int
     result: dict[str, Any] = field(default_factory=dict)
     resources: dict[str, Any] | None = None
-    """The declared need, the size and the reason (`resources.Choice.body`, ADR-390)."""
+    """The declared need, the cores and the reason (`resources.Choice.body`, ADR-390)."""
 
 
 @dataclass(frozen=True)

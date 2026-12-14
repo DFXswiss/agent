@@ -329,7 +329,7 @@ def enrollment_body(
     capacity = compute(
         physical_mib=options.physical_mib(),
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=config.vm_memory_mib,
+        vm_memory_mib=config.vm_pool_memory_mib,
         vms=[],
     )
     return {

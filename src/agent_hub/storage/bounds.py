@@ -13,10 +13,8 @@ of four kinds:
   the keep tables); it grows with the actions, never with copies.
 
 Rule E-66 (the hub does not delete, `agent_hub.storage.history`): a row the hub removes from a live table is kept -
-the checkpoint and attachment objects move it to their archive `<table>_removed`, the others copy it into
-`row_history`; both are records that are never deleted and that no reader loads, so the bounds above are bounds on what
-the readers load. The amendment of 2026-12-14 (owner's decision; `history.DELETED`): the retention of the chunks,
-receipts, samples, rollups and nonces deletes again, without a copy - for these tables the bound is on what is stored.
+the bulk tables move it to their archive `<table>_removed`, the others copy it into `row_history`; both are records
+that are never deleted and that no reader loads, so the bounds above are bounds on what the readers load.
 
 `tests/platform/hub/storage/test_bounds.py` fails for a table of the migrated schema without an entry (a new table
 needs its rule before it is merged) and for a large table whose kind is not `retention`.
@@ -50,9 +48,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- what grows with time: removed by a rule (ADR-111) ---
         "event": (
             "retention",
-            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
-            " (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
-            " production by --phase browser on 2026-12-12);"
+            "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --apply"
+            " --class terminal (browser.action: text only since 2026-12-12, the older ones with pictures: removed on"
+            " production by the former --phase browser on 2026-12-12, now --apply --class browser-pictures);"
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
@@ -66,7 +64,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "context_chunk": (
             "retention",
             "the chunks of context_object (cascade); vacuumed after fixed dead-row thresholds, about 2 % slack"
-            " (0107_context_chunk_autovacuum); deleted without a copy (owner's decision of 2026-12-14)",
+            " (0107_context_chunk_autovacuum); live rows move to context_chunk_removed",
         ),
         "context_start_failure": (
             "entity",
@@ -84,17 +82,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "outbox_receipt": (
             "retention",
-            "1 h below the device's position (outbox.prune_receipts); deleted without a copy (owner's decision of"
-            " 2026-12-14)",
+            "1 h below the device's position (outbox.prune_receipts); live rows move to outbox_receipt_removed",
         ),
         "metric_sample": (
             "retention",
-            "raw samples 7 h (monitoring rollup pass); deleted without a copy (owner's decision of 2026-12-14)",
+            "raw samples 7 h (monitoring rollup pass); live rows move to metric_sample_removed",
         ),
         "metric_rollup": (
             "retention",
-            "5-minute rollups 90 days (monitoring rollup pass); deleted without a copy (owner's decision of"
-            " 2026-12-14)",
+            "5-minute rollups 90 days (monitoring rollup pass); live rows move to metric_rollup_removed",
         ),
         "subscription_sample": (
             "retention",
@@ -112,8 +108,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "retention",
-            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
-            " a copy (owner's decision of 2026-12-14)",
+            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); live rows move"
+            " to request_nonce_removed",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (
@@ -186,6 +182,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the computed costs per UTC hour, session, type, model and price (ADR-1010 section 4): an update only"
             " adds, kept by decision (E-66); grows with the hours sessions work, and every read is bounded by"
             " (org_id, hour) and a span of at most 92 days",
+        ),
+        "unheld_cost_hour": (
+            "record",
+            "the computed consumption per UTC hour, device, bearer, VM, resource and price of the VMs no session held"
+            " (ADR-1085 D15): an update only adds, kept by decision (E-66); grows with the hours such VMs run, and"
+            " every read is bounded by a span of hours, the first column of its key",
         ),
         "user_settings": ("latest", "one row per user"),
         "push_key": ("latest", "one row: the hub's push key (ADR-456)"),
@@ -268,6 +270,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
+        "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
+        "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -305,6 +309,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "mac_booking": (
+            "entity",
+            "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
+            " kept (ADR-1106, E-66)",
+        ),
+        "mac_booking_holder": (
+            "entity",
+            "one per assignment of a booked Mac to a session, at most one open per booking; past ones kept (ADR-1106,"
+            " E-66)",
+        ),
         "operation": ("entity", "one per operation of a session"),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
@@ -347,7 +361,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "attachment_chunk": (
             "entity",
-            "the chunks of attachment_object (cascade); deleted without a copy (owner's decision of 2026-12-14)",
+            "the chunks of attachment_object (cascade); live rows move to attachment_chunk_removed",
         ),
         "prompt_withdrawal": ("entity", "one per withdrawn prompt"),
         "community_epoch": ("entity", "one per community key epoch"),
@@ -400,7 +414,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "GitHub's webhook deliveries, routed fields only, about one row per CI job (ADR-798 addendum 1, E-66)",
         ),
-        "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
+        "github_delivery_count": (
+            "record",
+            "GitHub's deliveries per UTC day: received by event, refused by reason, stored ones whose hand-off failed"
+            " by event (handoff_failed)",
+        ),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),

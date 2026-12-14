@@ -78,7 +78,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     capacity = capacity_module.compute(
         physical_mib=capacity_module.physical_memory_mib(),
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=config.vm_memory_mib,
+        vm_memory_mib=config.vm_pool_memory_mib,
         vms=slots,
     )
     version = None if ready is None else ready.version
