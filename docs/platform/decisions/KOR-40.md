@@ -117,7 +117,11 @@ Concept references:
 8. **The read key includes a query fingerprint** (review finding H4): paging through a list is many rows, not one
    row with a count.
    Update (ADR-063 §3 addendum, 2026-12-14): the position parameters of a polled feed (`read_cursor` of the route)
-   are left out of the fingerprint, so polling one feed is one row and a count per window.
+   are left out of the fingerprint, so polling one feed is one row and a count per window: `cursor` of
+   `/v1/device/pull` (which also names the scopes pulled) and `after` of `/v1/device/github-events` and
+   `/v1/scopes/{scope_id}/events`; `before`, which pages back through history, stays in the key.
+   Remaining trade-off, accepted by decision d for these three feeds: a forward catch-up through many pages with
+   `after` in one window is one row plus a count.
 9. **A read that cannot be recorded is answered `503`** – no data leaves the hub without its row.
    A refusal whose
    row cannot be written is still answered as a refusal (nothing left the hub), the failure is logged.
@@ -152,6 +156,9 @@ Concept references:
 
 - Finding: H4 read aggregation hides bulk reads
   - Handling: query fingerprint in the read key (decision 8)
+  - Update (ADR-063 §3 addendum, 2026-12-14): history paging (`before`) and filters stay distinct keys; only the
+    forward position of the three polled feeds (`cursor`, `after`) is left out, so a forward catch-up through many
+    pages in one window is one row plus a count (accepted by decision d)
 - Finding: M4 refused rows in foreign audit views
   - Handling: confined to the actor's organizations (decision 7)
 - Finding: M5 flooding of the chain / audit lock

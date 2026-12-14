@@ -181,17 +181,18 @@ def test_read_is_logged(scene: Scene) -> None:
 
 
 def test_polls_with_a_moving_position_are_one_read(scene: Scene) -> None:
-    """ADR-063 section 3, addendum of 2026-12-14: `after` and `before` are the reader's position in the feed, not a
-    new read - two polls are one row and a counted repeat; another filter stays another read."""
+    """ADR-063 section 3, addendum of 2026-12-14: `after` is the reader's position in the feed, not a new read - two
+    polls are one row and a counted repeat. `before` pages back through history and another filter is another read:
+    each is a row of its own (KOR-40 decision 8). All reads fall into one window (one flush at the end)."""
     _fill(scene)
     assert _seqs(scene.read(scene.reader, after="1")) == [2, 3, 5, 6]
     assert _seqs(scene.read(scene.reader, after="5")) == [6]
-    assert feed_reads(scene.world.hub, scene.reader.id, "read.scope.events") == (1, [1])
-    assert _seqs(scene.read(scene.reader, before="7")) == [6, 5, 3, 2, 1]
+    assert _seqs(scene.read(scene.reader, limit="2", before="7")) == [6, 5]
+    assert _seqs(scene.read(scene.reader, limit="2", before="5")) == [3, 2]
     assert _seqs(scene.read(scene.reader, kinds="prompt", after="1")) == [2, 6]
     assert _seqs(scene.read(scene.reader, kinds="whiteboard.entry", after="0")) == [5]
-    # the `before` read opened the next window of the first key; each `kinds` filter is a key of its own
-    assert feed_reads(scene.world.hub, scene.reader.id, "read.scope.events") == (4, [1])
+    # one row for the two `after` polls (and their repeat), one per `before` page, one per `kinds` filter
+    assert feed_reads(scene.world.hub, scene.reader.id, "read.scope.events") == (5, [1])
 
 
 def test_a_read_racing_an_append_serves_events_and_head_of_one_state(

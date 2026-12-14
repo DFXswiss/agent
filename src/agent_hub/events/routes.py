@@ -162,7 +162,7 @@ def scope_page(
     auth="browser",
     right=("org:member", "wg:read"),
     read_resource="scope.events",
-    read_cursor=("after", "before"),
+    read_cursor=("after",),
 )
 async def get_scope_events(
     context: Context,

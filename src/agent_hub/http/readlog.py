@@ -4,16 +4,16 @@ rows the request pipeline writes for writes (`agent_hub.http.writelog`) go throu
 
 A **read key** is everything an audit row of a read says except its time - action, result, actor kind and ID, agent,
 device, organization, workgroup, task, session, target and detail - plus a fingerprint of the query (`query_key`), so
-reading many pages or filters is many rows. A feed's position parameters (the route's `read_cursor`: `after`, `before`,
-`cursor`) are left out of the fingerprint: a reader polling one feed with a moving position repeats one key (ADR-063
-section 3, addendum of 2026-12-14). The first read of a key opens a window of `window` seconds (300
-by default) and is appended at once (`ReadLog.admit`, a worker thread of the request; the request pipeline answers `503
-unavailable` when that fails, so no read leaves without its row). Every further read of the key inside the window waits
-until the first row is stored and only counts. When the window ends - the sweeper runs every `sweep` seconds, `flush`
-and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the IDs of the first row and the detail
-`{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open: beyond that the oldest are ended early.
-Nothing is dropped; a process that is killed (not stopped) loses the repeat counts of its open windows, never the first
-row of a key.
+reading many pages or filters is many rows. A polled feed's position parameters (the route's `read_cursor`: `after`,
+`cursor`; never `before`, which pages back through history) are left out of the fingerprint: a reader polling one feed
+with a moving position repeats one key (ADR-063 section 3, addendum of 2026-12-14). The first read of a key opens a
+window of `window` seconds (300 by default) and is appended at once (`ReadLog.admit`, a worker thread of the request;
+the request pipeline answers `503 unavailable` when that fails, so no read leaves without its row). Every further read
+of the key inside the window waits until the first row is stored and only counts. When the window ends - the sweeper
+runs every `sweep` seconds, `flush` and `stop` end all windows - a key with repeats gets one row `audit.repeat` with the
+IDs of the first row and the detail `{action, repeats, first_seq, window_s}`. At most `max_keys` windows are open:
+beyond that the oldest are ended early. Nothing is dropped; a process that is killed (not stopped) loses the repeat
+counts of its open windows, never the first row of a key.
 
 The reads a runner reports through its outbox (`read.session.<tool>`, `agent_hub.outbox.handlers_audit`) go through
 the same windows: the push appends the first row of a key in its own transaction, and after its commit opens the

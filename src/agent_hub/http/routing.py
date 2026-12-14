@@ -92,10 +92,10 @@ class RouteSpec:
     While the feature is off in the hub's environment the app is built without the route (`served_routes`), so its
     path is answered like any unknown one (`404 not_found`)."""
     read_cursor: tuple[str, ...] = ()
-    """The query parameters of a feed read that name the reader's position in the feed (`after`, `before`, `cursor`):
-    the read log leaves them out of the read key (`agent_hub.http.readlog.query_key`, ADR-063 section 3, addendum of
-    2026-12-14), so the polls of one feed by one reader are one row and a count per window, not a row per position.
-    Every other parameter (a filter, a page size) stays part of the key."""
+    """The query parameters of a polled feed that name the reader's position in it (`after`, `cursor`): the read log
+    leaves them out of the read key (`agent_hub.http.readlog.query_key`, ADR-063 section 3, addendum of 2026-12-14), so
+    the polls of one feed by one reader are one row and a count per window, not a row per position. Every other
+    parameter (a filter, a page size, `before`, which pages back through history) stays part of the key."""
     query_features: Mapping[str, str] = MappingProxyType({})
     """Query parameters of the route that belong to a feature: parameter name -> feature. While the feature is off
     in the hub's environment the parameter is none of the route (`off_parameters`): the pipeline refuses it before the

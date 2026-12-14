@@ -116,10 +116,14 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
 - Addendum of 2026-12-14 (task 01a2699c, owner decision d): the position of a polled feed is no part of the read key.
   A route declares the query parameters that name where its reader stands in a feed (`read_cursor` of the route
   declaration, `agent_hub.http.routing`), and the fingerprint leaves them out (`agent_hub.http.readlog.query_key`):
-  `cursor` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events` and `after` and `before` of
-  `GET /v1/scopes/{scope_id}/events`.
+  `cursor` of `GET /v1/device/pull` (which also names the scopes pulled), `after` of `GET /v1/device/github-events`
+  and `after` of `GET /v1/scopes/{scope_id}/events`.
   The polls of one feed by one reader are one row and a counted `audit.repeat` per window, as identical reads are;
   every other parameter (`kinds`, `task`, `limit`, ...) stays part of the key, so another filter is another row.
+  `before` of `GET /v1/scopes/{scope_id}/events` pages back through history (the web's newest page always names the
+  same `before`) and stays part of the key: reading many history pages is many rows, as decision 8 of KOR-40 asks.
+  The remaining trade-off, accepted by decision d for these three feeds: a forward catch-up through many pages with
+  `after` in one window is now one row plus a count, not a row per page.
   Before, every poll with a moved position was a key of its own and a row of its own (about 65 000
   `read.scope.events` rows of one workgroup on 13 and 14 December 2026, most of the hub's roughly one million audit
   rows a day).

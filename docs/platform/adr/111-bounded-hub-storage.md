@@ -250,8 +250,9 @@ Every authenticated read writes `read.<resource>` before its answer leaves the h
 A summary per reader and hour would drop which pages and filters were read within the hour - the
 query fingerprint is part of the read key on purpose (ADR-063 §3) - and would need a new decision against P6; the
 chain is never shortened (ADR-063).
-(Since the addendum of 2026-12-14 to ADR-063 §3 the position of a polled feed - `cursor`, `after`, `before` of the
-feed routes - is left out of that fingerprint: it names no page or filter, only where the reader stands.)
+(Since the addendum of 2026-12-14 to ADR-063 §3 the position of a polled feed - `cursor` and `after` of the three
+feed routes - is left out of that fingerprint: it names no filter, only where the reader stands; `before`, which pages
+back through history, stays in it.)
 The audit table (224 MB, 300 000 rows) is the hub's record and stays; nothing is
 changed.
 Its growth is one row per distinct read in five minutes, not per request.

@@ -316,13 +316,14 @@ def test_query_key() -> None:
 def test_query_key_leaves_out_the_position() -> None:
     """ADR-063 section 3, addendum of 2026-12-14: a feed's position parameters are no part of the key, every other
     parameter is."""
-    after = ("after", "before")
+    after = ("after",)
     assert query_key(b"after=1&kinds=a", after) == query_key(b"kinds=a&after=9", after) == query_key(b"kinds=a", after)
-    assert query_key(b"before=3&kinds=a", after) == query_key(b"kinds=a", after)
     assert query_key(b"after=1&kinds=a", after) != query_key(b"after=1&kinds=b", after)
     assert query_key(b"after=1&limit=2", after) != query_key(b"after=1&limit=3", after)
+    # a parameter that is not declared (`before`: history paging) stays part of the key
+    assert query_key(b"before=3&kinds=a", after) != query_key(b"before=5&kinds=a", after)
     # a query of positions alone is the key of no query
-    assert query_key(b"after=1", after) == query_key(b"after=2&before=3", after) == query_key(b"", after) == ""
+    assert query_key(b"after=1", after) == query_key(b"after=2", after) == query_key(b"", after) == ""
     cursor = ("cursor",)
     assert query_key(b"cursor=a:1&cursor=b:2", cursor) == query_key(b"cursor=a:5", cursor) == ""
     assert query_key(b"cursor=a:1&kinds=prompt", cursor) != query_key(b"cursor=a:1", cursor)
@@ -364,7 +365,7 @@ def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
     assert declared == {
         "/v1/device/pull": ("cursor",),
         "/v1/device/github-events": ("after",),
-        "/v1/scopes/{scope_id}/events": ("after", "before"),
+        "/v1/scopes/{scope_id}/events": ("after",),
     }
 
 
