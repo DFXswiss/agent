@@ -63,6 +63,10 @@
 -- `outbox_receipt` or `request_nonce` for the catalog change. All within the runner's `lock_timeout`. The two indexes
 -- scan only the archive `context_object_removed` (the metadata of removed objects) under its SHARE lock: the trigger
 -- finds an object and the newer checkpoints of its session by them instead of reading the whole archive per chunk.
+-- They are built last, after the lock on `context_chunk`: a pruning delete of `context_object` locks `context_chunk`
+-- (its cascade) before `context_object_removed` (its archive trigger), so the migration takes the two in the same
+-- order and cannot deadlock with it. (The release stops the hub before `agent-hub migrate`; this matters only for a
+-- run beside a live hub.)
 
 DO $do$
 BEGIN
@@ -84,10 +88,6 @@ BEGIN
   END IF;
 END
 $do$;
-
-CREATE INDEX IF NOT EXISTS context_object_removed_id ON hub.context_object_removed (id);
-CREATE INDEX IF NOT EXISTS context_object_removed_session ON hub.context_object_removed (session_id, id)
-  WHERE kind = 'context' AND state = 'complete';
 
 CREATE OR REPLACE FUNCTION hub.context_chunk_removed() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
@@ -160,3 +160,9 @@ BEGIN
   DROP FUNCTION IF EXISTS hub.request_nonce_removed();
 END
 $do$;
+
+-- Last, after every lock on a live table (see Locks above): the SHARE lock of these two index builds on the archive
+-- `context_object_removed` comes after the ACCESS EXCLUSIVE lock on `context_chunk`.
+CREATE INDEX IF NOT EXISTS context_object_removed_id ON hub.context_object_removed (id);
+CREATE INDEX IF NOT EXISTS context_object_removed_session ON hub.context_object_removed (session_id, id)
+  WHERE kind = 'context' AND state = 'complete';

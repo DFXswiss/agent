@@ -316,12 +316,14 @@ def rollup(
     through: datetime | bool | None = True,
 ) -> None:
     """A rollup of the bucket; `through` its `received_through` (True: `bucket + TOOK_IN`, None: written before the
-    column, migration `20261214164822_narrow_archives`)."""
+    column, migration `20261214164822_narrow_archives`). An archived one was pruned after the raw samples of its bucket,
+    as the rollup pass does (90 days against 7 h), so its `removed_at` is after theirs (`classes.folded` judges a sample
+    against the rollup pruned at or after it)."""
     received_through = bucket + TOOK_IN if through is True else through
     if archived:
         scene.owner.execute(
-            "INSERT INTO hub.metric_rollup_removed (entity_kind, entity_id, ts, device_id, samples, received_through)"
-            " VALUES (%s, %s, %s, %s, 1, %s)",
+            "INSERT INTO hub.metric_rollup_removed (entity_kind, entity_id, ts, device_id, samples, received_through,"
+            " removed_at) VALUES (%s, %s, %s, %s, 1, %s, now() + interval '1 day')",
             (entity_kind, entity_id, bucket, DEVICE, received_through),
         )
         return

@@ -40,7 +40,7 @@ from agent_hub.db import migrate
 from agent_hub.db.migrate import MigrationFileError, compose, load_migrations, run_migrate
 from agent_hub.http.nonces import insert_nonce, purge_nonces
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, LATE_COMMIT_SECONDS, ROLLUP, bucket_start, ran, roll_up
-from agent_hub.storage.classes import SUPERSEDED
+from agent_hub.storage.classes import ALL_ROLLUPS, LIVE_ROLLUPS, SUPERSEDED, folded
 from agent_hub.storage.history import (
     ARCHIVED,
     ARCHIVED_WHEN,
@@ -690,6 +690,39 @@ def test_a_sample_committed_after_the_pass_that_read_a_newer_one_is_archived(sto
     assert store.rows("SELECT samples FROM hub.metric_rollup WHERE entity_id = 'late-commit'") == [(1,)]
     assert store.count("metric_sample") == 0
     assert s_received in {row[0] for row in store.rows("SELECT received_at FROM hub.metric_sample_removed")}
+
+
+def test_a_later_rollup_of_the_bucket_does_not_make_an_archived_sample_taken_in(store: Store) -> None:
+    """Review 1 of 19c61ecb: a bucket can have two rollups over its life. Late sample S is copied (rollup X did not take
+    it in); X is pruned after 90 days; sample S' of the same bucket arrives and the pass builds rollup X' from S' alone,
+    with a later `received_through`. `sample-archive` judges S against X, the rollup live when S was pruned, not
+    against X'; so it keeps S. The passes run on the hub clock: bucket + 10 min, + 8 h, + 91 d, + 91 d 5 min."""
+    bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(days=200)
+    first = bucket + timedelta(seconds=30)
+    late = bucket + timedelta(hours=7)
+    insert_sample(store.hub, "device", "two-lives", first, str(DEVICE), received_at=first + timedelta(seconds=5))
+
+    def roll(at: timedelta) -> None:
+        store.execute("UPDATE hub.metric_rollup_cursor SET received_through = %s WHERE id = 1", bucket)
+        with store.hub.pool.connection() as connection:
+            roll_up(connection, bucket + at)
+
+    roll(timedelta(minutes=10))  # rollup X takes in the first sample
+    insert_sample(store.hub, "device", "two-lives", first + timedelta(seconds=15), str(DEVICE), received_at=late)
+    roll(timedelta(hours=8))  # the bucket is final: S is not taken in; both samples are pruned, S is copied
+    assert store.rows("SELECT received_at FROM hub.metric_sample_removed WHERE entity_id = 'two-lives'") == [(late,)]
+    roll(timedelta(days=91))  # X is pruned into its archive
+    again = bucket + timedelta(days=91)
+    insert_sample(store.hub, "device", "two-lives", first + timedelta(seconds=45), str(DEVICE), received_at=again)
+    roll(timedelta(days=91, minutes=5))  # X' from S' alone, pruned with S' in the same pass
+    rows = store.rows(
+        "SELECT samples, received_through FROM hub.metric_rollup_removed WHERE entity_id = 'two-lives'"
+        " ORDER BY removed_seq"
+    )
+    assert rows == [(1, first + timedelta(seconds=5)), (1, again)]
+    query = "SELECT t.received_at FROM hub.metric_sample_removed t WHERE t.entity_id = 'two-lives' AND "
+    assert store.rows(query + folded(ALL_ROLLUPS)) == []
+    assert store.rows(query + folded(LIVE_ROLLUPS)) == []
 
 
 def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None:

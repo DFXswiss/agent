@@ -897,7 +897,9 @@ No audit row is changed or removed, and `audit verify` is not affected.
 
 **Stored rows.**
 This migration deletes no stored row; the rows of the four classes already in the archives are removed only by hand, by `agent-hub storage-cleanup` of #1127 after the owner's approval.
-The class `sample-archive` uses the same rule as the trigger: a sample counts as taken in only when it counts for a rollup and its `received_at` is at most `received_through` of its bucket's rollup, live or archived; before, it counted every sample received within 6 h of its bucket's start, also one that arrived after a stalled pass had made the rollup final.
+The class `sample-archive` judges an archived sample against the rollup that was live when the sample was pruned, as the trigger judges it at its delete: the sample counts as taken in only when it counts for a rollup and its `received_at` is at most `received_through` of that rollup.
+That rollup is the first rollup of the sample's bucket archived at or after the sample (`removed_at`), else the live rollup of the bucket; a later rollup of the same bucket - the pass builds a new one after it pruned the old one at 90 days, for a sample whose time the device chose - is not asked (Review 1 of 19c61ecb).
+Before decision B the class counted every sample received within 6 h of its bucket's start, also one that arrived after a stalled pass had made the rollup final.
 A rollup written before the column has no `received_through`, so its archived samples are not in `sample-archive` and go only through `sample-unrolled-expired`: archived samples whose rollup predates the column stay up to 90 days.
 
 **Database states.**

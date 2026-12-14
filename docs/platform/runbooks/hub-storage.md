@@ -134,9 +134,11 @@ The classes (`agent_hub.storage.classes`, in the order an apply takes them):
 - `receipt-archive` (`outbox_receipt_removed`): every archived outbox receipt, `dfx_key_state` included.
 - `nonce-archive` (`request_nonce_removed`): every archived request nonce; the replay check reads only the live table.
 - `sample-archive` (`metric_sample_removed`): archived raw samples that the rollup of their 5-minute bucket took in: the
-  rollup exists (live, or archived where `metric_rollup_removed` exists), the sample counts for a rollup (a stopped work
-  VM's does not) and was received no later than the rollup's `received_through` (the newest receipt the rollup pass
-  took in under its late-commit bound, migration `20261214164822_narrow_archives`).
+  rollup that was live when the sample was pruned - the first rollup of the bucket archived at or after the sample
+  (where `metric_rollup_removed` exists), else the live one -, the sample counts for a rollup (a stopped work VM's does
+  not) and was received no later than that rollup's `received_through` (the newest receipt the rollup pass took in
+  under its late-commit bound, migration `20261214164822_narrow_archives`).
+  A later rollup of the same bucket (built after the first was pruned at 90 days) is not asked.
   A rollup written before that column has none and counts as not known: its samples are not in this class.
 - `sample-unrolled-expired` (`metric_sample_removed`): archived raw samples no rollup took in as `sample-archive` knows
   it, taken more than 90 days ago - so the archived samples whose rollup predates `received_through` stay up to 90
