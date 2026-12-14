@@ -1767,6 +1767,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): Whoever brought a customer to the platform receives 10 % of every VM charge of that customer that purchased credit paid, as platform credit, without a time limit; token charges, operator credit and referral credit earn nothing, and nothing is credited retroactively.
   - Status: gebaut
   - Where: [ADR-1104](../adr/1104-referral-credit.md): `agent_hub.billing.referral`, `agent_hub.billing.credit.settle`, hub migration `20261214090514_referral_credit`; behind the feature switch `referral` (`src/agent_hub/features.json`)
+- ID: E-86
+  - Ref: [E-86](../KONZEPT.md#e-86)
+  - Rule (short): No API call of the hub takes longer than 100 ms at the hub, from the request received to the last byte of the answer handed to the transport, for every single request of every route and for every database statement behind it; work that needs longer is rebuilt, the bound is never raised, only the owner exempts a call, and a call over the bound is a bug fixed in its own pull request.
+  - Status: offen
+  - Where: [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) (rule, measure, allowed rebuilds, requirements of the enforcement); the open calls and contradictions in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

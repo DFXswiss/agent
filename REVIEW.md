@@ -346,6 +346,21 @@ Each of these is a defect:
 - A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
 - A document, comment or example the pull request adds or changes states which environment has a switch on or off.
 
+## Every hub call within 100 ms (E-86)
+
+This is a rule of the owner ([KONZEPT E-86](docs/platform/KONZEPT.md#e-86), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md), [CONTRIBUTING.md](CONTRIBUTING.md#every-hub-call-within-100-ms)): no API call of the hub takes longer than 100 ms, measured at the hub from the request received to the last byte of the answer handed to the transport, for every single request.
+For a change that adds or changes a hub route or a database statement of the hub, each of these is a defect:
+
+- The pull request does not show, with figures measured that way at a volume like production's, that the call answers within 100 ms and that no statement behind it takes longer.
+- A statement reads a large table without an index that fits its filter and order, or computes per request a figure that grows with the data.
+- The call waits for another system (GitHub, the log store, a mail server, any outside service) inside the request.
+- The call repeats per request work whose result is the same for every caller, or lets the same expensive work run several times side by side.
+- The change raises the bound, measures something narrower (only the handler, only the time to the first byte, a percentile), drops or stops storing data to be faster (E-66), or hides the repair behind a feature switch.
+- The change adds an exemption the owner did not decide: an entry of an exemption list, a route left out of a check, or a text that grants a call more time.
+- A repair of a call over the bound comes without its figures before and after, or together with other work in the same pull request.
+
+Not a defect: a call that is listed as open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) under E-86 and that the change does not make slower.
+
 ## Test coverage
 
 The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-coverage-is-mandatory) is a hard requirement.

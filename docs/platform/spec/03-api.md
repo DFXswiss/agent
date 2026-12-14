@@ -46,6 +46,7 @@ places and their reasons are listed there.
     Runners MUST verify (pinned hub key); browsers SHOULD.
     Streaming responses (SSE `/v1/stream`, the WebSocket upgrade `/v1/device/ws` and its frames) are **not** response-signed: they carry hints or data that is itself signed (events, log entries, wraps).
     Long polls are ordinary signed responses.
+    A long poll and a stream are open under rule E-86 (Response time, below) until the owner decides.
 - Topic: Root-signed requests
   - Rule: Operator CLI requests (`POST /v1/platform/log`, `GET /v1/platform/enrollments`) use `agent-request-v1` with key ID `platform-root`, signed by the platform root key (Ed25519); the hub verifies against `AGENT_HUB_PLATFORM_ROOT_KEY`.
 - Topic: Idempotency
@@ -57,6 +58,10 @@ places and their reasons are listed there.
     A reverse proxy in front reuses its upstream connections for less than 120 s. A runner request that fails on a reused connection before any byte of the answer arrived is sent once more (exactly once; the broken connection is dropped), newly signed with the same body; byte-identical repeats are harmless for every device endpoint (Idempotency, `origin_seq`, `seq`, stored credential bytes).
     The same holds for the copy of a late outbox push, which may reach the hub while the first request is still being processed (the device's stream row serialises them, ADR-050).
     Answers that do not verify are never repeated (KOR-18, `05-runner.md` §2.3).
+- Topic: Response time
+  - Rule: Every route of the hub answers every single request within 100 ms, measured at the hub from the request received to the last byte of the answer handed to the transport, and no database statement behind a route takes longer ([E-86](../KONZEPT.md#e-86), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)).
+    Work that needs longer is rebuilt (ADR-1191 section 4); a call over the bound is a bug.
+    Where this document states a longer wait, hold or timeout of a hub route, that call is open under E-86 until the owner decides ([part D](../KONZEPT.md#d-offen)); the page budget of `06-web.md` section 12.2a (50 ms for the requests a held page waits for) stays the stricter bound where it applies.
 - Topic: HEAD
   - Rule: Every route that answers `GET` answers `HEAD` with the status and headers of that `GET` (`Content-Length`, `Cache-Control`, security headers) and no body; rights, rate limit and read log as for the `GET`; the route ends after its response start, so the runner package is not read and a stream is closed at once (HOT-19).
 - Topic: Pagination
@@ -299,6 +304,7 @@ The hub is operated as exactly one process
     handed over from the hub's memory and never stored (owner decision of 2026-12-12, `hostbridge.relay`); the bridge opens them as the session device's and runs them only when their stored form (§10 "Stored forms") is the `params` of the session's sealed `operation.params` event - or `null`;
     a poll without `relay` (a bridge older than that rule, which would read the stored form) gets no request, and a waiting one ends `outdated`; a request whose parameters the hub no longer holds (a restart) ends `params_lost` (nothing ran); first the user's requests whose time ran out end (`host_offline` not taken by its time, `timeout` taken and not answered within 900 s;
     also requests the device abandoned, so none blocks the bridge or the limit); a request whose operation is no longer open, whose session ended or whose task closed ends `closed`, one whose workgroup no longer passes the release or the owner-only rule `released` - each audited, never handed over; audit `host.use` (outcome `taken`); `enabled` false: the bridge is switched off
+    The hold of up to 20 s is open under rule E-86 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides.
 - Endpoint: `POST /v1/me/host/answer` **(ADR-904 stage S4a)**
   - Right: user (the user's personal agent, else `403 agent_only`, or `403 personal_agent_only` for the agent of a platform session, stage S4b)
   - Request → Response: `{operation_id, attempt, answer | reason}` → `{recorded}`: exactly one of the sealed answer (the event format of `04-crypto.md` §4.3, kind `host.answer`, the request's organization, workgroup, task, session and operation as `ref`, under the workgroup key and signed by the agent; else `400 request_invalid`;
@@ -967,6 +973,7 @@ longer is stopped and the request refused with `413 quota_exceeded`, `detail.quo
 in milliseconds - never a `5xx`, and a request without those parameters is not bounded.
 The bound is per
 statement: a request runs several, so it can take a multiple of the 10 seconds before it is answered.
+This timeout and the time it allows contradict rule E-86 (section 1, "Response time"): a statement or a request over 100 ms is a bug, and the place is open in [part D](../KONZEPT.md#d-offen) until it is repaired.
 It also ends
 a statement that waits for a lock (while a migration holds one, for example): such a request is refused the same
 way though its query costs nothing, and no lock timeout is set beside it.
@@ -3269,6 +3276,7 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
+The stream stays open, so it is open under rule E-86 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides.
 Query: `org=<id>` (one
 active org), optional `terminal=<session_id>` (repeatable, max 3), `browser=<session_id>` (repeatable, max 3, with `browser_kbps=100…10000`, default 1000; KOR-44, `13-work-vm.md` §13.6), `cursors=<scope_id>:<seq>,…`, `monitoring=1` (adds `metrics` frames).
 Response frames
@@ -3964,6 +3972,8 @@ once they can be sealed, so `origin_seq` stays gapless and other scopes are not 
 ADR-047).
 
 ### 6.2 Device WebSocket (`GET /v1/device/ws`, signed upgrade request)
+
+The WebSocket stays open while the device is connected, so it is open under rule E-86 (section 1, "Response time"; [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 5) until the owner decides; the same holds for the terminal and remote screen WebSockets of the hub.
 
 The upgrade request may carry the header `Agent-Features: <feature>[,<feature>…]` (not signed, not a query parameter:
 an older hub ignores unknown headers but refuses unknown query parameters).
@@ -5219,6 +5229,8 @@ same pair and kind under another link ID); direct messages (ADR-1050 C4): `confl
 `readers_changed` with `detail.readers`, the readers the hub expects).
 
 ## 12. Limits and timeouts (defaults; configurable only where marked)
+
+Every route of the hub answers within 100 ms (section 1, "Response time", rule E-86); a limit listed below that lets a route of the hub wait, hold or run longer is open under that rule until the owner decides or the repair is merged ([part D](../KONZEPT.md#d-offen)).
 
 - Item: Ceremony TTL
   - Value: 300 s

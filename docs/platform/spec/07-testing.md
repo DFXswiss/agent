@@ -530,7 +530,8 @@ and the agent tool.
   - Name: Device capacity (KOR-60)
   - Pass criterion: Stepwise load on one runner device with the model double, only with `E2E_PERF_CAPACITY=1` in the exclusive measuring mode:
     sessions in one workgroup VM, then workgroup VMs with one session each, until a fixed bound breaks (start p95 ≤ 30 s, first answer p95 ≤ 45 s, hub health p95 ≤ 1 s, runner status p95 ≤ 10 s, device memory ≤ 85 %, session memory of one VM ≤ 80 % of the VM, every new session answered, every sample present) or no VM slot is left.
-    Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds
+    Records the capacity statement (section 2.2.1), no target: fails only when no step stayed within the bounds.
+    Its bound of the hub's health (p95 ≤ 1 s) contradicts rule [E-86](../KONZEPT.md#e-86) (every call of the hub within 100 ms, every single request); the place is open in [part D](../KONZEPT.md#d-offen) until it is repaired
 
 #### 2.2.1 Capacity statement of one execution device (PERF-06, KOR-60)
 
@@ -754,6 +755,10 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
 - **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown; each visit prints a `PAGE-BUDGET …` line.
+- **Hub call budget** (required by rule [E-86](../KONZEPT.md#e-86), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7): a test in CI fails when a route of the hub exceeds its budget of 100 ms at the test volume.
+  It measures every route as ADR-1191 section 2 says, at the hub from the request received to the last byte of the answer handed to the transport, for every single request and not as a percentile, and it measures the database statements behind the routes against the same bound.
+  The test volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
+  The page budget above stays as it is and is the stricter bound for the requests of a held page.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed

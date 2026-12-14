@@ -256,6 +256,20 @@ A page opened inside the app shows its content within 100 ms in the volume gate,
 A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 
+## Every hub call within 100 ms
+
+Owner rule of 2026-12-14 ([KONZEPT E-86](docs/platform/KONZEPT.md#e-86), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md)), in the owner's words:
+
+> es ist ganz simple, ein api call bei agent hub darf nie länger brauchen als 100ms, alle api calls oder datenbank sachen die einen längere verarbeitungszeit benötigen müssen umgebaut werden, alles was länger als 100ms zum antworten braucht ist verboten und muss repariert werden, bitte sicherstellen dass das als regel im projekt verankert wird und das es korrekt umgesetzt wird
+
+- No API call of the hub takes longer than 100 ms, and no database statement behind it either.
+- The measure is the time at the hub from the request received to the last byte of the answer handed to the transport, per route and for every single request; a percentile is a reporting aid, never the bound.
+- Work that needs longer is rebuilt so that the call answers within the bound (ADR-1191 section 4); the bound is never raised.
+- Only the owner exempts a call; until the owner decides, a call that cannot end with one answer by its nature (a live channel, a long poll, a large transfer) is listed as open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
+- A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
+- A pull request that adds or changes a hub route or a statement shows that it holds the bound at a volume like production's.
+- The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
+
 ## Complete test coverage is mandatory
 
 This rule is binding for every pull request and every contributor.

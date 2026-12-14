@@ -3642,6 +3642,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [E-14](#e-14) (Guthaben entsteht gekauft, vom Betreiber verteilt und neu als Empfehlungsguthaben) und [§1](#k-1) (Einladung als einziger Weg auf die Plattform).
 - **Umsetzung:** gebaut – [ADR-1104](adr/1104-referral-credit.md), hinter dem Feature-Schalter `referral` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`); den Kauf trägt der Betreiber als Guthaben der Art `purchase` ein, solange es keinen Zahlungsweg gibt.
 
+<a id="e-86"></a>
+
+### E-86 – Jeder API-Aufruf des Hubs antwortet innerhalb von 100 ms
+
+- **Datum:** 2026-12-14
+- **Regel:** Kein API-Aufruf des Hubs darf länger als 100 Millisekunden brauchen, gemessen am Hub vom Eingang der Anfrage bis zur Übergabe des letzten Bytes der Antwort an den Transport, für jede einzelne Anfrage jeder Route.
+  Das gilt für jede Route (Browser-API, Geräte-API, die Aufrufe des Agent-Werkzeugs, die Synchronisierung, die Live-Kanäle) und für jede Datenbankanweisung dahinter: eine Anweisung, die allein länger braucht, bricht die Regel.
+  Was länger braucht, wird umgebaut, sodass der Aufruf trotzdem innerhalb der Grenze antwortet; die Grenze wird nie angehoben, und eine Ausnahme entscheidet nur der Auftraggeber.
+  Ein Aufruf über der Grenze ist ein Bug und wird in einem eigenen Pull Request mit Zahlen vorher und nachher behoben.
+- **Wortlaut:** „es ist ganz simple, ein api call bei agent hub darf nie länger brauchen als 100ms, alle api calls oder datenbank sachen die einen längere verarbeitungszeit benötigen müssen umgebaut werden, alles was länger als 100ms zum antworten braucht ist verboten und muss repariert werden, bitte sicherstellen dass das als regel im projekt verankert wird und das es korrekt umgesetzt wird“
+- **Bezug:** Anlass: Am 2026-12-14 lief eine Abfrage auf `hub.audit` (etwa 11,8 Millionen Zeilen) in 8 Anfragen gleichzeitig 5 bis 16 s, belegte den ganzen Verbindungspool von 10 Verbindungen, und etwa eine Minute lang endeten Anfragen nach 30 s im Pool-Timeout.
+  Ergänzt die Regel „Jede Seite innert 100 ms“ (`CONTRIBUTING.md`, [06-web.md Abschnitt 12.2a](spec/06-web.md#122a-page-budget-100-ms)), die unverändert bleibt und dort, wo sie gilt, strenger ist (50 ms am Hub für die Anfragen einer gehaltenen Seite); diese Regel gilt für jeden Aufruf des Hubs, auch für die, auf die keine Seite wartet.
+  Daten weglassen, um schneller zu sein, ist kein Umbau ([E-66](#e-66)); ein Fehler wird als Fehlerklasse ausgeschlossen ([E-19](#e-19)).
+- **Umsetzung:** offen – [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) (Regel, Messgrösse, erlaubte Umbauten, Anforderungen an die Durchsetzung); die Aufrufe, die ihrer Art nach nicht in 100 ms antworten, und die Stellen, die heute widersprechen, stehen unter [Offene Abweichungen](#d-offen).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
@@ -3932,6 +3947,19 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
     Seit dem Nachtrag vom 2026-12-14 soll Codex genau wie Claude Code laufen (Datensätze unter `CK`, doppelter Weg, ChatGPT-Plan-Login erlaubt, alle Session-Arten ausser dem Fenster); gebaut ist das noch nicht
   - Schließt: [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027, Nachtrag vom 2026-12-14 mit Pull Request #1069); Bereitstellung nach D-538-2, Gate nach ADR-021, Abo-Zugang von Google nach ADR-1027 Abschnitt 12 b; Gleichstellung von Codex: die Pull Requests nach #1069
+- Regel / Stelle: [E-86](#e-86) Aufrufe, die ihrer Art nach nicht mit einer Antwort in 100 ms enden
+  - Gebauter Stand heute: Der Live-Kanal `GET /v1/stream` und die WebSockets `/v1/device/ws`, `/v1/sessions/{session}/terminal/{request}`, `/v1/device/terminal/{request}`, `/v1/vnc/{request}` und `/v1/device/vnc/{request}` bleiben offen.
+    Der Long Poll `POST /v1/me/host/poll` wartet bis zu 20 s.
+    Der Download des Runner-Pakets, die Chunks von Kontexten, Anhängen und Protokollen (bis 2 MiB und 28 B je Chunk) und der Outbox-Push (bis 4 MiB) übertragen grosse Körper.
+    Keine Ausnahme ist erteilt; Grund und Vorschlag je Aufruf stehen in [ADR-1191](adr/1191-every-hub-api-call-answers-within-100-ms.md) Abschnitt 5
+  - Schließt: Entscheid des Auftraggebers je Aufruf (Ausnahme oder Umbau)
+- Regel / Stelle: [E-86](#e-86) Grenzen und Timeouts des Hubs, die der Regel widersprechen
+  - Gebauter Stand heute: Eine Anweisung einer Aufgabenabfrage darf 10 s dauern (`agent_hub.tasks.query.STATEMENT_TIMEOUT_MS`, [03-api.md Abschnitt 4.6](spec/03-api.md#46-tasks-and-sessions), [ADR-906](adr/906-work-management.md) §6).
+    Der Pool des Hub-Prozesses wartet bis zu 30 s auf eine Verbindung (`agent_hub.db.pool`).
+    `POST /v1/device/loki/query` ruft den Log-Speicher innerhalb der Anfrage auf.
+    PERF-06 in [07-testing.md](spec/07-testing.md) lässt für die Gesundheitsprüfung des Hubs 1 s im 95. Perzentil zu.
+    Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm, keine Ansicht für den Betreiber, keinen Budget-Test in CI und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
+  - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))

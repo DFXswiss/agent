@@ -4601,6 +4601,7 @@ The budget has three parts; a page held to it that exceeds a bound fails its che
    Every request a page waits for answers within **50 ms** at the hub, the requests a page waits for run side by side (none waits for another one's answer), and the code a page needs is requested beside its data, not after it.
    On production one network round trip comes on top: 28-41 ms from the platform browser to agent.dfx.swiss on 2026-12-14.
 2. **The hub's time of a request** is in the header `Server-Timing: hub;dur=<ms>` of every API answer (`agent_hub.http.headers`), so the browser's timing of a request tells the hub's share from the network's.
+   The header ends at the start of the response; the rule that every call of the hub answers within 100 ms ([E-86](../KONZEPT.md#e-86), [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md)) measures to the last byte of the answer and covers every call, also those no page waits for, while the 50 ms of this section stay the stricter bound for the requests of a held page.
 3. **Cold load.**
    A new tab loads the document, the scripts and the fonts and needs the passkey and the verified logs before it shows a page with data.
    That cannot happen in 100 ms: on 2026-12-14 the TLS connection alone took 75 ms and the document 28 ms from the platform browser, and the first load moves the initial scripts (section 12.2, 225 KiB gzip) and the screens chunk (519 KiB gzip).
