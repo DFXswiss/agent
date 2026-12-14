@@ -150,7 +150,7 @@ TABLES = {
         "boot_key",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
-    # 0026 (KOR-46, ADR-083) adds via_agent
+    # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
     "prompt_delivery": [
         "event_id",
         "session_id",
@@ -161,6 +161,7 @@ TABLES = {
         "channel",
         "attempts",
         "via_agent",
+        "ended_at",
     ],
     "operation": [
         "id",
@@ -338,7 +339,16 @@ TABLES = {
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
     # 20261210131328_continuation_actor_typed (ADR-636): whether that turn was typed
-    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
+    "platform_prompt": [
+        "prompt_id",
+        "session_id",
+        "actor_id",
+        "cause",
+        "created_at",
+        "accepted_at",
+        "actor_typed",
+        "ended_at",  # 20261212065927_monitor_turn_end
+    ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [
         "session_id",
@@ -517,6 +527,24 @@ TABLES = {
     "telegram_update": ["owner_id", "update_id", "state", "attempts", "event_id", "unknown", "owed", "updated_at"],
     "telegram_out": ["session_id", "message_id", "chat_id", "state", "parts_sent", "attempts", "next_at", "updated_at"],
     "telegram_notice": ["owner_id", "user_id", "sent_at"],
+    # the questions the Telegram bridge sent as a poll or as answer buttons (ADR-993, 20261211193735_telegram_question)
+    "telegram_question": [
+        "owner_id",
+        "chat_id",
+        "message_id",
+        "session_id",
+        "draft_id",
+        "bot_id",
+        "kind",
+        "poll_id",
+        "sent_date",
+        "texts_ct",
+        "answer_update",
+        "closed",
+        "close_attempts",
+        "created_at",
+        "updated_at",
+    ],
     # the last audited list of OPERATOR_GITHUB_USERS, keyed hashes only (KOR-47, migration 0022)
     "operator_github_user": ["user_hmac"],
     # the preparation of a merge commit and the workspace digests (KOR-48, migration 0027_merge_prep)

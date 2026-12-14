@@ -64,7 +64,8 @@ The review does not change files.
 - **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
   Today a merge into `develop` or `staging` is the release of its environment; nothing and nobody starts a release after it.
   A two-key gate for all environments is planned (owner decision 2026-12-12).
-  Production is released only after two SSH approvals from two different approver devices (owner decision of 2026-12-12, ADR-758 amendment): a merge into `main` is not the release of production, and no tool for the approvals exists yet (open).
+  Production is released only after exactly two valid approvals from whitelisted keys (owner decision of 2026-12-14, [ADR-758 correction](docs/platform/adr/758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys)): a merge into `main` is not the release of production, and no tool for the approvals exists yet (open).
+  Nothing requires the two approvals to come from two different devices or from two different persons.
   A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
   Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
 - **Release flow** (the same flow as in app, backend, wallet-api and front-api): Every pull request targets `develop`.
@@ -84,6 +85,15 @@ The review does not change files.
   The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
 - Add or update tests in the same change.
+- **Switching a feature on or off is a one-line change**: a rule of the owner, in the owner's words: „schalter änderungen müssen mit einer zeile code vorgenommen werden können!“
+  Switching a feature on or off in an environment is a change of exactly one line of code: the line of that switch for that environment in its versioned configuration file (`src/agent_hub/features.json`).
+  Nothing else changes with it: no test, fixture, contract, snapshot or document.
+  Switching the same feature in several environments together is one such line per environment and nothing more.
+  Tests check the mechanism of the switches (the form of the file, behaviour with switches they set themselves), never the shipped value of a real switch.
+  Every hub of the test process reads the test file of `tests/platform/feature_switches.py` instead of the shipped one, and the hubs of the end-to-end suites run with every feature on (`scripts/hub_test_server.py`, `e2e/platform/orchestrator/services.py`).
+  `tests/platform/test_feature_switch_pins.py` fails on a test that reads the shipped file or serves a hub process of its own, except the form test of the file and the two tests of the entry point `python -m agent_hub`, which assert nothing that depends on a switch.
+  Documents, comments and examples name the switch and point to the configuration file; they do not state which environment has it on or off.
+  A pull request that needs more than these lines for a switch change shows a bug, which is fixed in a pull request of its own.
 - **Markdown: one sentence per line** ([ADR-1040](docs/platform/adr/1040-one-sentence-per-line.md)).
   Every Markdown prose line holds at most one sentence, and no line is longer than 400 characters.
   A table holds short facts only (no cell over 120 characters or with more than one sentence); a table of prose is a list with one entry per row.

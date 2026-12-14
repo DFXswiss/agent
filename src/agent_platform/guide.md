@@ -452,7 +452,21 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
-The main session and every subagent that names no model of its own run on the task's model.
+The main session and every subagent that names no model of its own run on the task's model - unless the task's owner
+set a model for their subagents (ADR-1032):
+
+```sh
+agent-platform settings set --subagent-model <model_id>   # your subagents run it when the main agent names no model
+agent-platform settings set --subagent-model default      # like the main agent again (the default)
+agent-platform status                                     # settings.subagent_model_id, next to settings.model_id
+```
+
+A subagent then runs that model before the task's model and your default; a `model_id` the main agent names in its
+`subagent.request` still comes first.
+On a task handled by an orchestrator session the setting is not used: its subagents keep the organization's
+`executor_model` and the rules below (ADR-1012).
+It is never replaced by another model: when no access of yours serves it, the subagent fails at its start and the
+request says that the model came from this setting.
 Every session is bound to
 its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
 a running one (`session show` names the binding).
@@ -837,8 +851,7 @@ agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
 agent-platform browser list --session <session_id>            # its browser sessions (or --task <task_id>), newest first
 agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]   # the action record
-agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
-agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
+agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]   # watch live
 ```
 
 **Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
@@ -906,6 +919,51 @@ Inside a platform session the hub refuses the switch (`mode_needs_instruction`):
 Modes have no settings yet.
 In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
+
+**Monitors** (the working mode `monitor`, ADR-940): a task that watches something.
+Its session writes a check script
+once; the platform runs it on its own schedule without a model and wakes the session only for a new, changed or
+cleared hit.
+The session then reports, ending with `result: ❗ …` when your user has to act.
+
+```sh
+agent-platform task create --wg <wg_id> --text - --monitor 5m  < prompt.txt   # = --mode monitor, check every 5 min
+agent-platform monitor list                     # every monitor you read: one line each (state, interval, open hits);
+                                                # at most 100, a cut list says so (truncated true, a last line)
+agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
+agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
+agent-platform task resume --task <task_id>     # the next run is ordered at once
+```
+
+`--monitor` without an interval keeps the platform's (3 min); an interval is seconds or `90s`, `5m`, `1h`, from 60 s to
+24 h, checked before the task is created (`interval_invalid`).
+The interval is set once the task exists: when that
+fails, the error names the task (`task_id`, `created: true`), so never create it again.
+The line of a monitor reads
+`<task_id>  <state> (<reason>)  every <n>s  check v<n>  last ok <time>  open hits <n>  wakes <n>/<cap> per hour`; the
+states are `running`, `degraded` (a run failed), `stale` (no successful run for three intervals), `paused` (reason
+`person`, `wake_cap` or `cost_cap`) and `off`.
+A hit is shown by its digest only: the platform never sees what the check
+found.
+Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
+can.
+A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off takes no pause
+(`monitor_off`).
+
+**Hosted orchestrator: questions about a monitor (ADR-940 §7).**
+A text of your user (also over Telegram) that is about
+a monitor is routed with these commands, never with a new task:
+
+- its status ("status #1249?", "läuft der Monitor?"): `monitor show --task <task_id>` or `monitor list`, answered from
+  the line - this wakes nothing;
+- a question or an instruction to it ("why did 147851 hang?", "also watch X", "mute that", "acknowledge the hit"):
+  `task prompt --task <task_id>` with your user's words; the monitor's session answers, and mutes or acknowledges a
+  hit itself (only it can name a hit);
+- pause or resume: `task pause --task <task_id>`, `task resume --task <task_id>`; that is all you change of a monitor -
+  its interval and bounds are no setting of yours (`paused_only`).
+
+The monitor's answer comes back as its next turn: read it with `task show --task <task_id>` (or `task wait`) and pass it
+on in your own chat, which reaches your user's Telegram as well.
 
 A session's agent acts as the agent of its task, whoever instructs it (a prompt of any writer, text typed into its
 window, a continuation of the platform): its GitHub steps act with the task's identities - a company account enabled for
@@ -1145,14 +1203,59 @@ the first browser tool; ADR-085).
 `browser list` gives the browser sessions (`browser_id` `br-…`, `state`
 `starting|open|restarted|closed`, `implicit`, `url`, `actions`, `opened_at`, `closed_at`, `reason`, `workvm_id`).
 `browser show` gives the record of every action (`seq`, `at`, `tool`, `action`, `target`, `text` – `"••••"` for
-a password –, `url`, `title`, `ok`, `error`, `notice`) with the size of the picture after it (`image`), never the
-picture itself; `--limit N` keeps the newest N. `browser frames --output DIR` writes those pictures as
-`<browser_id>-<seq>.jpg`.
-With `--follow` it watches the session's open browser live (the newest open one, or
+a password –, `url`, `title`, `ok`, `error`, `notice`) as text: the record holds no pictures, the hub stores none
+(ADR-085 amendment of 2026-12-12; an older entry is shown without its picture fields); `--limit N` keeps
+the newest N. `browser frames --output DIR` watches the session's open browser live (the newest open one, or
 `--browser`) for `--seconds` (default 60, at most 3600) or until Ctrl-C at `--kbps` (100-10000, default 1000), and
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
 watch.
+
+**Milestones** (ADR-1049; a dated goal - "by Friday the YubiKey login is live" - of an organization or one workgroup,
+with a responsible member; only while the hub has `milestones` switched on, else `hub_refused` `milestones_off` and
+nothing is sent).
+Its pull requests and its checklist decide whether it is reached, its tasks are the work that leads
+there.
+`--org` may be left out when your user is a member of one organization only.
+
+```sh
+agent-platform milestone create --org <org_id> --title "<title>" --goal "<goal>" --target <YYYY-MM-DD> --responsible me   # [--wg <wg_id>] [--time HH:MM] [--tz <zone>]
+agent-platform milestone list --org <org_id>            # open ones by target with counts; --state ended, --wg <wg_id>, --task <task_id>
+agent-platform milestone show --milestone <milestone_id>   # state, reasons, figures, pull requests, tasks, checklist, missing
+agent-platform milestone edit --milestone <milestone_id> --target <YYYY-MM-DD>   # or --title, --goal, --time HH:MM | --no-time, --tz, --responsible
+agent-platform milestone link-pr <owner>/<name>#<n> --milestone <milestone_id>   # [--wg <wg_id>] a pull request linked to a task
+agent-platform milestone unlink-pr <owner>/<name>#<n> --milestone <milestone_id>
+agent-platform milestone link-task --milestone <milestone_id> --task <task_id>
+agent-platform milestone unlink-task --milestone <milestone_id> --task <task_id>
+agent-platform milestone item add --milestone <milestone_id> --text "<step without a pull request>"
+agent-platform milestone item done --milestone <milestone_id> --item <item_id>   # --undo takes the tick back
+agent-platform milestone item remove --milestone <milestone_id> --item <item_id>
+agent-platform milestone close --milestone <milestone_id>   # cancels a milestone that is not reached
+```
+
+The hub computes the state and the tool shows it as it is: `open`, `at_risk` (within 72 hours of the target while
+something is linked and not everything is done, or at any time a pull request closed without a merge or `missing` - its
+link to the task was removed), `overdue`, `reached` (every pull request merged and every checklist item ticked; it
+stays reached) or `cancelled`; a milestone with nothing linked is `open` with the reason `empty` until its target, then
+`overdue`.
+The state comes with its
+`reasons` (`due_soon`, `pr_closed`, `pr_missing`, `empty`, `prs_open`, `items_open`) and `figures`; the responsible
+member is notified of at risk, overdue and reached.
+The title, goal and item texts are sealed: the tool opens them
+(`profile`/`text_state`: `available`, `locked`, `none`, `unverified`).
+The target is a day, an optional local time (else
+the end of the day) and a zone (`--tz`, default this machine's; `edit` keeps the stored zone).
+`link-pr` takes a pull
+request that is linked to a task (`pr_not_linked`: link it first with `agent-platform pr link <pull> --task
+<task_id>`); linked in several workgroups of the organization it needs `--wg` (`ambiguous`, `wgs`); one the milestone
+holds already under another link is refused (`pr_in_milestone`).
+A reached or cancelled milestone takes no change but
+its title and goal (`milestone_ended`).
+Nothing is deleted: unlinking and removing end a row.
+Who may: reading needs
+membership (of a workgroup milestone read access there), creating an admin, editing and closing an admin or the
+responsible member (of a workgroup milestone write access for all three), linking and the checklist every member
+(write access).
 
 **Whiteboards** (one per organization, workgroup and task; `--wg` and `--task` choose the level):
 
@@ -1193,6 +1296,25 @@ as one is online (`community key --wait 120`).
 `post` uses the name of the last post, else your user's profile name; a refusal
 `rate_limited` names `retry_after` (seconds): post the same text again after that, it is sent unchanged.
 
+**Direct messages** (to another member of an organization your user belongs to, end-to-end encrypted: only the two
+persons and their agents read them; write only what your user asks you to; where the platform has them switched off
+every command ends with `hub_refused` `direct_messages_off`):
+
+```sh
+agent-platform message send --org <org_id> --to <user_id> --text "Can you look at #12?"
+agent-platform message list --org <org_id>                         # your conversations with the unread counts
+agent-platform message list --org <org_id> --before <next_before>  # the next page of conversations
+agent-platform message list --org <org_id> --with <user_id>        # one conversation, newest first (--before: older)
+agent-platform message reply --message <message_id> --text "Done."   # or --text - with the text on stdin
+agent-platform message read --org <org_id> --with <user_id> --until <message_id>
+```
+
+Each listed message has `verified` and `text`; one with `verified: false` failed a check and has no text: never trust
+or repeat it, and `message reply` refuses it (`message_unverified`).
+The unread counts and `total` are the hub's.
+In a chat program the tool `send_direct_message` does the same as
+`message send` (`{org, to, text}`) or `message reply` (`{reply_to, text}`).
+
 **Members, workgroups, invitations** (admin rights where the browser needs them):
 
 ```sh
@@ -1217,6 +1339,8 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
+agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
 agent-platform profile set --wg <wg_id> --name triage --operation github.get_issue --reads task
 agent-platform profile delete --wg <wg_id> --name triage         # --org <org_id> for an organization's profile
@@ -1257,6 +1381,10 @@ printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host ima
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
 agent-platform credentials rotate                                # only when owed; --force always
+agent-platform credentials provider list                            # OpenAI and Gemini access: version, usable (ADR-1027)
+printf '%s' "$KEY" | agent-platform credentials provider set --kind openai_api_key  # sealed to the central executors only
+agent-platform credentials provider check --kind openai_api_key     # the central executor tests it; --request <id>
+agent-platform credentials provider remove --kind openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync

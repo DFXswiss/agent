@@ -6,6 +6,7 @@ item; the owner's confirmation per message (`vault send`) and the held sends wit
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable, Iterator
 from typing import Any
 
@@ -15,7 +16,7 @@ from telethon.crypto import rsa
 from telethon.sessions import StringSession
 
 from agent_doubles.mtproto.double import MtprotoDouble
-from agent_platform import telegramlogin
+from agent_platform import telegramlogin, vault
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.vaultuse import telegram, telegramform
@@ -32,9 +33,17 @@ PASSWORD = "correct horse battery"
 
 
 @pytest.fixture
-def double() -> Iterator[MtprotoDouble]:
+def double(monkeypatch: pytest.MonkeyPatch) -> Iterator[MtprotoDouble]:
     with MtprotoDouble() as started:
         rsa.add_key(started.rsa_public_pem(), old=False)
+        # the sign-in runs as its own program (`vault.SIGN_IN_PROGRAM`): here one that first trusts the double's server
+        # key, as the client library trusts Telegram's own keys, and then runs the real program
+        trusting = (
+            "import sys; from telethon.crypto import rsa; "
+            f"rsa.add_key({started.rsa_public_pem()!r}, old=False); "
+            "from agent_platform import telegramlogin; sys.exit(telegramlogin.main())"
+        )
+        monkeypatch.setattr(vault, "SIGN_IN_PROGRAM", (sys.executable, "-c", trusting))
         started.add_account(user_id=4242, first_name="Alice", username="alice_example", phone=PHONE, code=CODE)
         started.add_account(user_id=4343, first_name="Carol", phone="+99966000002", code="13579", password=PASSWORD)
         yield started

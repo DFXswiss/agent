@@ -24,6 +24,7 @@ from agent_runner.mail import executors, mailboxes, oauth, reader
 from agent_runner.mail.executors import find
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubTransportError
+from agent_runner.vaultuse import address as address_rule
 from agent_runner.vaultuse import web
 from tests.platform.runner.credentials.kit import ALICE, Env, kit_env
 
@@ -38,8 +39,8 @@ Body = Callable[[Env, MailboxHub, OpEnv], Awaitable[None]]
 @pytest.fixture
 def loopback_is_public(monkeypatch: pytest.MonkeyPatch) -> None:
     """The doubles listen on the loopback address; the public-address rule is tested on its own below."""
-    real = web.public
-    monkeypatch.setattr(web, "public", lambda address: address == "127.0.0.1" or real(address))
+    real = address_rule.public
+    monkeypatch.setattr(address_rule, "public", lambda found: found == "127.0.0.1" or real(found))
 
 
 @pytest.fixture
@@ -322,7 +323,7 @@ def test_the_token_request_goes_to_the_checked_address_not_a_second_resolution(
         return ["127.0.0.2"] if host == "localhost" else [host]
 
     monkeypatch.setattr(web, "resolve", resolve)
-    monkeypatch.setattr(web, "public", lambda address: address.startswith("127.0.0."))
+    monkeypatch.setattr(address_rule, "public", lambda found: found.startswith("127.0.0."))
     try:
 
         async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:

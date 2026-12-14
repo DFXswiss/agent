@@ -327,6 +327,15 @@ Each of these is a defect:
 Not a defect: measuring and reporting the device's own state; carrying out a value the hub sent; the work packages of
 the inventory, which move a decision to the hub and shrink the allow-list.
 
+## Switching a feature on or off is a one-line change
+
+The rule of the same name in [CONTRIBUTING.md](CONTRIBUTING.md) and rule 6 of the [A38 pull request quality rules](docs/a38.md#pull-request-quality-rules) hold.
+Each of these is a defect:
+
+- An activation or deactivation pull request changes more than the line of the switch in `src/agent_hub/features.json` for each environment it switches.
+- A test pins the shipped value of a real switch: it reads the shipped file outside the form test, or copies the position of a switch in an environment.
+- A document, comment or example the pull request adds or changes states which environment has a switch on or off.
+
 ## Test coverage
 
 The rule [Complete test coverage is mandatory](CONTRIBUTING.md#complete-test-coverage-is-mandatory) is a hard requirement.

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/monitor.set_check.params.json",
+  "title": "operation monitor.set_check params",
+  "description": "Parameters of the operation type monitor.set_check (03-api.md section 9, ADR-940 section 8); additionalProperties false.",
+  "$ref": "objects.json#/$defs/params_monitor_set_check"
+}

@@ -4713,9 +4713,13 @@ def _time(milliseconds: int) -> str:
     return _iso(datetime.fromtimestamp(milliseconds / 1000, UTC))
 
 
-async def export_workspace(env: Any, session: LocalSession, target: Path) -> None:
-    """The guest export of the whole workspace into `target` (raises `CallFailed` when it cannot be read)."""
-    await _export(env, session, ".", target)
+async def export_workspace(
+    env: Any, session: LocalSession, target: Path, *, exclude: Mapping[str, Any] | None = None
+) -> None:
+    """The guest export of the whole workspace into `target` (raises `CallFailed` when it cannot be read); `exclude`
+    for an export that goes into the hub's storage: the hub's rule of what it leaves out (ADR-072 addendum
+    2026-12-12), which a guest without `CHECKPOINT-EXCLUDE` refuses (`CallFailed`)."""
+    await _export(env, session, ".", target, exclude=exclude)
 
 
 async def export_directory(env: Any, session: LocalSession, root: str, target: Path) -> None:
@@ -4769,22 +4773,26 @@ async def _export(
     known: Sequence[str] | None = None,
     paths: Sequence[str] | None = None,
     head: int | None = None,
+    exclude: Mapping[str, Any] | None = None,
 ) -> None:
     """Export `root` of the session's workspace into `target`; `known` (FIX-02) and `head` (only the first bytes of
-    each file, ADR-390) are left out again for a guest that refuses them (`OLD_GUEST_REFUSALS`)."""
+    each file, ADR-390) are left out again for a guest that refuses them (`OLD_GUEST_REFUSALS`); `exclude` (the hub's
+    rule, ADR-072 addendum 2026-12-12) never is: an export into the hub's storage fails rather than carry pictures."""
     from agent_runner.github import snapshot  # noqa: PLC0415 - the github area imports the operation pipeline
     from agent_runner.guestlink.errors import GuestError, GuestRefused  # noqa: PLC0415
 
     try:
         guest = await snapshot.guest_for(env, session)
         async with guest, bulkio.FileSink(target) as sink:
-            if paths is None:
+            if exclude is not None:  # into the hub's storage: the whole of `root` without what the rule names
+                await guest.export_files(session.id, root, sink.write, exclude=exclude)
+            elif paths is None:
                 await guest.export_files(session.id, root, sink.write, known=known)
             else:  # only the listed files (the resource declarations, ADR-390)
                 await guest.export_files(session.id, root, sink.write, paths=paths, head=head)
     except GuestRefused as error:
         target.unlink(missing_ok=True)
-        if (known is not None or head is not None) and error.error in OLD_GUEST_REFUSALS:
+        if exclude is None and (known is not None or head is not None) and error.error in OLD_GUEST_REFUSALS:
             await _export(env, session, root, target, missing_ok=missing_ok, paths=paths)
             return
         if missing_ok and error.error == "not_found":

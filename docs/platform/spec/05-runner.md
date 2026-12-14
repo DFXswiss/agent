@@ -1305,9 +1305,16 @@ ends when a later checkpoint is complete (the session commits and pushes) or the
 could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
 and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
-`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, or an export the guest refused as too
-large with them (`size_exceeded`, taken again without them) - and a walk the kernel broke off; for a checkpoint
-sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
+large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
+learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
+as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
+tree is unknown (the branch head after its push) records a whole tree, and after that commit's push the next
+checkpoint is counted and can be `git`; a `github.checkout` of the directory records a pushed whole tree, so the next
+checkpoint is counted at once) -,
+a walk the kernel broke off, and an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`
+(`omitted_too_large`); for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries
+left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
@@ -1841,6 +1848,11 @@ conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, 
 2026-12-08, which the runner also leaves out of an older guest's archive), as root with `O_NOFOLLOW` and only files
 of the session user; it never exports settings, `.claude.json`, commands, agents, skills or credentials, and never the
 workspace: the hub stores no copies of code (rule E-67, ADR-072 addendum 2026-12-12).
+A checkpoint holds no picture
+either (owner decision of 2026-12-12, ADR-072 addendum "a checkpoint holds no picture"): with the hub's rule of the
+order (`exclude`) every picture in a conversation line is replaced by the text `[image not stored: the hub stores no
+pictures]` with the JSON kept valid - by the guest, or for a guest without `CHECKPOINT-EXCLUDE` by the runner
+(`gitpart.strip`).
 With the request's `trees` (the
 blobs of the newest commit of each repository directory, change `CONTEXT-NO-WORKSPACE`) the guest reads every regular
 file of the workspace once, hashes it as a git blob and writes only paths and counts of what git does not hold into
@@ -1851,7 +1863,8 @@ file, a file of another owner, an unreadable file or directory) is `unread` with
 A runner that
 sends no `trees` gets `workspace: "omitted_too_large"`; it sends none when it is a runner before
 `CONTEXT-NO-WORKSPACE`, when the session has more than `TREE_DIRS_MAX` repository directories or more than
-`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, and when it asks again
+`TREE_FILES_MAX` paths in all, when the request body would exceed `TREE_REQUEST_BYTES`, when the tree of a
+repository's commit is unknown to it (`gittree.record_unknown`), and when it asks again
 without them after the guest refused the request with them as too large (`413 size_exceeded`) - the one list of these
 causes is `workspace_incomplete` in §3.6.
 The guest answers it with zero counts and no `unsaved`: not counted, never the complete `empty`.
@@ -3547,6 +3560,16 @@ what the runner does: it carries the order out and reports facts.
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
   runs on, as a preference.
+  The hub may name the model of such a subagent as the one of its task owner's setting for
+  subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
+  task's, which the runner starts the child on in the same way.
+  It decides nothing about it: when the hub ordered
+  no access for that model, the child fails at its start with the order's reason, and the runner fails the
+  `subagent.request` with a sentence that names the model, the setting, that reason and the two ways on
+  (`model.orders.setting_failure`, the operation's `upstream_error` with that message).
+  The setting is no part of
+  the session environment of §10.3: `CLAUDE_CODE_SUBAGENT_MODEL` and the other model slots stay as they are, and the
+  agent's own helper tools stay disallowed (ADR-1032 §7).
 - **Exhaustion and limits.**
   The runner keeps none.
   A gateway `usage` record with status `401`, `403`, `429` or
@@ -3975,8 +3998,11 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   no address or another address ends `token_invalid` and stores nothing.
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
-- **Check for humans** (never circumvented): responses `verify {frame, image}` – the sandbox's picture, sealed to the
-  requester – every 2 s when it changed and after each click, at most 80 per login; a follow-up `{click: {x, y}}`
+- **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
+  its frame, not final, plaintext `{frame, image}`), goes to the hub's relay (`POST /v1/device/requests/{id}/picture`)
+  and then the response `verify {frame}`, which carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no
+  pictures; the request service refuses to seal a response body with a picture field) – every 2 s when it changed and
+  after each click, at most 80 per login; a follow-up `{click: {x, y}}`
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
   ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
   the pictures used up: `human_check`.
@@ -5170,7 +5196,7 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
 - **Before anything connects** (at the first answer, before a hold is waited for): the fields of the item - `api_id`
   decimal, `api_hash` 32 hex digits, the session decoded (version `1`, data centre, address, port, a key that is not
   all zero; `not_found` with the remedy otherwise) - and the session's address a public internet address
-  (`web.public`, as a web request; `rights_denied` otherwise).
+  (`address.public`, as a web request; `rights_denied` otherwise).
 - **Mechanics**: Telethon (pinned, `pyproject.toml`), without updates, reconnects, own retries or flood sleeps
   (`vaultuse.telegram.CLIENT_OPTIONS`), 30 s for the connection and the requests; a chat is `me`, `@username` (resolved
   by Telegram) or an ID the newest 100 dialogs teach the client; a find answers at most 50 dialogs or messages (service
@@ -5345,7 +5371,8 @@ The device decides nothing (rule E-76); the hub decides every use.
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.
   A child that names no model runs the model
-  of the answer: the task's as a required model (ADR-641 §2), else the model of the binding it takes over from its
+  of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
+  a required model (ADR-641 §2), else the model of the binding it takes over from its
   parent (ADR-791 §2), else the owner's default; when nothing of the answer is remembered any more (the device
   state lists the child already, or the daemon restarted) the model of the child's own entry
   (`controller.listed_model`), and only without either the model its parent runs, as a preference.
@@ -5437,7 +5464,9 @@ The device decides nothing (rule E-76); the hub decides every use.
   (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
   placed child whose request event it cannot take with `agent_start_failed`, which also ends its booking at the hub:
   `PARAMS_WAIT_S` (600 s) after a pull since it first saw the child drained the workgroup's inbox scope (no `more`, not
-  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
+  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains
+  (a failed child the hub lists with `setting_failure` fails the request with the sentence that names the task
+  owner's setting for subagents instead, ADR-1032 §3, `model.orders.listed_setting_failure`);
   `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
   (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
   succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the
@@ -5509,10 +5538,12 @@ It enforces the effective profile three times:
   `subagent.request` with `profile` needs a name known in the
   workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
   A
-  session whose effective profile is the built-in `task_orchestrator` (the main session of a task handled by an
-  orchestrator session, [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a
-  known name: the hub checks the child's profile against the ceiling without the computed profile and answers the
-  child's own effective profile as `child_profile`, which the runner keeps for the child instead of its parent's.
+  session whose effective profile the hub marked `children_at_hub` (the built-in `task_orchestrator` of the main
+  session of a task handled by an orchestrator session,
+  [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a known name: the hub checks
+  the child's profile against the ceiling without the computed profile and answers the child's own effective profile
+  as `child_profile`, which the runner keeps for the child instead of its parent's. The runner decides this by the
+  field, never by the profile's name (rule E-76).
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -5525,8 +5556,15 @@ Every session start carries the profile in `POST /v1/sessions` (`profile`, guest
 not offer the excluded tools and records an excluded operation as locally rejected) and one harness line naming the
 profile.
 The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
-`orchestrator` or `task_orchestrator`, and gives the main session of `task_orchestrator` the brief "Orchestrator
-session" of the rules (ADR-1012 §2).
+`orchestrator` or with a profile whose `withheld_tools` names one of them, and gives a main session whose profile
+carries `brief: "orchestrator_session"` the brief "Orchestrator session" of the rules (ADR-1012 §2).
+What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
+a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
+`children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
+`task_orchestrator` only, so never for a child of the orchestrator session).
+The runner keeps them with the profile and sends `withheld_tools` and `brief` with `POST /v1/sessions` only to a
+guest with the change `ADR-1012-tools` (or a new VM); an older guest gets the profile without them and decides as its
+golden was built.
 Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
 duties are §12.1 and 03-api.md §9.
 

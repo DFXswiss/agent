@@ -23,6 +23,7 @@ from types import TracebackType
 from typing import Any
 
 import agent_guest
+from agent_hub.contexts.device_state import EXCLUDE
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.event import open_event
 from agent_runner.encoding import b64u_decode
@@ -76,10 +77,15 @@ DECIDING = {"api": API, "shared": [], "duplicates": []}
 """`subscriptions` of the device state of a hub that decides the model access."""
 
 
+EXCLUDING = {"exclude": dict(EXCLUDE)}
+"""`contexts` of the device state as far as the runner needs it for a checkpoint: the hub's rule of what it leaves out
+(ADR-072 addendum 2026-12-12), without `api` (so no chunk declares its `size`, `checkpoint.declares_size`)."""
+
+
 def deciding(state: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """`state` as the device state of a hub that decides the model access (`subscriptions.api` 6), unless it names
-    `subscriptions` itself."""
-    return {"subscriptions": dict(DECIDING), **(state or {})}
+    """`state` as the device state of a hub that decides the model access (`subscriptions.api` 6) and what a checkpoint
+    leaves out (`contexts.exclude`), unless it names `subscriptions` or `contexts` itself."""
+    return {"subscriptions": dict(DECIDING), "contexts": dict(EXCLUDING), **(state or {})}
 
 
 def desired(n: int = 1, **overrides: Any) -> Desired:

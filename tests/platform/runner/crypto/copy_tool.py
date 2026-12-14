@@ -10,6 +10,9 @@
 | `src/agent_hub/agents/vectors.py`| `src/agent_runner/crypto/agents/vectors.py`   |
 | `src/agent_hub/contexts/vectors.py`| `src/agent_runner/crypto/contexts/vectors.py` |
 | `src/agent_hub/methods/vectors.py` | `src/agent_runner/crypto/methods/vectors.py`  |
+| `src/agent_hub/vault/vectors.py` | `src/agent_runner/crypto/vaultitems/vectors.py` |
+| `src/agent_hub/central/{vectors,secretformat}.py` | `src/agent_runner/crypto/centralsecrets/...` |
+| `src/agent_hub/directmessages/vectors.py` | `src/agent_runner/crypto/directmessages/vectors.py` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
 | `tests/platform/hub/log/...`     | `tests/platform/runner/crypto/log/...`        |
 
@@ -55,10 +58,18 @@ SOURCE_DIRS = (
 # Single reference modules of other hub areas: their vector sections (KOR-24, `contracts/vectors/agent.json`).
 # KOR-33: the vector section of the context checkpoints (`contracts/vectors/context.json`).
 # AUTH-02: the vector sections of the sign-in methods (`opaque.json`, `access-key.json`, `method.json`, ADR-563).
+# ADR-904 S1e: the vector section of the vault item record (`vault.json`), in `vaultitems` beside the module `vault`.
 SOURCE_FILES = (
     ("src/agent_hub/agents/vectors.py", "src/agent_runner/crypto/agents/vectors.py"),
     ("src/agent_hub/contexts/vectors.py", "src/agent_runner/crypto/contexts/vectors.py"),
     ("src/agent_hub/methods/vectors.py", "src/agent_runner/crypto/methods/vectors.py"),
+    ("src/agent_hub/vault/vectors.py", "src/agent_runner/crypto/vaultitems/vectors.py"),
+    # ADR-538 section 5: the vector section of the central secret (`central-secret.json`) with the operator's format it
+    # seals with, in `centralsecrets` beside the module `central`
+    ("src/agent_hub/central/secretformat.py", "src/agent_runner/crypto/centralsecrets/secretformat.py"),
+    ("src/agent_hub/central/vectors.py", "src/agent_runner/crypto/centralsecrets/vectors.py"),
+    # ADR-1050: the vector section of the direct message (`direct-message.json`).
+    ("src/agent_hub/directmessages/vectors.py", "src/agent_runner/crypto/directmessages/vectors.py"),
 )
 TEST_DIRS = (
     ("tests/platform/hub/crypto", "tests/platform/runner/crypto"),
@@ -66,8 +77,13 @@ TEST_DIRS = (
 )
 # Longest prefix first; the copy side is matched the same way when a copy is normalised.
 MODULE_NAMES = (
+    ("agent_hub.central.secretformat", "agent_runner.crypto.centralsecrets.secretformat"),
+    ("agent_hub.central.vectors", "agent_runner.crypto.centralsecrets.vectors"),
+    ("agent_hub.vault.vectors", "agent_runner.crypto.vaultitems.vectors"),
     ("agent_hub.methods.vectors", "agent_runner.crypto.methods.vectors"),
     ("agent_hub.methods", "agent_runner.crypto.methods"),
+    ("agent_hub.directmessages.vectors", "agent_runner.crypto.directmessages.vectors"),
+    ("agent_hub.directmessages", "agent_runner.crypto.directmessages"),
     ("agent_hub.contexts.vectors", "agent_runner.crypto.contexts.vectors"),
     ("agent_hub.contexts", "agent_runner.crypto.contexts"),
     ("agent_hub.agents.vectors", "agent_runner.crypto.agents.vectors"),

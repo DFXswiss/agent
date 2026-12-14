@@ -394,6 +394,10 @@
       "group": "community"
     },
     {
+      "action": "direct_message.send",
+      "group": "message"
+    },
+    {
       "action": "community.mute",
       "group": "community"
     },
@@ -910,6 +914,18 @@
       "group": "read"
     },
     {
+      "action": "read.direct_messages.conversations",
+      "group": "read"
+    },
+    {
+      "action": "read.direct_messages.list",
+      "group": "read"
+    },
+    {
+      "action": "read.direct_messages.message",
+      "group": "read"
+    },
+    {
       "action": "read.platform.ui_health",
       "group": "read"
     },
@@ -1390,6 +1406,22 @@
       "group": "task"
     },
     {
+      "action": "monitor.check_set",
+      "group": "task"
+    },
+    {
+      "action": "monitor.mute",
+      "group": "task"
+    },
+    {
+      "action": "monitor.notice",
+      "group": "task"
+    },
+    {
+      "action": "monitor.turn",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },
@@ -1403,6 +1435,14 @@
     },
     {
       "action": "read.monitors",
+      "group": "read"
+    },
+    {
+      "action": "read.device.monitor.check",
+      "group": "read"
+    },
+    {
+      "action": "read.device.monitor.run",
       "group": "read"
     },
     {
@@ -1619,6 +1659,62 @@
     },
     {
       "action": "read.me.host",
+      "group": "read"
+    },
+    {
+      "action": "milestone.create",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.edit",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.cancel",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.pr_link",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.pr_unlink",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.task_link",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.task_unlink",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_add",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_remove",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_done",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.item_undone",
+      "group": "milestone"
+    },
+    {
+      "action": "milestone.state",
+      "group": "milestone"
+    },
+    {
+      "action": "read.milestones",
+      "group": "read"
+    },
+    {
+      "action": "read.milestone",
       "group": "read"
     },
     {

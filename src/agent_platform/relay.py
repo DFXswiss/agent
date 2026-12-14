@@ -48,10 +48,11 @@ TIMEOUT_S = 60.0
 # darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen. jegliche andere
 # arbeit ist ihm verboten"): create a task with its title and fields, prompt a task (instructions, answers, approvals,
 # resuming or restarting its session), read a task's state and messages, stop or interrupt a session, close a task,
-# read the mode catalogue and switch a task's working modes (a field of the task, E-49). Since the owner's requirement
-# of 2026-12-12 (the orchestrator acts across the organizations its user may act in) it reads its user's organizations
-# and workgroups (`org list`, `wg list`), to capture a task where it belongs. No other organization or workgroup
-# command, no member, device, whiteboard, credential, billing, GitHub, test or community command, no
+# read the mode catalogue and switch a task's working modes (a field of the task, E-49), read a monitor and pause or
+# resume it (ADR-940 section 7). Since the owner's requirement of 2026-12-12 (the orchestrator acts across the
+# organizations its user may act in) it reads its user's organizations and workgroups (`org list`, `wg list`), to
+# capture a task where it belongs. No other organization or workgroup command, no member, device, whiteboard,
+# credential, billing, GitHub, test or community command, no
 # generic `api` call; the hub and the runner admit only the routes of these commands
 # (`agent_hub.agents.scope.ORCHESTRATION_WRITES`; since ADR-908 also the upload of a prompt's attachments, so `task
 # create --attach` and `task prompt --attach` pass on the files the user sent it). Every command whose option writes
@@ -82,6 +83,12 @@ SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
     # has them in the web (E-49); the hub judges a switch as for every session agent (ADR-098 section 3)
     ("modes", "list"),
     ("task", "mode"),
+    # monitors (ADR-940 section 7): their state is a read, and pausing or resuming one is an orchestration write like
+    # stopping a session (`PUT /v1/tasks/{task}/monitor`); a question or an instruction to a monitor is `task prompt`
+    ("monitor", "list"),
+    ("monitor", "show"),
+    ("task", "pause"),
+    ("task", "resume"),
     # a question with fixed options for the user's Telegram chat (ADR-993): builds the text the orchestrator writes into
     # its own answer and calls nobody - the runner's mirror shows it as a poll or as buttons (ADR-706 section 8)
     ("telegram", "ask"),

@@ -364,10 +364,14 @@ class TestRuns:
         owner = Owner(session.org_id, session.wg_id, session.task_id, session.id)
         return await handed_runs.fetch_export(contexts, owner, object_id, exported)
 
-    async def export(self, env: Any, session: LocalSession, exported: Path) -> None:
-        """The session's workspace as a run gets it (every file with its content and execute bit)."""
+    async def export(
+        self, env: Any, session: LocalSession, exported: Path, *, exclude: Mapping[str, Any] | None = None
+    ) -> None:
+        """The session's workspace as a run gets it (every file with its content and execute bit); for a handed-over
+        run, whose copy goes into the hub's storage, without what the hub's rule `exclude` names (ADR-072 addendum
+        2026-12-12)."""
         try:
-            await export_workspace(env, session, exported)
+            await export_workspace(env, session, exported, exclude=exclude)
         except CallFailed as failed:
             raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
 

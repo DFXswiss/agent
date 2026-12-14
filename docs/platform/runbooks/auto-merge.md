@@ -70,6 +70,10 @@ below fails closed: until all of them are done, nothing merges and the pull requ
 ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
 refusals (read the state on the task's pull request: `merged`, `stopped`); the release pull request does not yet list
 the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).
+Why a pull request waits is recorded on its task while it is a candidate: every new head or new first missing condition is an audit row
+`pr.auto_merge` with the event `waiting`, the condition as `reason` and the facts, and facts that could not be read are
+one such row with `unread` and no facts until a report reads them again (the task's audit, also for its sessions).
+`workgroup_off` and `no_merge_account` are only shown on the pull request, not recorded on the task.
 
 ## What a person still merges
 
@@ -92,6 +96,10 @@ every pull request without auto-merge.
 - Shown: `release_base`, `protected_path`, `fork`
   - Meaning: never automatic
   - Remedy: a person merges
+- Shown: `guard` with the fact `guard` `missing` for a pull request of a repository in `a38.guard_removed` (audit `pr.auto_merge` `waiting`)
+  - Meaning: no gate has posted `agent/approval` on the head, because the phase-3 addendum of ADR-871 is not done yet: the rest of section 8 step 2 (follow-up 7: the App's active webhook and its permission Variables read), a DEV platform device that runs as the central executor and reads the webhook feed (ADR-538 P2, #1028) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device).
+  - Remedy: an operator finishes the steps of the ADR-871 phase-3 addendum named above.
+    Until then a person merges after checking the review comments and light checks of the head.
 - Shown: `guard`, `review2`, `checks`, `migrations`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do

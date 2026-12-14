@@ -305,7 +305,7 @@ The amounts priced with them are the same for every member.
 
 ### 6. The feature switch
 
-`cost_monitoring` in `src/agent_hub/features.json` (ADR-906 §11): on in `dev` and `local`, off in `stg` and `prd`.
+`cost_monitoring` in `src/agent_hub/features.json` (ADR-906 §11), one line per environment.
 While it is off the hub is built without both routes (their paths answer like unknown paths), the web client leaves the
 routes `/o/:org/costs…` out of its router and hides the navigation entry, and the agent tool's `costs` commands ask
 `GET /v1/config` first and end as `hub_refused` with `reason` `cost_monitoring_off`.

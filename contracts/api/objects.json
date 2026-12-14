@@ -140,6 +140,17 @@
           "$ref": "#/$defs/theme",
           "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
         },
+        "subagent_model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1032: the model of the person's subagents - the child sessions of subagent.request of the person's tasks that name no model themselves; without it they run like the main agent, the default. Sent only while one is set, and in the answer of PUT /v1/me/settings also whenever the request named the field (null for a cleared one); absent otherwise and from an older hub"
+        },
         "work_notifications": {
           "type": "object",
           "description": "the person's notification preferences per kind of work management (ADR-906 section 9; contracts/changes/WM-16a.md): one key per preference of the hub's notification kinds, true unless the person switched it off. Answered only while the feature work_management is on; absent from an older hub. Closed: a later package adds the property of its kind's key",
@@ -1552,7 +1563,7 @@
             "profile",
             "restore"
           ],
-          "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off; subagents, profile or restore for a session the further programs do not run yet, ADR-1027 section 13), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
+          "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off; subagents, profile or restore for a session the third program does not run yet, ADR-1027 section 13; the first and the second program run them all), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
         }
       },
       "required": [
@@ -2456,10 +2467,14 @@
         "skills.failed",
         "monitor.alert",
         "host.waiting",
+        "milestone.at_risk",
+        "milestone.overdue",
+        "milestone.reached",
         "task.assigned",
         "task.status",
         "task.changed",
-        "task.mentioned"
+        "task.mentioned",
+        "message.direct"
       ]
     },
     "notification_ref": {
@@ -2506,6 +2521,16 @@
           "type": "string",
           "pattern": "^(degraded|stale|wake_cap|cost_cap|recovered)$",
           "description": "monitor.alert (ADR-940 section 7): the event of the monitor of task_id"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "message.direct (ADR-1050 C5): <sender person>:<message>"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[1-9][0-9]{0,9}$",
+          "description": "milestone.at_risk, milestone.overdue, milestone.reached (ADR-1049 section 4): <milestone ID>:<seq of the transition>"
         },
         {
           "type": "string",
@@ -2882,6 +2907,42 @@
         },
         {
           "type": "object",
+          "description": "message.direct (ADR-1050 C5): the sender person and the message",
+          "properties": {
+            "from": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "message": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "from",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "milestone.at_risk, milestone.overdue, milestone.reached (ADR-1049 section 4): the milestone and the seq of its transition",
+          "properties": {
+            "milestone": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "seq": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          "required": [
+            "milestone",
+            "seq"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
           "properties": {
             "by": {
               "anyOf": [
@@ -2984,11 +3045,17 @@
             "devices",
             "workgroups",
             "workgroup_settings",
-            "org_skills"
+            "org_skills",
+            "messages",
+            "milestone"
           ]
         },
         "org": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "milestone": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "kind milestone (ADR-1049 section 9): the detail page of the milestone of org"
         },
         "wg": {
           "$ref": "../common.json#/$defs/uuid"
@@ -3006,6 +3073,10 @@
         },
         "subscription": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "with": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "messages (ADR-1050 C5): the other person of the conversation"
         }
       },
       "required": [
@@ -4133,6 +4204,72 @@
         "deleted",
         "message",
         "actions"
+      ],
+      "additionalProperties": false
+    },
+    "direct_message_row": {
+      "type": "object",
+      "description": "one direct message as the hub stores it (ADR-1050 C4); the client verifies and opens message",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the sender person"
+        },
+        "author": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the signer: the sender or one of its agents"
+        },
+        "to": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the recipient person"
+        },
+        "reply_to": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thread": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "read_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "$ref": "../common.json#/$defs/direct_message"
+        }
+      },
+      "required": [
+        "id",
+        "org",
+        "from",
+        "author",
+        "to",
+        "reply_to",
+        "thread",
+        "created_at",
+        "read_at",
+        "message"
       ],
       "additionalProperties": false
     },
@@ -8451,6 +8588,443 @@
         "todo",
         "inProgress",
         "completed"
+      ],
+      "additionalProperties": false
+    },
+    "milestone_target": {
+      "type": "object",
+      "description": "ADR-1049 section 3: the target of a milestone; time null is the end of the day in zone",
+      "properties": {
+        "day": {
+          "$ref": "../common.json#/$defs/milestone_day"
+        },
+        "time": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/milestone_time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "zone": {
+          "$ref": "../common.json#/$defs/milestone_zone"
+        }
+      },
+      "required": [
+        "day",
+        "time",
+        "zone"
+      ],
+      "additionalProperties": false
+    },
+    "milestone_figures": {
+      "type": "object",
+      "description": "ADR-1049 section 3: the live pull requests, items and tasks of a milestone, every one counted",
+      "properties": {
+        "prs": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "merged": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "open": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "closed": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "missing": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "total",
+            "merged",
+            "open",
+            "closed",
+            "missing"
+          ],
+          "additionalProperties": false
+        },
+        "items": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "done": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "total",
+            "done"
+          ],
+          "additionalProperties": false
+        },
+        "tasks": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "total"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "prs",
+        "items",
+        "tasks"
+      ],
+      "additionalProperties": false
+    },
+    "milestone": {
+      "type": "object",
+      "description": "ADR-1049 section 7: a milestone with its state, reasons and figures computed by the hub at request time",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "responsible_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "target": {
+          "$ref": "objects.json#/$defs/milestone_target"
+        },
+        "due_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/milestone_state"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/milestone_reason"
+          },
+          "maxItems": 6
+        },
+        "figures": {
+          "$ref": "objects.json#/$defs/milestone_figures"
+        },
+        "reached_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelled_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelled_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "updated_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "id",
+        "org_id",
+        "wg_id",
+        "responsible_id",
+        "target",
+        "due_at",
+        "state",
+        "reasons",
+        "figures",
+        "reached_at",
+        "cancelled_at",
+        "cancelled_by",
+        "created_at",
+        "created_by",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "milestone_pr": {
+      "type": "object",
+      "description": "ADR-1049 section 7: a pull request of a milestone: its link row as GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} answers it (null when missing)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "epoch": {
+          "$ref": "../common.json#/$defs/epoch"
+        },
+        "tag": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/milestone_pr_state"
+        },
+        "added_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "added_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/milestone_pr_link"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "wg_id",
+        "epoch",
+        "tag",
+        "task_id",
+        "state",
+        "added_at",
+        "added_by",
+        "session_id",
+        "link"
+      ],
+      "additionalProperties": false
+    },
+    "milestone_task": {
+      "type": "object",
+      "description": "ADR-1049 section 7: a task of a milestone",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "added_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "added_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "task_id",
+        "added_at",
+        "added_by",
+        "session_id"
+      ],
+      "additionalProperties": false
+    },
+    "milestone_item": {
+      "type": "object",
+      "description": "ADR-1049 section 7: a checklist item of a milestone (its text is the sealed milestone.item event)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "position": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "done_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "done_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "id",
+        "position",
+        "done",
+        "done_at",
+        "done_by",
+        "created_at",
+        "created_by"
+      ],
+      "additionalProperties": false
+    },
+    "milestone_events": {
+      "type": "object",
+      "description": "ADR-1049: per milestone or item ID its newest sealed event exactly as stored, null without one (the client opens it)",
+      "maxProperties": 50,
+      "propertyNames": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "../common.json#/$defs/stored_event"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "milestone_pr_link": {
+      "type": "object",
+      "description": "ADR-1049 section 7: the link row of a milestone's pull request in the form of GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag} without watch and auto_merge: the client opens sealed (repository and number) as pr list does",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "session_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "linked_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sealed": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/pr_link_sealed"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/pr_link_outcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task_id",
+        "session_id",
+        "linked_by",
+        "sealed",
+        "created_at",
+        "outcome",
+        "outcome_at"
       ],
       "additionalProperties": false
     }

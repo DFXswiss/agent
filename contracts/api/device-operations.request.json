@@ -124,7 +124,7 @@
         },
         "label_ci": {
           "type": "object",
-          "description": "for the types that can set labels (github.create_issue, github.update_issue, github.update_pull_request, web.request), only to a hub with limits.api >= 2 (ADR-983): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - requested: the labels the operation leaves contain ci (any case, trimmed), for web.request: the request would put ci on an issue or pull request (review1 then false); present: the target carries ci now (null: not read); review1: a defect-free Review 1 comment names the pull request's current head (null: not read). The hub refuses the operation with label_forbidden when requested is not false, present is not true and review1 is not true, and refuses such a type without label_ci (fail closed)",
+          "description": "for the types that can set labels (github.create_issue, github.update_issue, github.update_pull_request, web.request), only to a hub with limits.api >= 2 (ADR-983): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - requested: the labels the operation leaves contain ci (any case, trimmed), for web.request: the request would put ci on an issue or pull request (review1 then false); present: the target carries ci now (null: not read); review1: a defect-free Review 1 comment names the pull request's current head (null: not read). The hub refuses the operation with label_forbidden when requested is not false, present is not true and review1 is not true, and refuses such a type without label_ci with params_invalid (fail closed, with a code a runner older than ADR-983 knows)",
           "properties": {
             "requested": {
               "type": "boolean"
@@ -154,6 +154,42 @@
             "requested",
             "present",
             "review1"
+          ],
+          "additionalProperties": false
+        },
+        "milestone_query": {
+          "type": "object",
+          "description": "for milestone.list and milestone.show (ADR-1049 section 8), exactly then: the clear fields the hub answers from (the parameters stay sealed): the state of the list, or the milestone to show",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "open",
+                "ended"
+              ]
+            },
+            "milestone_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "additionalProperties": false
+        },
+        "milestone_link": {
+          "type": "object",
+          "description": "for milestone.link_pr and milestone.link_task (ADR-1049 section 8), exactly then: the milestone, and for link_pr the epoch and tag of the task's link row that the device computed from repository and number (crypto.pr_link_tag under the workgroup's current key)",
+          "properties": {
+            "milestone_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "epoch": {
+              "$ref": "../common.json#/$defs/epoch"
+            },
+            "tag": {
+              "$ref": "../common.json#/$defs/b64u_32"
+            }
+          },
+          "required": [
+            "milestone_id"
           ],
           "additionalProperties": false
         }

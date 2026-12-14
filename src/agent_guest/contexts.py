@@ -15,21 +15,38 @@ stores no copies of code, git holds it (rule E-67, ADR-072 addendum 2026-12-12):
    git blob and nothing of it is kept; a link counts like a file whose content is its target, an entry the walk
    cannot read (a special file, a file of another owner, an unreadable file or directory) is ``unread``, only
    protected names (``files.path_ok``) are not counted. A runner that sends no ``trees`` (one before
-   ``CONTEXT-NO-WORKSPACE``; more than ``TREE_DIRS_MAX`` repository directories, more than ``TREE_FILES_MAX`` paths
-   in all, a request body over ``TREE_REQUEST_BYTES``; the export asked again without them after a ``413
-   size_exceeded`` of the request with them - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
+   ``CONTEXT-NO-WORKSPACE``; above ``TREE_DIRS_MAX`` directories, ``TREE_FILES_MAX`` paths or ``TREE_REQUEST_BYTES``;
+   a commit's tree it does not know; asked again without them after a ``413 size_exceeded`` of the request with them
+   - 05-runner.md section 3.6) gets ``workspace: "omitted_too_large"`` with
    zero counts and no ``unsaved``: nothing was counted, so an older runner names the workspace as not restored and
    holds a golden switch, and this release records it as not counted - never ``empty``, which an older runner would
    take for a complete workspace
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
    the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
    ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
-   out; nothing else of a transcript is ever changed). Settings, ``.claude.json``, commands, agents, skills, hooks and
-   credentials are never exported, so a session cannot plant configuration into its successor. Claude Code's
-   ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent
-   edited, before each edit, for Claude Code's own rewind - not the conversation, and not needed to resume it; on
-   2026-12-08 it made up 95 % of the largest checkpoint (1.5 GB against a conversation of 21 MB). An archive of an
-   older guest that still carries it is staged and restored as before
+   out) and holds no picture: the hub stores no pictures (owner decision of 2026-12-12, ADR-072 addendum 2026-12-12),
+   so every line with a picture (a ``Read`` of an image, a screenshot of a tool, a pasted image) is written again
+   without it (``transcript.without_pictures``: a content block becomes a text block with the hub's
+   ``image_placeholder``, another picture object keeps its shape without its bytes, a line that names a picture but is
+   no JSON is left out). The conversation's other files (a tool result Claude Code saved in the companion directory
+   because it was too large for its line, a todo list) hold no picture either: a file with a picture suffix of the
+   rule is left out, a file that is one JSON value has its picture objects replaced the same way, and every picture
+   data URL in a file becomes the placeholder (``transcript.companion_without_pictures``; a file above
+   ``transcript.COMPANION_CLEAN_MAX`` that names a picture is left out). Nothing else of a transcript is ever
+   changed. The rule comes with the export order
+   (``Exclude``, the hub's ``contexts.exclude`` of the desired state, which the runner passes on; an order without it
+   is refused, ``control_routes.context``); the guest only applies it, since the sealed archive leaves the hub no way
+   to check it. Settings, ``.claude.json``, commands, agents, skills, hooks and credentials are never exported, so a
+   session cannot plant configuration into its successor. Claude Code's ``file-history/<id>/`` is not exported either
+   (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent edited, before each edit, for Claude Code's
+   own rewind - not the conversation, and not needed to resume it; on 2026-12-08 it made up 95 % of the largest
+   checkpoint (1.5 GB against a conversation of 21 MB). An archive of an older guest that still carries it is staged
+   and restored as before
+
+The rule's workspace parts - the screenshot directories, the picture downloads and the files the screenshot tools
+wrote (``Exclude.picture_path``) - have nothing to leave out of a checkpoint, which holds no workspace; they apply to
+the export of handed-over files (``files.py``). Such pictures in the workspace are counted in ``unsaved`` like every
+other file git does not hold: the restore names them as lost, never silently.
 
 A checkpoint sealed before 2026-12-12 also held ``work/<path>``, the workspace (directories, regular files with their
 execute bit, links inside it); ``stage`` and ``restore`` still take it from such a checkpoint, so nothing stored is
@@ -85,7 +102,24 @@ moved (the caller fails the sandbox), and the hand-over hands a link over itself
 ``files.MAX_DEPTH`` levels deep). ``discard(staged)`` removes the staging afterwards.
 Claude Code resumes the conversation under the same ID and appends to the same file (``--resume``, never
 ``--fork-session``).
-"""
+
+**The second agent program** (``agent_kind`` ``codex-app-server``, ADR-1027; the owner's decision of 2026-12-14 that it
+runs every session kind of the first one, checkpoint restore and failover successor included) takes exactly this path
+with its own conversation: the rollout file of its thread below the program's state directory
+(``sandbox.unit.CODEX_STATE_DIR``), ``sessions/YYYY/MM/DD/rollout-<time>-<thread id>.jsonl``, where
+``claude_session_id`` is the thread ID (``CODEX_KIND``). The export finds that one file (``rollout``: dated directories
+and the file name of the program's own layout, a regular file of the session user, never through a link) and nothing
+else of the state directory - neither its configuration and model catalog (root's) nor its logs or databases, so a
+session plants no configuration into its successor either. The settle rule is the same with the program's records: a
+``response_item`` message of the ``user`` and of the ``assistant`` make a turn, and a final answer is an assistant
+message with no tool call after it (``codex_facts``). The rollout holds its pictures in its own items - an
+``input_image`` of a message or of a tool's ``function_call_output`` -, so its lines are written without them by
+``rollout_without_pictures``: each such item becomes an ``input_text`` item with the order's ``image_placeholder``, and
+each data URL of a picture left in a text the placeholder. ``context.json`` names ``agent_kind``
+``codex-app-server`` and lists the rollout relative to the state directory; the staging admits only that one rollout
+of ``claude_session_id`` below ``transcript/sessions/`` (``_check_rollout``), and the restore moves it into the same
+place of the new state directory, hands only ``sessions/`` to the session user (the root-owned configuration stays
+root's) and the program continues the thread with ``thread/resume`` (``codex_stdio.ThreadConfig.resume_thread_id``)."""
 
 from __future__ import annotations
 
@@ -104,12 +138,13 @@ import time
 import uuid
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import IO, Any, cast
 
 from agent_guest import files, fscrypt, transcript
 from agent_guest.driver import AGENT_KIND
 from agent_guest.files import FilesError
 from agent_guest.journal import canonical
+from agent_guest.sandbox.unit import CODEX_STATE_DIR
 from agent_guest.state import Session
 from agent_guest.transcript import cwd_key
 
@@ -141,9 +176,66 @@ SETTLE_POLL_SECONDS = 0.1
 SETTLE_MAX_SECONDS = 20.0
 TAIL_BYTES = 8 * 1024 * 1024
 TURN_KINDS = frozenset({"user", "assistant"})
+MARK_OVERLAP = 16
+"""The bytes of one read kept for the next, so a picture mark across two reads is found (``add_other``)."""
 UNSETTLED_STATES = frozenset({"agent_starting", "prompt_delivering", "working"})
 """States whose transcript is written all the time: exported at once (the periodic checkpoint)."""
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+CONVERSATION_ID_RE = _UUID_RE
+"""The form of every conversation ID an archive names (``claude_session_id``, ``check_context``)."""
+CODEX_KIND = "codex-app-server"
+"""``agent_kind`` of an archive of the second agent program (module docstring)."""
+KINDS = frozenset({AGENT_KIND, CODEX_KIND})
+"""The agent kinds an archive may name."""
+CODEX_TOP = "sessions"
+"""The directory of the second program's rollouts in its state directory."""
+_DATE_PARTS = (re.compile(r"\d{4}"), re.compile(r"\d{2}"), re.compile(r"\d{2}"))
+"""The dated directories of a rollout below ``sessions/`` (year, month, day)."""
+_ROLLOUT_RE = re.compile(
+    r"rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-"
+    r"(?P<id>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl"
+)
+CODEX_CALLS = frozenset({"function_call", "custom_tool_call", "local_shell_call", "web_search_call"})
+"""Rollout items of a tool call: the turn goes on after them (``codex_facts``)."""
+
+
+@dataclass(frozen=True)
+class Exclude:
+    """What an export into the hub's storage leaves out, as the order names it (``exclude`` of
+    ``contracts/guest/session-context-export.request.json`` and of the files export; the hub sends it as
+    ``contexts.exclude`` of the desired state, ADR-072 addendum 2026-12-12: the hub stores no pictures). The guest
+    decides none of it."""
+
+    screenshot_dirs: tuple[str, ...]
+    download_dir: str
+    picture_suffixes: frozenset[str]
+    image_placeholder: str
+    screenshot_files: frozenset[str] = frozenset()
+    """The workspace paths a screenshot tool of the order's ``screenshot_tools`` wrote (``screenshots.recorded``)."""
+
+    def picture_path(self, path: str) -> bool:
+        """A workspace path the order leaves out: below a screenshot directory, a file below the download directory
+        whose suffix is a picture suffix, or a file a listed screenshot tool wrote."""
+        if path in self.screenshot_files:
+            return True
+        if any(path == top or path.startswith(f"{top}/") for top in self.screenshot_dirs):
+            return True
+        return (
+            path.startswith(f"{self.download_dir}/") and posixpath.splitext(path)[1].casefold() in self.picture_suffixes
+        )
+
+
+def exclude_of(rule: dict[str, Any], written: Iterable[tuple[str, str]] = ()) -> Exclude:
+    """The ``Exclude`` of an order's checked ``exclude`` object, with the files of ``written`` (``(tool, path)``, what
+    the guest recorded) whose tool the order lists."""
+    tools = frozenset(rule["screenshot_tools"])
+    return Exclude(
+        screenshot_dirs=tuple(rule["screenshot_dirs"]),
+        download_dir=rule["download_dir"],
+        picture_suffixes=frozenset(suffix.casefold() for suffix in rule["picture_suffixes"]),
+        image_placeholder=rule["image_placeholder"],
+        screenshot_files=frozenset(path for tool, path in written if tool in tools),
+    )
 
 
 # -- export --------------------------------------------------------------------------------------------------------
@@ -181,10 +273,21 @@ class _Reader:
 @dataclass
 class _ContextExport(files._Export):
     """The walk of ``files._Export`` over the transcript with the context rules (see the module docstring): execute
-    bits are kept, every ``.jsonl`` is cut after its last line feed, and every entry left out is counted
-    (``omitted``)."""
+    bits are kept, every ``.jsonl`` is cut after its last line feed and written without its pictures, and every entry
+    left out is counted (``omitted``)."""
 
+    exclude: Exclude | None = None
+    """The order's rule of what stays out (``export_context`` always gives it)."""
+    rollout: bool = False
+    """The conversation is the second program's rollout, with pictures in its own items
+    (``rollout_without_pictures``)."""
     omitted: int = 0
+
+    @property
+    def rule(self) -> Exclude:
+        """The order's ``exclude`` (``export_context`` always gives it)."""
+        assert self.exclude is not None
+        return self.exclude
 
     def skip(self, path: str, reason: str) -> None:
         super().skip(path, reason)
@@ -200,33 +303,79 @@ class _ContextExport(files._Export):
             return
         mode = EXEC_MODE if info.st_mode & 0o111 else MEMBER_MODE
         if path.endswith(".jsonl"):
-            # a transcript: exactly its complete lines (a file that shrinks meanwhile is `unavailable`)
-            length = complete_length(fd, info.st_size)
-            if self.bytes + length > self.limit:
-                raise FilesError("size_exceeded")
+            # a conversation file: its complete lines without pictures (a file that shrinks meanwhile is `unavailable`)
             os.lseek(fd, 0, os.SEEK_SET)
-            self.archive.addfile(files.member_info(self.prefix + path, length, mode), _Reader(fd, length))
+            length = self.add_conversation(_Reader(fd, complete_length(fd, info.st_size)), path, mode)
+        elif posixpath.splitext(path)[1].casefold() in self.rule.picture_suffixes:
+            self.skip(path, "picture")  # a picture file among the conversation's files: never in a checkpoint
+            return
         else:
-            # any other file as far as it can be read now (the session may be writing it)
+            # any other file as far as it can be read now (the session may be writing it), without its pictures
             with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
-                length = 0
-                while True:
-                    try:
-                        data = os.read(fd, files.CHUNK)
-                    except OSError:
-                        self.skip(path, "unreadable")
-                        return
-                    if not data:
-                        break
-                    length += len(data)
-                    if self.bytes + length > self.limit:
-                        raise FilesError("size_exceeded")
-                    spool.write(data)
-                spool.seek(0)
+                found = self.add_other(fd, path, spool)
+                if found is None:
+                    return
+                length = found
                 self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
         self.bytes += length
         self.added.add(path)
         self.files.append({"path": path, "size": length})
+
+    def add_other(self, fd: int, path: str, spool: IO[bytes]) -> int | None:
+        """Copy the file ``fd`` (no ``.jsonl``: a tool result saved in the companion directory, a todo list) into
+        ``spool``, without its pictures (``transcript.companion_without_pictures``), and rewind it; its length, or None
+        when it is left out - unreadable, or naming a picture above ``transcript.COMPANION_CLEAN_MAX``, which is not
+        cleaned in memory. The transcript limit applies to what the checkpoint holds: the file without its pictures,
+        so a file is measured at the end without its pictures; one above ``COMPANION_CLEAN_MAX`` and the limit is only
+        scanned on, not kept (a mark that still comes leaves it out, else it is ``size_exceeded``)."""
+        length, marked, over, tail = 0, False, False, b""
+        while True:
+            try:
+                data = os.read(fd, files.CHUNK)
+            except OSError:
+                self.skip(path, "unreadable")
+                return None
+            if not data:
+                break
+            length += len(data)
+            marked = marked or transcript.companion_marked(tail + data)
+            tail = data[-MARK_OVERLAP:]
+            if marked and length > transcript.COMPANION_CLEAN_MAX:
+                self.skip(path, "picture")
+                return None
+            over = over or (length > transcript.COMPANION_CLEAN_MAX and self.bytes + length > self.limit)
+            if not over:
+                spool.write(data)
+        if over:
+            raise FilesError("size_exceeded")
+        spool.seek(0)
+        if marked:
+            cleaned = transcript.companion_without_pictures(spool.read(), self.rule.image_placeholder)
+            spool.seek(0)
+            spool.truncate()
+            spool.write(cleaned)
+            spool.seek(0)
+            length = len(cleaned)
+        if self.bytes + length > self.limit:
+            raise FilesError("size_exceeded")
+        return length
+
+    def add_conversation(self, reader: _Reader, path: str, mode: int) -> int:
+        """The complete lines of a conversation file without pictures (``transcript.without_pictures``; for the second
+        program's rollout ``rollout_without_pictures``) as the member ``path``; returns its length."""
+        placeholder = self.rule.image_placeholder
+        clean = rollout_without_pictures if self.rollout else transcript.without_pictures
+        with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
+            length = 0
+            for line in complete_lines(reader):
+                data = clean(line, placeholder)
+                length += len(data)
+                if self.bytes + length > self.limit:
+                    raise FilesError("size_exceeded")
+                spool.write(data)
+            spool.seek(0)
+            self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
+        return length
 
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         if path in self.added:
@@ -236,6 +385,15 @@ class _ContextExport(files._Export):
             self.omitted += 1
             return
         super().entry(parent, name, path, depth)
+
+
+def complete_lines(reader: _Reader) -> Iterator[bytes]:
+    """The lines of ``reader`` (complete lines only, see ``complete_length``), each with its line feed."""
+    carry = b""
+    while data := reader.read(files.CHUNK):
+        *lines, carry = (carry + data).split(b"\n")
+        for line in lines:
+            yield line + b"\n"
 
 
 def inside_target(workspace: str, path: str, target: str) -> str | None:
@@ -317,6 +475,181 @@ def turn_ended(lines_from_end: Iterable[bytes]) -> bool:
     return False
 
 
+def codex_facts(line: bytes) -> tuple[str | None, bool | None]:
+    """One rollout line of the second program (module docstring): ``(role, role == "assistant")`` for a
+    ``response_item`` message of the ``user`` or the ``assistant``, ``(None, False)`` for a tool call (the turn goes
+    on), ``(None, None)`` for every other line and one that does not parse."""
+    record = _record(line)
+    payload = None if record is None or record.get("type") != "response_item" else record.get("payload")
+    if not isinstance(payload, dict):
+        return None, None
+    kind = payload.get("type")
+    if kind in CODEX_CALLS:
+        return None, False
+    role = payload.get("role")
+    if kind != "message" or not isinstance(role, str) or role not in TURN_KINDS:
+        return None, None
+    return role, role == "assistant"
+
+
+ROLLOUT_IMAGE = "input_image"
+"""The content item of a picture in the second program's rollout (a user message's picture, a tool's screenshot in a
+``function_call_output``): ``{"type": "input_image", "image_url": "data:image/...;base64,..."}``."""
+_ROLLOUT_PICTURE_MARKS = (ROLLOUT_IMAGE.encode(), transcript.DATA_URL_MARK)
+_DATA_URL_TEXT_RE = re.compile(r"data:image/[A-Za-z0-9.+-]{1,64};base64,[A-Za-z0-9+/=]*")
+
+
+def _rollout_clean(value: Any, placeholder: str) -> tuple[Any, bool]:
+    """``value`` of a rollout record without pictures and whether it changed: every ``input_image`` item becomes an
+    ``input_text`` item with ``placeholder`` (the program's own shape, so ``thread/resume`` reads it), and in every
+    other text each picture written as a data URL becomes ``placeholder``."""
+    if isinstance(value, dict):
+        if value.get("type") == ROLLOUT_IMAGE:
+            return {"type": "input_text", "text": placeholder}, True
+        changed = False
+        for key, item in list(value.items()):
+            value[key], found = _rollout_clean(item, placeholder)
+            changed = changed or found
+        return value, changed
+    if isinstance(value, list):
+        changed = False
+        for index, item in enumerate(value):
+            value[index], found = _rollout_clean(item, placeholder)
+            changed = changed or found
+        return value, changed
+    if isinstance(value, str) and "data:image/" in value:
+        return _DATA_URL_TEXT_RE.sub(placeholder, value), True
+    return value, False
+
+
+def rollout_without_pictures(line: bytes, placeholder: str) -> bytes:
+    """A rollout ``line`` of the second program (with its line feed) without pictures, for a context checkpoint
+    (ADR-072 addendum 2026-12-12: a checkpoint holds no picture; ``placeholder`` is the order's ``image_placeholder``):
+    ``_rollout_clean``, the line written again as compact JSON; a line without a picture is returned as it is. A line
+    that names a picture but is no JSON is left out (``b""``): its bytes cannot be checked, and the program could not
+    read it anyway."""
+    if not any(mark in line for mark in _ROLLOUT_PICTURE_MARKS):
+        return line
+    try:
+        cleaned, changed = _rollout_clean(json.loads(line), placeholder)
+    except (ValueError, RecursionError):
+        return b""
+    if not changed:
+        return line
+    return json.dumps(cleaned, ensure_ascii=True, separators=(",", ":")).encode("ascii") + b"\n"
+
+
+def codex_has_turn(lines: Iterable[bytes]) -> bool:
+    """A ``user`` and an ``assistant`` message among the rollout ``lines`` (stops once both were seen)."""
+    seen: set[str] = set()
+    for line in lines:
+        role, _ = codex_facts(line)
+        if role is not None:
+            seen.add(role)
+            if seen == TURN_KINDS:
+                return True
+    return False
+
+
+def codex_turn_ended(lines_from_end: Iterable[bytes]) -> bool:
+    """The last message or tool call of the rollout is a final answer: an assistant message."""
+    for line in lines_from_end:
+        _, ended = codex_facts(line)
+        if ended is not None:
+            return ended
+    return False
+
+
+def _owned_file(directory: int, name: str, uid: int) -> bool:
+    try:
+        info = os.stat(name, dir_fd=directory, follow_symlinks=False)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_uid == uid
+
+
+def _rollouts(directory: int, thread_id: str, uid: int, parts: list[str]) -> list[str]:
+    """The rollout files of ``thread_id`` below the open directory at ``sessions/<parts...>`` (module docstring)."""
+    found: list[str] = []
+    for name in sorted(os.listdir(directory)):
+        if len(parts) == len(_DATE_PARTS):
+            match = _ROLLOUT_RE.fullmatch(name)
+            if match is not None and match["id"] == thread_id and _owned_file(directory, name, uid):
+                found.append("/".join([CODEX_TOP, *parts, name]))
+            continue
+        if not _DATE_PARTS[len(parts)].fullmatch(name):
+            continue
+        try:
+            child = files.walk(directory, [name])
+        except (FilesError, OSError):
+            continue  # a link or a file where a dated directory belongs: never followed
+        try:
+            found.extend(_rollouts(child, thread_id, uid, [*parts, name]))
+        finally:
+            os.close(child)
+    return found
+
+
+def rollout(base: int, thread_id: str, uid: int) -> str | None:
+    """The rollout of the second program's thread ``thread_id`` in the session directory ``base`` relative to its
+    state directory (``sessions/YYYY/MM/DD/rollout-...-<thread_id>.jsonl``), the newest when there are several; None
+    when there is none."""
+    try:
+        top = files.walk(base, [CODEX_STATE_DIR, CODEX_TOP])
+    except (FilesError, OSError):
+        return None
+    try:
+        found = _rollouts(top, thread_id, uid, [])
+    finally:
+        os.close(top)
+    return max(found) if found else None
+
+
+def _open_rollout(base: int, relative: str | None, uid: int) -> int | None:
+    """The rollout file ``relative`` of the state directory, read-only and never through a link; None without one."""
+    if relative is None:
+        return None
+    *parents, name = relative.split("/")
+    try:
+        directory = files.walk(base, [CODEX_STATE_DIR, *parents])
+    except (FilesError, OSError):
+        return None
+    try:
+        fd = os.open(name, files.READ_FLAGS, dir_fd=directory)
+    except OSError:
+        return None
+    finally:
+        os.close(directory)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != uid:
+        os.close(fd)
+        return None
+    return fd
+
+
+@dataclass(frozen=True)
+class Conversation:
+    """The conversation file of a program as ``settle`` reads it: how it is opened below the session directory and
+    the rules of a complete and of an ended turn."""
+
+    open: Callable[[int], int | None]
+    has_turn: Callable[[Iterable[bytes]], bool]
+    turn_ended: Callable[[Iterable[bytes]], bool]
+
+
+def claude_conversation(session: Session, slug: str) -> Conversation:
+    """The first program's conversation file of ``session`` (``projects/<slug>/<id>.jsonl`` below ``home/.claude``)."""
+    claude_session_id = str(session.claude_session_id)
+    return Conversation(
+        lambda base: _open_conversation(base, slug, claude_session_id, session.uid), has_turn, turn_ended
+    )
+
+
+def codex_conversation(relative: str | None, uid: int) -> Conversation:
+    """The second program's rollout ``relative`` of its state directory (``rollout``)."""
+    return Conversation(lambda base: _open_rollout(base, relative, uid), codex_has_turn, codex_turn_ended)
+
+
 def waits_for_input(session: Session, quiet_seconds: float, wall: Callable[[], float] = time.time) -> bool:
     """The session's conversation ends with a final answer (``turn_ended``) and was not written for ``quiet_seconds``
     (``control_routes.control.end_turn``); False without a conversation file."""
@@ -370,13 +703,13 @@ class Settle:
     sleep: Callable[[float], None] = time.sleep
 
 
-def settle(base: int, session: Session, slug: str, clock: Settle) -> None:
+def settle(base: int, session: Session, slug: str, clock: Settle, conversation: Conversation | None = None) -> None:
     """Wait until the conversation file is quiet (see the module docstring); raises ``state_conflict`` when it then
-    holds no complete turn."""
-    claude_session_id = str(session.claude_session_id)
+    holds no complete turn. ``conversation``: the program's file and rules, the first program's by default."""
+    found = conversation or claude_conversation(session, slug)
     deadline = clock.monotonic() + SETTLE_MAX_SECONDS
     while True:
-        fd = _open_conversation(base, slug, claude_session_id, session.uid)
+        fd = found.open(base)
         if fd is None:
             return  # no conversation file: the export answers `state_conflict` itself
         try:
@@ -384,9 +717,9 @@ def settle(base: int, session: Session, slug: str, clock: Settle) -> None:
             length = complete_length(fd, info.st_size)
             state = clock.state()
             quiet = state in UNSETTLED_STATES or clock.wall() - info.st_mtime >= SETTLE_SECONDS
-            ended = state != "idle" or turn_ended(_lines_backward(fd, length, TAIL_BYTES))
+            ended = state != "idle" or found.turn_ended(_lines_backward(fd, length, TAIL_BYTES))
             if (quiet and ended) or clock.monotonic() >= deadline:
-                if not has_turn(_lines_forward(fd, length)):
+                if not found.has_turn(_lines_forward(fd, length)):
                     raise FilesError("state_conflict")
                 return
         finally:
@@ -409,6 +742,23 @@ def _transcript(export: _ContextExport, base: int, claude_session_id: str, slug:
             export.listed(claude, f"todos/{todo}")
     finally:
         os.close(claude)
+
+
+def _rollout_transcript(export: _ContextExport, base: int, relative: str | None) -> None:
+    """The second program's rollout ``relative`` of its state directory (module docstring); ``state_conflict``
+    without it."""
+    if relative is None:
+        raise FilesError("state_conflict")
+    try:
+        state = files.walk(base, [CODEX_STATE_DIR])
+    except FilesError:
+        raise FilesError("state_conflict") from None
+    try:
+        export.listed(state, relative)
+        if relative not in {item["path"] for item in export.files}:
+            raise FilesError("state_conflict")
+    finally:
+        os.close(state)
 
 
 def _todos(claude: int, claude_session_id: str) -> list[str]:
@@ -681,14 +1031,18 @@ def export_context(
     created_at: str,
     workspace_max: int,
     transcript_max: int,
+    exclude: Exclude,
     clock: Settle | None = None,
     trees: list[Tree] | None = None,
+    agent_kind: str = AGENT_KIND,
 ) -> files.Stream:
-    """The context archive of ``session`` as a stream (see the module docstring); ``clock`` (the session's current
-    state and the clocks) lets the export wait for a quiet transcript - without it the session counts as ``working``.
-    ``trees``: the repositories the runner names, against which ``unsaved`` is counted (None: a runner that sends none -
-    the causes in the module docstring, 05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and
-    no ``unsaved``: not counted). ``workspace_max`` is no longer used: no workspace is exported.
+    """The context archive of ``session`` as a stream (see the module docstring), its conversation without the pictures
+    the order's ``exclude`` replaces; ``clock`` (the session's current state and the clocks) lets the export wait for a
+    quiet transcript - without it the session counts as ``working``. ``trees``: the repositories the runner names,
+    against which ``unsaved`` is counted (None: a runner that sends none - the causes in the module docstring,
+    05-runner.md section 3.6 -, which gets ``workspace`` ``omitted_too_large`` and no ``unsaved``: not counted).
+    ``workspace_max`` is no longer used: no workspace is exported. ``agent_kind``: the session's program,
+    ``CODEX_KIND`` for the second one (its thread's rollout).
     """
     del workspace_max  # the request still names it (contract), but nothing of the workspace is exported
     claude_session_id = session.claude_session_id
@@ -701,8 +1055,11 @@ def export_context(
     try:
         slug = cwd_key(session.workspace)
         base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
+        codex = agent_kind == CODEX_KIND
         try:
-            settle(base, session, slug, clock or Settle(state=lambda: "working"))
+            relative = rollout(base, claude_session_id, session.uid) if codex else None
+            conversation = codex_conversation(relative, session.uid) if codex else None
+            settle(base, session, slug, clock or Settle(state=lambda: "working"), conversation)
         except BaseException:
             os.close(base)
             raise
@@ -710,15 +1067,25 @@ def export_context(
         try:
             with archive:
                 part = _ContextExport(
-                    session, stage, archive, prefix=f"{TRANSCRIPT}/", limit=transcript_max, mode=MEMBER_MODE
+                    session,
+                    stage,
+                    archive,
+                    prefix=f"{TRANSCRIPT}/",
+                    limit=transcript_max,
+                    mode=MEMBER_MODE,
+                    exclude=exclude,
+                    rollout=codex,
                 )
-                _transcript(part, base, claude_session_id, slug)
+                if codex:
+                    _rollout_transcript(part, base, relative)
+                else:
+                    _transcript(part, base, claude_session_id, slug)
                 transcript_end = archive.offset
         finally:
             os.close(base)
         context: dict[str, Any] = {
             "v": VERSION,
-            "agent_kind": AGENT_KIND,
+            "agent_kind": CODEX_KIND if codex else AGENT_KIND,
             "agent_version": agent_version,
             "claude_session_id": claude_session_id,
             "session_id": session.id,
@@ -823,6 +1190,8 @@ def check_context(data: bytes) -> dict[str, Any]:
     cwd = value.get("cwd")
     if not isinstance(cwd, str) or not cwd.startswith("/") or not files.path_ok(cwd[1:]):
         raise FilesError("request_invalid")
+    if value.get("agent_kind", AGENT_KIND) not in KINDS:
+        raise FilesError("request_invalid")
     return value
 
 
@@ -853,9 +1222,33 @@ def _is_file(entry: os.DirEntry[str]) -> bool:
     return entry.is_file(follow_symlinks=False)
 
 
+def _check_dated(path: str, cid: str, depth: int) -> None:
+    """Below ``transcript/sessions/``: only dated directories and, in a day's directory, rollouts of ``cid``."""
+    for item in _entries(path):
+        if depth == len(_DATE_PARTS):
+            match = _ROLLOUT_RE.fullmatch(item.name)
+            if match is None or match["id"] != cid or not _is_file(item):
+                raise FilesError("request_invalid")
+            continue
+        if not _DATE_PARTS[depth].fullmatch(item.name) or not _is_dir(item):
+            raise FilesError("request_invalid")
+        _check_dated(item.path, cid, depth + 1)
+
+
+def _check_rollout(path: str, cid: str) -> None:
+    """Only the rollout of the second program's thread ``cid`` (see the module docstring)."""
+    for top in _entries(path):
+        if top.name != CODEX_TOP or not _is_dir(top):
+            raise FilesError("request_invalid")
+        _check_dated(top.path, cid, 0)
+
+
 def _check_transcript(path: str, context: dict[str, Any]) -> None:
     """Only the files of the conversation ``claude_session_id`` (see the module docstring)."""
     cid = context["claude_session_id"]
+    if context.get("agent_kind") == CODEX_KIND:
+        _check_rollout(path, cid)
+        return
     for top in _entries(path):
         if top.name not in TRANSCRIPT_TOPS or not _is_dir(top):
             raise FilesError("request_invalid")
@@ -1090,47 +1483,81 @@ def _enter(parent: int, name: str, levels: list[tuple[int, list[str]]]) -> None:
     levels[-1][1].extend(sorted(os.listdir(opened), reverse=True))
 
 
+def _claude_into(found: Staged, base: str, home: int, trash: str) -> None:
+    """The first program's transcript files into ``home/.claude`` (see the module docstring)."""
+    transcript_dir = f"{found.path}/{TRANSCRIPT}"
+    claude = _walk(home, [".claude"])
+    targets: list[tuple[str, int]] = []
+    try:
+        # every target is checked before the first directory is made and the first entry moves: a refused
+        # one leaves the sandbox as it was
+        tops = sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else []
+        inners = [["projects", cwd_key(f"{base}/{WORK}")] if top == "projects" else [top] for top in tops]
+        for inner in inners:
+            _check(claude, inner)
+        for inner in inners:
+            targets.append(("/".join([transcript_dir, *inner]), _walk(claude, inner, create=True)))
+        for source, target in targets:
+            for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
+                _move_into(f"{source}/{name}", target, name, trash)
+    finally:
+        for _, target in targets:
+            os.close(target)
+        os.close(claude)
+
+
+def _rollout_into(found: Staged, state: int, trash: str) -> bool:
+    """The second program's rollout into the same place of the open state directory ``state`` (module docstring);
+    whether a rollout was moved. Every target is checked before the first directory is made."""
+    transcript_dir = f"{found.path}/{TRANSCRIPT}"
+    if not os.path.isdir(transcript_dir):
+        return False
+    moved = [path for path in _tree(transcript_dir) if os.path.isfile(path) and not os.path.islink(path)]
+    inners = [os.path.relpath(os.path.dirname(path), transcript_dir).split("/") for path in moved]
+    for inner in inners:
+        _check(state, inner)
+    for path, inner in zip(moved, inners, strict=True):
+        target = _walk(state, inner, create=True)
+        try:
+            _move_into(path, target, os.path.basename(path), trash)
+        finally:
+            os.close(target)
+    return bool(moved)
+
+
+def _work_into(found: Staged, root: int, trash: str) -> None:
+    """The staged workspace replaces ``work`` and the baseline file goes to the session directory."""
+    staged_work = f"{found.path}/{WORK}"
+    if os.path.isdir(staged_work):
+        _move_into(staged_work, root, WORK, trash)
+        work = _walk(root, [WORK])
+        try:
+            os.fchmod(work, 0o700)
+        finally:
+            os.close(work)
+    _move_into(f"{found.path}/{transcript.BASELINE_FILE}", root, transcript.BASELINE_FILE, trash)
+
+
 def restore(found: Staged, base: str, chown: Chown) -> None:
     """Move the staged context into the sandbox ``base`` (see the module docstring). ``home`` and everything below it
     belong to the session user, so every step there runs relative to directory descriptors opened without following
-    a link (``files.walk``); a link where the restore needs a directory is an ``OSError``."""
+    a link (``files.walk``); a link where the restore needs a directory is an ``OSError``. An archive of the second
+    program puts its rollout into the program's state directory and hands only ``sessions/`` over."""
     trash = f"{found.path}/{TRASH}"
     _ensure_dir(trash)
-    transcript_dir = f"{found.path}/{TRANSCRIPT}"
+    codex = found.context.get("agent_kind") == CODEX_KIND
     root = os.open(base, files.DIR_FLAGS)
     try:
-        home = _walk(root, ["home"])
+        owner = _walk(root, [CODEX_STATE_DIR] if codex else ["home"])
         try:
-            claude = _walk(home, [".claude"])
-            targets: list[tuple[str, int]] = []
-            try:
-                # every target is checked before the first directory is made and the first entry moves: a refused
-                # one leaves the sandbox as it was
-                tops = sorted(os.listdir(transcript_dir)) if os.path.isdir(transcript_dir) else []
-                inners = [["projects", cwd_key(f"{base}/{WORK}")] if top == "projects" else [top] for top in tops]
-                for inner in inners:
-                    _check(claude, inner)
-                for inner in inners:
-                    targets.append(("/".join([transcript_dir, *inner]), _walk(claude, inner, create=True)))
-                for source, target in targets:
-                    for name in sorted(os.listdir(source)) if os.path.isdir(source) else ():
-                        _move_into(f"{source}/{name}", target, name, trash)
-            finally:
-                for _, target in targets:
-                    os.close(target)
-                os.close(claude)
-            staged_work = f"{found.path}/{WORK}"
-            if os.path.isdir(staged_work):
-                _move_into(staged_work, root, WORK, trash)
-                work = _walk(root, [WORK])
-                try:
-                    os.fchmod(work, 0o700)
-                finally:
-                    os.close(work)
-            _move_into(f"{found.path}/{transcript.BASELINE_FILE}", root, transcript.BASELINE_FILE, trash)
-            _hand_over(home, ".claude", chown)
+            moved = _rollout_into(found, owner, trash) if codex else True
+            if not codex:
+                _claude_into(found, base, owner, trash)
+            _work_into(found, root, trash)
+            if moved:
+                _hand_over(owner, CODEX_TOP if codex else ".claude", chown)
         finally:
-            os.close(home)
+            os.close(owner)
         _hand_over(root, WORK, chown)
     finally:
         os.close(root)

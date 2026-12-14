@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-item-done-put.request.json",
+  "title": "PUT /v1/orgs/{org}/milestones/{milestone}/items/{item}/done request",
+  "description": "Tick a checklist item or take the tick back (ADR-1049 section 5); the same state again changes nothing.",
+  "type": "object",
+  "properties": {
+    "done": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "done"
+  ],
+  "additionalProperties": false
+}

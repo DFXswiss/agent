@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-check-get.response.json",
+  "title": "GET /v1/device/tasks/{task}/monitor/check/{version} response",
+  "description": "A sealed check version of the task (ADR-940 sections 2 and 3): the device opens it under the workgroup key; version 1 carries the key salt every later version repeats.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sealed": {
+      "type": "string",
+      "description": "b64u of the sealed bytes (canonical base64url without padding)",
+      "pattern": "^[A-Za-z0-9_-]{2,524288}$"
+    },
+    "sha256": {
+      "$ref": "../common.json#/$defs/sha256_hex"
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 262144
+    }
+  },
+  "required": [
+    "version",
+    "sealed",
+    "sha256",
+    "size"
+  ],
+  "additionalProperties": false
+}

@@ -38,6 +38,17 @@ from orchestrator.node import Node, NodeError
 PG_BIN_DIRS = ("/opt/homebrew/opt/postgresql@16/bin", "/usr/local/opt/postgresql@16/bin", "/usr/lib/postgresql/16/bin")
 HUB_DATABASE = "agent_hub"
 READY_TIMEOUT_S = 60.0
+HUB_LAUNCH = (
+    "import runpy, sys\n"
+    "import agent_hub.features as features\n"
+    "features.switches = lambda hub_url, path=features.PATH: features.Switches(\n"
+    "    features.environment_of(hub_url), frozenset(features.FEATURES))\n"
+    "sys.argv = ['agent_hub', 'serve']\n"
+    "runpy.run_module('agent_hub', run_name='__main__', alter_sys=True)\n"
+)
+"""`python -m agent_hub serve` with every feature on: the hub of a run never reads the shipped switches of
+`src/agent_hub/features.json`, so switching a feature on or off is a change of that file's line only (CONTRIBUTING.md,
+"Switching a feature on or off is a one-line change")."""
 TEST_ROOT_SEED_TEXT = "agent.dfx.swiss test platform root key"
 # The GitHub double's default App client ID (`agent_doubles.github.deviceflow.DEFAULT_CLIENT_ID`) and the https site
 # its answers name in web links (`--html-url`): the runner accepts only https result URLs, as GitHub sends them.
@@ -196,7 +207,7 @@ class Hub:
         return str(done["stdout"]).strip()
 
     def start(self) -> None:
-        self.node.spawn("hub", [self.python, "-m", "agent_hub", "serve"], self.env)
+        self.node.spawn("hub", [self.python, "-c", HUB_LAUNCH], self.env)
         url = f"http://{self.bind}:{self.port}/v1/health"
         deadline_tries = int(READY_TIMEOUT_S / 0.5)
         for _ in range(deadline_tries):

@@ -120,10 +120,6 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
     reason: 'the audit of the organization and, on the task page, the rows of that task only',
   },
-  LinkList: {
-    modules: ['src/ui/screens/pulls/PullsScreen.tsx', 'src/ui/task-tabs/pulls/PullsTab.tsx'],
-    reason: 'the pull requests of a workgroup and, on the task page, those of that task only',
-  },
   Board: {
     modules: ['src/ui/screens/whiteboard/WhiteboardScreen.tsx', 'src/ui/task-tabs/whiteboard/WhiteboardTab.tsx'],
     reason: 'the boards of the organization and its workgroups, and the board of a task – different boards',
@@ -363,6 +359,19 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
+  // the conversation with a member (ADR-1050): from the member list, from a notification `message.direct`, and from the
+  // conversations of the organization and the way back of its full list of messages; `paths.ts` holds the link helper
+  // `conversationPath` they use
+  '/o/:org/messages/:member': [
+    'src/ui/screens/members/MembersScreen.tsx',
+    'src/ui/screens/notifications/useOpen.ts',
+    'src/ui/screens/messages/MessagesScreen.tsx',
+    'src/ui/screens/messages/ConversationScreen.tsx',
+    'src/ui/screens/messages/paths.ts',
+  ],
+  // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
+  // (`milestonePath`, which the task's tab "Details" uses for its links)
+  '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -405,6 +414,15 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/costs',
     module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
   },
+  // direct messages (ADR-1050): the conversations of an organization, and the messages of one conversation
+  '/o/:org/messages/all': {
+    landing: '/o/:org/messages',
+    module: 'src/ui/screens/messages/MessagesScreen.tsx',
+  },
+  '/o/:org/messages/:member/all': {
+    landing: '/o/:org/messages/:member',
+    module: 'src/ui/screens/messages/ConversationScreen.tsx',
+  },
   '/platform/fleet/all': {
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
@@ -435,6 +453,26 @@ const SUB_PAGES: Readonly<
     // every task of one workgroup with its filters
     module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
+  // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters
+  '/o/:org/pulls/all': { landing: '/o/:org/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
+  '/o/:org/milestones/all': {
+    landing: '/o/:org/milestones',
+    module: 'src/ui/screens/milestones/MilestonesScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/prs': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/tasks': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  '/o/:org/milestones/:milestone/items': {
+    landing: '/o/:org/milestones/:milestone',
+    module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
   // ADR-1035: every watched repository, the watched list of the manage page and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   '/o/:org/repos/manage': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ManageScreen.tsx' },
@@ -460,6 +498,7 @@ const code = (text: string): string =>
 const LINK_HELPERS: Readonly<Record<string, string>> = {
   loginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
+  conversationPath: 'src/ui/screens/messages/paths.ts',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

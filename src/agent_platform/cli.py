@@ -33,6 +33,7 @@ from agent_platform import (
     mainagents,
     membership,
     modelaccess,
+    monitors,
     names,
     orgname,
     orgs,
@@ -311,7 +312,11 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
     """`settings set`: `PUT /v1/me/settings` with the given options over the stored settings. `--theme` is the
     theme of the web client (ADR-906 section 10, work package WM-04): it belongs to work management, so the hub is
     asked for the switch first and the command ends with `work_management_off` before it writes anything; without the
-    option the body names no theme and the hub keeps the stored one."""
+    option the body names no theme and the hub keeps the stored one. `--subagent-model <model-id|default>` is the
+    model of the person's subagents (ADR-1032, `modelaccess.subagent_body`): `default` clears it (like the main
+    agent), without the option the hub keeps the stored one; a model the hub does not offer for the access preference
+    is `invalid_argument` `model_unknown`, whose next step names `agent-platform models`."""
+    subagents = modelaccess.subagent_body(args.subagent_model)
     if args.theme is not None:
         work.require(account)
     current = account.me().get("settings")
@@ -326,7 +331,11 @@ def cmd_settings_set(account: Account, args: argparse.Namespace, context: Contex
         body["fallback"] = fallback
     if args.theme is not None:
         body["theme"] = args.theme
-    return {"settings": account.call("PUT", "/v1/me/settings", body)}
+    body.update(subagents)
+    try:
+        return {"settings": account.call("PUT", "/v1/me/settings", body)}
+    except PlatformError as error:
+        raise modelaccess.model_refusal(error, modelaccess.SUBAGENT_POINTER) from None
 
 
 def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -479,11 +488,18 @@ def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuer
 def cmd_task_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
     hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
-    answer (`tasks.existing_task`). `--handling` (ADR-1012) is checked, and the hub's switch asked, before anything is
-    written (`handling.chosen`); without it no handling is sent, and the hub applies the organization's preselection."""
+    answer (`tasks.existing_task`). `--monitor [INTERVAL]` is `--mode monitor`, and its interval, checked before
+    anything is sent, is set once the task exists (`monitors.set_interval`, ADR-940 section 1). `--handling`
+    (ADR-1012) is checked, and the hub's switch asked, before anything is written (`handling.chosen`); without it no
+    handling is sent, and the hub applies the organization's preselection."""
+    modes = args.mode
+    interval = None
+    if args.monitor is not None:
+        modes = monitors.with_monitor(args.mode)
+        interval = monitors.interval_seconds(args.monitor) if args.monitor else None
     chosen = handling.chosen(account, args.handling, handling.STARTED)
     try:
-        return tasks.task_create(
+        created = tasks.task_create(
             account,
             args.wg,
             text_argument(args, context),
@@ -491,14 +507,15 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             args.vm,
             auto=args.auto,
             github_identity=args.github_identity,
-            modes=automerge.with_auto_merge(args.mode, args.auto_merge),
+            modes=automerge.with_auto_merge(modes, args.auto_merge),
             task=args.id,
             model_id=args.model,
             blobs=tasks.attached(account, args.attach) if args.attach else None,
             handling=chosen,
         )
     except PlatformError as error:
-        return _created_before(account, args, error)
+        created = _created_before(account, args, error)
+    return created if interval is None else monitors.set_interval(account, created, interval)
 
 
 def _created_before(account: Account, args: argparse.Namespace, error: PlatformError) -> dict[str, Any]:
@@ -726,7 +743,7 @@ def _account_commands(tree: Tree) -> None:
         words=(
             "einstellungen modell sprache abo ausweichen erschöpft dfx-zugang immer so preferences model language "
             "locale configure fallback exhausted darstellung design hell dunkel dunkelmodus theme appearance light "
-            "dark mode"
+            "dark mode subagent subagenten hauptagent subagents main agent"
         ),
     )
     sub.add_argument(
@@ -735,7 +752,12 @@ def _account_commands(tree: Tree) -> None:
         help="the theme of the web client: light, dark, or system (follow the device; needs work management on)",
     )
     sub.add_argument("--model-access", choices=["auto", "subscription", "api_key", "platform"])
-    sub.add_argument("--model", help="model ID ('' clears it)")
+    sub.add_argument("--model", help="model ID of the main agent ('' clears it)")
+    sub.add_argument(
+        "--subagent-model",
+        metavar="MODEL|default",
+        help="model ID for the subagents your main agents start without a model of their own, or default (like them)",
+    )
     sub.add_argument("--locale", choices=["de", "en"])
     sub.add_argument(
         "--fallback",
@@ -836,6 +858,14 @@ def _task_commands(tree: Tree) -> None:
         action="store_true",
         help="short for --mode auto_merge: the platform merges the task's pull requests once every condition holds"
         " (only when your user asks for it; never into staging or main, never a protected path)",
+    )
+    sub.add_argument(
+        "--monitor",
+        nargs="?",
+        const="",
+        metavar="INTERVAL",
+        help="the task is a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs: seconds or"
+        " 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument("--handling", choices=handling.VALUES, help=STARTED_HELP)

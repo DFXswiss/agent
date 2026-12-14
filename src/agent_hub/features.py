@@ -12,7 +12,7 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
   `environment_of` is the twin of `agent_runner.github.approval_policy.environment_of`, which the hub cannot import;
   both are tested against `contracts/vectors/environment/hosts.json`. The one difference: the approval gate runs
   nowhere outside the three environments (None there), while a product feature needs a defined value (`local`).
-- **`local` is on, so production relies on its DNS host** (the decision of ADR-906 section 11): a feature that is on
+- **Production relies on its DNS host** (the decision of ADR-906 section 11): a feature that is on
   for `local` and off for `prd` is off in production only because the production hub's public URL names a DNS host
   with a zone. `agent_hub.config.parse_public_url` refuses an address as the public URL, and a single-label name
   such as `localhost` is the one kind of host that reads as `local`; a production hub is never given one.
@@ -66,6 +66,11 @@ asked for a program's runtime and its request fields are refused (another progra
 `409 combination_unavailable`, `agent_hub.agents.pinning.refused_fields`)."""
 TASK_HANDLING = "task_handling"
 """The choice of a task's handling and the organization's role models (ADR-1012 section 6)."""
+DIRECT_MESSAGES = "direct_messages"
+"""Members write to each other end-to-end encrypted (ADR-1050): the routes of `agent_hub.directmessages`."""
+MILESTONES = "milestones"
+"""Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
+the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -74,6 +79,8 @@ FEATURES = (
     COST_MONITORING,
     MULTI_AGENT,
     TASK_HANDLING,
+    DIRECT_MESSAGES,
+    MILESTONES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
@@ -83,6 +90,8 @@ KIND_FEATURES: Mapping[str, str] = MappingProxyType(
         "resolution.profile": WORK_MANAGEMENT,
         "type.profile": WORK_MANAGEMENT,
         "topic.key": WORK_MANAGEMENT,
+        "milestone.profile": MILESTONES,
+        "milestone.item": MILESTONES,
     }
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

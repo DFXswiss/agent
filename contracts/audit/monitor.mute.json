@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.mute.json",
+  "title": "audit detail monitor.mute",
+  "description": "detail of audit rows with action monitor.mute: the session muted or acknowledged a hit of its monitor (PUT /v1/device/tasks/{task}/monitor/mutes/{digest}; target the task; ADR-940 sections 4 and 8): the hit's digest, the hours of the mute (null: until it clears) and whether it was acknowledged. Never a key. Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "digest": {
+      "$ref": "../common.json#/$defs/b64u_32"
+    },
+    "hours": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ack": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "digest",
+    "hours",
+    "ack"
+  ],
+  "additionalProperties": false
+}

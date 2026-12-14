@@ -61,7 +61,9 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: `user_id` PK, `model_access` text CHECK in (`auto`,`subscription`,`api_key`,`platform`) default `auto`, `model_id` text NULL, `locale` text CHECK in (`de`,`en`) default `en`, `fallback_own_to_dfx` bool default false, `fallback_operator_to_platform` bool default true (KOR-50, [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §1),
     `theme` text NOT NULL CHECK in (`system`,`light`,`dark`) default `system` (WM-04, hub migration `20261211172650_user_theme`, [ADR-906](../adr/906-work-management.md) §10: the theme of the web client, `system` follows the device;
     the column and its check exist in every environment, the field of `PUT /v1/me/settings` only while the feature `work_management` is on), `work_notifications` jsonb NOT NULL default `{}` CHECK a JSON object (ADR-906 §9, hub migration `20261211180947_work_watchers`: the person's preference per notification kind of work management, an object from the preference key of a kind to a boolean;
-    an absent key counts as true, so existing rows notify until the person says otherwise), `updated_at`
+    an absent key counts as true, so existing rows notify until the person says otherwise),
+    `subagent_model_id` text NULL (the model of the person's subagents - the child sessions of `subagent.request` of the person's tasks that name no model themselves; NULL: like the main agent;
+    [ADR-1032](../adr/1032-a-personal-model-for-subagents.md), hub migration `20261212110636_subagent_model`), `updated_at`
   - Notes: plaintext preferences
 - Table: `identity_bundle`
   - Columns: (`user_id`,`slot`) PK, `ct` bytea, `updated_at`
@@ -237,9 +239,14 @@ Size limits from `04-crypto.md` E8.
     `orchestrator_at` timestamptz NULL (KOR-57, hub migration 0032: the task owner's latest request to make the session the main orchestrator, `11-agent-access.md` §11), `recovery_of` NULL, `recovery_cause` NULL, `recovery_attempt` smallint NULL, `placed_at` NULL (HOT-51, migration 0059), `local_seen_at` timestamptz NULL,
     `local_control` CHECK in (`interrupt`,`stop`) NULL (the last call of a local session's starter's agent and a control kept for it; ADR-308 second revision, hub migration 0065;
     history only since ADR-484 and migration `0076_local_sessions_removed`, nothing writes them), `requested_model` text NULL (the model a subagent asked for, `child_model` of the registration of its `subagent.request`: the hub decides the child's model access for it as a required model;
-    ADR-818 §5, hub migration 20261210100511_access_orders), `bound_family` CHECK in (`claude`,`openrouter`) NULL, `bound_model_id` NULL (ADR-791, hub migration `0101_session_model_binding`: the provider family and model the session is bound to, set once - by the hub with its first order of a model access that a runner carries out (ADR-818 §11, `agent_hub.models.access.bind`:
+    ADR-818 §5, hub migration 20261210100511_access_orders),
+    `subagent_setting_model` text NULL (the model a child took from its owner's setting for subagents, `user_settings.subagent_model_id`, when the hub created it: a required model before the task's, kept with the child so that a later change of the setting changes no existing child;
+    NULL for a main session, for a child whose request named a model, for a child of a task handled by `orchestrator` (ADR-1012 §4) and while the setting was null;
+    [ADR-1032](../adr/1032-a-personal-model-for-subagents.md) §2, hub migration `20261212110636_subagent_model`),
+    `bound_family` CHECK in (`claude`,`openrouter`) NULL, `bound_model_id` NULL (ADR-791, hub migration `0101_session_model_binding`: the provider family and model the session is bound to, set once - by the hub with its first order of a model access that a runner carries out (ADR-818 §11, `agent_hub.models.access.bind`:
     the family of the ordered access and the model the session runs there), else by its first transition that reports a model access (a runner that chooses itself) - `subscription`/`api_key` are `claude`, `platform` is `openrouter` - and never changed afterwards, which the trigger `session_binding_fixed` enforces; `bound_model_id` NULL is the family's default model;
-    read as `session_row.binding` and handed to the device as `binding`, to a successor with `failover_of` as well, and the parent's binding to a child whose parent runs on another device for which neither its task nor its request named a model (`requested_model`, ADR-818 §5) while the child has no binding of its own, ADR-631 §7;
+    read as `session_row.binding` and handed to the device as `binding`, to a successor with `failover_of` as well, and the parent's binding to a child whose parent runs on another device for which neither its task,
+    its request (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (`subagent_setting_model`, ADR-1032) named a model while the child has no binding of its own, ADR-631 §7;
     the child's device still drops a listed binding for a child whose request named a model, as its safeguard)
   - Notes: `context_*`: how a main session continued the conversation (ADR-072 §7, KOR-33): `fallback` always with a fallback reason (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` - the checkpoint's session was served across provider families, ADR-791, hub migration `0101_session_model_binding`;
     `context_overflow` - the checkpoint's session failed `context_overflow`, ADR-064 section 1a, hub migration `20261210234751_context_overflow_fallback`);
@@ -282,7 +289,8 @@ Size limits from `04-crypto.md` E8.
   - Notes: working modes of a task (ADR-098 §3, [18-working-modes.md](18-working-modes.md)); written only by `agent_hub.modes.store` through the ways of ADR-098 §3, never by a migration or by default; exported with the org
 - Table: `monitor`
   - Columns: `task_id` PK, `org_id`, `wg_id`, `state` CHECK in (`running`,`degraded`,`stale`,`paused`), `reason` NULL CHECK in (`person`,`wake_cap`,`cost_cap`,`error`,`timeout`) (set exactly for `paused` and `degraded`), `interval_s` (60–86400), `wakes_per_hour` (1–60), `daily_cost_cap_micro_usd`, `check_version` NULL, `last_started_at`, `last_ok_at`, `last_reported_at`, `last_hit_at`,
-    `last_error_code`, `paused_by` NULL, `cap_since` NULL, `cost_day` NULL, `cost_base_micro_usd` NULL, `state_at`, `created_at`, `updated_at`; index (`wg_id`, `updated_at` DESC, `task_id` DESC) (hub migration `20261211141501_monitor`)
+    `last_error_code`, `paused_by` NULL, `cap_since` NULL, `cost_day` NULL, `cost_base_micro_usd` NULL, `state_at`, `created_at`, `updated_at`, `asked_at` NULL (when the agent of the owner's hosted orchestrator last prompted the task, `20261211195311_monitor_notice`), `asked_event` NULL (that prompt's event), `asked_session` NULL (the main session it went to),
+    `asked_ended_at` NULL and `asked_end_reason` NULL CHECK in (`reported`,`session_ended`) (the end of the turn it started, reported by that session's device or closed by the sweep when that session ended; `20261212065926_monitor_turn_end`); index (`wg_id`, `updated_at` DESC, `task_id` DESC) (hub migration `20261211141501_monitor`)
   - Notes: the monitor of a task with the mode `monitor` (ADR-940 §9): written by `agent_hub.monitor.store` the first time a person changes it or the session publishes its check (a read writes nothing), kept when the mode goes off (the API then shows `off`); plaintext metadata only; exported with the org, like its check versions, runs, hits, wakes and tellings (`agent_hub.backup.tables`)
 - Table: `monitor_check` [AO]
   - Columns: (`task_id`, `version`) PK, `sealed` (≤ 384 KiB), `sha256`, `size` (1–262144), `set_by_session`, `set_at`
@@ -295,11 +303,34 @@ Size limits from `04-crypto.md` E8.
   - Columns: `id` PK, `task_id`, `digest` and `fingerprint` (b64u of 32 bytes), `severity` CHECK in (`info`,`warn`,`critical`), `state` CHECK in (`open`,`cleared`), `opened_run`, `changed_run` NULL, `cleared_run` NULL, `opened_at`, `changed_at` NULL, `cleared_at` NULL, `acked`, `muted_until` NULL, `told_at` NULL, `told_wake` NULL; unique (`task_id`, `digest`) WHERE `open`
   - Notes: the hits of a monitor by their digests (HMAC under the check's sealed salt, ADR-940 §4 and §5): opened, changed and cleared by runs; `told_at` is when a wake told the session of it (a quiet hit is told when written), `told_wake` that wake; a new opening of a digest is a new row
 - Table: `monitor_wake`
-  - Columns: `id` PK, `task_id`, `run_id` NULL, `kind` CHECK in (`hits`,`degraded`), `new_hits`, `changed_hits`, `cleared_hits`, `ordered_at`, `delivered_at` NULL, `delivered_by` NULL, `cancelled_at` NULL; indexes (`task_id`, `ordered_at` DESC, `id` DESC), (`task_id`, `ordered_at`) WHERE neither delivered nor cancelled
+  - Columns: `id` PK, `task_id`, `run_id` NULL, `kind` CHECK in (`hits`,`degraded`), `new_hits`, `changed_hits`, `cleared_hits`, `ordered_at`, `delivered_at` NULL, `delivered_by` NULL, `cancelled_at` NULL, `turn_session` NULL (the main session the wake was delivered to),
+    `turn_ended_at` NULL and `turn_end_reason` NULL CHECK in (`reported`,`session_ended`) (the end of the turn the wake's prompt started, reported by that session's device or closed by the sweep when that session ended; `20261212065926_monitor_turn_end`); indexes (`task_id`, `ordered_at` DESC, `id` DESC), (`task_id`, `ordered_at`) WHERE neither delivered nor cancelled
   - Notes: every wake the hub ordered for a monitor's session (ADR-940 §4) and when which device delivered it, or when it was cancelled (the mode off, the task closed); counts the wake cap
 - Table: `monitor_tell` [AO]
   - Columns: (`wake_id`, `hit_id`) PK, `task_id`, `before_at` NULL, `before_wake` NULL, `told_at`
   - Notes: every telling of a hit by a wake with the mark it replaced (ADR-940 §4): when wakes are cancelled, each of their hits gets back the newest mark no cancelled wake set (its last delivered or still valid telling, a quiet mark, or none)
+- Table: `monitor_notice`
+  - Columns: `id` PK, `task_id`, `owner_id`, `event` CHECK in (`degraded`,`stale`,`wake_cap`,`cost_cap`,`recovered`,`turn_end`), `ordered_at`, `delivered_at` NULL, `delivered_by` NULL; indexes (`owner_id`, `ordered_at`) WHERE undelivered, (`task_id`, `event`, `ordered_at` DESC)
+  - Notes: every notice of a monitor to its owner's hosted orchestrator (ADR-940 §7, P3; `20261211195311_monitor_notice`): a brake, stale, recovered, or the end of a turn a wake or the orchestrator's own prompt started; when which device delivered it to the orchestrator's session; waits while the owner has no live orchestrator
+- Table: `milestone`
+  - Columns: `id` PK (UUIDv7 of the client, the `ref` of its sealed `milestone.profile`), `org_id`, `wg_id` NULL (an organization's milestone), `responsible_id`, `target_day` (1900–2999), `target_time` NULL (the end of the day), `target_zone`, `due_at`, `reached_at` NULL (set once, latched), `cancelled_at` NULL, `cancelled_by` NULL, `created_at`, `created_by`, `updated_at`, `updated_by`;
+    indexes (`org_id`,`due_at`,`id`) WHERE neither reached nor cancelled, (`org_id`,`updated_at` DESC,`id` DESC) WHERE reached or cancelled (hub migration `20261212151830_milestones`)
+  - Notes: a dated goal of an organization decided by pull requests and checklist items (ADR-1049 §1, `agent_hub.milestones`); the workgroup never changes; title and goal sealed; the grants hold no DELETE, an overwritten target, responsible person or end is kept in `row_history` (E-66); exported with the org
+- Table: `milestone_pr`
+  - Columns: `id` PK, `milestone_id` FK, `wg_id`, `epoch`, `tag` (a link row of `pr_link`, no FK: a person may remove that row, the milestone then shows it `missing`), `task_id`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`wg_id`,`epoch`,`tag`) WHERE live, index (`wg_id`,`epoch`,`tag`) WHERE live
+  - Notes: the pull requests of a milestone; unlinking ends a row
+- Table: `milestone_task`
+  - Columns: `id` PK, `milestone_id` FK, `task_id` FK `task`, `added_at`, `added_by`, `session_id` NULL, `ended_at` NULL, `ended_by` NULL; unique (`milestone_id`,`task_id`) WHERE live, index (`task_id`) WHERE live
+  - Notes: the tasks of a milestone (they do not decide its state)
+- Table: `milestone_item`
+  - Columns: `id` PK (UUIDv7 of the client, the `ref` of its sealed `milestone.item`), `milestone_id` FK, `org_id`, `position`, `created_at`, `created_by`, `done_at` NULL, `done_by` NULL, `ended_at` NULL, `ended_by` NULL; index (`milestone_id`,`position`) WHERE live
+  - Notes: the checklist items; a tick taken back clears `done_*` (kept), removing ends the row
+- Table: `milestone_transition` [AO]
+  - Columns: (`milestone_id`,`seq`) PK, `state` CHECK in (`open`,`at_risk`,`overdue`,`reached`,`cancelled`), `reasons` text[], `at`, `cause` CHECK in (`write`,`job`), `notified` NULL (the notification written for it)
+  - Notes: every state the hub recorded for a milestone (ADR-1049 §4): one row per change of state, under the milestone's row lock
+- Table: `milestone_operation` [AO]
+  - Columns: `operation_id` PK, `milestone_id`, `link_id` NULL, `created` NULL, `state` NULL, `error` NULL CHECK in (`not_found`,`rights_denied`,`params_invalid`,`limit_exceeded`), `reason` NULL CHECK in (`pr_not_linked`,`milestone_ended`,`other_workgroup`), `at`; the link and its state or the error, never both
+  - Notes: the answer of an accepted `milestone.link_pr` or `milestone.link_task` (ADR-1049 §8): a repeated registration answers it and never links again
 - Table: `vm`
   - Columns: `id` text PK (`vm-<8 hex>`), `device_id`, `wg_id` NULL, `state` CHECK in (`pool`,`assigning`,`running`,`stopping`,`stopped`,`deleted`), `golden_version`, `cpus`, `memory_mib`, `disk_gib`, `created_at`, `state_at`, `upgrade` jsonb NULL, `replaced_by` NULL, `switch_requested_at` NULL, `switch_requested_by` NULL (hub migration 0035, KOR-70)
   - Notes: reported by runner; `upgrade` is the switch status of an outdated workgroup VM (`contracts/common.json#/$defs/vm_upgrade`, NULL once current), `replaced_by` the VM of the newest golden that replaced it; `switch_requested_*` a member with administration rights who asked for the switch now (until the VM is current or deleted, ADR-093)
@@ -696,10 +727,14 @@ The history triggers `issue_type_history`, `topic_type_history`, `task_key_histo
   - Notes: durable content-free pings; undelivered rows are returned in `GET /v1/device/state`; set delivered by the outbox audit item `ping.delivered`; the hub writes only `whiteboard.entry` rows (runner pings live in the runner's `ping` table, KOR-07)
 - Table: `notification`
   - Columns: `id` PK, `recipient_id`, `kind` CHECK in (`whiteboard.entry`,`task.idle`,`task.failed`,`task.attention`,`invite.accepted`,`rotation.required`,`agent.account_change`,`org.admitted`,`operator.request`,`device.needed`,`prompt.waiting_for_device`,`support.release`,`support.access`,`support.people`,`subscription.attention`,`task.reply` (ADR-351),`skills.failed` (ADR-433,
-    hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`),`host.waiting` (ADR-904 stage S4b, hub migration `20261212145433_host_bridge_apps`), and the kinds of work management (ADR-906 §9, hub migration `20261211180947_work_watchers`):
-    `task.assigned`,`task.status`,`task.changed`,`task.mentioned`, written since work package WM-16a, and `task.due`,`sprint.state`,`task.agent_offer`,`automation.notice`, admitted for the packages of their data, which write no row of them before they register the kind (`agent_hub/<area>/notification_kinds.py`)), `org_id` (NULL only for `agent.account_change`,
-    `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL
+    hub migration `0098_skill_sets`),`monitor.alert` (ADR-940, hub migration `20261211141501_monitor`),`host.waiting` (ADR-904 stage S4b, hub migration `20261212145433_host_bridge_apps`), the kinds of work management (ADR-906 §9, hub migration `20261211180947_work_watchers`):
+    `task.assigned`,`task.status`,`task.changed`,`task.mentioned`, written since work package WM-16a, and `task.due`,`sprint.state`,`task.agent_offer`,`automation.notice`, admitted for the packages of their data, which write no row of them before they register the kind (`agent_hub/<area>/notification_kinds.py`), `message.direct` (ADR-1050, hub migration `20261212154500_direct_messages`,
+    which adds it to the kinds the check admits), and `milestone.at_risk`,`milestone.overdue`,`milestone.reached`
+    (ADR-1049, hub migration `20261212151830_milestones`)), `org_id` (NULL only for `agent.account_change`, `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL
   - Notes: content-free
+- Table: `direct_message` (hub migration `20261212154500_direct_messages`)
+  - Columns: `id` PK (= `header.id`), `org_id`, `sender_id` (the sender person), `author_id` (the signer: the sender or one of its agents), `recipient_id` (CHECK ≠ `sender_id`), `reply_to` NULL, `thread_id` (`reply_to`'s thread, else `id`), `created_at` (the hub's receive time), `ct_bytes` (1–16384), `header` jsonb, `ct` bytea, `sig` bytea (64 bytes), `read_at` NULL
+  - Notes: a direct message between two members of an organization (ADR-1050), sealed: the hub holds no key that opens it (`04-crypto.md` §4.19); never deleted or changed but for `read_at`, set once (the trigger `direct_message_kept`, E-66); no foreign keys
 - Table: `push_key`
   - Columns: `id` PK CHECK = 1, `private_key` (32 bytes), `public_key` (65 bytes), `created_at`
   - Notes: the hub's VAPID key pair (RFC 8292), used for nothing but push; created by the hub on first use, no operator step (rule E-50; hub migration 0067)
@@ -808,6 +843,10 @@ The history triggers `issue_type_history`, `topic_type_history`, `task_key_histo
     `state` CHECK in (`pending`,`delivered`,`answered`,`failed`,`expired`), `envelope` text, `org_id` NULL (a `github.connect` for a company account, KOR-47), `slot` NULL (the root's subject, KOR-73, migration `0041_request_slot`: replacement only within one slot), `created_at`, `expires_at` (+15 min; +12 hours for `terminal.attach`; +10 min for `telegram.link`)
 - Table: `device_response`
   - Columns: (`request_id`,`seq`) PK, `envelope` text, `created_at`
+  - Notes: no picture from runners of this release on: their `verify` response names its frame only (ADR-100 amendment of 2026-12-12); the `verify` rows written before, and those of a runner of the previous release until it is updated, carry the sealed picture (the hub cannot read the body; not deleted, E-66)
+- Table: `request_picture` (UNLOGGED, ADR-100 amendment of 2026-12-12)
+  - Columns: `request_id` uuid PK, `frame` int (1-100), `after_seq` int (the newest response `seq` when the picture came), `envelope` text (sealed to the requester), `received_at`
+  - Notes: the newest picture of a check for humans of an active `claude.login` only: replaced by a newer frame, deleted with the next response after its `verify`, with the end of the request's chain and by `requests.expire` after its expiry; the hub stores no pictures (never in a backup or the write-ahead log)
 - Table: `vault_item` **(new, ADR-904 S1a)**
   - Columns: `id` PK, `scope` CHECK in (`cred`,`wg`,`org`), `scope_id`, `org_id` NULL (exactly for `cred`), `kind` CHECK in (`login`,`api_key`,`mailbox`,`ssh_key`,`totp`,`certificate`,`secure_note`,`telegram_account` - the last since hub migration `20261211193612_vault_telegram`, ADR-904 S2b), `version` int, `epoch` int, `header_text`, `ct`, `sig`, `expires_at` NULL, `policy_wgs` jsonb array,
     `policy_tasks` jsonb array NULL, `policy_tools` jsonb array NULL, `policy_set_at`, `policy_set_by`, `created_at`, `created_by`, `updated_at`, `updated_by`, `revoked_at` NULL, `revoked_by` NULL (both or neither);
@@ -1122,7 +1161,7 @@ transition clears), `session_access` (every replaced access order of a session, 
 `set_at`; `0106_production_logs`), `task_mode` (w `reason`, `driver_state`), `monitor` (w `state`, `reason`,
 `interval_s`, `wakes_per_hour`, `daily_cost_cap_micro_usd`, `check_version`, `last_error_code`, `paused_by`,
 `cap_since`, `cost_day`,
-`cost_base_micro_usd`; `20261211141501_monitor`), `monitor_hit` (w `fingerprint`, `severity`, `acked`, `muted_until`, `told_at`, `told_wake`),
+`cost_base_micro_usd`; `20261211141501_monitor`; `asked_at` since `20261211195311_monitor_notice`, `asked_event`, `asked_session`, `asked_ended_at` and `asked_end_reason` since `20261212065926_monitor_turn_end`), `monitor_hit` (w `fingerprint`, `severity`, `acked`, `muted_until`, `told_at`, `told_wake`),
 `task_link`, `hosted_orchestrator`,
 `hosted_orchestrator_task`, `prompt_withdrawal`, `pr_link` (also its `linked_by`), `pr_link_watch` (w `state`,
 `conflict_key`, `conflict_since`, `told_key`, `told_at`, `told_session_id`), `pr_link_notice`, `pr_involvement`,
@@ -1177,7 +1216,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `community_message` (ADR-069: a deletion erases the content; the row with author, times and who deleted it stays; the owner decides)
 - Class: `E-46`
   - Meaning: screen content
-  - Tables: `browser_live`, `event_pruned` (the counts of removed terminal and browser events; only grows)
+  - Tables: `browser_live`, `request_picture` (the newest picture of a check for humans, relayed only), `event_pruned` (the counts of removed terminal and browser events; only grows)
 - Class: `3c`
   - Meaning: derived at runtime, the information is elsewhere
   - Tables: `browser_watch` (audit `read.stream.browser`), `schema_version`, `dedupe_slot` (the operation keeps `dedupe_epoch`, `dedupe_tag` and `operation_transition`), `task_attention`
@@ -1200,8 +1239,9 @@ turns a delete of the previous hub code into nothing.
     `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;
     `20261211180947_work_watchers`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`; every change of state, claim, device or counters is audited as `telegram.status` with the values it replaced; `0099_telegram_bot`), `github_hook` (`retired_at` is set by a retire or a rotation, both audited; `0100_github_webhooks`), `github_delivery` (the writer may only insert;
     `0100_github_webhooks`), `child_prompt` (`accepted_at` or `refusal` set once, `0104_child_prompts`), `child_jobs` (`ended_at` set once, a new run adds a row, `0104_child_prompts`), `ci_handover` (the state only moves forward, `started_at`, the outcome and the cancel set once, every step of a device audited;
-    `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once; `20261211141501_monitor`), `monitor_wake` (`delivered_at`, `delivered_by` or `cancelled_at` set once, the order audited as `monitor.wake`;
-    `20261211141501_monitor`), `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
+    `0105_handed_runs`), `central_certificate` (the writer may only insert, a new certificate adds a row; `20261210111730_central_executor`), `monitor_run` (the outcome, times, counts and sealed parts set once by the report or the sweep, `woke` once;
+    `20261211141501_monitor`), `monitor_wake` (`delivered_at`, `delivered_by` or `cancelled_at` set once, `turn_session` with the delivery, `turn_ended_at` and `turn_end_reason` once, the order audited as `monitor.wake`; `20261211141501_monitor`, `20261212065926_monitor_turn_end`), `monitor_notice` (`delivered_at` and `delivered_by` set once, the delivery audited as `monitor.notice`;
+    `20261211195311_monitor_notice`), `log_query` (`outcome`, `entries`, `finished_at` set once when the query ends, every attempt audited as `loki.read`; `0106_production_logs`), `job_memory` (the writer may only read and insert, a repeated item of the same job changes nothing, no job prunes a row;
     `20261210090918_cpu_health`), `access_decision` and `access_observation` (the writer may only read and insert; `20261210100509_access_decisions`, `20261210100510_access_limits`), `access_limit` (`ended_at` set once by a newer fact, a new limit adds a row; `20261210100510_access_limits`)
 
 Every other table is append-only ([AO]).

@@ -93,6 +93,7 @@ from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_catalog_model
 from agent_hub.models.allowed import check_task as check_model
 from agent_hub.modes.choice import choose
+from agent_hub.monitorops import notices as monitor_notices
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
 from agent_hub.placement import service as placement
@@ -539,11 +540,13 @@ def create_task(
             combination=combination,
             model_id=model_id,
             orchestrator=orchestrator,
-            # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into the
-            # first program's terminal) run only the first program for now (ADR-1027 section 13), and so does a task
-            # handled by an orchestrator session (the owner's decision of 2026-12-13: its computed profile and its
-            # subagents run only there)
-            first_only=captured or start or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
+            # a captured task and an analysis run the first and the second program (the owner's decision of
+            # 2026-12-14, ADR-1027); a window of the agent tool (E-56, ADR-544: the person types into the first
+            # program's terminal) only the first, and so does a task handled by an orchestrator session (the owner's
+            # decision of 2026-12-13: its computed profile and its subagents run only there)
+            limited=captured or analysis is not None,
+            window=start,
+            first_only=stored_handling == handling_settings.ORCHESTRATOR,
         )
         if github_identity is not None:
             identities.require_choice(
@@ -690,6 +693,8 @@ def _pin_for_new_task(
     combination: pinning.Requested,
     model_id: str | None,
     orchestrator: bool,
+    limited: bool,
+    window: bool,
     first_only: bool,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
@@ -706,6 +711,8 @@ def _pin_for_new_task(
             context.config.model_catalog,
             creator=pinning.Creator(user, context.config.platform_root_key),
             orchestrator=orchestrator,
+            limited=limited,
+            window=window,
             first_only=first_only,
         )
     if found[0] is None or not found[0].relayed:
@@ -840,6 +847,23 @@ def _start_progress(
     return reopen
 
 
+def _lock_prompted(connection: Connection, task_id: UUID, prompt_id: UUID, now: datetime) -> TaskRow:
+    """The task of a stored prompt (`prompt_id` its event), locked; a prompt of the owner's hosted orchestrator to a
+    monitor is noted, so the end of the turn it starts is told back to the orchestrator
+    (`agent_hub.monitorops.notices.asked`, ADR-940 section 7)."""
+    task = cast(TaskRow, lock_task(connection, task_id))
+    monitor_notices.asked(connection, task_id, prompt_id, now)
+    return task
+
+
+def _routed(connection: Connection, task_id: UUID, item: StoredEvent, session_id: str) -> dict[str, Any]:
+    """The answer of a stored prompt routed to the main session `session_id`; a prompt of the owner's hosted
+    orchestrator to a monitor is watched in that session (`agent_hub.monitorops.notices.asked_to`, ADR-940 section
+    7)."""
+    monitor_notices.asked_to(connection, task_id, UUID(str(item.id)), UUID(session_id))
+    return {"scope_seq": item.scope_seq, "session_id": session_id}
+
+
 def add_prompt(
     context: HubContext,
     user: UUID,
@@ -878,7 +902,7 @@ def add_prompt(
             session_id = prompts.session_of(connection, task_id, received)
             unchanged()
             return Outcome(body={"scope_seq": item.scope_seq, "session_id": session_id, "replayed": True})
-        task = cast(TaskRow, lock_task(connection, task_id))
+        task = _lock_prompted(connection, task_id, UUID(str(item.id)), now)
         outcome = Outcome(body={}, stored=stored)
         main = _main(connection, task_id)
         window = context.config.device_online_seconds
@@ -947,7 +971,7 @@ def add_prompt(
             refresh_task(connection, task, now, actor, outcome.effects)
         if waiting:
             outcome.notices.extend(notify_waiting(connection, item.id, now))
-        outcome.body = {"scope_seq": item.scope_seq, "session_id": session_id}
+        outcome.body = _routed(connection, task_id, item, session_id)
     return outcome
 
 

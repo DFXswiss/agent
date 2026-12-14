@@ -77,7 +77,7 @@ def test_the_export_body_is_built_once_in_the_worker_or_not_above_the_limits() -
     process, as the bytes the runner sends; above the guest's limits of directories or paths there is none."""
     files = {"a.py": "1" * 40, "b.py": "2" * 40}
     packed = [("repos/o/a", gittree.encode(files), "sha1"), ("repos/o/b", gittree.encode({"c.py": "3" * 40}), "sha1")]
-    limits = {"workspace_max_bytes": 5, "transcript_max_bytes": 7}
+    limits: dict[str, Any] = {"workspace_max_bytes": 5, "transcript_max_bytes": 7}
 
     async def build(dirs_max: int, files_max: int) -> bytes | None:
         return await offload.export_body(packed, **limits, dirs_max=dirs_max, files_max=files_max)

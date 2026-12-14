@@ -63,6 +63,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import RecordRefused
+from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import identity, label_ci
@@ -70,7 +71,7 @@ from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import contentfree, records
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
-from agent_runner.operations.extensions import OPERATION_ERROR_CODES, CheckFailed
+from agent_runner.operations.extensions import CheckFailed, known_code
 from agent_runner.operations.records import Operation
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.profiles.model import Profile
@@ -138,6 +139,8 @@ class Decision:
     """`test.run` with `workspace_copy` (ADR-631 section 8): the device the hub handed the run to."""
     child_elsewhere: bool = False
     """`subagent.request` (ADR-631 section 7): the hub placed the child on another device."""
+    milestone: dict[str, Any] | None = None
+    """`milestone.*` (ADR-1049 section 8): the hub's answer, the result the executor returns (or its error)."""
 
 
 async def attribution(context: Any, session: Any, operation: Operation, params: Mapping[str, Any]) -> dict[str, Any]:
@@ -277,6 +280,7 @@ async def build(
             body[label_ci.DATA] = {name: facts.get(name) for name in ("requested", "present", "review1")}
         if op.type == PERSON_REQUEST:
             body["person_request"] = await person_request(conn, sealer, op, at=at, params=params)
+        body.update(milestone_fields(op.type, params, workgroup_key=key, epoch=epoch))
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
 
@@ -308,6 +312,29 @@ async def person_request(
     return found
 
 
+MILESTONE_ANSWER = "milestone"
+"""The key of the hub's answer to an accepted `milestone.*` in the operation's `checked` (the pipeline stores it, the
+executor returns it)."""
+MILESTONE_QUERY = {"milestone.list": ("state",), "milestone.show": ("milestone_id",)}
+"""The milestone types the hub answers from `milestone_query`, with the parameters it carries (ADR-1049 section 8)."""
+
+
+def milestone_fields(op_type: str, params: Mapping[str, Any], *, workgroup_key: bytes, epoch: int) -> dict[str, Any]:
+    """The clear fields of a checked `milestone.*` (ADR-1049 section 8; empty for every other type): the list's state
+    or the milestone to show as `milestone_query`, the milestone to link to as `milestone_link` - for `link_pr` with
+    the epoch and tag of the task's link row of the pull request, `crypto.pr_link_tag` of repository and number under
+    the workgroup's current key, as this device registers a link (`contexts.prlinks`); both stay sealed in the
+    parameters."""
+    if op_type in MILESTONE_QUERY:
+        return {"milestone_query": {name: params[name] for name in MILESTONE_QUERY[op_type] if name in params}}
+    if op_type == "milestone.link_task":
+        return {"milestone_link": {"milestone_id": params["milestone_id"]}}
+    if op_type == "milestone.link_pr":
+        tag = crypto_context.pr_link_tag(crypto_context.pr_link_key(workgroup_key), params["repo"], params["number"])
+        return {"milestone_link": {"milestone_id": params["milestone_id"], "epoch": epoch, "tag": tag}}
+    return {}
+
+
 def _uuid(value: object) -> str:
     if not isinstance(value, str) or not UUID_RE.fullmatch(value):
         raise ValueError("uuid")
@@ -328,10 +355,16 @@ DECISION_FIELDS = frozenset(
         "request_task_id",
         "handed_to",
         "child_elsewhere",
+        "milestone",
     }
 )
 ACCEPTED_FIELDS = DECISION_FIELDS - {"error_code", "duplicate_of", "original"}
 """The fields of an accepted decision."""
+CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""The form of an operation error code (`contracts/enums/operation-error-codes.json`). A refusal with a code of this
+form that this runner does not know yet (a newer hub's) is still the hub's decision: the operation ends at once with
+`upstream_error` (`known_code`), never retried as an invalid answer until it expires as `hub_unreachable` ten minutes
+later - as every `github.update_pull_request` of the runners without ADR-983 did on 2026-12-14 (`label_forbidden`)."""
 
 
 def parse_decision(data: Mapping[str, object]) -> Decision:
@@ -350,6 +383,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         elsewhere = data.get("child_elsewhere")
         if elsewhere is not None and (elsewhere is not True or child is None):
             raise ValueError("decision")  # the contract's const true, only with the child
+        milestone = data.get("milestone")
+        if milestone is not None and not isinstance(milestone, Mapping):
+            raise ValueError("decision")
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
@@ -361,6 +397,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             child_model=parse_model(data["child_model"]) if "child_model" in data else None,
             handed_to=None if data.get("handed_to") is None else _uuid(data.get("handed_to")),
             child_elsewhere=elsewhere is not None,
+            milestone=None if milestone is None else dict(milestone),
         )
     if state == "duplicate":
         original = data.get("original")
@@ -376,9 +413,9 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
             original_result_event_id=None if event_id is None else _uuid(event_id),
         )
     code = data.get("error_code")
-    if set(data) - {"state", "replayed", "error_code"} or code not in OPERATION_ERROR_CODES:
+    if set(data) - {"state", "replayed", "error_code"} or not isinstance(code, str) or not CODE_RE.fullmatch(code):
         raise ValueError("decision")
-    return Decision(str(state), error_code=str(code))
+    return Decision(str(state), error_code=known_code(code))
 
 
 class Registrar:

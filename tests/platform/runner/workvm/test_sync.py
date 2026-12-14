@@ -168,6 +168,13 @@ def test_read_export_accepts_an_empty_export(tmp_path: Path) -> None:
     assert export == sync.Export({}, [])
 
 
+def test_read_export_names_what_the_hubs_rule_left_out(tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-12: an export with `exclude` names how many entries the rule left out."""
+    tar = write_export(tmp_path / "e.tar", {}, manifest={"files": [], "skipped": [], "excluded": 3})
+    assert sync.read_export(tar).excluded == 3
+    assert sync.read_export(write_export(tmp_path / "f.tar", {})).excluded == 0
+
+
 @pytest.mark.parametrize(
     "mutate",
     [
@@ -190,6 +197,10 @@ def test_read_export_accepts_an_empty_export(tmp_path: Path) -> None:
         lambda m: {"files": [], "skipped": [{"path": "x"}]},
         lambda m: {"files": [], "skipped": [{"path": "x", "reason": "other"}]},
         lambda m: {"files": [], "skipped": [{"path": 1, "reason": "special"}]},
+        lambda m: {"files": [], "skipped": [], "excluded": -1},
+        lambda m: {"files": [], "skipped": [], "excluded": True},
+        lambda m: {"files": [], "skipped": [], "excluded": "2"},
+        lambda m: {"files": [], "skipped": [], "other": 1},
     ],
 )
 def test_read_export_refuses_a_malformed_manifest(tmp_path: Path, mutate: Callable[[object], object]) -> None:

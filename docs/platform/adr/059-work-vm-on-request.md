@@ -291,7 +291,10 @@ spec 13 §4); the image build stops and starts its VM before the smoke test, whi
 **Given up:** after
 a crash of the host the last writes of a work VM may be missing or its file system may need a repair.
 Work VMs are
-throwaway machines (decisions 8 and 11): a VM in doubt is replaced, whatever must survive goes back into the workspace.
+throwaway machines (decisions 8 and 11): a VM in doubt is replaced, whatever must survive goes into a repository
+(committed and pushed), the answer or the task - since the ADR-072 addendum of 2026-12-12 a checkpoint holds no
+workspace, so files outside a repository last only while the session's VM lives (before, it went back into the
+workspace).
 **Session VMs are not changed:** 37 flushes per second cost the host little, and their state must survive a power cut.
 
 **Alternatives.**

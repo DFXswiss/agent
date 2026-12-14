@@ -27,7 +27,12 @@ counts for a later one. Claude Code lists only once per run: a report the contro
 ``REPORT_ATTEMPTS`` times; any other answer ends the repetition.
 
 Tool results are ``{content:[{type:"text",text:<JSON>}], isError}``; errors carry ``{"error":<code>,"message":...}``
-with the codes of ``mcp/objects.json#/$defs/tool_error``.
+with the codes of ``mcp/objects.json#/$defs/tool_error``. A picture in a successful result - an object ``{format,
+data}`` with ``format`` ``png`` or ``jpeg``, such as the ``image`` of an operation result of ``host.browser.screenshot``
+- leaves the JSON text: it follows as an image item ``{type:"image", data, mimeType}`` and the text names it ``{format,
+image_item}`` (``_result``; at most ``MAX_PICTURES``, a further or oversized one ``{format, omitted: true}``). So the
+conversation holds the picture only as an image block, which a context checkpoint replaces by the hub's placeholder
+(ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"); base64 inside the text would reach the checkpoint.
 
 Tools (ADR-027 §4): ``mcp_tools/<tool>.py:TOOL`` is a ``Tool`` whose name equals the module name; schemas are
 ``mcp/tools/<name>.input.json`` and ``.output.json``. A read tool uses ``query_tool``: the call becomes a pending
@@ -66,6 +71,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -77,6 +83,13 @@ from agent_guest.apisock import ApiClient, ApiSockError
 from agent_guest.routing import parse_json
 from agent_guest.schema import SchemaError, SchemaSet
 
+PICTURE_TYPES = {"png": "image/png", "jpeg": "image/jpeg"}
+"""The picture formats of a result and their image item's ``mimeType`` (``contracts/mcp/tools-call.result.json``)."""
+MAX_PICTURES = 8
+"""The most image items of one result (``maxItems`` of the contract, after the text)."""
+MAX_PICTURE_CHARS = 160_000
+"""The most base64 characters of one image item (the contract; the largest picture of an operation result)."""
+_BASE64_RE = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 DEFAULT_PROTOCOL = "2025-06-18"
 SERVER_NAME = "agent-dfx-swiss-platform"
 QUERY_WAIT_SECONDS = 20.0
@@ -268,6 +281,40 @@ def _text(value: object, *, error: bool) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "isError": error}
 
 
+def _picture(node: Mapping[str, Any]) -> bool:
+    """A picture of a result: an object of exactly ``format`` (``PICTURE_TYPES``) and ``data`` (base64 text), as the
+    ``image`` of the operation result of ``host.browser.screenshot`` (``contracts/ops/objects.json``)."""
+    return set(node) == {"format", "data"} and node["format"] in PICTURE_TYPES and isinstance(node["data"], str)
+
+
+def _lifted(value: object, images: list[dict[str, Any]]) -> object:
+    """``value`` with every picture (``_picture``) replaced by ``{format, image_item}`` - its place among the result's
+    image items, which ``images`` gets - or, beyond ``MAX_PICTURES``, above ``MAX_PICTURE_CHARS`` or not base64, by
+    ``{format, omitted: true}``: no picture's bytes stay in the text."""
+    if isinstance(value, list):
+        return [_lifted(item, images) for item in value]
+    if not isinstance(value, dict):
+        return value
+    if not _picture(value):
+        return {key: _lifted(item, images) for key, item in value.items()}
+    data = value["data"]
+    if len(images) >= MAX_PICTURES or len(data) > MAX_PICTURE_CHARS or not _BASE64_RE.fullmatch(data):
+        return {"format": value["format"], "omitted": True}
+    images.append({"type": "image", "data": data, "mimeType": PICTURE_TYPES[value["format"]]})
+    return {"format": value["format"], "image_item": len(images)}
+
+
+def _result(value: object) -> dict[str, Any]:
+    """A successful tool result (``_text``) whose pictures are image items after the text (``_lifted``): the agent sees
+    them as pictures, and the conversation holds them only as image blocks, which a context checkpoint replaces by the
+    hub's placeholder (``transcript.without_pictures``, ADR-072 addendum 2026-12-12 "a checkpoint holds no picture") -
+    a picture inside the JSON text would reach the checkpoint as base64."""
+    images: list[dict[str, Any]] = []
+    answer = _text(_lifted(value, images), error=False)
+    answer["content"].extend(images)
+    return answer
+
+
 def _error(ident: object, code: int, message: str) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
@@ -424,4 +471,4 @@ class McpServer:
             if isinstance(error, ToolRefused):
                 self.refused(session_id, error.code, tool.name)
             return _text({"error": error.code, "message": error.message}, error=True)
-        return _text(value, error=False)
+        return _result(value)

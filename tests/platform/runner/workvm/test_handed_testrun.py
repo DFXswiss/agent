@@ -198,8 +198,27 @@ def test_a_handover_chooses_the_size_a_local_run_chooses(world: World, tmp_path:
     assert (found[2][0].cpus, found[2][0].reason) == (8, "declared")  # the larger of both: the declaration's
 
 
+def test_the_copy_names_the_hubs_rule_and_an_older_guest_fails_it(world: World, tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-12: the copy goes into the hub's storage, so its export names the hub's rule
+    (`exclude`); a guest that does not know it refuses the field, and the export is not repeated without it."""
+    from agent_runner.guestlink.errors import GuestRefused  # noqa: PLC0415
+
+    rule = {"download_dir": ".browser/downloads"}
+
+    async def body(vms: WorkVms) -> str:
+        runs = runs_for(vms)
+        await runs.export("env", session(), tmp_path / "copy.tar", exclude=rule)
+        world.old_guest = GuestRefused("files_export", 400, "request_invalid")
+        with pytest.raises(OperationFailed) as failed:
+            await runs.export("env", session(), tmp_path / "again.tar", exclude=rule)
+        return failed.value.code
+
+    assert world.run(body) == "upstream_error"
+    assert world.excludes == [rule, rule]  # never asked again without the rule
+
+
 def test_an_export_that_fails_fails_the_copy(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def refused(*_args: Any) -> None:
+    async def refused(*_args: Any, **_rule: Any) -> None:
         raise CallFailed("workvm_unavailable", "The guest did not answer.")
 
     monkeypatch.setattr(testrun, "export_workspace", refused)

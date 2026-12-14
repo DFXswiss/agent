@@ -220,13 +220,13 @@ That is the owner's rule,
 not a compromise; whether a person gets a second key is the team's decision when it installs the lines.
 
 **This platform's own production.**
-The amendment of 2026-12-12 of
-[ADR-758](758-three-environments-each-follows-its-branch.md) and CONTRIBUTING.md still say that production of this
-platform is released only after two SSH approvals from two different approver devices.
+Since the correction of 2026-12-14 of
+[ADR-758](758-three-environments-each-follows-its-branch.md#correction-2026-12-14-two-valid-approvals-from-whitelisted-keys),
+ADR-758 and CONTRIBUTING.md say that production of this platform is released only after exactly two valid approvals
+from whitelisted keys, with no requirement of two different devices or two persons.
 This decision does not change
-that text: whether the owner's two-key rule (Q2) replaces it for this platform's production, so that its gate may also
-list approval passkeys, is a change of those texts for the owner (CONTRIBUTING.md is the owner's), named as a
-follow-up in the pull request of this amendment.
+that text: whether the gate of this platform's production may also list approval passkeys is a change of those texts
+for the owner (CONTRIBUTING.md is the owner's), named as a follow-up in the pull request of this amendment.
 Until then the operators of that target list no approval passkey for
 production.
 

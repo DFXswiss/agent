@@ -329,7 +329,8 @@ def _counted(
         f"WITH m AS MATERIALIZED ({selected}, {query.group_sql(group)} AS g, ({hit}) AS hit {source})"
         " SELECT 0, m.status, m.urgency, m.category, m.reason, NULL::text, count(*) FROM m"
         " GROUP BY m.status, m.urgency, m.category, m.reason"
-        " UNION ALL SELECT * FROM (SELECT 1, NULL, NULL, NULL, NULL, m.g, count(*) AS n FROM m WHERE m.hit"
+        " UNION ALL SELECT s.part, s.status, s.urgency, s.category, s.reason, s.g, s.n FROM (SELECT 1 AS part,"
+        " NULL AS status, NULL AS urgency, NULL AS category, NULL AS reason, m.g, count(*) AS n FROM m WHERE m.hit"
         " GROUP BY m.g ORDER BY n DESC, m.g ASC NULLS LAST LIMIT %s) s",
         [*values, *params, query.GROUPS_MAX + 1],
     ).fetchall()

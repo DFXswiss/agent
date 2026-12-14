@@ -62,6 +62,18 @@ export const taskHandlingOff = (state: StoreState): boolean => !taskHandlingOn(s
 /** The `handle` of every route of the task handling. */
 export const TASK_HANDLING_ROUTE: FeatureHandle = { feature: TASK_HANDLING };
 
+/** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
+export const MILESTONES = 'milestones';
+
+/** Whether this hub has milestones switched on. */
+export const milestonesOn = (state: StoreState): boolean => featureOn(state.config.config, MILESTONES);
+
+/** `hidden` of the navigation entry of milestones: hidden while the hub has them switched off. */
+export const milestonesOff = (state: StoreState): boolean => !milestonesOn(state);
+
+/** The `handle` of every route of milestones. */
+export const MILESTONE_ROUTE: FeatureHandle = { feature: MILESTONES };
+
 /** The central repository overview (ADR-1035): its pages and navigation entry exist only where the hub has it on. */
 export const REPO_OVERVIEW = 'repo_overview';
 
@@ -82,6 +94,20 @@ export const costMonitoringOff = (state: StoreState): boolean => !costMonitoring
 
 /** The `handle` of every route of the cost monitoring. */
 export const COST_ROUTE: FeatureHandle = { feature: COST_MONITORING };
+
+/** Direct messages between members of an organization (ADR-1050 section 6): the same three entry points - a navigation
+ *  entry with `hidden: directMessagesOff`, routes with `handle: DIRECT_ROUTE` and controls that ask
+ *  `directMessagesOn`. */
+export const DIRECT_MESSAGES = 'direct_messages';
+
+/** Whether this hub has direct messages switched on. */
+export const directMessagesOn = (state: StoreState): boolean => featureOn(state.config.config, DIRECT_MESSAGES);
+
+/** `hidden` of the navigation entry of direct messages: hidden while the hub has them switched off. */
+export const directMessagesOff = (state: StoreState): boolean => !directMessagesOn(state);
+
+/** The `handle` of every route of direct messages. */
+export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
 
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {

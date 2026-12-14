@@ -108,7 +108,23 @@
   "contexts": {
     "api": 1,
     "max_object_bytes": 33554432,
-    "log_max_object_bytes": 8589934592
+    "log_max_object_bytes": 8589934592,
+    "exclude": {
+      "screenshot_dirs": [
+        ".browser/screenshots",
+        ".workvm/screenshots"
+      ],
+      "download_dir": ".browser/downloads",
+      "picture_suffixes": [
+        ".jpg",
+        ".png"
+      ],
+      "screenshot_tools": [
+        "browser_screenshot",
+        "workvm_browse"
+      ],
+      "image_placeholder": "[image not stored: the hub stores no pictures]"
+    }
   },
   "vm_class": "M6"
 }

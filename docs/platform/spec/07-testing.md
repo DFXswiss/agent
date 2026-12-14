@@ -408,8 +408,9 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): Runner with work VMs in self mode and a local test web server (sign-in form, a protected page with a file); the session opens the platform browser on the server, signs in through the form, downloads the file and closes the browser; a second browser session is left idle; a third has its VM killed between two actions; the user watches live on desktop and on a phone;
     a member of another task tries to watch
-  - Asserted outcomes: `browser.open` succeeded with `ready_ms`; the downloaded file is in the workspace with the server's bytes; `browser.action` events for every step with the picture after it, the typed password masked; the live picture shows the page on desktop and phone while watched and no frame is posted without a viewer;
-    the VM is `deleted` with `browser_closed` after `close` and with `browser_idle` after the idle time; the killed VM is replaced on the next action (`restarted`, notice in the answer) and the record has no gap; `agent-platform browser show` lists the same record; the foreign session's browser is not watchable (`404`); the hub holds no picture, URL or typed text in clear
+  - Asserted outcomes: `browser.open` succeeded with `ready_ms`; the downloaded file is in the workspace with the server's bytes; `browser.action` events for every step as text, without a picture field and each stored at the hub well below the size of a picture (ADR-085 amendment of 2026-12-12), the typed password masked;
+    the live picture shows the page on desktop and phone while watched and no frame is posted without a viewer; the VM is `deleted` with `browser_closed` after `close` and with `browser_idle` after the idle time; the killed VM is replaced on the next action (`restarted`, notice in the answer) and the record has no gap; `agent-platform browser show` lists the same record;
+    the foreign session's browser is not watchable (`404`); the hub holds no picture, URL or typed text in clear
 - ID: E2E-62
   - Name: Test runs as platform operations (KOR-43, ADR-080)
   - Topology: T1

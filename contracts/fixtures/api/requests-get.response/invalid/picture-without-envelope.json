@@ -1,0 +1,17 @@
+{
+  "request_id": "0193003c-0000-7000-8000-00000000003c",
+  "kind": "claude.login",
+  "device_id": "01930014-0000-7000-8000-000000000014",
+  "state": "delivered",
+  "created_at": "2026-11-21T12:00:00.000Z",
+  "expires_at": "2026-11-21T12:15:00.000Z",
+  "responses": [],
+  "picture": {
+    "frame": 1,
+    "image": {
+      "width": 960,
+      "height": 600,
+      "data": "/9j/4AAQSkZJRgABAQ=="
+    }
+  }
+}

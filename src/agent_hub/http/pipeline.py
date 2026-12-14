@@ -48,7 +48,7 @@ from starlette.routing import BaseRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.agents.keys import touch
-from agent_hub.agents.scope import agent_allowed
+from agent_hub.agents.scope import agent_allowed, orchestrator_agent
 from agent_hub.agents.store import source_key
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.audit.recorder import Recording, recording
@@ -119,9 +119,8 @@ def check_auth(
     An active agent (ADR-056) passes every route a browser session of its user passes, except the WebAuthn
     ceremonies (`agent_hub.agents.scope`)."""
     if principal.kind == "agent":
-        attributes = principal.attributes
-        orchestrator = attributes.get("orchestrator") is True
-        if not agent_allowed(method, path or "", spec.auth, attributes.get("state"), orchestrator=orchestrator):
+        state = principal.attributes.get("state")
+        if not agent_allowed(method, path or "", spec.auth, state, orchestrator=orchestrator_agent(principal)):
             raise HubError("forbidden")
         return
     if spec.auth == "anon" or (spec.auth == "device_enroll" and signed):
