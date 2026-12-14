@@ -4746,7 +4746,11 @@ The parts live in `web/src/ui/work/`, their state in
   (`Markdown`, never inside a link or code) and a task's description, a key `PREFIX-123` that stands alone and whose
   prefix is a current or former prefix of a topic the reader opened is a button that resolves it when pressed
   (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}`, the current holder of the prefix before a former one; two
-  holders alike resolve nothing) and opens the task; a key that names no task the reader reads says so beside it.
+  holders alike resolve nothing) and opens the task; a key that names no task the reader reads says so beside it, in
+  parentheses inside the reader's sentence - the same words for a task the reader may not read as for none.
+  A key inside an address (`https://…/?id=PAY-2`, path, query or fragment) is no link.
+  While it resolves the link stays focusable (`aria-disabled`) and ignores a second press; it keeps the focus after
+  every answer but the opened task, also in Markdown when the names are read again (one link component there).
   The
   text itself is unchanged.
 - **Lozenge, icons, avatar, progress, epic badge**: the lozenge is the calm `StateLabel` with `fill` (the status
@@ -4782,6 +4786,10 @@ The parts live in `web/src/ui/work/`, their state in
   control the move came from - the handle, or "Move to …" for a move from the menu - has the focus at the item's new
   place, also when the item is mounted anew there; while a move waits the controls stay focusable (`aria-disabled`)
   and ignore activation.
+  A place that names itself (`place`; the task list by organization, list and workgroups) keeps a waiting or refused
+  move in the store: a refusal that arrives after the person left the list is shown there when it is shown again, and
+  a sign-out lets it go.
+  A collapsed group names a row that waits there below its header, with the pending mark.
   This focus rule is part of the shared behaviour, not of a page.
   The first place that uses it is the task list grouped by status: a row moves to
   another status category through `PUT /v1/tasks/{task}/fields` with `status`; while a row is lifted every status

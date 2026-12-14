@@ -2088,6 +2088,14 @@ of work management").
   (8) A place that names a task in a text through the store pulls the names itself and keys its cached texts by the
   switch and the logs. (9) The progress bar fills only with the completed share; a begun share drawn into it made
   "0 of 1 children completed" look done.
+  (10) A key link keeps the focus while it resolves and after every answer but the opened task (marked unavailable,
+  not disabled), says a miss in parentheses inside the reader's sentence, and is one component in Markdown, so a
+  re-read of the names keeps it; a key inside an address (path, query, fragment) is no link.
+  (11) A move that waits or that the hub refused is kept in the store under its place (`useDragDrop`, `place`): a
+  refusal that arrives after the person left the list is shown when the list is shown again; a sign-out lets it go.
+  A collapsed group names a row that waits there below its header.
+  (12) The history names a move into an own status by that status's name through `statusLabel` (the category for a
+  reader without the names).
 - *The switch* (invariants 10 and 11).
   Off, and on a hub from before it, no part renders, nothing is read and every
   existing place renders as before.
