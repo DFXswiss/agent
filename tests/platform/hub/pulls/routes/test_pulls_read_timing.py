@@ -13,6 +13,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.http import limits
 from agent_hub.pulls import read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -73,7 +74,12 @@ def p95(desk: Desk, path: str, params: dict[str, str]) -> float:
 
 
 @pytest.mark.timing
-def test_every_route_stays_below_100_ms_at_the_95th_percentile(desk: Desk, owner: psycopg.Connection[Any]) -> None:
+def test_every_route_stays_below_100_ms_at_the_95th_percentile(
+    desk: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The test measures the reads, not the rate limit: its 1,006 calls of one browser session within the fixed test
+    # clock are more than the 600 a session may make per minute (`agent_hub.http.limits`), so that limit is raised.
+    monkeypatch.setitem(limits.PER_MINUTE, "session", (len(ROUTES) * CALLS) * 2)
     for statement in SEED.split(";"):
         if statement.strip():
             params = {"org": desk.scene.org, "now": desk.hub.clock()} if "%(" in statement else None
