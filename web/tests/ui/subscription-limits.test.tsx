@@ -254,9 +254,7 @@ describe('refusals and limits of a subscription', () => {
     answer = () => page([]);
     open(t);
     await waitFor(() =>
-      expect(screen.getByTestId('sublimits.empty')).toHaveTextContent(
-        'This subscription was never refused or held back.',
-      ),
+      expect(screen.getByTestId('sublimits.empty')).toHaveTextContent('The hub never limited this subscription.'),
     );
   });
 

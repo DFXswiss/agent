@@ -1,7 +1,8 @@
-"""`subscriptions limits`: the history of the limits the hub made of one own subscription - when the provider or the
-platform refused it, with which status, and what ended it (SUB-LIMITS; twin of `web/src/core/subscriptions/limits.ts`
-and the page "Refusals and limits" of a subscription on "My subscriptions"). The name `subscriptions history` is the
-course of "net free" (`subsummary`).
+"""`subscriptions limits`: the history of the limits the hub made of one own subscription - because the provider or the
+platform refused it or held it back, with which status, and what ended it (SUB-LIMITS; twin of
+`web/src/core/subscriptions/limits.ts` and the page "Refusals and limits" of a subscription on "My subscriptions"). A
+refusal the hub did not count makes no limit and is not listed. The name `subscriptions history` is the course of "net
+free" (`subsummary`).
 
 `subscriptions limits --id <record> [--cursor <next_cursor>]` reads `GET /v1/subscriptions/{id}/limits`: newest first,
 at most 50 limits a page, each with its `kind` (`blocked`, `exhausted`, `deferred`, `refused_model`, `runner_refused`),
@@ -119,8 +120,8 @@ def register(tree: Tree) -> None:
         group,
         "limits",
         _history,
-        "the history of a subscription's refusals and limits: when the provider or the platform refused it, with which"
-        " status, and what ended it (newest first)",
+        "the history of a subscription's limits: every limit the hub made because the provider or the platform refused"
+        " it or held it back, with which status, and what ended it (newest first)",
         example="agent-platform subscriptions limits --id <subscription_id>",
         words=(
             "verlauf ablehnung gesperrt blockiert abgelehnt 401 403 429 limit abo history refusal refused blocked "

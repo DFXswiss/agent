@@ -1,7 +1,8 @@
-// The history of the limits of one own subscription (SUB-LIMITS; twin of `agent-platform subscriptions limits`): when
-// the provider or the platform refused it, with which status, and what ended it. The hub reads every limit it made from
-// its database at request time (`GET /v1/subscriptions/{id}/limits`, newest first, 50 a page with `next_cursor`) and
-// names what ended each one; the browser computes nothing: it checks the answer and shows it as it is. The provider's
+// The history of the limits of one own subscription (SUB-LIMITS; twin of `agent-platform subscriptions limits`): each
+// limit the hub made because the provider or the platform refused it or held it back, with which status, and what
+// ended it. The hub reads every limit it made from its database at request time (`GET /v1/subscriptions/{id}/limits`,
+// newest first, 50 a page with `next_cursor`) and names what ended each one; the browser computes nothing: it checks
+// the answer and shows it as it is. A refusal the hub did not count makes no limit and is not listed. The provider's
 // own error text is stored nowhere, so the status is all a limit says about the answer.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
