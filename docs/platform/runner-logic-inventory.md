@@ -940,7 +940,7 @@ covers that.
   - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
   - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
     A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as no `access_observation`.
-    A `401`, `403` or `402` of a further subscription also names the record version the gateway held (`record_version`, `src/agent_runner/model/orders.py` `provisioned` (467), `version_at` (486)): a measurement, and the hub judges what it means (ADR-818 §6, amendment 2026-12-14).
+    A `401`, `403` or `402` of a further subscription also names the record version the gateway held (`record_version`, `src/agent_runner/model/orders.py` `provisioned` (491), `version_at` (510)): a measurement, and the hub judges what it means (ADR-818 §6, amendment 2026-12-14).
   - Package: WP-21
 - ID: MQ-28
   - Risk: high
