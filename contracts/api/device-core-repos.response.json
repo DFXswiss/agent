@@ -2,9 +2,19 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-repos.response.json",
   "title": "GET /v1/device/core-repos response",
-  "description": "The core repositories the hub lists (ADR-1137 section 6, 03-api.md section 6.1): owner/name in lower case, sorted, for a device assigned to a workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG; empty for every other device. The device adds pull to POST /v1/device/pr-involvement only for these repositories.",
+  "description": "The core organization and its listed core repositories (ADR-1137 section 6, 03-api.md section 6.1), for a device assigned to a workgroup of the organization of AGENT_HUB_CORE_REPOS_ORG: org_id that organization, repositories owner/name in lower case, sorted. For every other device org_id is null and repositories empty. The device adds pull to POST /v1/device/pr-involvement only for a row of that organization and a repository of the list.",
   "type": "object",
   "properties": {
+    "org_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "repositories": {
       "type": "array",
       "items": {
@@ -15,6 +25,7 @@
     }
   },
   "required": [
+    "org_id",
     "repositories"
   ],
   "additionalProperties": false,

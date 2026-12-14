@@ -20,9 +20,11 @@ learns the role and the time but never the repository or the number - except for
 | `github.get_pull_request`, `github.list_commits`, `github.list_reviews` | `params.repo`, `params.number` | `read` |
 
 **Core repositories** (ADR-1137 section 6): a round with due registrations first reads the hub's list of core
-repositories (`GET /v1/device/core-repos`, `core_repos`); a row of a repository on that list (compared in lower case)
-also carries `pull {repo, number}` in the clear, so the hub joins the pull request to its task. The device decides
-nothing about it (E-76): the hub's list names the repositories, and an empty list sends every row as before. Without
+repositories and their organization (`GET /v1/device/core-repos`, `core_repos`); a row of an operation of that
+organization and of a repository on that list (compared in lower case) also carries `pull {repo, number}` in the clear,
+so the hub joins the pull request to its task - a row of another organization never does, even for a listed
+repository (its tag stays opaque, ADR-650). The device decides nothing about it (E-76): the hub's answer names the
+organization and the repositories, and an empty list sends every row as before. Without
 the hub's list - a transport failure or any refusal, also an older hub's `404` - the round holds: it sends nothing,
 its rows stay due for the next round, and one log line names the failure (no payload, no repository). The hub is
 released before the runners (ADR-027, additive), so an older hub only delays the registrations until its release.
@@ -124,9 +126,16 @@ async def target(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str] |
     return repo, number, role
 
 
-async def core_repos(env: ContextEnv) -> frozenset[str] | None:
-    """The core repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module docstring); None
-    without the hub's answer - a transport failure or any refusal, also an older hub's `404` - and the round holds."""
+Core = tuple[str | None, frozenset[str]]
+"""The hub's answer of `GET /v1/device/core-repos`: the core organization (None: no core organization for this
+device) and its listed repositories, `owner/name` in lower case."""
+NO_CORE: Core = (None, frozenset())
+
+
+async def core_repos(env: ContextEnv) -> Core | None:
+    """The core organization and repositories the hub names (`GET /v1/device/core-repos`, ADR-1137 section 6; module
+    docstring); None without the hub's answer - a transport failure or any refusal, also an older hub's `404` - and the
+    round holds."""
     try:
         answer = await env.hub.request("GET", CORE_TARGET)
     except HubTransportError as failed:
@@ -135,11 +144,11 @@ async def core_repos(env: ContextEnv) -> frozenset[str] | None:
     except HubRefusal as refused:
         env.line(f"pr_involvement_core_repos_retry code={refused.code}")
         return None
-    return frozenset(cast(list[str], answer["repositories"]))
+    return cast(str | None, answer["org_id"]), frozenset(cast(list[str], answer["repositories"]))
 
 
-async def register(env: ContextEnv, touch: Touch, core: frozenset[str] = frozenset()) -> str:
-    """`done`, `retry`, `skipped` or `refused`; `core` the hub's core repositories (`core_repos`)."""
+async def register(env: ContextEnv, touch: Touch, core: Core = NO_CORE) -> str:
+    """`done`, `retry`, `skipped` or `refused`; `core` the hub's core organization and repositories (`core_repos`)."""
     if touch.type in UNMOVED and touch.result.get("up_to_date") is True:
         return await _state(env, touch, "skipped", "pr_involvement_skipped reason=up_to_date")
     found = await target(env, touch)
@@ -153,9 +162,9 @@ async def register(env: ContextEnv, touch: Touch, core: frozenset[str] = frozens
     return await _post(env, touch, (repo, number), role, core)
 
 
-async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str, core: frozenset[str]) -> str:
-    """Seal and send the row of a known pull request (module docstring); `pull` in the clear only for a repository of
-    `core`."""
+async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str, core: Core) -> str:
+    """Seal and send the row of a known pull request (module docstring); `pull` in the clear only for a row of the
+    core organization and a repository of its list (`core`)."""
     repo, number = pull
     async with env.sessions.transaction() as conn:
         key = await current_key(conn, env.sessions.storage_key, touch.wg_id)
@@ -184,7 +193,8 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         "role": role,
         "sealed": sealed,
     }
-    if repo.lower() in core:
+    core_org, listed = core
+    if touch.org_id == core_org and repo.lower() in listed:  # another organization's row stays opaque (ADR-650)
         body["pull"] = {"repo": repo, "number": number}
     try:
         await env.hub.request("POST", TARGET, body)

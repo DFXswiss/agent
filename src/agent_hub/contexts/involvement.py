@@ -20,7 +20,8 @@ task with the row's body, as the device's link would (`store.new_link`, audited 
 amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
 section 6) the row carries `pull {repo, number}` in the clear besides the tag, and the hub writes the pull request's
 task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a repository it lists, else the field
-changes nothing; a replay writes no link either.
+changes nothing; a replay writes no link either. A `pull` of a session outside the core organization is refused (`400`
+at `/pull`, `tasks.check_pull`), before anything is stored.
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
@@ -189,6 +190,8 @@ def register(
         raise _invalid("/operation_id")
     if role not in ROLES.get(operation[1], frozenset()):
         raise _invalid("/role")
+    if pull is not None:
+        tasks.check_pull(core_org, session.org_id)  # another organization's row stays opaque (ADR-650)
     stored = connection.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",
@@ -203,7 +206,6 @@ def register(
     if pull is not None:
         tasks.link_operation(
             connection,
-            core_org=core_org,
             org_id=session.org_id,
             task_id=session.task_id,
             session_id=session.session_id,

@@ -3778,13 +3778,14 @@ receive → browser frame: p95 < 300 ms on LAN.
     a tag linked already, to whichever task, stays as it is.
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
     for a session of the organization of `AGENT_HUB_CORE_REPOS_ORG` and a repository the hub lists (`core_repo`, not unlisted) the hub writes, with a new row and in its transaction, the task link `core_pull_task` (the row's ID, task, session, operation, role and time, `source` `operation`; `agent_hub.pulls.tasks.link_operation`; a replay writes none);
-    any other `pull` (a repository not or no longer listed, another organization) is stored nowhere and changes nothing else.
+    a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
+    a `pull` of a repository not or no longer listed is stored nowhere and changes nothing else.
     The responsible task of a core pull request (`agent_hub.pulls.tasks.responsible`, read by the routes of ADR-1137 §7) follows the rule of ADR-1137 §6 (the owner's requirement of 2026-12-14, point 3) with the conflict watch's working roles:
     the open task of the newest `created` row (`via` `created`), else the newest open task with a row in `watch.WORKING_ROLES` (`working`; a `read` row alone never counts), else the closed creator (`created_closed`), else the title's task (`title`), else none
 - Endpoint: `GET /v1/device/core-repos` **(ADR-1137 §6)**
   - Right: device:wg
-  - Request → Response: → `{repositories:[owner/name]}`: the core repositories the hub lists (`core_repo` of the organization of `AGENT_HUB_CORE_REPOS_ORG`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization, an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
-    The device adds `pull` to `POST /v1/device/pr-involvement` only for these repositories (the hub decides, E-76).
+  - Request → Response: → `{org_id,repositories:[owner/name]}`: the organization of `AGENT_HUB_CORE_REPOS_ORG` and the core repositories the hub lists for it (`core_repo`, not unlisted, with a name; lower case, sorted) for a device assigned to a workgroup of that organization; `org_id` null and an empty list for every other device or without that organization (`agent_hub.pulls.tasks.device_list`).
+    The device adds `pull` to `POST /v1/device/pr-involvement` only for a row of an operation of that organization and one of these repositories (the hub decides, E-76); a row of another organization stays opaque.
     Read audit `read.device.core_repos`
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), step P7): a

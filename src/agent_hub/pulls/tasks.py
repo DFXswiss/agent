@@ -8,10 +8,12 @@ core repository to its task from three sources, the first that applies:
    repository the hub lists (`hub.core_repo`, not unlisted); the hub writes one `hub.core_pull_task` row with the
    session's task, the session, the operation, the row's role and the row's time (the hub's time of the operation's
    end), `source` `operation`, in the transaction of the new involvement row and under its ID (a replay writes
-   neither). A repository the hub does not list (or no longer: the device's list may be older than the hub's), or a
-   session of another organization, writes no such row; the involvement row is stored as before. The
-   device learns which repositories to name from `GET /v1/device/core-repos` (`device_list`): the hub decides (E-76),
-   the device only adds the field for a repository on that list.
+   neither). A repository the hub does not list (or no longer: the device's list may be older than the hub's) writes
+   no such row; the involvement row is stored as before. A `pull` of a session outside that organization (or on a hub
+   without it) is refused `400 request_invalid` at `/pull` (`check_pull`), so a device that breaks another
+   organization's opaque tag is visible. The device learns the organization and the repositories from
+   `GET /v1/device/core-repos` (`device_list`): the hub decides (E-76), the device only adds the field for a row of that
+   organization and a repository on that list.
 2. **Title** (`link_title`, `title_task`): a title that starts with the first 8 hex digits of a task ID of the
    organization and ` - ` (the convention of the organization's pull requests) names that task when exactly one task of
    the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation) - the
@@ -53,6 +55,7 @@ from agent_hub.contexts.watch import WORKING_ROLES
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
+from agent_hub.errors import HubError
 from agent_hub.sessions.derive import ENDING
 
 Connection = psycopg.Connection[Any]
@@ -69,24 +72,31 @@ def _bounds(prefix: str) -> tuple[str, str]:
 
 
 def device_list(connection: Connection, view: DeviceView, core_org: str | None) -> dict[str, Any]:
-    """`GET /v1/device/core-repos`: the listed core repositories (`owner/name`, lower case, sorted) for a device
-    assigned to a workgroup of the organization of `AGENT_HUB_CORE_REPOS_ORG`; an empty list for every other device, a
-    hub without that organization or an alias without its mapping (no name to compare)."""
+    """`GET /v1/device/core-repos`: the organization of `AGENT_HUB_CORE_REPOS_ORG` (`org_id`) and its listed core
+    repositories (`owner/name`, lower case, sorted) for a device assigned to a workgroup of it - the device names a pull
+    request in the clear only for a row of that organization; `org_id` null and an empty list for every other device
+    or a hub without that organization. An alias without its mapping is no entry (no name to compare)."""
     org = None if core_org is None else view.org(core_org)
     if org is None or not org.wgs:
-        return {"repositories": []}
+        return {"org_id": None, "repositories": []}
     rows = connection.execute(
         "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
         " ORDER BY full_name",
         (core_org,),
     ).fetchall()
-    return {"repositories": [str(row[0]) for row in rows]}
+    return {"org_id": core_org, "repositories": [str(row[0]) for row in rows]}
+
+
+def check_pull(core_org: str | None, org_id: UUID) -> None:
+    """A device names a pull request in the clear only for a session of the core organization (module docstring,
+    source 1): any other `pull` is `400 request_invalid` at `/pull`, before anything is stored."""
+    if core_org is None or str(org_id) != core_org:
+        raise HubError("request_invalid", detail={"pointers": ["/pull"]})
 
 
 def link_operation(
     connection: Connection,
     *,
-    core_org: str | None,
     org_id: UUID,
     task_id: UUID,
     session_id: UUID,
@@ -95,11 +105,9 @@ def link_operation(
     at: datetime,
     pull: tuple[str, int],
 ) -> bool:
-    """Write the row of a new device's involvement row (module docstring, source 1), under the operation's ID like that
-    row (so at most one per operation); True when it wrote it, False for a pull request of no listed core repository
-    of the session's organization."""
-    if core_org is None or str(org_id) != core_org:
-        return False
+    """Write the row of a new device's involvement row of the core organization (`check_pull`; module docstring,
+    source 1), under the operation's ID like that row (so at most one per operation); True when it wrote it, False for
+    a pull request of no listed core repository."""
     repo, number = pull
     found = connection.execute(
         "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL",

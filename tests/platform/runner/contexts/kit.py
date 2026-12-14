@@ -201,6 +201,8 @@ class HubContexts:
     core_repos: list[str] = field(default_factory=list)
     """`GET /v1/device/core-repos` (ADR-1137 section 6): the core repositories the hub names (`refuse["core"]` refuses
     the read)."""
+    core_org: str | None = None
+    """The core organization of that answer (None: none for this device)."""
 
     def install(self) -> HubContexts:
         original = self.hub.route
@@ -219,7 +221,7 @@ class HubContexts:
         refused = self._refused("core")
         if refused is not None:
             return refused
-        listed: dict[str, Any] = {"repositories": list(self.core_repos)}
+        listed: dict[str, Any] = {"org_id": self.core_org, "repositories": list(self.core_repos)}
         self.hub.check("api/device-core-repos.response.json", listed)
         return 200, listed
 

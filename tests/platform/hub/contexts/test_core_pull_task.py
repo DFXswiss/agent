@@ -134,17 +134,19 @@ def clone(ops: Ops, task: str, prefix: str) -> str:
 
 def test_the_hub_names_its_core_repositories_to_the_devices_of_the_organization(ops: Ops, core_org: CoreOrg) -> None:
     client = ops.fleet.client(ops.device)
-    assert error(client.get("/v1/device/core-repos")) == (200, {"repositories": []})  # no organization configured
+    nothing: dict[str, Any] = {"org_id": None, "repositories": []}
+    assert error(client.get("/v1/device/core-repos")) == (200, nothing)  # no organization configured
     repo(ops, "example-org/zeta")
     repo(ops, REPO.lower())
     repo(ops, "example-org/gone", unlisted=True)
     repo(ops, None)  # an alias without its mapping names nothing to compare
     repo(ops, "example-org/foreign", org=new_id())
     core_org(ops.scene.org)
-    assert error(client.get("/v1/device/core-repos")) == (200, {"repositories": [REPO.lower(), "example-org/zeta"]})
-    # a device of no workgroup of that organization gets nothing
+    listed = {"org_id": ops.scene.org, "repositories": [REPO.lower(), "example-org/zeta"]}
+    assert error(client.get("/v1/device/core-repos")) == (200, listed)
+    # a device of no workgroup of that organization gets nothing, not even the organization's ID
     core_org(new_id())
-    assert error(client.get("/v1/device/core-repos")) == (200, {"repositories": []})
+    assert error(client.get("/v1/device/core-repos")) == (200, nothing)
     assert [row[0] for row in audit_rows(ops.desk, "read.device.core_repos")] == ["device"]  # the read log
 
 
@@ -152,10 +154,12 @@ def test_a_device_row_of_a_core_repository_links_its_task(ops: Ops, core_org: Co
     repo_id = repo(ops, REPO.lower())
     task, session = ops.session()
     pull = {"repo": REPO, "number": 544}
-    # without the organization configured the field changes nothing
+    refused = (400, {"error": "request_invalid", "detail": {"pointers": ["/pull"]}})
+    # a hub without the organization configured refuses the field and stores nothing
     early = done(ops, session, "github.get_pull_request")
-    assert involve(ops, session, early, "read", pull=pull) == (200, {"replayed": False})
-    assert links(ops) == []
+    assert involve(ops, session, early, "read", pull=pull) == refused
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(0,)]
+    assert involve(ops, session, early, "read") == (200, {"replayed": False})
     core_org(ops.scene.org)
     created = done(ops, session, "github.create_pull_request")
     assert involve(ops, session, created, "created", pull=pull) == (200, {"replayed": False})
@@ -176,10 +180,11 @@ def test_a_device_row_of_a_core_repository_links_its_task(ops: Ops, core_org: Co
     assert involve(ops, session, unlisted, "commented", tag=OTHER, pull=elsewhere) == (200, {"replayed": False})
     assert [(row[0], row[2], row[6]) for row in links(ops)] == [(created, 544, "created"), (comment, 614, "commented")]
     assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement") == [(4,)]
-    # a session of another organization than the core repositories' writes none
+    # a session of another organization than the core repositories' is refused: a wrong device is visible
     core_org(new_id())
     read = done(ops, session, "github.get_pull_request")
-    assert involve(ops, session, read, "read", pull=pull) == (200, {"replayed": False})
+    assert involve(ops, session, read, "read", pull=pull) == refused
+    assert ops.desk.rows("SELECT count(*) FROM hub.pr_involvement WHERE id = %s", read) == [(0,)]
     assert len(links(ops)) == 2
 
 

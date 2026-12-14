@@ -50,7 +50,7 @@
   "additionalProperties": false,
   "$defs": {
     "pull": {
-      "description": "The pull request in the clear (ADR-1137 section 6): sent only for a repository of GET /v1/device/core-repos; the hub writes its task link only for a repository it lists.",
+      "description": "The pull request in the clear (ADR-1137 section 6): sent only for a row of the organization and a repository of GET /v1/device/core-repos; the hub refuses it (400 at /pull) for a session of another organization and writes its task link only for a repository it lists.",
       "type": "object",
       "properties": {
         "repo": {

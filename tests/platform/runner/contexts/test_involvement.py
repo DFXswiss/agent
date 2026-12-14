@@ -21,6 +21,8 @@ from .kit import CKit, ckit, transport_error
 
 REPO = "Owner/Repo"
 OTHER_TASK = "01930004-0000-7000-8000-000000000002"
+OTHER_ORG = "01930001-0000-7000-8000-0000000000ff"
+"""Another organization the device serves (only its `runner.operation.org_id` matters here)."""
 BRANCH = "feature/x"
 COUNTER = iter(range(1, 10_000))
 
@@ -35,6 +37,7 @@ async def op(
     task: str = TASK,
     state: str = "succeeded",
     age: timedelta = timedelta(minutes=1),
+    org: str = ORG,
 ) -> str:
     """An operation of this device, made `age` before the clock of the contexts (later calls are newer)."""
     n = next(COUNTER)
@@ -44,7 +47,7 @@ async def op(
         await conn.execute(
             "INSERT INTO runner.operation (id, session_id, task_id, wg_id, org_id, type, state, params, result,"
             " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (op_id, session_id(session), task, WG, ORG, op_type, state, Jsonb(params), Jsonb(result), at),
+            (op_id, session_id(session), task, WG, org, op_type, state, Jsonb(params), Jsonb(result), at),
         )
     return op_id
 
@@ -332,7 +335,7 @@ def test_a_core_repository_names_its_pull_request_in_the_clear(rig: Rig) -> None
         ck = await ckit(env)
         assert await involvement.round(ck.contexts) == 0
         assert ("GET", involvement.CORE_TARGET) not in ck.hub.targets
-        ck.store.core_repos = [REPO.lower()]
+        ck.store.core_org, ck.store.core_repos = ORG, [REPO.lower()]
         core = await op(ck, "github.comment", pull(body="x"))
         other = await op(ck, "github.comment", {"repo": "Owner/Other", "number": 3, "body": "x"})
         assert await involvement.round(ck.contexts) == 2
@@ -344,13 +347,34 @@ def test_a_core_repository_names_its_pull_request_in_the_clear(rig: Rig) -> None
     run(rig, body)
 
 
+def test_another_organizations_row_of_a_core_repository_stays_opaque(rig: Rig) -> None:
+    """A device that serves several organizations names a pull request in the clear only for a row of the core
+    organization the hub answers: another organization's row of a listed repository carries only its sealed tag
+    (ADR-650), and a hub that names no core organization for the device gets no `pull` at all."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos = ORG, [REPO.lower()]
+        own = await op(ck, "github.comment", pull(body="x"))
+        foreign = await op(ck, "github.comment", pull(body="y"), org=OTHER_ORG)
+        assert await involvement.round(ck.contexts) == 2
+        assert ck.store.involved[own]["pull"] == {"repo": REPO, "number": 544}
+        assert "pull" not in ck.store.involved[foreign]
+        ck.store.core_org = None
+        later = await op(ck, "github.comment", pull(body="z"))
+        assert await involvement.round(ck.contexts) == 1
+        assert "pull" not in ck.store.involved[later]
+
+    run(rig, body)
+
+
 def test_the_core_list_read_fails(rig: Rig) -> None:
     """Without the hub's list - a transport failure or any refusal - the round sends nothing and its rows stay due,
     with one log line naming the failure."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
-        ck.store.core_repos = [REPO.lower()]
+        ck.store.core_org, ck.store.core_repos = ORG, [REPO.lower()]
         first = await op(ck, "github.comment", pull(body="x"))
         ck.hub.target_errors[involvement.CORE_TARGET] = [transport_error(), HubRefusal(503, "unavailable")]
         assert await involvement.round(ck.contexts) == 0
@@ -374,7 +398,7 @@ def test_a_refused_core_list_holds_the_round(rig: Rig, status: int, code: str) -
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
-        ck.store.core_repos = [REPO.lower()]
+        ck.store.core_org, ck.store.core_repos = ORG, [REPO.lower()]
         first = await op(ck, "github.comment", pull(body="x"))
         ck.store.refuse["core"] = (status, code)
         assert await involvement.round(ck.contexts) == 0
