@@ -984,8 +984,8 @@ class WorkVms:
         """The test runs of the old daemon were ended (`tasks.run_workvm`, once per daemon)."""
         self.reconciled = False
         """The start reconciliation ran to its end in this daemon (`reconcile`; the daemon task does not repeat it)."""
-        self.busy_ports: set[int] = set()
-        """The free slots whose SSH port was found taken (`_free_slot`): logged once each until the port is free."""
+        self.busy_port_slots: set[int] = set()
+        """The slots whose SSH port was found taken (`_slot_port_free`): logged once each until the port is free."""
         self._count_in_admission()
 
     def _count_in_admission(self) -> None:
@@ -2002,11 +2002,11 @@ class WorkVms:
         (`runner.workvm slot_port_busy`). Also the resume of a stopped VM in its own slot asks it (`_resume_queued`)."""
         port = self.deps.settings.ssh_port_base + slot
         if not self.deps.port_free(port):
-            if slot not in self.busy_ports:
-                self.busy_ports.add(slot)
+            if slot not in self.busy_port_slots:
+                self.busy_port_slots.add(slot)
                 self.deps.log(f"runner.workvm slot_port_busy slot={slot} port={port}")
             return False
-        self.busy_ports.discard(slot)
+        self.busy_port_slots.discard(slot)
         return True
 
     async def slot_state(self) -> SlotState:

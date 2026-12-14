@@ -1,6 +1,7 @@
-"""A new work VM never takes a slot whose local SSH port is still taken (2026-12-14: from about 11 UTC half of the
-starts on the platform device failed with `listen tcp 127.0.0.1:47237: bind: address already in use` - the lowest free
-slot was given again while the previous instance of it still held its fixed port `ssh_port_base + slot`)."""
+"""A new work VM never takes, and a stopped VM never resumes in, a slot whose local SSH port is still taken (2026-12-14:
+from about 11 UTC half of the starts on the platform device failed with `listen tcp 127.0.0.1:<port>: bind: address
+already in use` - a slot was given while its fixed port `ssh_port_base + slot` was still bound, by an instance that was
+still exiting or one the runner no longer tracks)."""
 
 from __future__ import annotations
 
