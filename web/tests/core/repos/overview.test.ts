@@ -163,7 +163,9 @@ describe('loadOverview', () => {
           repos: [
             {
               ...good,
-              pulls: [{ ...(await pullItem(t, 1)), task: { id: TASK, number: 1, state: 'idle', living: true, ...extra } }],
+              pulls: [
+                { ...(await pullItem(t, 1)), task: { id: TASK, number: 1, state: 'idle', living: true, ...extra } },
+              ],
             },
           ],
           totals: ZERO,

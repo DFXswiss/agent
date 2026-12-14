@@ -417,10 +417,8 @@ def test_the_responsible_task_is_the_open_link_task_else_the_newest_open_pusher(
     # 3: the link's task is closed and only a closed task pushed: the link's task, not living
     ended = linked(desk, 3, closed=True)
     pusher(desk, 3, closed=True)
-    # 4: no link, an open pusher without a number; 5: nothing at all
+    # 4: no link, an open pusher; 5: nothing at all
     unlinked = pusher(desk, 4)
-    with desk.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.task SET number = NULL WHERE id = %s", (unlinked,))
     pulls = [pull(index, links=[{"epoch": 1, "tag": tag(50 + index)}]) for index in range(1, 6)]
     assert report(desk, device, watch, snapshot=SNAPSHOT, pulls=pulls).status_code == 200
     found = overview(desk, watch=watch, pulls="1").json()["repos"][0]["pulls"]
@@ -440,7 +438,7 @@ def test_the_responsible_task_is_the_open_link_task_else_the_newest_open_pusher(
         "closed",
         False,
     )
-    assert (tasks[tag(4)]["id"], tasks[tag(4)]["via"], tasks[tag(4)]["number"]) == (unlinked, "last_pusher", None)
+    assert (tasks[tag(4)]["id"], tasks[tag(4)]["via"]) == (unlinked, "last_pusher")
     assert tasks[tag(5)] is None
     # the shared function directly: one answer per pull request in its order, every tag of a pull request looked at
     with desk.hub.pool.connection() as connection:

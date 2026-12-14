@@ -12,10 +12,10 @@ order, the task responsible for it, or None when no task is:
 3. else the link's task of point 1 although it is `closed` (`via` `link_task`, `living` false);
 4. else None: no link, and no open task pushed to it.
 
-Each answer is `{id, number, state, living, last_activity_at, via}`: the task's ID, number (null without one) and
-state (`scheduling`, `starting`, `working`, `idle`, `failed`, `closed`), `living` - the task is not closed and its
-newest main session has not ended (`sessions.derive.ENDING`) -, `last_activity_at` (`hub.task.last_activity_at`, the
-answer's time format) and `via`.
+Each answer is `{id, number, state, living, last_activity_at, via}`: the task's ID, number and state (`scheduling`,
+`starting`, `working`, `idle`, `failed`, `closed`), `living` - the task is not closed and its newest main session has
+not ended (`sessions.derive.ENDING`) -, `last_activity_at` (`hub.task.last_activity_at`, the answer's time format) and
+`via`.
 Only rows of `wg_id` are read.
 The whole rule is one SQL query through the primary key of `pr_link` and the index `pr_involvement_pull`, whatever the
 number of pull requests; a caller with no tags gets one None per pull request without a query.
@@ -87,7 +87,7 @@ def responsible_many(
     for item, via, task_id, number, state, active, living in rows:
         found[int(item)] = {
             "id": str(task_id),
-            "number": None if number is None else int(number),
+            "number": int(number),
             "state": str(state),
             "living": bool(living),
             "last_activity_at": format_time(active),

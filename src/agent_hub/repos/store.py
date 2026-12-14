@@ -500,9 +500,12 @@ PULLS = (
     " p.at, p.links FROM hub.repo_item p WHERE p.watch_id = %s AND p.superseded_at IS NULL AND p.state = 'open'"
     " AND p.release = %s ORDER BY p.at DESC, p.tag"
 )
+
+
 def _pulls(connection: Connection, watch_id: UUID, wg_id: UUID, release: bool) -> list[dict[str, Any]]:
     rows = connection.execute(PULLS, (watch_id, release)).fetchall()
-    # each pull request's responsible task in one query (ADR-1035 section 6): its link's task, else its newest open pusher
+    # every pull request's responsible task in one query (ADR-1035 section 6): its open link's task, else its newest
+    # open pusher
     tasks = responsible_many(connection, wg_id, [[(int(e), str(t)) for e, t in row[12]] for row in rows])
     found = []
     for row, task in zip(rows, tasks, strict=True):
