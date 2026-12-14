@@ -451,6 +451,12 @@ class Estate:
                 (new_id(), now, now + timedelta(minutes=5), org, self.session, device.id, now),
             ),
             (
+                # the session held by its task's urgency while the organization's free quota was low (ADR-1148)
+                "INSERT INTO hub.urgency_hold (id, session_id, task_id, org_id, urgency, threshold, variant,"
+                " free_percent, measured_at, held_at) VALUES (%s, %s, %s, %s, 'normal', 6, 'general', 5.5, %s, %s)",
+                (new_id(), self.session, self.task, org, now, now),
+            ),
+            (
                 "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib,"
                 " created_at, state_at) VALUES ('vm-0000000a', %s, %s, 'running', 'g1', 2, 4096, 20, %s, %s),"
                 " ('vm-0000000b', %s, NULL, 'pool', 'g1', 2, 4096, 20, %s, %s)",

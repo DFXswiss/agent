@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.urgency_released.json",
+  "title": "audit detail session.urgency_released",
+  "description": "detail of audit rows with action session.urgency_released, written by the hub (actor hub, with the task and the session): the hub ended the hold of the main session (the row's session) that session.urgency_held began (ADR-1148 sections 3 and 6). cause: figure (the figure is back at the threshold and the minimum hold passed), urgency (the task's urgency was raised so the figure reaches its threshold, or to urgent), no_figure (the organization has no figure), switch_off (the feature urgency_quota_pause is off), access (the session is no longer on the organization's subscriptions), quota_wait (a wait of its own took over) or ended (the session ended). free_percent is the figure of the hold's variant at the release in percent with two decimals, cut off, as text; null where the hub read none (no figure, the switch off, the session ended). held_seconds: how long the hold lasted, whole seconds. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "cause": {
+      "type": "string",
+      "enum": [
+        "figure",
+        "urgency",
+        "no_figure",
+        "switch_off",
+        "access",
+        "quota_wait",
+        "ended"
+      ]
+    },
+    "free_percent": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "held_seconds": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "cause",
+    "free_percent",
+    "held_seconds"
+  ],
+  "additionalProperties": false
+}

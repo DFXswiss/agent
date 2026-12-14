@@ -776,6 +776,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; ended_at is set once by a newer fact (a reading, a new login), a new limit adds a row"
             " (20261210100510_access_limits, models/limits.py)",
         ),
+        "urgency_hold": (
+            "kept",
+            "never deleted; released_at, release_cause and release_percent are set once at the hold's end, a new hold"
+            " adds a row, and both are audited (session.urgency_held, session.urgency_released;"
+            " 20261214121724_urgency_hold, urgency/store.py)",
+        ),
     }
 )
 """Tables without a copy: table -> (class, reason) (module docstring)."""

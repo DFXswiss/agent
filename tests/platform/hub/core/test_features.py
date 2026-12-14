@@ -42,6 +42,7 @@ ALL = frozenset(
         "task_handling",
         "direct_messages",
         "milestones",
+        "urgency_quota_pause",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -87,8 +88,8 @@ def test_the_shipped_file_is_in_form_with_one_line_per_switch() -> None:
 
 
 def test_the_features_the_hub_knows() -> None:
-    """ADR-1006 C1, ADR-1027, ADR-1049 and ADR-1050: the known features in their order; device retirement and direct
-    messages name no sealed event kind."""
+    """ADR-1006 C1, ADR-1027, ADR-1049, ADR-1050 and ADR-1148: the known features in their order; device retirement,
+    direct messages and the pause by urgency name no sealed event kind."""
     assert features.DEVICE_RETIREMENT == "device_retirement"
     assert features.MULTI_AGENT in features.FEATURES
     assert features.FEATURES == (
@@ -101,10 +102,13 @@ def test_the_features_the_hub_knows() -> None:
         "task_handling",
         "direct_messages",
         "milestones",
+        "urgency_quota_pause",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.DIRECT_MESSAGES == "direct_messages"
     assert features.DIRECT_MESSAGES not in features.KIND_FEATURES.values()
+    assert features.URGENCY_QUOTA_PAUSE == "urgency_quota_pause"
+    assert features.URGENCY_QUOTA_PAUSE not in features.KIND_FEATURES.values()
 
 
 def test_switches_of_an_environment() -> None:
@@ -133,9 +137,10 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: cost_monitoring, device_retirement, direct_messages, milestones, multi_agent,"
-            " repo_overview, task_handling, work_management, workspace_usage",
+            " repo_overview, task_handling, urgency_quota_pause, work_management, workspace_usage",
         ),
         (changed(("features", "direct_messages"), drop=True), "features misses keys: direct_messages"),
+        (changed(("features", "urgency_quota_pause"), drop=True), "features misses keys: urgency_quota_pause"),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
@@ -238,6 +243,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "task_handling",
                 "direct_messages",
                 "milestones",
+                "urgency_quota_pause",
             }
         ),
     )

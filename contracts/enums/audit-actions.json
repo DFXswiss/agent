@@ -1310,6 +1310,14 @@
       "group": "session"
     },
     {
+      "action": "session.urgency_held",
+      "group": "session"
+    },
+    {
+      "action": "session.urgency_released",
+      "group": "session"
+    },
+    {
       "action": "task.moved",
       "group": "task"
     },

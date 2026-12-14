@@ -162,6 +162,8 @@ AUDIT_ACTIONS = frozenset(
         "session.interruption_ended",
         "session.recovered",
         "session.recovery_exhausted",
+        "session.urgency_held",
+        "session.urgency_released",
         "task.moved",
         "task.queue_wait",
         "read.org.quotas",

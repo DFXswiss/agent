@@ -71,6 +71,10 @@ DIRECT_MESSAGES = "direct_messages"
 MILESTONES = "milestones"
 """Dated goals decided by pull requests and checklist items (ADR-1049): the routes of `agent_hub.milestones`, its job,
 the operation types `milestone.*` and the sealed kinds `milestone.profile` and `milestone.item`."""
+URGENCY_QUOTA_PAUSE = "urgency_quota_pause"
+"""Tasks pause by their urgency while the free subscription quota of their organization is low (ADR-1148): the hold of
+`agent_hub.urgency.rule` over the access order, the hold of a task and the count of "My subscriptions". While it is off
+the hub holds nothing, the next look releases every open hold, and no answer names a hold."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -81,6 +85,7 @@ FEATURES = (
     TASK_HANDLING,
     DIRECT_MESSAGES,
     MILESTONES,
+    URGENCY_QUOTA_PAUSE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -430,6 +430,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per limit the hub made from the observations; ended by its time or a newer fact, never deleted (E-66,"
             " ADR-818 section 6)",
         ),
+        "urgency_hold": (
+            "record",
+            "one per hold of a main session by its task's urgency; ended by a mark, never deleted (E-66, ADR-1148"
+            " section 6)",
+        ),
         "access_decision": (
             "record",
             "one per decision of a session's model access, with its candidates; never deleted (E-66, ADR-818)",

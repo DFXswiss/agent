@@ -1,0 +1,113 @@
+"""Test support of the urgency suites (ADR-1148): a figure of the tests in place of the organization's (`Figures`), the
+subject of a session of the scene and a hold written as the hub writes it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.log.platform import PlatformState
+from agent_hub.sessions.taskstate import lock_task
+from agent_hub.subscriptions.summary import OrgFigure
+from agent_hub.urgency import rule, store
+from tests.platform.hub.models.support import Keys
+
+Connection = psycopg.Connection[Any]
+
+
+def figure_at(free: float, at: datetime) -> OrgFigure:
+    """A figure of the tests: `free` percent measured at `at`, over one subscription."""
+    return OrgFigure(free, at, 1)
+
+
+@dataclass
+class Figures:
+    """The figure the rule reads (`judge`'s `figure`): `free` percent measured at `at`, None for no figure; every
+    read is kept in `asked` as `(org, fable)`."""
+
+    free: float | None
+    at: datetime
+    asked: list[tuple[UUID, bool]] = field(default_factory=list)
+
+    def __call__(
+        self, _connection: Connection, org: UUID, _now: datetime, _platform: PlatformState | None, fable: bool
+    ) -> OrgFigure | None:
+        self.asked.append((org, fable))
+        return None if self.free is None else figure_at(self.free, self.at)
+
+
+def no_platform(_connection: Connection) -> PlatformState | None:
+    """The verified platform state of a pass that grants nothing."""
+    return None
+
+
+def now(keys: Keys) -> datetime:
+    found: datetime = keys.hub.clock()
+    return found
+
+
+def subject(keys: Keys, session: str | None = None, task: str | None = None, **changes: Any) -> rule.Subject:
+    """The subject of a main session of the scene on a further subscription of the organization, its runner obeys,
+    urgency `normal`, the general variant, now; `session` and `task` of the scene, else new IDs."""
+    found = rule.Subject(
+        session=UUID(session) if session else UUID(int=1),
+        task=UUID(task) if task else UUID(int=2),
+        org=UUID(keys.org),
+        depth=0,
+        hosted=False,
+        obeys=True,
+        urgency="normal",
+        fable=False,
+        source="shared",
+        waits=False,
+        now=now(keys),
+    )
+    return replace(found, **changes)
+
+
+def started(keys: Keys, **columns: Any) -> tuple[str, str]:
+    """A task and its main session on the scene's device, with other columns of the session's row."""
+    task, session = keys.bill.scene.start_session()
+    if columns:
+        changes = ", ".join(f"{name} = %s" for name in columns)
+        keys.execute(f"UPDATE hub.session SET {changes} WHERE id = %s", *columns.values(), session)
+    return str(task), str(session)
+
+
+def judged(keys: Keys, found: rule.Subject, free: float | None, *, on: bool = True) -> rule.Verdict:
+    """The verdict of the rule for `found` with the figure `free`, read in a transaction of its own."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        return rule.judge(connection, found, on=on, platform=no_platform, figure=Figures(free, found.now))
+
+
+def recorded(keys: Keys, found: rule.Subject, free: float | None, *, on: bool = True) -> rule.Verdict:
+    """Judge and record in one transaction under the task's row lock, as the decision of the access does."""
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        task = lock_task(connection, found.task)
+        assert task is not None
+        verdict = rule.judge(connection, found, on=on, platform=no_platform, figure=Figures(free, found.now))
+        store.record(connection, task, found, verdict)
+        return verdict
+
+
+def holds(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(urgency, threshold, variant, free_percent, held_at, released_at, release_cause, release_percent)` of every
+    hold of a session, oldest first."""
+    return keys.rows(
+        "SELECT urgency, threshold, variant, free_percent, held_at, released_at, release_cause, release_percent"
+        " FROM hub.urgency_hold WHERE session_id = %s ORDER BY held_at, id",
+        session,
+    )
+
+
+def audits(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(action, actor_kind, task_id, target_id, detail)` of the urgency audit rows of a session, in order."""
+    return keys.rows(
+        "SELECT action, actor_kind, task_id::text, target_id, detail FROM hub.audit"
+        " WHERE session_id = %s AND action LIKE 'session.urgency_%%' ORDER BY seq",
+        session,
+    )

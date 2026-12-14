@@ -799,6 +799,23 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
     ],
+    # the holds of main sessions by their task's urgency (ADR-1148 section 6, migration 20261214121724_urgency_hold):
+    # IDs, codes, figures and times
+    "urgency_hold": [
+        ("id", U),
+        ("session_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("urgency", T),
+        ("threshold", R),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("held_at", TS),
+        ("released_at", TS),
+        ("release_cause", T),
+        ("release_percent", R),
+    ],
     "vm": [
         ("id", T),
         ("device_id", U),
@@ -2325,6 +2342,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
         # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
         ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
+        # one open hold per session (ADR-1148 section 6, migration 20261214121724_urgency_hold)
+        ("urgency_hold", "session_id) WHERE (released_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -2438,6 +2457,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("access_observation", "(org_id, received_at)"),
         ("access_limit", "(access_key, at)"),
         ("access_limit", "(org_id, created_at)"),
+        # ADR-1148 section 6, migration 20261214121724_urgency_hold: the holds of a task by time, the open holds of an
+        # organization
+        ("urgency_hold", "(task_id, held_at)"),
+        ("urgency_hold", "(org_id) WHERE (released_at IS NULL)"),
         # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
@@ -2816,6 +2839,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "work_log",
             "session_access",
             "access_limit",
+            "urgency_hold",
             "vault_item",
             "vault_send",
             "mailbox_write",
@@ -2850,6 +2874,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
+            # a hold by urgency is ended by a mark, never deleted (ADR-1148, migration 20261214121724_urgency_hold);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration

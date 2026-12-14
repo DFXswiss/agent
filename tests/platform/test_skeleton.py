@@ -91,6 +91,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "telegram",
         "telemetry",
         "terminal",
+        "urgency",
         "usage",
         "users",
         "vault",
@@ -102,6 +103,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "workflows",
         "workgroups",
         "workitems",
+        "worklogs",
         "wraps",
     ],
     agent_runner: [

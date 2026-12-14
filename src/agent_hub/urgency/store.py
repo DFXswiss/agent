@@ -1,0 +1,265 @@
+"""What the hub keeps of the holds by urgency (ADR-1148 sections 6 to 8): `hub.urgency_hold`, migration
+`20261214121724_urgency_hold`.
+
+- `open_hold` reads the open hold of a session; `record` writes what a verdict of `agent_hub.urgency.rule.judge`
+  changes - a new row with the audit `session.urgency_held` and the log line `urgency.held`, or the end of the open row
+  with the audit `session.urgency_released` and the log line `urgency.released` (actor `hub`, with the task and the
+  session; logger `agent_hub.scheduler`, beside `access.chosen`). The caller holds the task's row lock and writes in
+  the transaction that records the order (`agent_hub.models.access.decide`, section 6 point 4).
+- `end_ended` ends the open holds of sessions that ended (cause `ended`; the job `urgency.sweep`).
+- `open_counts` (the open holds of live sessions) and `totals` (every hold so far), per urgency, for the hub's
+  textfile (`agent_hub_urgency_holds`, `agent_hub_urgency_holds_total`, section 8 point 3).
+- `task_hold` is the open hold of a task for `GET /v1/tasks/{task}` (section 7 point 2), `summary_holds` the line of
+  "My subscriptions" (section 7 point 3): per organization of the caller the figure of each variant and how many tasks
+  are held now. Both read the figure where it is computed (`rule.org_figure`).
+
+The audit holds no fractions (`agent_hub.audit.chain`): a figure is written there as text with two decimals, cut off
+(`percent_text`), so a figure below its threshold never reads as the threshold. The rows are never deleted (E-66).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.log.platform import PlatformState
+from agent_hub.orgs.logs import member_orgs
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.urgency import rule
+
+Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.scheduler")
+"""The logger of the placement log (`agent_hub.models.access.LOG`): `urgency.held` and `urgency.released` stand next to
+`access.chosen`."""
+HELD = "session.urgency_held"
+RELEASED = "session.urgency_released"
+HELD_URGENCIES = tuple(rule.THRESHOLDS)
+"""The urgencies a hold can have (`urgent` is never held)."""
+ENDED_STATES = ("stopped", "failed")
+"""The states of a session that ended (`contracts/enums/session-states.json`, `terminal`)."""
+COLUMNS = "id, session_id, task_id, org_id, urgency, threshold, variant, free_percent, measured_at, held_at"
+
+
+@dataclass(frozen=True)
+class OpenHold:
+    """An open hold of a session (`hub.urgency_hold` without `released_at`)."""
+
+    id: UUID
+    session_id: UUID
+    task_id: UUID
+    org_id: UUID
+    urgency: str
+    threshold: float
+    variant: str
+    free_percent: float
+    measured_at: datetime
+    held_at: datetime
+
+
+def _hold(row: Sequence[Any]) -> OpenHold:
+    return OpenHold(*row)
+
+
+def open_hold(connection: Connection, session: UUID | str) -> OpenHold | None:
+    """The open hold of the session, None without one."""
+    row = connection.execute(
+        f"SELECT {COLUMNS} FROM hub.urgency_hold WHERE session_id = %s AND released_at IS NULL", (session,)
+    ).fetchone()
+    return None if row is None else _hold(row)
+
+
+def percent_text(value: float) -> str:
+    """A figure in percent as the audit holds it: two decimals, cut off (module docstring)."""
+    return f"{math.floor(value * 100) / 100:.2f}"
+
+
+def _held_seconds(opened: OpenHold, now: datetime) -> int:
+    return max(0, int((now - opened.held_at).total_seconds()))
+
+
+def _end(
+    connection: Connection, task: TaskRow, opened: OpenHold, *, cause: str, free: float | None, now: datetime
+) -> None:
+    """End the open hold with `cause` and the figure `free` at its end, audited and logged."""
+    connection.execute(
+        "UPDATE hub.urgency_hold SET released_at = %s, release_cause = %s, release_percent = %s"
+        " WHERE id = %s AND released_at IS NULL",
+        (now, cause, free, opened.id),
+    )
+    held = _held_seconds(opened, now)
+    detail = {"cause": cause, "free_percent": None if free is None else percent_text(free), "held_seconds": held}
+    target = ("session", opened.session_id)
+    audit(connection, HUB, RELEASED, task, now, detail=detail, session_id=opened.session_id, target=target)
+    LOG.info(
+        "urgency.released session=%s task=%s cause=%s free=%s held_s=%d",
+        opened.session_id,
+        task.id,
+        cause,
+        "-" if free is None else percent_text(free),
+        held,
+    )
+
+
+def record(connection: Connection, task: TaskRow, subject: rule.Subject, verdict: rule.Verdict) -> None:
+    """Write what `verdict` changes for the session of `subject` (module docstring); nothing when it changes nothing
+    (`Verdict.differs`)."""
+    if not verdict.differs:
+        return
+    if verdict.opened is not None:
+        assert verdict.cause is not None  # an open hold that ends names its cause
+        _end(connection, task, verdict.opened, cause=verdict.cause, free=verdict.free_percent, now=subject.now)
+        return
+    # a hold begins: only a figure below a threshold holds (`rule.judge`)
+    assert verdict.threshold is not None
+    assert verdict.free_percent is not None
+    assert verdict.measured_at is not None
+    connection.execute(
+        f"INSERT INTO hub.urgency_hold ({COLUMNS}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            uuid7(int(subject.now.timestamp() * 1000)),
+            subject.session,
+            subject.task,
+            subject.org,
+            verdict.urgency,
+            verdict.threshold,
+            verdict.variant,
+            verdict.free_percent,
+            verdict.measured_at,
+            subject.now,
+        ),
+    )
+    detail = {
+        "urgency": verdict.urgency,
+        "threshold": round(verdict.threshold),
+        "variant": verdict.variant,
+        "free_percent": percent_text(verdict.free_percent),
+    }
+    target = ("session", subject.session)
+    audit(connection, HUB, HELD, task, subject.now, detail=detail, session_id=subject.session, target=target)
+    LOG.info(
+        "urgency.held session=%s task=%s urgency=%s threshold=%s variant=%s free=%s",
+        subject.session,
+        task.id,
+        verdict.urgency,
+        format(verdict.threshold, "g"),
+        verdict.variant,
+        percent_text(verdict.free_percent),
+    )
+
+
+ENDED = (
+    f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))} FROM hub.urgency_hold h"
+    " JOIN hub.session s ON s.id = h.session_id WHERE h.released_at IS NULL AND s.state = ANY(%s)"
+    " ORDER BY h.task_id, h.id"
+)
+
+
+def end_ended(connection: Connection, now: datetime) -> int:
+    """End the open holds of the sessions that ended (cause `ended`, no figure); how many. The task rows are locked
+    first, in the order of their IDs, before the first audit row takes the lock of the audit chain."""
+    found = [_hold(row) for row in connection.execute(ENDED, (list(ENDED_STATES),)).fetchall()]
+    tasks: dict[UUID, TaskRow] = {}
+    for opened in found:
+        if opened.task_id not in tasks:
+            locked = lock_task(connection, opened.task_id)
+            assert locked is not None  # the hub never deletes a task
+            tasks[opened.task_id] = locked
+    for opened in found:
+        _end(connection, tasks[opened.task_id], opened, cause=rule.ENDED, free=None, now=now)
+    return len(found)
+
+
+LIVE_OPEN = (
+    "SELECT h.urgency, count(*) FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
+    " WHERE h.released_at IS NULL AND s.state <> ALL(%s) GROUP BY h.urgency"
+)
+
+
+def _per_urgency(rows: Sequence[Sequence[Any]]) -> dict[str, int]:
+    counted = dict.fromkeys(HELD_URGENCIES, 0)
+    counted.update({str(urgency): int(count) for urgency, count in rows})
+    return counted
+
+
+def open_counts(connection: Connection) -> dict[str, int]:
+    """The open holds of live sessions per urgency (every urgency a hold can have, 0 without one)."""
+    return _per_urgency(connection.execute(LIVE_OPEN, (list(ENDED_STATES),)).fetchall())
+
+
+def totals(connection: Connection) -> dict[str, int]:
+    """Every hold so far per urgency (every urgency a hold can have, 0 without one)."""
+    rows = connection.execute("SELECT urgency, count(*) FROM hub.urgency_hold GROUP BY urgency").fetchall()
+    return _per_urgency(rows)
+
+
+def _figure_json(
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None, fable: bool
+) -> dict[str, Any] | None:
+    found = rule.org_figure(connection, org, now, platform, fable)
+    if found is None:
+        return None
+    return {"free_percent": found.free_percent, "measured_at": format_time(found.measured_at)}
+
+
+TASK_OPEN = (
+    f"SELECT {', '.join(f'h.{name.strip()}' for name in COLUMNS.split(','))} FROM hub.urgency_hold h"
+    " JOIN hub.session s ON s.id = h.session_id WHERE h.task_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s)"
+    " ORDER BY h.held_at DESC, h.id DESC LIMIT 1"
+)
+
+
+def task_hold(
+    connection: Connection, task: UUID | str, now: datetime, platform: PlatformState | None
+) -> dict[str, Any] | None:
+    """The open hold of a live session of the task (`urgency_hold` of `GET /v1/tasks/{task}`, section 7 point 2):
+    `{session_id, urgency, threshold, variant, held_since, figure}`, `figure` the organization's figure of the hold's
+    variant now (`{free_percent, measured_at}`, null without one); None without an open hold."""
+    row = connection.execute(TASK_OPEN, (task, list(ENDED_STATES))).fetchone()
+    if row is None:
+        return None
+    opened = _hold(row)
+    return {
+        "session_id": str(opened.session_id),
+        "urgency": opened.urgency,
+        "threshold": opened.threshold,
+        "variant": opened.variant,
+        "held_since": format_time(opened.held_at),
+        "figure": _figure_json(connection, opened.org_id, now, platform, opened.variant == rule.FABLE),
+    }
+
+
+ORG_HELD = (
+    "SELECT count(DISTINCT h.task_id) FROM hub.urgency_hold h JOIN hub.session s ON s.id = h.session_id"
+    " WHERE h.org_id = %s AND h.released_at IS NULL AND s.state <> ALL(%s)"
+)
+
+
+def summary_holds(
+    connection: Connection, user: UUID | str, now: datetime, platform: PlatformState | None
+) -> dict[str, Any]:
+    """The holds of "My subscriptions" (`urgency_holds` of `GET /v1/me/subscriptions/summary`, section 7 point 3):
+    the thresholds and, per organization the user is an active member of (by ID), how many of its tasks are held now
+    (`held`) and its figure of each variant (`general`, `fable`: percent, null without one)."""
+    orgs = []
+    for org in member_orgs(connection, user):
+        held = connection.execute(ORG_HELD, (org.id, list(ENDED_STATES))).fetchone()
+        assert held is not None  # a count always answers
+        general, fable = rule.org_figures(connection, org.id, now, platform)
+        orgs.append(
+            {
+                "org_id": str(org.id),
+                "held": int(held[0]),
+                "general": None if general is None else general.free_percent,
+                "fable": None if fable is None else fable.free_percent,
+            }
+        )
+    return {"thresholds": dict(rule.THRESHOLDS), "orgs": orgs}

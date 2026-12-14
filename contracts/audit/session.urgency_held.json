@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.urgency_held.json",
+  "title": "audit detail session.urgency_held",
+  "description": "detail of audit rows with action session.urgency_held, written by the hub (actor hub, with the task and the session): the hub holds the main session (the row's session) with a wait of its access order, because the net free figure of the subscriptions its organization may use (variant: general, or fable for a session on a model of that family) is below the threshold of its task's urgency (ADR-1148 section 3; low 10, normal 6, high 3 percent, urgent never). threshold is the whole percent of the urgency; free_percent the figure at the hold in percent with two decimals, cut off (never rounded up to the threshold), as text, because an audit detail holds no fractions. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "urgency": {
+      "type": "string",
+      "enum": [
+        "low",
+        "normal",
+        "high"
+      ]
+    },
+    "threshold": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "variant": {
+      "type": "string",
+      "enum": [
+        "general",
+        "fable"
+      ]
+    },
+    "free_percent": {
+      "type": "string",
+      "pattern": "^(100|[1-9]?[0-9])\\.[0-9]{2}$"
+    }
+  },
+  "required": [
+    "urgency",
+    "threshold",
+    "variant",
+    "free_percent"
+  ],
+  "additionalProperties": false
+}
