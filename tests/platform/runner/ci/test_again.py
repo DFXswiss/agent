@@ -14,8 +14,8 @@ import pytest
 
 from agent_hub.capacity import ci_retry
 from agent_runner.ci.area import BACKOFF_MAX_S, NOT_READY, schedule_of
-from agent_runner.ci.controller import LEDGER, UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
-from agent_runner.ci.github import Commands, Order
+from agent_runner.ci.controller import LEDGER, PAUSED, UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
+from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import Repository
 
@@ -376,9 +376,10 @@ class JoinLink(ScheduleLink):
 
 
 def test_after_a_restart_a_light_check_whose_retry_passed_stays_a_success(tmp_path: Path) -> None:
-    """Review 1 round 3 of #1061: attempt 0 ended `vm_lost`, retry #1 passed; the controller restarts within the hour
-    and queues the light checks again. It must ask for the key of the run that passed (#1), so the runner joins that
-    success - never the first key, which would join the `error` and post "retry 2/3" over the success."""
+    """Review 1 rounds 3 and 6 of #1061: attempt 0 ended `vm_lost`, retry #1 passed; the controller restarts while
+    the runner still keeps both keys and queues the light checks again. The success is restored as ended from the
+    ledger with its status and starts nothing - never under the first key, which would join the `error` and post
+    "retry 2/3" over the success."""
     keys: dict[str, str] = {}
     control, _link, github, clock, _logs = _scene(tmp_path, {**SCHEDULE, "backoff_s": [0]})
     link = JoinLink({**SCHEDULE, "backoff_s": [0]}, keys, {})
@@ -433,7 +434,7 @@ def _restarted(
 
 def test_after_a_restart_a_check_that_used_its_runs_gets_no_fresh_budget(tmp_path: Path) -> None:
     """Review 1 round 4 of #1061: the bound was used up (2 of 2 runs, both `upstream_error`); after a restart the
-    re-queued light check joins the last error under its key - and the schedule must not run it a third time."""
+    light check is restored as ended with its final error - and the schedule must not run it a third time."""
     schedule = {**SCHEDULE, "attempts": 2, "backoff_s": [0]}
     keys: dict[str, str] = {}
     control, _link, github, clock, _logs = _scene(tmp_path, schedule)
@@ -683,6 +684,38 @@ def test_a_new_command_runs_a_light_check_whose_error_end_is_held_again(
     clock[0] += 10.0
     _tick(control, poll=False)
     assert _statuses(github, "agent/unit")[-1][0] == "success"
+
+
+def test_a_held_error_end_of_a_check_paused_on_a_draft_is_audited_as_it_ended(tmp_path: Path) -> None:
+    """Review 1 round 9 of #1061: a light check ended `error` while the runner had no device state yet (its end held,
+    `Run.unjudged`), then its pull request became a draft without the label `ci` (`_pause`). Its check had already
+    ended in the runner: the held end is audited once as `error`, never as `cancelled` `stopped`, and nothing is
+    cancelled; the check waits paused for the label or ready for review."""
+    control, link, github, clock, logs = _scene(tmp_path)
+    _started(control, link, github, clock)
+    held = LateLink(SCHEDULE, late=1_000)
+    held.results, held.next_check, held.audits = link.results, link.next_check, link.audits
+    control.link = held
+    link.finish("ck-000000000001", "error", reason="vm_lost", duration_ms=0, summary=None)
+    link.finish("ck-000000000002")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert _statuses(github, "agent/unit")[-1] == ("pending", "ended (vm_lost), waiting for the retry schedule")
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    clock[0] += 10.0
+    _tick(control)
+    ended = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
+    unit = [detail for detail in ended if detail["reason"] in {"vm_lost", "stopped"}]
+    assert [(detail["result"], detail["reason"]) for detail in unit] == [("error", "vm_lost")]
+    assert held.ops("cancel") == []  # the check had ended in the runner: nothing to stop
+    assert _statuses(github, "agent/unit")[-1] == ("pending", PAUSED)
+    assert any(line.startswith("ci.check_paused number=7 check=unit") for line in logs)
+    for _ in range(2):
+        clock[0] += UNJUDGED_KEEP_S
+        _tick(control)
+    later = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
+    assert [detail["reason"] for detail in later if detail["reason"] in {"vm_lost", "stopped"}] == ["vm_lost"]
+    assert held.ops("check") == []  # paused: it waits for the label or ready for review
 
 
 @pytest.mark.parametrize("state", ["failed", "passed", "timed_out"])

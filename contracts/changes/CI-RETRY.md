@@ -36,12 +36,12 @@ device's desired state").
   restart of the controller keeps the bound, the wait and the status. Of a run that ended under a later key than its
   first, or ended `error`, the ledger keeps the key and the end (`ended`, absent in a ledger of an older start), with
   the schedule's count (`tries`) and whether the `error` was judged for good (`final`: the bound reached, a reason
-  not listed, no schedule, a heavy check): a restarted controller asks for that key, so the runner joins its result (a
-  success after a retry stays a success) and never gives the check a fresh budget of runs. The ledger keeps every
-  ended run of a heavy or ordered check as well, with the description of its status (`status`). Without a new command
-  nothing runs again: a light check that ended for good (a success after a retry, a final `error`) and a final `error`
-  no new command names are restored as ended with their status. A new command after a restart runs a heavy check
-  again whatever its end, under its next key (the escape hatch of ADR-889).
+  not listed, no schedule, a heavy check), and the description of its status (`status`); it keeps every ended run of
+  a heavy or ordered check as well. A restarted controller never gives a check a fresh budget of runs and never joins
+  an old key: without a new command nothing runs again - a check that ended for good (`success`, `failure`, a final
+  `error`; a success after a retry stays a success) is restored as ended with its status and starts nothing, also
+  when the runner no longer keeps the key. A new command after a restart runs a heavy check again whatever its end,
+  under its next key (the escape hatch of ADR-889).
 
 ## A person's new command after an `error`
 

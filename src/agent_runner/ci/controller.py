@@ -1475,12 +1475,13 @@ class Controller:
     def _new_run(self, head: Head, check: Check, now: float, *, ordered: bool) -> Run:
         """A run of `check` for the head. A restarted controller knows the key of a run of the same head and definition
         that ended under an earlier start (`ended_runs`, Review 1 round 3 of #1061): an unordered run (a light check
-        queued again after the restart) asks for that key, so the runner joins its result - a success after a retry
-        stays a success; a run a person's new command orders takes the next key whatever the end of the earlier run,
-        so it runs anew instead of joining it (the escape hatch of #889 after a restart; within one run of the
-        controller a command runs again only an `error`, `_order_again`). The unordered run also takes the schedule's
-        count and judgement of the ended one (`Run.tries`, `Run.final`, Review 1 round 4): a restart never gives a check
-        a fresh budget of runs, nor runs again by itself one that ended for good."""
+        queued again after the restart) whose earlier run ended for good - `passed`, `failed`, `timed_out` or a final
+        `error` - is restored as ended with its status (the description GitHub took) and starts nothing until a new
+        command names it, also when the runner no longer keeps its key; it takes the schedule's count and judgement of
+        the ended one (`Run.tries`, `Run.final`, Review 1 round 4), so a restart never gives a check a fresh budget of
+        runs. A run a person's new command orders takes the next key whatever the end of the earlier run, so it runs
+        anew and never joins the old end (the escape hatch of #889 after a restart; within one run of the controller a
+        command runs again only an `error`, `_order_again`)."""
         run = Run(check, now, want=("pending", "queued"), ordered=ordered)
         key = (head.repository.key, head.number, head.sha, head.version, check.name)
         found = self.ended_runs.pop(key, None)
@@ -1957,19 +1958,26 @@ class Controller:
         no command ordered keeps no VM. A started one is cancelled in the runner (`stopped`, sent again until the runner
         takes it) and queued again, paused (`Head.paused`); its next start carries a new key (`Run.attempt`), so the
         runner never joins the stopped check. The label `ci` or ready for review starts it again. The stopped attempt is
-        audited `ended` (`cancelled`, `stopped`) like every check that ends, and the next attempt counts its wait from
-        now (`Run.queued_at`, the pickup time and the room wait of ADR-817)."""
+        audited `ended` (`cancelled`, `stopped`) like every check that ends - one whose `error` end was held for the
+        hub's schedule (`Run.unjudged`) had ended already: that end is audited as it ended, and nothing is cancelled -
+        and the next attempt counts its wait from now (`Run.queued_at`, the pickup time and the room wait of
+        ADR-817)."""
         if head.light:
             return
         for run in head.runs:
             if run.check.heavy or run.ordered or run.state != "running" or run.check_id is None:
                 continue
-            await self._cancel(run.check_id, "stopped")
+            held, run.unjudged, run.unjudged_since = run.unjudged, None, None
+            if held is not None:
+                # its check already ended in the runner, only its `error` end was held for the hub's schedule: that end
+                # is audited once as it ended (Review 1 round 9 of #1061), never as `cancelled` - nothing to stop
+                await self._take_end(head, run, held)
+            else:
+                await self._cancel(run.check_id, "stopped")
+                run.state, run.reason = "cancelled", "stopped"
+                await self._audit_end(head, run, duration_ms=None, workvm_id=None)
             self.log(f"ci.check_paused number={head.number} check={run.check.name} check_id={run.check_id}")
-            run.state, run.reason = "cancelled", "stopped"
-            await self._audit_end(head, run, duration_ms=None, workvm_id=None)
             run.check_id, run.started_at, run.state, run.reason, run.ready = None, None, "queued", None, False
-            run.unjudged = run.unjudged_since = None  # a kept end of the stopped attempt is gone with it
             run.audited = False  # the next attempt is audited when it ends
             run.queued_at = self.clock()
             run.attempt += 1

@@ -774,9 +774,10 @@ label `ci`: the restarted controller follows it again and it ends with its resul
 One that had
 ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
 light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
-digest. A light check that ended under a later key than its first (a run again after an infrastructure fault) is asked
-for under that key (the ledger's `ended`), so within the hour the runner joins that run's result: a success after a
-retry stays a success.
+digest. A light check that ended under a later key than its first (a run again after an infrastructure fault) - a
+`success`, a `failure` or a final `error` - is restored from the ledger's `ended` as ended with its status and starts
+nothing until a new command names it, also when the runner no longer keeps its key: a success after a retry stays a
+success.
 The heavy check's own `agent/<name>` from before the restart stays on
 the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
 digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.

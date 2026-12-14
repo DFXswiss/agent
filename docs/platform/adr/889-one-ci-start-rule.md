@@ -281,9 +281,10 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    knows the count of a check that ended asks for its first key again, and that check runs anew instead of answering
    the stopped attempt's `cancelled` (post-merge Review 1 of #895). A check that ended under a later key than its
    first (a run again after an infrastructure fault, or by a new command after an `error`) is kept with that key in
-   the ledger (`ended`): a restarted controller asks for that key, so the runner joins its result - a success after a
-   retry stays a success; an `error` judged for good (the retry schedule's bound reached, its reason not listed, no
-   schedule, a heavy check) is restored as ended with its status and starts nothing while no new command names it;
+   the ledger (`ended`), with its end and status: a restarted controller restores such a check that ended for good -
+   `success`, `failure` (`failed`, `timed_out`), or an `error` judged for good (the retry schedule's bound reached,
+   its reason not listed, no schedule, a heavy check) - as ended with its status, and it starts nothing until a new
+   command names it, also when the runner no longer keeps its key (it is never joined under the old key);
    every ended run of a heavy or ordered check is kept too, so a new command after a restart takes its next key
    (amendment of #1061).
    Every heavy check that has a run on a head gets
