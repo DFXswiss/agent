@@ -1,5 +1,6 @@
-"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each; the p95 of
-200 calls of each of the four read routes stays below 100 ms in the hub's process, on a real PostgreSQL. Each call is
+"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each and their
+task links (`timing_links`); the p95 of 200 calls of each of the four read routes, the list with `task=none` included,
+stays below 100 ms in the hub's process, on a real PostgreSQL. Each call is
 a member's signed request through the hub app, as the route tests make it: the signature and rights check, the worker
 thread, the read audit, the statement and the JSON encoding of the answer are all inside the measured time (the
 client's contract validation of the answer is not, it is no part of the hub)."""
@@ -17,6 +18,7 @@ from agent_hub.http import limits
 from agent_hub.pulls import read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
@@ -44,6 +46,7 @@ FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)
 INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)
 SELECT {V7}, %(org)s, r.id, n, %(now)s + n * interval '1 millisecond', 'opened', 'open', 'reconcile'
 FROM hub.core_repo r CROSS JOIN generate_series(1, 100) n WHERE r.org_id = %(org)s;
+{LINKS}
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task;
 """
 ROUTES: dict[str, tuple[str, dict[str, str]]] = {
@@ -51,6 +54,7 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "pulls": ("", {}),
     "pulls of one repository and class": ("", {"repo": "dfxswiss/repo-25", "class": "conflict"}),
     "pull": ("/dfxswiss/repo-25/500", {}),
+    "pulls without a task": ("", {"task": "none"}),
     "changes": ("/changes", {}),
 }
 
@@ -90,6 +94,15 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     assert len(call(desk, *ROUTES["pulls"], contract=True)["pulls"]) == read.PULLS_MAX
     assert {item["class"] for item in call(desk, *ROUTES["pulls of one repository and class"])["pulls"]} == {"conflict"}
     assert len(call(desk, *ROUTES["pull"], contract=True)["checks"]) == 20
+    none = call(desk, *ROUTES["pulls without a task"], contract=True)
+    assert not none["more"]
+    assert {item["task"] is None for item in none["pulls"]} == {True}
+    assert {(item["repo"], item["number"]) for item in none["pulls"]} == {
+        (f"dfxswiss/repo-{r}", n)
+        for r in range(1, REPOS + 1)
+        for n in range(NO_TASK_EVERY, PULLS + 1, NO_TASK_EVERY)
+        if n % 7 != 6
+    }
     assert call(desk, *ROUTES["changes"], contract=True)["changes"]
     measured = {name: p95(desk, path, params) for name, (path, params) in ROUTES.items()}
     print("p95 seconds:", {name: round(value, 4) for name, value in measured.items()})

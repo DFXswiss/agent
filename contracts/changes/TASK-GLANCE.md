@@ -22,8 +22,10 @@ The route belongs to the feature switch `task_glance` (`src/agent_hub/features.j
 
 ### Which pull requests belong to the task
 
-- A pull request belongs to the task when its responsible task of ADR-1137 section 6 is this task: the task of its newest `hub.core_pull_task` row of role `created`, else of its newest row.
-- Until every link is written to `hub.core_pull_task`, a pull request without any such row also belongs to the task when its title starts with the first eight hex digits of the task's ID and ` - ` and exactly one task of the organization has those digits (the title rule of ADR-1137 section 6, `link: "title"`).
+- A pull request belongs to the task when its responsible task of ADR-1137 section 6 is this task, the same task the pull request reads of ADR-1137 section 7 answer (`agent_hub.pulls.tasks`).
+- The responsible task is the open task of its newest `hub.core_pull_task` row of role `created`, else the newest open task with a row in a working role (a `read`, `commented`, `reviewed`, `updated` or `merged` row alone never counts).
+- Else it is the closed task of its newest `created` row, else the task of its newest title row, else the one task its stored title's prefix names.
+- The title rule: a title that starts with the first eight hex digits of the task's ID and ` - ` names the task when exactly one task of the organization has those digits; `link` is `"title"` when the title rule named the task, else `"operation"`.
 
 ### A pull request
 

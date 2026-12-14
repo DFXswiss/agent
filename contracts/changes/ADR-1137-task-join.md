@@ -1,8 +1,10 @@
 # The responsible task of a core pull request – contract changes
 
-ADR-027 section 3 (additive: every message that was valid stays valid).
+ADR-027 section 3.
 The task join of the pull requests of the core repositories
 ([ADR-1137](../../docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 6).
+The device API and the audit changes are additive (every message that was valid stays valid); the browser API change is
+not: the `task` object of the two read routes gains required fields (section "Browser API").
 
 ## Device API
 
@@ -23,6 +25,23 @@ Producer: the hub (the list) and the runner (the involvement row); consumer: the
   `invalid/pull-extra-field.json`, `invalid/pull-repo-malformed.json`; `invalid/repo-in-clear.json` (a top-level
   `repo`) stays invalid.
 - `api/INDEX.json`: the route above (owner `ADR-1137`).
+
+## Browser API
+
+Producer: the hub; consumer: no client yet (the web client does not read these routes), the route tests check every
+answer against the schema.
+
+- `api/pulls.response.json` (`GET /v1/orgs/{org}/pulls`) and `api/pull.response.json`
+  (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`): the `task` of a pull request is its responsible task of
+  ADR-1137 section 6 and gains two required fields: `last_activity_at` (the task's last activity, a time) and `via`,
+  the rule that named it - `created` (the open task of the newest `created` link), `working` (the newest open task with
+  a link in a working role), `created_closed` (the closed task of the newest `created` link) or `title` (the task of
+  the newest title link, or the one task the stored title's prefix names).
+  `task` stays `null` when no rule names a task, and `task=none` lists exactly those.
+  Not additive: an answer of a hub before this change lacks the two fields and is invalid against the new schemas; the
+  hub and the schemas change together and no client reads the routes yet.
+- Changed fixture `api/pull.response/valid/basic.json`: its `task` is a responsible task (`via` `working`, `role`
+  `pushed`) instead of `null`.
 
 ## Audit
 

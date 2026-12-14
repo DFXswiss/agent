@@ -1,6 +1,6 @@
-"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each; the p95 of
-200 calls of each read of the routes (`agent_hub.pulls.read`, the one statement each route runs) stays below 100 ms
-in the hub's process, on a real PostgreSQL."""
+"""U-HUB-pulls-read (timing, ADR-1137 section 7): 50 core repositories with 1,000 open pull requests each and their
+task links (`timing_links`); the p95 of 200 calls of each read of the routes (`agent_hub.pulls.read`, the one statement
+each route runs), `task=none` included, stays below 100 ms in the hub's process, on a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -13,8 +13,9 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.pulls import read
+from agent_hub.pulls import read, tasks
 from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 P95_SECONDS = 0.100
@@ -43,6 +44,7 @@ FROM hub.core_repo r CROSS JOIN generate_series(1, 20) k WHERE r.org_id = %(org)
 INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)
 SELECT {V7}, %(org)s, r.id, n, %(now)s + n * interval '1 millisecond', 'opened', 'open', 'reconcile'
 FROM hub.core_repo r CROSS JOIN generate_series(1, 100) n WHERE r.org_id = %(org)s;
+{LINKS}
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task;
 """
 
@@ -70,12 +72,23 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(owner: psycopg.Con
             c, ORG, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict")
         ),
         "pull": lambda c: read.pull(c, ORG, "dfxswiss/repo-25", 500),
+        "pulls without a task": lambda c: read.pulls(c, ORG, read.Filter(no_task=True)),
         "changes": lambda c: read.changes(c, ORG),
     }
     summary = read.summary(owner, ORG)
     assert len(summary["repos"]) == REPOS
     assert summary["totals"]["open"] == REPOS * sum(1 for n in range(1, PULLS + 1) if n % 7 != 6)
     assert len(read.pulls(owner, ORG, read.Filter())["pulls"]) == read.PULLS_MAX
+    # `task=none` answers exactly the open non-release pull requests the rule names no task for (all on one page)
+    every = owner.execute("SELECT repo_id, number FROM hub.core_pull WHERE org_id = %s", (ORG,)).fetchall()
+    responsible = tasks.responsible(owner, ORG, [(row[0], row[1]) for row in every])
+    numbers = {pull[1] for pull, found in responsible.items() if found is None}
+    assert numbers == set(range(NO_TASK_EVERY, PULLS + 1, NO_TASK_EVERY))
+    none = read.pulls(owner, ORG, read.Filter(no_task=True))
+    assert not none["more"]
+    assert {(item["repo"], item["number"]) for item in none["pulls"]} == {
+        (f"dfxswiss/repo-{r}", n) for r in range(1, REPOS + 1) for n in numbers if n % 7 != 6
+    }
     assert len(read.pull(owner, ORG, "dfxswiss/repo-25", 500)["checks"]) == 20
     measured = {name: p95(owner, read_once) for name, read_once in reads.items()}
     print("p95 seconds:", {name: round(value, 4) for name, value in measured.items()})

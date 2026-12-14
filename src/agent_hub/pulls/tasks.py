@@ -36,7 +36,10 @@ A row whose task no longer exists is skipped. The answer carries the task's ID, 
 `living` (ADR-1035 section 6: the task is not closed and its newest main session has not ended), and how it was found
 (`via`, `source`, `role`, `at`). One statement for any number of pull requests (the index `core_pull_task_pull`, the
 primary key of `hub.task`); the read routes of ADR-1137 section 7 join the same rule (`responsible_join`) into their
-one indexed statement (`agent_hub.pulls.read`), so the list and one pull request answer exactly this task.
+one indexed statement (`agent_hub.pulls.read`), so the list and one pull request answer exactly this task. Their
+filter `task=none` (`none_where`) answers the same without finding the task: a pull request whose links make a rule
+name a task (`hub.core_pull.claimed`, kept by the database) always has one, so it looks only at the titles of the
+others.
 
 Privacy effect: for the core repositories only, the hub sees which task worked on which pull request; for every other
 repository the link stays sealed as before (ADR-1137 section 8).
@@ -201,11 +204,43 @@ def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
         " (3, tc.task_id, 'created_closed', tc.role, tc.at),"
         " (4, tr.task_id, 'title', NULL, tr.at)) z(rank, task_id, via, role, at)"
         " WHERE z.task_id IS NOT NULL ORDER BY z.rank LIMIT 1) tk ON true"
-        # a title without a matching prefix (or a pull request with a task already) gives null bounds: no row
+        # a title without a matching prefix (or a pull request with a task already) gives null bounds: no row; the
+        # same two conditions on the outer row alone skip the lookup (a one-time filter, no scan of the tasks)
         " LEFT JOIN LATERAL (SELECT (array_agg(y.id))[1] AS id, count(*) AS n FROM (SELECT y.id FROM hub.task y"
-        f" WHERE y.id BETWEEN {bound('0000-0000-0000-000000000000')}"
+        f" WHERE tk.task_id IS NULL AND {title} ~ {_PREFIX_SQL} AND y.id BETWEEN {bound('0000-0000-0000-000000000000')}"
         f" AND {bound('ffff-ffff-ffff-ffffffffffff')} AND y.org_id = %(org)s LIMIT 2) y) tm ON true"
-        " LEFT JOIN hub.task t ON t.id = COALESCE(tk.task_id, CASE WHEN tm.n = 1 THEN tm.id END)"
+        # one probe of the primary key per pull request (a lateral with LIMIT stays a probe: a plain join may scan
+        # every task for each pull request when the planner expects few of them)
+        " LEFT JOIN LATERAL (SELECT t0.id, t0.number, t0.state, t0.last_activity_at FROM hub.task t0"
+        " WHERE t0.id = COALESCE(tk.task_id, CASE WHEN tm.n = 1 THEN tm.id END) LIMIT 1) t ON true"
+    )
+
+
+def none_where(pull: str) -> LiteralString:
+    """The condition that the row `pull` of `hub.core_pull` in the outer query has no responsible task (module
+    docstring), under the named parameter `%(org)s` - the same answer as `responsible_join`'s `t.id IS NULL`, without
+    finding the task. No rule applies when:
+
+    - the pull request is not `claimed` (`hub.core_pull.claimed`, kept by the database, migration
+      `20261214231556_core_pull_claimed`): no row of role `created` and no title row names a task of the hub, and no
+      row of a working role names an open task - the rules `created`, `working`, `created_closed` and `title` by a row;
+    - and its stored title's prefix does not name exactly one task of the organization (the title match; the primary
+      key of `hub.task`).
+
+    `task=none` of the read routes (ADR-1137 section 7) filters by it: the open pull requests that are not claimed are
+    found by the partial index `core_pull_unclaimed`, so only their titles are checked, never every open pull
+    request."""
+    title = f"{pull}.title"
+
+    def bound(rest: str) -> str:
+        return f"(substr({title}, 1, 8) || '-{rest}')::uuid"
+
+    return (
+        f"NOT {pull}.claimed"
+        # the bounds only for a title with a prefix (a CASE: no other title is cast)
+        f" AND NOT COALESCE(CASE WHEN {title} ~ {_PREFIX_SQL} THEN (SELECT count(*) FROM (SELECT 1 FROM hub.task y"
+        f" WHERE y.id BETWEEN {bound('0000-0000-0000-000000000000')} AND {bound('ffff-ffff-ffff-ffffffffffff')}"
+        " AND y.org_id = %(org)s LIMIT 2) y) = 1 END, false)"
     )
 
 

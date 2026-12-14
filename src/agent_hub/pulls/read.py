@@ -24,7 +24,8 @@ its newest `created` link, else the newest open task with a link in a working ro
 `updated` or `merged` link alone never counts), else the closed task of its newest `created` link, else its title's
 task; `via` names the rule. The answer carries its ID, number, state, `last_activity_at`, `living` (the task is not
 closed and its newest main session has not ended), `via`, `source` and `role`; `null` when no rule names a task, and
-only those pass `task=none`.
+only those pass `task=none` (`tasks.none_where`: decided without the rule, over the open pull requests that no link
+claims for a task, the index `core_pull_unclaimed`).
 """
 
 from __future__ import annotations
@@ -60,6 +61,9 @@ PULL_WIDTH = 52
 
 TASK_JOIN: LiteralString = tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
 """The responsible task of `p` (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6)."""
+NO_TASK: LiteralString = tasks.none_where("p")
+"""`task=none`: `p` has no responsible task (`agent_hub.pulls.tasks.none_where`): only the open pull requests that are
+not claimed are looked at (index `core_pull_unclaimed`)."""
 
 SUMMARY: LiteralString = (
     "SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
@@ -269,7 +273,7 @@ def pulls(connection: Any, org: UUID, found: Filter) -> dict[str, Any]:
             clauses.append(clause)
             params[name] = value
     if found.no_task:
-        clauses.append("t.id IS NULL")
+        clauses.append(NO_TASK)
     query: LiteralString = (
         "SELECT "
         + PULL_COLUMNS
