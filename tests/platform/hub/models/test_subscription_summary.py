@@ -37,6 +37,8 @@ from tests.platform.hub.usage.support import Meter, window
 
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")
+FIXTURE_ORG = "0193002d-0000-7000-8000-0000000000b1"
+"""The caller's organization in the shared fixture (`urgency_holds`): the scene's own ID changes with every run."""
 PRIMARY = "0193002d-0000-7000-8000-0000000000a1"
 POOL = "0193002d-0000-7000-8000-0000000000a2"
 NAMED = "0193002d-0000-7000-8000-0000000000a3"
@@ -271,6 +273,11 @@ def test_the_summary_of_the_fixed_readings_is_the_shared_fixture(keys: Keys) -> 
     now = keys.hub.clock()
     assert (general["ahead"]["from"], general["ahead"]["to"]) == (answer["at"], format_time(now + timedelta(hours=1)))
     assert general["preview"]["to"] == format_time(now + timedelta(days=7))
+    # the holds by urgency of the caller's organization (ADR-1148 section 7 point 3): the scene's organization gets a
+    # new ID every run, so the shared fixture names it by a fixed one
+    [held] = answer["urgency_holds"]["orgs"]
+    assert held["org_id"] == keys.org
+    answer["urgency_holds"]["orgs"] = [{**held, "org_id": FIXTURE_ORG}]
     _fixture(FIXTURES / "valid" / "fixed-readings.json", answer)
     _fixture(SHOWN, shown(answer))
     assert audit_rows(keys.bill.meter.desk, "read.me.subscriptions.summary")

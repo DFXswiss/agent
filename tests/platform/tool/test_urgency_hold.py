@@ -134,8 +134,9 @@ def _holds(**changed: Any) -> dict[str, Any]:
 def _summary(hub: HubFake, account: User, tool: Tool, holds: object = None, *, absent: bool = False) -> Any:
     seed(hub, account)
     state_of(hub).announce = True
-    if not absent:
-        state_of(hub).summary = {**ANSWER, "urgency_holds": holds}
+    # the shared fixture names the holds of a hub with the switch on; absent, the answer of a hub without them
+    answer = {key: value for key, value in ANSWER.items() if key != "urgency_holds"}
+    state_of(hub).summary = answer if absent else {**answer, "urgency_holds": holds}
     code, found = tool.run("subscriptions", "summary")
     assert code == 0, found
     return found

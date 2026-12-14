@@ -1193,5 +1193,20 @@
         "verdict": "verified"
       }
     ]
+  },
+  "urgency_holds": {
+    "orgs": [
+      {
+        "fable": 13.333333333333334,
+        "general": 13.333333333333334,
+        "held": 0,
+        "org_id": "0193002d-0000-7000-8000-0000000000b1"
+      }
+    ],
+    "thresholds": {
+      "high": 3.0,
+      "low": 10.0,
+      "normal": 6.0
+    }
   }
 }
