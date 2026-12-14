@@ -312,7 +312,7 @@ def test_after_a_vm_restart_an_idle_session_without_its_pane_is_reported_exited(
     """The report the runner passes on unchanged and the hub judges (2026-12-14, task 01a27503; ADR-076, addendum of
     2026-12-14): the VM of an idle session stopped and started again, so no tmux pane is left; the restarted control
     process still holds the session `idle` (nobody could tell it of the runner's suspend while the VM was down),
-    watches it again and reports `failed` / `agent_exited` (`agent_runner.sessions.journal.AGENT_GONE`)."""
+    watches it again and reports `failed` / `agent_exited` (one of `agent_runner.sessions.journal.GUEST_FAILURES`)."""
     manager.create(request())
     manager.start(SESSION)
     session = context.state.session(SESSION)

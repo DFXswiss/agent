@@ -146,9 +146,11 @@ def test_what_still_fails_the_task(desk: Desk, task_signals: list[dict[str, Any]
     assert rests(desk, task, first) is False
 
 
-def test_a_stop_sent_to_a_session_that_already_rests_changes_nothing(desk: Desk) -> None:
+def test_a_stop_sent_to_a_session_that_already_rests_keeps_the_task_waiting(desk: Desk) -> None:
     """A person's stop of a session that had already failed moves nothing (the session is final) and only leaves its
-    audit row `session.control`: the session still rests and the task still waits."""
+    audit row `session.control`: the session still rests and the task still waits. The pull request watch reads that
+    row as a person's stop, so a conflict notice then waits for a person
+    (`tests/platform/hub/contexts/test_pr_watch.py`)."""
     task, first = idle(desk)
     desk.transition(first, "suspended", "device_restart")
     desk.transition(first, "failed", "agent_exited")

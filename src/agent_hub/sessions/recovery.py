@@ -242,7 +242,8 @@ def rests(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
     # A session a person stopped needs no check of its own here: a stop moves a session that has a device to
     # `stopping` at once (`agent_hub.tasks.service.control`), so the transition before its failure is `stopping`,
     # never `idle` or `suspended`, and one without a device ends `stopped`. A stop sent to a session that had
-    # already failed moves nothing and changes nothing here.
+    # already failed moves nothing and does not change this answer; only its audit row is written, which the pull
+    # request watch reads as a person's stop (`failover.held`), so a conflict notice then waits for a person.
     if not (failed and ended) or cut_by_platform(connection, session_id) is not None:
         return False
     return not prompts.routing(connection, [task_id])[str(session_id)].pending
