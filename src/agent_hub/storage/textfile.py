@@ -30,10 +30,10 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
-| `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the write before) |
+| `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
 | `agent_hub_statements_total`, `agent_hub_statement_seconds_total` | counter | `owner` (`Owner.name`), `statement` |
 | `agent_hub_statements_over_budget_total` | counter | `owner`, `statement` (statements over 100 ms) |
-| `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the write before) |
+| `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
 | `agent_hub_statement_info` | gauge | `statement`, `sql` (start of the shape, values replaced by `?`) |
 | `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
 
@@ -295,10 +295,11 @@ def write_atomic(directory: Path, text: str) -> Path:
 
 def write(connection: psycopg.Connection[Any], directory: Path, wall: float, data_dir: Path | None = None) -> Path:
     """Measure and write the file (the job `storage.textfile`); `data_dir` is `AGENT_HUB_DATA_VOLUME_DIR`. The longest
-    durations of requests and statements start a new interval only once the file was written: a failed write keeps
-    them for the next one (`agent_hub.http.timing.Timings.written`)."""
+    durations of requests and statements are those since the copy behind the file written before: the copy taken here
+    starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
+    the next one (`agent_hub.http.timing.Timings.written`)."""
     now = datetime.fromtimestamp(wall, UTC)
-    taken = timing.TIMINGS.snapshot()
+    taken = timing.TIMINGS.snapshot(interval=True)
     target = write_atomic(
         directory,
         render(
@@ -314,5 +315,5 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             timings=taken,
         ),
     )
-    timing.TIMINGS.written(taken)
+    timing.TIMINGS.written()
     return target

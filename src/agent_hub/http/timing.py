@@ -12,9 +12,10 @@ enabled by the hub's log configuration, `agent_hub.cli.log_config`) and adds to 
 **Statements.** Timed on every connection of the hub's pool (`agent_hub.db.pool.open_pool`): `execute` and
 `executemany` of a client-side cursor (`TimedCursor`, installed by `agent_hub.db.pool.configure`), from the call
 until the results are transferred, and every command psycopg sends on the connection itself (`TimedConnection`, the
-pool's connection class): `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK` of a `transaction()` block, of
-`commit()`, `rollback()` and of the end of a `with connection` block - a `COMMIT` waits for the WAL flush and runs the
-deferred constraints. Each is added to the figures of its shape (a command by its first keyword, `command_shape`) and
+pool's connection class; the complete list is `COMMANDS`): `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK` of
+a `transaction()` block, of `commit()`, `rollback()` and of the end of a `with connection` block - a `COMMIT` waits for
+the WAL flush and runs the deferred constraints -, the `FETCH`, `MOVE` and `CLOSE` of a server-side cursor, two-phase
+commit and `DEALLOCATE`. Each is added to the figures of its shape (a command by a fixed name, `command_shape`) and
 of its owner (`CURRENT`); the `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that
 statement's time. The owner is the request whose clock runs in the context (the worker threads of
 `asyncio.to_thread` and of the routes and the tasks a request starts carry it; after its line is written it is named
@@ -25,18 +26,22 @@ area), `thread live_bus.listen` and `thread live_bus.send` (`agent_hub.stream.bu
 new connection, and the `ROLLBACK` and reset of a returned one, which the pool runs in its own threads,
 `agent_hub.db.pool.HubPool`), `task lifespan` (`agent_hub.app`), `task read_log` (`agent_hub.http.readlog`) and `task
 live.leases` (`agent_hub.stream.service`). `UNATTRIBUTED` is a statement none of them claims: the running hub has
-none. Not timed: the fetches of a server-side cursor and the data of a `COPY` (the reads and writes of `agent-hub
-export` and `restore`; their `BEGIN` and `COMMIT` are), `migrate`, which connects outside the pool, and the listening
-connection of the live bus. A command of the command line that opens a pool times its statements in its own process.
-A statement over `BUDGET_SECONDS` writes
-one line `hub.statement` (WARNING). The shape is the SQL text with every quoted string and every number replaced by
-`?` and the whitespace folded, so it names placeholders as the code wrote them and never a value; a composed query
-(`psycopg.sql`) keeps its SQL parts and identifiers, its literals become `?` (`shape_of`).
+none. Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (the cursor sends it
+itself; its `FETCH`es, which return the rows, are timed), the data of a `COPY` (`agent-hub restore`), `migrate`, which
+connects outside the pool, and the listening connection of the live bus. A command of the command line that opens a
+pool times its statements in its own process. A statement over `BUDGET_SECONDS` writes one line `hub.statement`
+(WARNING). The shape is the SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex
+and Unicode strings, and decimal, hex, octal, binary and exponent numbers - and the whitespace folded, so it names
+placeholders as the code wrote them and never a value; a statement holding a constant the pattern does not know is
+named by its hash alone, and a composed query (`psycopg.sql`) keeps its SQL parts and identifiers, its literals become
+`?` (`shape_of`).
 
 **Figures.** `Timings` keeps, per route (method, template, kind), the count, the count over the budget, the sum, the
-largest duration since the textfile was last written (`Timings.written`) and a histogram with the fixed bounds
-`BUCKETS` (100 ms is one of them); per statement shape and owner the count, the count over the budget, the sum and the
-largest since the textfile was last written.
+largest duration of the interval and a histogram with the fixed bounds `BUCKETS` (100 ms is one of them); per
+statement shape and owner the count, the count over the budget, the sum and the largest of the interval. The interval
+of a written maximum begins at the copy behind the file written before (`Timings.snapshot` with `interval`, then
+`Timings.written`): no duration falls between two files, also not one that ends while a file is being written, and a
+failed write keeps the maximum for the next file.
 They are figures of this process since its start: the hub runs as one process per database (hub-operation.md
 section 1), and a counter that starts again at 0 after a restart is what Prometheus' `rate` and `increase` expect.
 The job `storage.textfile` writes them into `agent_hub.prom` (`prom_lines`), read by the host's node_exporter.
@@ -91,8 +96,20 @@ MAX_SHAPES = 4096
 """Statement texts whose shape is remembered; beyond, a new text is shaped again at each call."""
 SQL_SHOWN = 80
 """Characters of a statement's shape shown in a log line and in `agent_hub_statement_info`."""
-_LITERALS = re.compile(r"'(?:[^']|'')*'|\b\d+(?:\.\d+)?\b")
+_LITERALS = re.compile(
+    r"\$((?:[A-Za-z_][A-Za-z0-9_]*)?)\$.*?\$\1\$"  # a dollar-quoted string: $$...$$, $tag$...$tag$
+    r"|(?<![A-Za-z0-9_])[Ee]'(?:[^'\\]|\\.|'')*'"  # an escape string: E'...\'...'
+    r"|(?<![A-Za-z0-9_])(?:[BbXxNn]|[Uu]&)?'(?:[^']|'')*'"  # a string, also B'', X'', N'', U&''
+    r"|(?<![A-Za-z0-9_.$])0[xXoObB][0-9A-Fa-f_]+\b"  # 0x1F, 0o17, 0b101
+    r"|(?<![A-Za-z0-9_.$])(?:\d[\d_]*(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\b",  # 12, 1_000, 1.5, .5, 1e5, 2.5E-3
+    re.DOTALL,
+)
+"""The values a statement's text can hold (PostgreSQL's lexical constants); `$1` placeholders stay as written."""
+_LEFTOVER = re.compile(r"'|\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
+"""A quote or dollar quote left after `_LITERALS` (an unterminated or unusual constant): the shape shows no text."""
 _SPACE = re.compile(r"\s+")
+EMPTY_STATEMENT = "(empty statement)"
+"""The shape of an empty statement: the check psycopg_pool runs on every connection it lends (`execute("")`)."""
 
 
 @dataclass(frozen=True)
@@ -155,6 +172,9 @@ class _Route:
     over: int = 0
     seconds: float = 0.0
     largest: float = 0.0
+    """The longest of the interval the textfile writes next (since the copy behind the file written before)."""
+    recent: float = 0.0
+    """The longest since the textfile job took its last copy (`Timings.snapshot` with `interval`)."""
 
 
 @dataclass
@@ -163,6 +183,7 @@ class _Statement:
     over: int = 0
     seconds: float = 0.0
     largest: float = 0.0
+    recent: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -223,6 +244,7 @@ class Timings:
             found.over += seconds > BUDGET_SECONDS
             found.seconds += seconds
             found.largest = max(found.largest, seconds)
+            found.recent = max(found.recent, seconds)
 
     def statement(self, owner: str, shape: Shape, seconds: float) -> None:
         """Add one statement of the shape under the owner (`OVERFLOW` once `max_statements` pairs are kept)."""
@@ -235,6 +257,7 @@ class Timings:
             found.over += seconds > BUDGET_SECONDS
             found.seconds += seconds
             found.largest = max(found.largest, seconds)
+            found.recent = max(found.recent, seconds)
 
     def failed(self) -> None:
         """Count a failure of the measurement; the first one of the process is logged with its trace."""
@@ -244,22 +267,20 @@ class Timings:
         if first:
             LOG.error("hub.timing failed; the request or statement went on unmeasured", exc_info=True)
 
-    def written(self, taken: Snapshot) -> None:
-        """The figures of `taken` were written: their largest durations start again from 0, so each written maximum is
-        that of the interval since the write before. A maximum that grew after `taken` was copied is kept for the next
-        write, and nothing is reset while no write succeeded (the textfile job calls this only after its write)."""
+    def written(self) -> None:
+        """The copy the textfile job took last (`snapshot` with `interval`) was written: the next written maximum is the
+        longest duration since that copy (`recent`), so a request or statement that ended between the copy and the end
+        of the write is in the next file, whatever its length. The job calls this only after a successful write; after a
+        failed one the maximum keeps everything since the last successful write, the larger of both."""
         with self._lock:
-            for item in taken.routes:
-                found = self._routes.get((item.method, item.route, item.kind))
-                if found is not None and found.largest <= item.largest:
-                    found.largest = 0.0
-            for each in taken.statements:
-                kept = self._statements.get((each.owner, each.shape))
-                if kept is not None and kept.largest <= each.largest:
-                    kept.largest = 0.0
+            for found in self._routes.values():
+                found.largest = found.recent
+            for kept in self._statements.values():
+                kept.largest = kept.recent
 
-    def snapshot(self) -> Snapshot:
-        """An immutable copy of the figures."""
+    def snapshot(self, *, interval: bool = False) -> Snapshot:
+        """An immutable copy of the figures; with `interval` (the textfile job, before it writes) the longest duration
+        since this copy starts anew (`recent`, see `written`)."""
         with self._lock:
             routes = tuple(
                 RouteFigures(
@@ -278,6 +299,11 @@ class Timings:
                 StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest)
                 for (owner, shape), found in sorted(self._statements.items(), key=_statement_order)
             )
+            if interval:
+                for item in self._routes.values():
+                    item.recent = 0.0
+                for each in self._statements.values():
+                    each.recent = 0.0
             return Snapshot(routes, statements, self.failures)
 
 
@@ -503,24 +529,61 @@ def shape_of(query: object) -> Shape:
     found = _SHAPES.get(text)
     if found is not None:
         return found
-    folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip()
-    shape = Shape(hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest(), folded[:SQL_SHOWN])
+    folded = _SPACE.sub(" ", _LITERALS.sub("?", text)).strip() or EMPTY_STATEMENT
+    digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
+    # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
+    shape = Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
     with _SHAPES_LOCK:
         if len(_SHAPES) < MAX_SHAPES:
             _SHAPES[text] = shape
     return shape
 
 
-_COMMAND_WORD = re.compile(r"[A-Za-z]+")
+COMMANDS = (
+    ("COMMIT PREPARED", "COMMIT PREPARED"),
+    ("ROLLBACK PREPARED", "ROLLBACK PREPARED"),
+    ("ROLLBACK TO", "ROLLBACK TO SAVEPOINT"),
+    ("PREPARE TRANSACTION", "PREPARE TRANSACTION"),
+    ("BEGIN", "BEGIN"),
+    ("COMMIT", "COMMIT"),
+    ("ROLLBACK", "ROLLBACK"),
+    ("SAVEPOINT", "SAVEPOINT"),
+    ("RELEASE", "RELEASE"),
+    ("DEALLOCATE", "DEALLOCATE"),
+    ("FETCH", "FETCH"),
+    ("MOVE", "MOVE"),
+    ("CLOSE", "CLOSE"),
+    ("SELECT 1 FROM PG_CATALOG.PG_CURSORS", "SELECT PG_CURSORS"),
+)
+"""Every command psycopg sends through `Connection._exec_command` (`TimedConnection`), as its source shows in both
+releases at the ends of the range `pyproject.toml` admits (psycopg 3.2.0 and 3.3.10, psycopg_pool 3.2.0 and 3.3.4,
+which sends none): text prefix -> the fixed name it is counted under, the first match wins.
+
+- `BEGIN ...` (`_connection_base._start_query`, `tpc_begin`, `transaction.Transaction` entering), `COMMIT` and
+  `ROLLBACK` (`commit`, `rollback`, a transaction block's end), `SAVEPOINT <name>`, `RELEASE <name>` and
+  `ROLLBACK TO <name>` (a nested block);
+- `PREPARE TRANSACTION <xid>`, `COMMIT PREPARED <xid>`, `ROLLBACK PREPARED <xid>` (two-phase commit);
+- `DEALLOCATE <name>` and `DEALLOCATE ALL` (the prepared-statement cache);
+- `FETCH FORWARD <n> FROM <name>`, `MOVE [ABSOLUTE] <n> FROM <name>`, `CLOSE <name>` and the check `SELECT 1 FROM
+  pg_catalog.pg_cursors WHERE name = <name>` before closing a cursor psycopg did not declare (a server-side cursor,
+  `_server_cursor_base`; its `DECLARE` is sent by the cursor itself and passes no hook).
+
+A name, a number or an xid after the prefix never reaches a label; any other text counts as `OTHER_COMMAND`."""
+OTHER_COMMAND = "OTHER COMMAND"
+_COMMAND_SHAPES = {
+    name: Shape(hashlib.blake2b(name.encode("ascii"), digest_size=6).hexdigest(), name)
+    for name in (*dict.fromkeys(name for _, name in COMMANDS), OTHER_COMMAND)
+}
 
 
 def command_shape(command: object) -> Shape:
-    """The shape of a command the connection sends itself (`TimedConnection`): its first keyword alone - `BEGIN`,
-    `COMMIT`, `ROLLBACK` (also `ROLLBACK TO SAVEPOINT`), `SAVEPOINT`, `RELEASE`, or another keyword of psycopg such as
-    `DEALLOCATE` - never the savepoint or statement name that follows it, so the labels stay bounded."""
-    found = _COMMAND_WORD.search(query_text(command))
-    word = found.group(0).upper() if found is not None else "?"
-    return Shape(hashlib.blake2b(word.encode("ascii"), digest_size=6).hexdigest(), word)
+    """The shape of a command the connection sends itself (`TimedConnection`): the fixed name of its prefix in
+    `COMMANDS`, else `OTHER_COMMAND` - never the savepoint, cursor, statement or transaction name that follows it."""
+    text = _SPACE.sub(" ", query_text(command)).strip().upper()
+    for prefix, name in COMMANDS:
+        if text == prefix or text.startswith(prefix + " "):
+            return _COMMAND_SHAPES[name]
+    return _COMMAND_SHAPES[OTHER_COMMAND]
 
 
 def statement_done(query: Any, seconds: float, *, command: bool = False) -> None:
@@ -588,11 +651,12 @@ def _inside(connection: psycopg.Connection[Any]) -> Iterator[None]:
 
 
 class TimedConnection(psycopg.Connection[Any]):
-    """The connection class of the hub's pool (`agent_hub.db.pool.open_pool`): times the commands psycopg sends on the
-    connection itself, outside every cursor - `COMMIT` and `ROLLBACK` (`commit`, `rollback`, the end of a
-    `with connection` block, which `pool.connection()` uses), `BEGIN`, `SAVEPOINT`, `RELEASE` and `ROLLBACK TO
-    SAVEPOINT` of a `transaction()` block, and the rarer internal ones (`DEALLOCATE`). A `COMMIT` waits for the WAL
-    flush and runs the deferred constraints, so it can take long.
+    """The connection class of the hub's pool (`agent_hub.db.pool.open_pool`): times every command psycopg sends on
+    the connection itself, outside a client-side cursor (the complete list is `COMMANDS`) - `COMMIT` and `ROLLBACK`
+    (`commit`, `rollback`, the end of a `with connection` block, which `pool.connection()` uses), `BEGIN`, `SAVEPOINT`,
+    `RELEASE` and `ROLLBACK TO SAVEPOINT` of a `transaction()` block, the `FETCH`, `MOVE` and `CLOSE` of a server-side
+    cursor, two-phase commit and `DEALLOCATE`. A `COMMIT` waits for the WAL flush and runs the deferred constraints, so
+    it can take long.
 
     All of them go through the one generator `_exec_command` (psycopg 3.2 and 3.3, the versions `pyproject.toml`
     admits: `psycopg>=3.2`), a private hook: no public method covers the commands of a transaction block.
@@ -647,7 +711,7 @@ def prom_lines(found: Snapshot) -> list[str]:
             f" {i.over}"
             for i in found.routes
         ),
-        "# HELP agent_hub_request_duration_seconds_max Longest hub request by route since the file was written before.",
+        "# HELP agent_hub_request_duration_seconds_max Longest hub request by route since the copy of the file before.",
         "# TYPE agent_hub_request_duration_seconds_max gauge",
         *(
             f'agent_hub_request_duration_seconds_max{{method="{i.method}",route="{label(i.route)}",kind="{i.kind}"}}'
@@ -666,7 +730,7 @@ def prom_lines(found: Snapshot) -> list[str]:
         "# HELP agent_hub_statements_over_budget_total Those statements that took longer than 100 ms.",
         "# TYPE agent_hub_statements_over_budget_total counter",
         *(f"agent_hub_statements_over_budget_total{{{named}}} {i.over}" for named, i in statements),
-        "# HELP agent_hub_statement_duration_seconds_max Longest such statement since the file was written before.",
+        "# HELP agent_hub_statement_duration_seconds_max Longest such statement since the copy of the file before.",
         "# TYPE agent_hub_statement_duration_seconds_max gauge",
         *(f"agent_hub_statement_duration_seconds_max{{{named}}} {_seconds(i.largest)}" for named, i in statements),
         "# HELP agent_hub_statement_info The start of a statement shape's text (values replaced by ?).",

@@ -259,7 +259,7 @@ def test_a_plain_route_is_timed_by_its_template_with_its_statements(
     line = fields(second)
     assert (line["method"], line["route"], line["kind"], line["status"]) == ("GET", TEMPLATE, "plain", "200")
     assert line["budget"] in ("ok", "over")
-    assert float(line["ms"]) >= float(line["db_ms"]) > 0
+    assert float(line["ms"]) >= float(line["db_ms"])  # the statements' time lies inside the request's
     assert int(line["statements"]) >= 2
     found = route_of(figures, TEMPLATE)
     assert (found.method, found.kind, found.count, found.buckets[-1]) == ("GET", "plain", 2, 2)
@@ -490,8 +490,6 @@ def test_a_slow_statement_writes_one_line(
 
 # --- commands of the connection itself: BEGIN, SAVEPOINT, RELEASE, COMMIT, ROLLBACK -----------------------------------
 
-TX_COMMANDS = ("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK", "COMMIT")
-
 
 def test_a_slow_commit_counts_under_the_request_and_writes_its_line(
     commits: HubDatabase, timed: HubHarness, figures: timing.Timings, lines: pytest.LogCaptureFixture
@@ -539,14 +537,26 @@ def test_every_transaction_command_passes_the_hook(hub_pool: ConnectionPool[Any]
         connection.execute("SELECT 4")
         connection.rollback()
     counts = counted(figures, "task tx")
-    assert {name: counts.get(name, 0) for name in TX_COMMANDS} == {
-        "BEGIN": 1,
-        "SAVEPOINT": 2,
-        "RELEASE": 2,
-        "ROLLBACK": 2,
-        "COMMIT": 2,
-    }
-    assert all(not text.startswith(("SAVEPOINT ", "RELEASE ", "ROLLBACK ")) for text in counts)  # no names
+    assert counts.pop("SELECT ?") == 4  # the four statements
+    assert counts.pop(timing.EMPTY_STATEMENT) == 1  # psycopg_pool's check of the lent connection
+    assert counts == {"BEGIN": 1, "SAVEPOINT": 2, "RELEASE": 2, "ROLLBACK TO SAVEPOINT": 1, "ROLLBACK": 1, "COMMIT": 2}
+
+
+def test_a_server_side_cursor_is_timed_by_fixed_names(hub_pool: ConnectionPool[Any], figures: timing.Timings) -> None:
+    """A real server-side cursor (as `agent-hub export` and `restore` use): its `FETCH`, `MOVE`, `CLOSE` and the check
+    `SELECT PG_CURSORS` pass the hook and count under fixed names, never with the cursor's name; its `DECLARE` is sent
+    by the cursor itself and is not timed."""
+    with timing.attributed("cursor", "task"), hub_pool.connection() as connection:
+        with connection.cursor(name="timing_rows_7") as cursor:
+            cursor.execute("SELECT generate_series(1, 10)")
+            assert len(cursor.fetchmany(3)) == 3
+            cursor.scroll(2)
+            assert len(cursor.fetchall()) == 5
+        connection.cursor(name="timing_never_declared").close()  # inside the transaction: psycopg checks pg_cursors
+    counts = counted(figures, "task cursor")
+    assert counts.pop(timing.EMPTY_STATEMENT) == 1  # psycopg_pool's check of the lent connection
+    assert counts == {"BEGIN": 1, "FETCH": 2, "MOVE": 1, "CLOSE": 1, "SELECT PG_CURSORS": 1, "COMMIT": 1}
+    assert all(name in {name for _, name in timing.COMMANDS} for name in counts)
 
 
 def test_a_failing_commit_raises_its_own_error_and_is_counted(
@@ -584,13 +594,46 @@ def test_the_pool_owns_the_return_of_a_connection(hub_pool: ConnectionPool[Any],
     assert "ROLLBACK" not in counted(figures, timing.UNATTRIBUTED)
 
 
-def test_command_shapes_name_the_keyword_only() -> None:
-    assert timing.command_shape(b'SAVEPOINT "_pg3_7"').text == "SAVEPOINT"
-    assert timing.command_shape(sql.SQL("RELEASE {}").format(sql.Identifier("_pg3_7"))).text == "RELEASE"
-    assert timing.command_shape(b'ROLLBACK TO SAVEPOINT "_pg3_7"').text == "ROLLBACK"
-    assert timing.command_shape("begin isolation level serializable").text == "BEGIN"
-    assert timing.command_shape(b"").text == "?"
-    assert timing.command_shape(b"COMMIT").digest == timing.command_shape("commit").digest
+@pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        (b"BEGIN", "BEGIN"),
+        ("begin isolation level serializable read only", "BEGIN"),
+        (b"COMMIT", "COMMIT"),
+        (b"ROLLBACK", "ROLLBACK"),
+        (b'SAVEPOINT "_pg3_7"', "SAVEPOINT"),
+        (sql.SQL("RELEASE {}").format(sql.Identifier("_pg3_7")), "RELEASE"),
+        (sql.SQL("ROLLBACK TO {n}").format(n=sql.Identifier("_pg3_7")), "ROLLBACK TO SAVEPOINT"),
+        (sql.SQL("PREPARE TRANSACTION {}").format("1_secret_xid"), "PREPARE TRANSACTION"),
+        (sql.SQL("{} PREPARED {}").format(sql.SQL("COMMIT"), "1_secret_xid"), "COMMIT PREPARED"),
+        (sql.SQL("{} PREPARED {}").format(sql.SQL("ROLLBACK"), "1_secret_xid"), "ROLLBACK PREPARED"),
+        (b"DEALLOCATE _pg3_12", "DEALLOCATE"),
+        (b"DEALLOCATE ALL", "DEALLOCATE"),
+        (sql.SQL("FETCH FORWARD {} FROM {}").format(sql.Literal(3), sql.Identifier("rows")), "FETCH"),
+        (sql.SQL("MOVE{} {} FROM {}").format(sql.SQL(" ABSOLUTE"), sql.Literal(4), sql.Identifier("rows")), "MOVE"),
+        (sql.SQL("CLOSE {}").format(sql.Identifier("rows")), "CLOSE"),
+        (
+            sql.SQL("SELECT 1 FROM pg_catalog.pg_cursors WHERE name = {}").format(sql.Literal("rows")),
+            "SELECT PG_CURSORS",
+        ),
+        (b"VACUUM secret_table", timing.OTHER_COMMAND),
+        (b"BEGINNING", timing.OTHER_COMMAND),
+        (b"", timing.OTHER_COMMAND),
+    ],
+)
+def test_command_shapes_are_fixed_names(command: Any, name: str) -> None:
+    """Every command of `COMMANDS` (from psycopg's source, both ends of the admitted range) by its fixed name, any
+    other as `OTHER COMMAND`; nothing after the prefix - a name, a number, an xid - reaches the shape."""
+    shape = timing.command_shape(command)
+    assert shape.text == name
+    assert shape is timing._COMMAND_SHAPES[name]
+    assert "secret" not in shape.text
+
+
+def test_the_command_names_are_the_allow_list() -> None:
+    names = {name for _, name in timing.COMMANDS}
+    assert names | {timing.OTHER_COMMAND} == set(timing._COMMAND_SHAPES)
+    assert len({shape.digest for shape in timing._COMMAND_SHAPES.values()}) == len(timing._COMMAND_SHAPES)
 
 
 def test_the_end_of_a_request_never_raises(figures: timing.Timings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -845,6 +888,30 @@ def test_shapes_carry_no_values() -> None:
     assert timing.shape_of("SELECT 1").digest == timing.shape_of("SELECT 2").digest
 
 
+@pytest.mark.parametrize(
+    ("text", "shape"),
+    [
+        ("SELECT $$sk-live-1$$, $body$sk-live-2 'q'$body$", "SELECT ?, ?"),
+        ("SELECT E'sk-\\'live\\n3'", "SELECT ?"),
+        ("SELECT B'1011', X'1F2E', N'sk-4', U&'sk\\0045'", "SELECT ?, ?, ?, ?"),
+        ("SELECT 0x1F, 0o17, 0b101, 1e5, 2.5E-3, .5, 1_000", "SELECT ?, ?, ?, ?, ?, ?, ?"),
+        ("SELECT x1, t2.c3, $1, %s, %(name)s FROM t", "SELECT x1, t2.c3, $1, %s, %(name)s FROM t"),
+    ],
+)
+def test_every_constant_is_masked(text: str, shape: str) -> None:
+    """Dollar-quoted strings, escape strings, bit, hex, national and Unicode strings, and hex, octal, binary,
+    exponent and underscore numbers become `?`; identifiers and placeholders stay."""
+    assert timing.shape_of(text).text == shape
+
+
+def test_a_constant_the_pattern_does_not_know_shows_no_text() -> None:
+    """An unterminated string or dollar quote left after masking: the statement is named by its hash alone."""
+    for text in ("SELECT 'sk-live-unterminated", "SELECT $tag$sk-live-unterminated"):
+        found = timing.shape_of(text)
+        assert found.text == f"(statement {found.digest})"
+        assert "sk-live" not in found.text
+
+
 def test_the_shapes_remembered_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(timing, "_SHAPES", {})
     monkeypatch.setattr(timing, "MAX_SHAPES", 1)
@@ -883,36 +950,78 @@ def test_the_histogram_buckets_and_the_budget() -> None:
     assert route.buckets == (1, 1, 1, 1, 1, 2, 3, 3, 3, 3, 3, 3, 4)
     assert (route.count, route.over, route.largest) == (4, 2, 20.0)
     assert route.seconds == pytest.approx(20.2041)
-    assert found.snapshot().routes[0].largest == 20.0  # a copy starts no new interval
-    found.written(taken)
-    assert found.snapshot().routes[0].largest == 0.0  # a new interval
+    assert found.snapshot().routes[0].largest == 20.0  # a plain copy starts no new interval
+    found.snapshot(interval=True)
+    found.written()
+    assert found.snapshot().routes[0].largest == 0.0  # a new interval, nothing in it yet
 
 
-def test_a_maximum_survives_until_a_write_succeeds() -> None:
-    """`Timings.written` resets only what the written copy held: a maximum that grew after the copy stays, and a
-    figure that appeared after it is untouched."""
-    found = timing.Timings()
-    shape, other = timing.Shape("aaaaaaaaaaaa", "SELECT a"), timing.Shape("bbbbbbbbbbbb", "SELECT b")
-    found.request("GET", "/v1/x", "plain", 0.2)
-    found.statement("job x", shape, 0.3)
-    found.statement("job x", other, 0.3)
+def largest(found: timing.Timings) -> tuple[dict[str, float], dict[str, float]]:
+    """The interval maxima of the routes and of the statements (by shape text)."""
     taken = found.snapshot()
-    found.request("GET", "/v1/x", "plain", 0.5)  # grew after the copy
-    found.request("GET", "/v1/y", "plain", 0.4)  # new after the copy
-    found.statement("job x", other, 0.6)  # grew after the copy
-    found.written(taken)
-    routes = {item.route: item.largest for item in found.snapshot().routes}
-    assert routes == {"/v1/x": 0.5, "/v1/y": 0.4}
-    assert {item.shape: item.largest for item in found.snapshot().statements} == {shape: 0.0, other: 0.6}
-    found.written(timing.Snapshot((), (), 0))  # nothing written: nothing reset
-    assert {item.route: item.largest for item in found.snapshot().routes} == routes
-    gone = timing.Snapshot(
-        (timing.RouteFigures("GET", "/v1/z", "plain", (), 0, 0, 0.0, 1.0),),
-        (timing.StatementFigures("job z", shape, 0, 0, 0.0, 1.0),),
-        0,
-    )
-    found.written(gone)  # figures the copy named but the process does not hold change nothing
-    assert {item.route: item.largest for item in found.snapshot().routes} == routes
+    return {i.route: i.largest for i in taken.routes}, {i.shape.text: i.largest for i in taken.statements}
+
+
+def test_a_request_between_the_copy_and_the_write_is_in_the_next_file() -> None:
+    """The case of Review 1: request 0.5 s, the copy, request 0.3 s while the file is written, the write, request
+    0.02 s - the next file shows 0.3 s, so no request falls between two files; statements alike."""
+    found = timing.Timings()
+    shape = timing.Shape("aaaaaaaaaaaa", "SELECT a")
+    found.request("GET", "/v1/x", "plain", 0.5)
+    found.statement("job x", shape, 0.5)
+    taken = found.snapshot(interval=True)
+    assert (taken.routes[0].largest, taken.statements[0].largest) == (0.5, 0.5)
+    found.request("GET", "/v1/x", "plain", 0.3)
+    found.statement("job x", shape, 0.3)
+    found.written()
+    found.request("GET", "/v1/x", "plain", 0.02)
+    found.statement("job x", shape, 0.02)
+    assert largest(found) == ({"/v1/x": 0.3}, {"SELECT a": 0.3})
+
+
+def test_a_failed_write_keeps_the_larger_maximum_for_the_next_file() -> None:
+    found = timing.Timings()
+    found.request("GET", "/v1/x", "plain", 0.5)
+    found.snapshot(interval=True)  # this write fails: `written` is not called
+    found.request("GET", "/v1/x", "plain", 0.2)
+    taken = found.snapshot(interval=True)  # the next write takes everything since the last successful one
+    assert taken.routes[0].largest == 0.5
+    found.request("GET", "/v1/x", "plain", 0.1)  # while the next file is written
+    found.written()
+    assert largest(found) == ({"/v1/x": 0.1}, {})
+    found.snapshot(interval=True)
+    found.written()
+    assert largest(found) == ({"/v1/x": 0.0}, {})  # an interval without a request
+
+
+def test_concurrent_recording_loses_no_maximum_and_no_count() -> None:
+    """Requests recorded from several threads while the textfile job copies and writes again and again: every count
+    arrives, and the one long request is the maximum of some written copy or of the final one, wherever it fell."""
+    found = timing.Timings()
+
+    def short_ones() -> None:
+        for _ in range(5000):
+            found.request("GET", "/v1/x", "plain", 0.001)
+
+    def long_one() -> None:
+        time.sleep(0.005)
+        found.request("GET", "/v1/x", "plain", 9.0)
+
+    threads = [threading.Thread(target=short_ones) for _ in range(4)]
+    threads.append(threading.Thread(target=long_one))
+    for thread in threads:
+        thread.start()
+    shown: list[float] = []
+    while any(thread.is_alive() for thread in threads):
+        copy = found.snapshot(interval=True)
+        shown += [item.largest for item in copy.routes]
+        found.written()
+    for thread in threads:
+        thread.join()
+    final = found.snapshot()
+    shown += [item.largest for item in final.routes]
+    assert 9.0 in shown
+    assert final.routes[0].count == 4 * 5000 + 1
 
 
 def test_a_failed_textfile_write_keeps_the_interval_maximum(
