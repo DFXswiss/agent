@@ -310,6 +310,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
   new version of the record.
+  A `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   The `402` of a per-device DFX key limits it for 120 s, again at each further `402`:
   that is the whole rule of ADR-081 §2 for the time until 00:00 UTC while the issuer's room of the day is used up
   (the limit of the key is not raised until then, so each further `402` marks it again), and with step 4 only the

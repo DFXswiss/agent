@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -87,11 +88,23 @@ async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tupl
 
 async def rule_at(client: GitHubClient, repo: str, ref: str | None) -> text_rules.Rule:
     """The repository's rule at `ref` (None: the default branch), else the team rule."""
+    return (await rule_with_digest(client, repo, ref))[0]
+
+
+NO_FILE = "none"
+"""The digest of a base without a `CONTRIBUTING.md` (`rule_with_digest`)."""
+
+
+async def rule_with_digest(client: GitHubClient, repo: str, ref: str | None) -> tuple[text_rules.Rule, str]:
+    """`rule_at` and a digest of what it was read from (the file's path and text, `NO_FILE` without one): equal
+    digests mean the same rule, so the watch judges a kept text again only when the rule's content changed."""
     found = await contributing(client, repo, ref)
     if found is None:
-        return text_rules.TEAM
+        return text_rules.TEAM, NO_FILE
     text, path = found
-    return text_rules.repo_rule(text, f"{path} of {repo} at {ref or 'the default branch'}") or text_rules.TEAM
+    digest = hashlib.sha256(f"{path}\n{text}".encode()).hexdigest()
+    rule = text_rules.repo_rule(text, f"{path} of {repo} at {ref or 'the default branch'}") or text_rules.TEAM
+    return rule, digest
 
 
 def _part(pull: Mapping[str, Any], key: str) -> Mapping[str, Any]:
@@ -144,11 +157,15 @@ async def compared(client: GitHubClient, repo: str, base: str, head: str) -> boo
     return readme_only.github_is_markdown_only(entries, truncated=len(entries) >= COMPARE_FILES)
 
 
-async def facts_of(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> Facts:
+async def facts_of(
+    client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any], *, rule: text_rules.Rule | None = None
+) -> Facts:
     """The facts of an existing pull request (`GET /pulls/{n}` as `pull`); the changed files only when the rule
-    requires sections (a `GitHubError` when anything does not read)."""
-    base = _part(pull, "base").get("ref")
-    rule = await rule_at(client, repo, base if isinstance(base, str) and base else None)
+    requires sections (a `GitHubError` when anything does not read). `rule`: the rule of its base, read already (the
+    watch reads it once per base, `watch._rule_of`); read here otherwise."""
+    if rule is None:
+        base = _part(pull, "base").get("ref")
+        rule = await rule_at(client, repo, base if isinstance(base, str) and base else None)
     release = release_of(pull, repo)
     docs = False
     if rule.sections and not release:

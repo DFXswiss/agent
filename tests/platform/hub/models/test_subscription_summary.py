@@ -348,6 +348,23 @@ def test_an_unreadable_token_file_asks_the_operator_in_the_decision_tile(keys: K
     assert requests() == 1
 
 
+def test_a_variant_asked_for_is_the_one_of_both_and_the_other_is_null(keys: Keys) -> None:
+    """SUB-VARIANT: `variant` computes one variant of the switch "Fable", the same as in the answer with both; any other
+    value is refused."""
+    writer = keys.bill.meter.scene.writer
+    query = _scene(keys)
+    both = _summary(writer, **query).json()
+    general = _summary(writer, **query, variant="general").json()
+    fable = _summary(writer, **query, variant="fable").json()
+    assert general == {"at": both["at"], "general": both["general"], "fable": None}
+    assert fable == {"at": both["at"], "general": None, "fable": both["fable"]}
+    refused = writer.browser.get(
+        "/v1/me/subscriptions/summary", params={"variant": "both"}, extensions={"contract": False}
+    )
+    assert refused.status_code == 400
+    assert refused.json()["error"] == "request_invalid"
+
+
 def test_the_summary_is_the_callers_own_and_needs_the_role_for_token_files(keys: Keys) -> None:
     meter = keys.bill.meter
     writer = meter.scene.writer

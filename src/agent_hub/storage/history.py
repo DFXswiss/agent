@@ -9,13 +9,10 @@ No API and no reader reads a keep table: a removed passkey, credential, agent or
   `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per
   update that changed a watched column (only the changed watched columns, never a secret). `Kept` gives the trigger's
   arguments.
-- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the metadata of the checkpoints, logs and
-  attachments. Every deleted row moves to its typed twin `hub.<table>_removed` (same columns and types, `removed_seq`,
-  `removed_at`): what existed, never its content.
-- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason. Class `deleted`
-  holds the bulk tables whose retention deletes again since the owner's decision of 2026-12-14 (KONZEPT E-66,
-  amendment of 2026-12-14; ADR-111 addendum 2026-12-14): the chunks, receipts, samples, rollups and nonces nothing
-  reads and nothing needs once their retention removed them. Migration `DROPPED_BY` dropped their archives.
+- `ARCHIVED` (pattern A, migration `20261210092541_removed_archives`): the bulk tables. Every deleted row moves to its
+  typed twin `hub.<table>_removed` (same columns and types, `removed_seq`, `removed_at`). The retention jobs stay as
+  they are and are moves now: a live table stays small for its readers, nothing is lost.
+- `EXEMPT`: tables the hub deletes or overwrites without a copy, each with its class and the reason.
 
 Every table of the schema `hub` is in exactly one of these three, or append-only (`hub.refuse_change()`); the
 catalog test (`tests/platform/hub/storage/test_history.py`) compares them with the migrated schema and the triggers,
@@ -449,6 +446,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 ),
             ),
         ),
+        # Mac bookings (ADR-1106, 20261214091252_mac_booking): a request extends the end, the start moves the minimum
+        # period, a member's end overwrites the end (macbooking/store.py)
+        "mac_booking": (Kept(WG, ("id",), watched=("state", "minimum_until", "ends_at", "ended_at", "ended_by")),),
         "milestone_pr": (Kept(WG, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_task": (Kept(TASK, ("id",), watched=("ended_at", "ended_by")),),
         "milestone_item": (Kept(ORG, ("id",), watched=("position", "done_at", "done_by", "ended_at", "ended_by")),),
@@ -491,79 +491,33 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
 )
 """Pattern H: table -> its triggers of `hub.keep_row()` (module docstring)."""
 
-ARCHIVED: tuple[str, ...] = ("context_object", "attachment_object")
-"""Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring): the metadata of what existed
-(IDs, owner, state, sizes, digest, times), no content, small."""
-
-DROPPED_BY = "20261214104832_drop_unneeded_archives"
-"""The migration that dropped the archives of the tables of class `deleted` (owner's decision of 2026-12-14)."""
-
-DELETED: tuple[str, ...] = (
+ARCHIVED: tuple[str, ...] = (
+    "context_object",
     "context_chunk",
+    "attachment_object",
     "attachment_chunk",
     "outbox_receipt",
     "metric_sample",
     "metric_rollup",
     "request_nonce",
 )
-"""The tables whose archives `DROPPED_BY` dropped: their retention deletes without a copy (class `deleted`)."""
+"""Pattern A: tables whose deleted rows move to `hub.<table>_removed` (module docstring)."""
+
+ARCHIVES_RESTORED_BY = "20261214151831_restore_archives"
+"""The migration that creates the six archives again wherever `20261214104832_drop_unneeded_archives` (#1133) dropped
+them (DEV, STG, and production unless the operator step of ADR-111 addendum 2026-12-14 kept the drop from running
+there); on a database that kept them it changes nothing."""
 
 KEEP_TABLES: tuple[str, ...] = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """The append-only keep tables themselves."""
 
-CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept", "deleted")
+CLASSES = ("3a", "3b", "3c", "E-46", "projection", "seeded", "cursor", "additive", "kept")
 """Why a table needs no copy: `3a` a secret, `3b` a privacy promise, `3c` derived at runtime (the reason says where
 the information is), `E-46` screen content, `projection` rebuilt from an append-only log, `seeded` a migration seeds
-it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row, `deleted`
-deleted by the owner's decision of 2026-12-14 (KONZEPT E-66, amendment of 2026-12-14): what the retention removes
-is read by nothing; for `context_chunk`, `outbox_receipt` and `metric_sample` the reason names what else goes, and
-whether it goes is open (ADR-111 addendum 2026-12-14)."""
-
-_OWNER_DECISION = "deleted by the owner's decision of 2026-12-14 (KONZEPT E-66 amendment, ADR-111 addendum 2026-12-14)"
+it, `cursor` a position, `additive` an update only adds, `kept` the hub never deletes or overwrites the row."""
 
 EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
-        "context_chunk": (
-            "deleted",
-            f"{_OWNER_DECISION}: the sealed chunks of every checkpoint, log or upload the retention removed (one"
-            " checkpoint per task at the commit of its successor, closed tasks after AGENT_HUB_CONTEXT_CLOSED_DAYS 30,"
-            " uploads without a chunk for 6 h), not only those a newer checkpoint of the same session supersedes: also"
-            " the last checkpoint of a session (a closed task after 30 days, a session replaced by another, a refused"
-            " or expired upload), the only full copy of that session's transcript with its tool results; no session"
-            " restores from a removed checkpoint (context_missing), and context_object_removed keeps what existed;"
-            " whether this class goes is open (ADR-111 addendum 2026-12-14)",
-        ),
-        "attachment_chunk": (
-            "deleted",
-            f"{_OWNER_DECISION}: the sealed chunks of an upload without a chunk for 6 h (attachments.expire); a removed"
-            " attachment stays unavailable, attachment_object_removed keeps what existed",
-        ),
-        "outbox_receipt": (
-            "deleted",
-            f"{_OWNER_DECISION}: a receipt 1 h below its device's position (outbox.prune_receipts); the resend check"
-            " reads only the live table; a receipt holds the hub's acknowledgment of an item (device, seq, kind, hash,"
-            " status, time), never the item; for dfx_key_state a repeated announcement only moves"
-            " dfx_issuer.announced_at, a bump column, so the receipt was the only record of the repeated"
-            " announcements (joining and leaving stay in row_history); whether this class goes is open (ADR-111"
-            " addendum 2026-12-14)",
-        ),
-        "metric_sample": (
-            "deleted",
-            f"{_OWNER_DECISION}: a raw sample older than 7 h (monitoring rollup pass); most are summed up in their"
-            " 5-minute rollup and, for a session or work VM, in metric_total before they go, but the samples of a"
-            " work VM that did not run (rollup.RAN) and a late sample of a bucket past the raw retention reach no"
-            " rollup and are deleted without a trace; whether this class goes is open (ADR-111 addendum 2026-12-14)",
-        ),
-        "metric_rollup": (
-            "deleted",
-            f"{_OWNER_DECISION}: a 5-minute rollup older than 90 days (monitoring rollup pass); the charts read"
-            " only the live table, the totals of a task are in metric_total (folded once per bucket, ADR-477)",
-        ),
-        "request_nonce": (
-            "deleted",
-            f"{_OWNER_DECISION}: a request nonce outside the replay window of 600 s (request_nonce.purge and every"
-            " insert); the replay check reads only the live table",
-        ),
         "push_key": ("3a", "the hub's private push key (ADR-456)"),
         "community_message": (
             "3b",
@@ -785,6 +739,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted; a request moves forward once per state (waiting, taken, answered or failed): taken_at,"
             " agent_id, outcome, sealed and finished_at are set once each, every step is also in the audit"
             " (host.use; 20261212012623_host_bridge, hostbridge/service.py)",
+        ),
+        "mac_booking_holder": (
+            "kept",
+            "never deleted; a holder row is ended once (unassigned_at, reason and the releasing operation set"
+            " together), a new holder adds a row (20261214091252_mac_booking, macbooking/store.py)",
         ),
         "access_decision": (
             "kept",

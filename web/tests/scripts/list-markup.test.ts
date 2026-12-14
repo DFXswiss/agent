@@ -123,6 +123,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the first tasks of other workgroups that worked on one pull request (at most OTHERS_SHOWN, 10; the rest is one ' +
       'counted line), only on request',
   },
+  'src/ui/pulls/Person.tsx': {
+    count: 1,
+    reason:
+      'native <option>s of the responsible person of one pull-request link: the members of the org (its membership, ' +
+      'complete by design like the person of a task in TicketForm; PR-AGE-RESPONSIBLE)',
+  },
   'src/ui/pulls/PullRow.tsx': {
     count: 3,
     reason:
@@ -650,6 +656,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/wg-settings/AgentDefaultSection.tsx': {
     count: 1,
     reason: 'native <option>s of the models of one provider family (the hub lists at most 256, ADR-641, ADR-1027)',
+  },
+  'src/ui/screens/wg-settings/MacBookingSection.tsx': {
+    count: 2,
+    reason:
+      'native <option>s of the live sessions of the workgroup that can take the Mac, to book it and to give it to ' +
+      'another one (the hub lists at most 200, workgroup-mac-booking.response, ADR-1106)',
   },
   'src/ui/screens/repos/ManageScreen.tsx': {
     count: 1,

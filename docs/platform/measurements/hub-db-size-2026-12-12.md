@@ -10,6 +10,10 @@ The owner decided on 2026-12-14: the six archives of rows nothing reads are drop
 #1133 (`5f0a51b0a`) recorded the decision and added the migration `20261214104832_drop_unneeded_archives` ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
 The archives are dropped on develop since #1133 (merged 2026-12-14); in production from the release that carries it (the release pull request #1152, staging to main, was still a draft on 2026-12-14).
 Merged since: #1128 (decision d), #1144 (follow-up of #1135), #1046 (no workspace or log objects at the hub) and #1133; #1129 (decision a) is closed as superseded.
+**Superseded on 2026-12-14 (later the same day):** the owner chose decision B, a narrower cleanup instead of the full drop of #1133 („der hub speichert alles was der hub bekommt, nicht was local passiert“, „diese Dinge löschen“).
+The drop is not retired: migration `20261214104832_drop_unneeded_archives` stays as merged and drops the archives wherever it runs, and `20261214151831_restore_archives` creates them again, empty, wherever they are missing ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-14).
+The owner decided that production never runs the full drop: the release that carries #1133 to production must not run without the required operator step ([runbook hub storage](../runbooks/hub-storage.md) §8); without it the full drop would run and about 49 GB of archive rows would be lost.
+The narrower cleanup follows in its own pull request.
 Dates in the notes are those of a decision or a merge, not of the effect in production.
 Sections 2.1, 2.4, 3, 4 and 6 carry notes "Update of 2026-12-14"; sections 1.1, 2.3, 4a and 5 were updated in place.
 The drop deletes three classes beyond the reasons given for it: the chunks of every removed checkpoint, including the last checkpoint of a session, the archived `dfx_key_state` receipts and the raw samples that reach no rollup.

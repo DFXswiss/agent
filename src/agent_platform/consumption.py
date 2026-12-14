@@ -32,7 +32,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from agent_platform import mac, machines, subscriptions, testruns, workvm
+from agent_platform import mac, machines, subscriptions, testruns, weblinks, workvm
 from agent_platform.account import Account, unverified
 from agent_platform.billing import number
 from agent_platform.commands import Context, Tree
@@ -138,7 +138,7 @@ def market_prices(account: Account, org: str) -> dict[str, Any]:
 
 
 def _usage(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return task_usage(account, args.task)
+    return weblinks.first(account, args.task, lambda: task_usage(account, args.task))
 
 
 def _prices(account: Account, args: Any, context: Context) -> dict[str, Any]:

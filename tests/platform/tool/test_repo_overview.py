@@ -165,8 +165,10 @@ def test_the_overview_prints_every_repository_from_one_read(tool: Tool, hub: Hub
         "review": "approved",
         "updated_at": NOW,
         "url": "https://github.com/Example-Org/Backend/pull/1",
-        "task": living,
+        # the pull request's task with the link of its page (`agent_platform.weblinks`)
+        "task": {**living, "url": f"{hub.origin}/o/{org}/t/{living['id']}"},
     }
+    assert first["pulls"][1]["task"] is None  # a pull request without a task names none
     # filters of what the hub sent, the asked fields, one repository, a summary, the release pull requests
     code, shown = tool.run("repo", "overview", "--org", org, "--class", "draft", "--fields", "number,author")
     assert shown["repos"][0]["pulls"] == [{"number": 2, "author": "other"}]

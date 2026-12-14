@@ -2,7 +2,7 @@
 // on phones (section 12.1), "No data" for a series without values, and the "Data table" toggle with the accessible
 // table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show it.
 import '../../core/i18n/lazy/monitoring';
-import { lazy, type ReactNode, Suspense, useId, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useId, useState } from 'react';
 import { hasData } from '../../core/monitoring/series';
 import { useI18n } from '../i18n';
 import { ChunkBoundary } from '../lazy/ChunkBoundary';
@@ -11,7 +11,21 @@ import { Sparkline } from './Sparkline';
 import type { ChartProps } from './types';
 import { useWide } from './useWide';
 
-const UPlotChart = lazy(() => import('./UPlotChart'));
+/** Loads the chunk of the uPlot chart: once, shared by `Chart` and a page that asks for it before its data is there
+ *  (`useChartCode`), so the chart's code arrives beside the data instead of after it (06-web.md section 12.2a). */
+export const loadChartCode = () => import('./UPlotChart');
+
+const UPlotChart = lazy(loadChartCode);
+
+/** Starts loading the chart's chunk when a page with a chart opens on a wide screen (a phone draws a sparkline and
+ *  never needs it), beside its data reads (`loadChartCode`); a chunk that fails to load is the chart's matter
+ *  (`ChunkBoundary`), never the page's. */
+export function useChartCode(): void {
+  const wide = useWide();
+  useEffect(() => {
+    if (wide) loadChartCode().catch(() => undefined);
+  }, [wide]);
+}
 
 export function Chart({
   info,

@@ -17,10 +17,21 @@ from agent_hub.http.pipeline import HeadAnswered, contains
 from agent_hub.http.routing import route_spec
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import HubHarness, SignedClient
+from tests.platform.hub.core.test_static_headers import SERVER_TIMING_RE
 from tests.platform.hub.test_read_log_complete import client_for
 
 # Response signatures cover the body, nonce and time of each answer; they differ between any two answers.
 PER_ANSWER = ("agent-",)
+MEASURED = "hub;dur=<measured>"
+
+
+def hub_time_by_form(headers: dict[str, str]) -> dict[str, str]:
+    """`headers` with the hub's own time of the answer (`Server-Timing`, 06-web.md section 12.2a) counted by its form:
+    it is measured per answer, so two answers name different times. A value of the form `hub;dur=<ms>` becomes
+    `MEASURED`; a repeated or other value stays as it is and still differs, and a missing one stays missing."""
+    if SERVER_TIMING_RE.fullmatch(headers.get("server-timing", "")):
+        return {**headers, "server-timing": MEASURED}
+    return headers
 
 
 def get_routes(hub: HubHarness) -> list[tuple[str, Any]]:
@@ -74,7 +85,7 @@ def test_required_by_keeps_what_every_instance_must_hold(schema: dict[str, Any],
 
 def comparable(response: httpx.Response) -> tuple[int, dict[str, str]]:
     headers = {name: value for name, value in response.headers.items() if not name.startswith(PER_ANSWER)}
-    return response.status_code, headers
+    return response.status_code, hub_time_by_form(headers)
 
 
 def client(hub: HubHarness, auth: str) -> SignedClient:

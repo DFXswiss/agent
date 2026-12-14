@@ -18,12 +18,13 @@ The samples of a work VM that did not run (`RAN`) are left out: a bucket with on
 at a time across hub processes), recomputes from the raw rows every bucket touched by a sample received since the
 cursor (minus `LATE_COMMIT_SECONDS` for transactions that committed after a pass read the table), moves the cursor to
 the start of its transaction and prunes raw rows older than 7 h (at most `PRUNE_BATCH` per pass, so a backlog goes in
-short steps) and rollups older than 90 days. A pruned row is deleted without a copy: the charts read only the live
-tables (owner's decision of 2026-12-14, migration `20261214104832_drop_unneeded_archives`). The timelines of jobs
-(`hub.job_memory`, JOB-TIMELINE) are kept as they are: no job prunes them (E-66). Recomputing is idempotent; after an
-outage the pass catches up with everything received meanwhile. A bucket that already has a rollup is only replaced
-while all its raw samples are still kept (bucket start within the raw retention): a late sample of an older bucket
-would otherwise replace the complete rollup by one built from that sample alone.
+short steps) and rollups older than 90 days. A pruned row moves to `hub.metric_sample_removed` or
+`hub.metric_rollup_removed` (rule E-66, migration `20261210092541_removed_archives`): the retention bounds what the
+readers of the live tables load, nothing is lost. The timelines of jobs (`hub.job_memory`, JOB-TIMELINE) are kept as
+they are: no job prunes them (E-66). Recomputing is idempotent; after an outage the pass catches up with everything
+received meanwhile. A bucket that already has a rollup is only replaced while all its raw samples are still kept
+(bucket start within the raw retention): a late sample of an older bucket would otherwise replace the complete rollup
+by one built from that sample alone.
 
 The totals of a task (ADR-477 section 2): in the same transaction the pass folds the rollups of sessions and work VMs
 that became final - buckets that start before the start of the bucket at the raw retention's edge - into
