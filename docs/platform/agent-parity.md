@@ -206,7 +206,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: subscriptions-summary
   - Screen: screens/subscriptions, the one place of the subscriptions (ADR-642): every figure of the page – per category and provider the number of subscriptions, "usable now:
-    x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action, each named (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the full list `/subscriptions/all` (alphabetical, least free, usable again;
+    x of y", "net x% free", the next release, when free again and the subscriptions that do not recover without an action (`free_again`, `not_recovering`), per subscription its figure and windows, the control "Sort by" of the full list `/subscriptions/all` (alphabetical, least free, usable again;
     until ADR-796 "Sorted by") – computed by the hub (`GET /v1/me/subscriptions/summary`, SUB-SUMMARY, ADR-091 §3e)
   - Command: `subscriptions summary --fable --sort`
   - State: done

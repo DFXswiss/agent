@@ -405,10 +405,10 @@ subscriptions of the operator, records measured by the central executor, and end
        ADR-818 §6, or a token file in the state `blocked`: a new login or reading is needed) or not usable without any
        known end that a reset or a release would bring (a limit without an end, a state that names none) – counts at now
        as on the list and is left out of the line just after now (1 ms, so the point at now stays the list's figure).
-       The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count and their keys
-       as the list names them, in its order); a refused record of the caller also asks its owner for a login in its
-       `need` (`provider_refused`, 03-api.md §4.8); the page
+       The hub names them per line with their reason (`held`: `blocked`, `unknown_release`, with a count); the page
        says it in one sentence below the chart, never folded, and the (i) explains it; the agent tool prints it.
+       Each item of `held` also names its subscriptions by their keys, in the order of the list.
+       A refused record of the caller asks its owner for a login in its `need` (`provider_refused`, 03-api.md §4.8).
        So
        the line reaches 100 % (or the value of the subscriptions that recover) and never ends lower unexplained.
        Not
@@ -441,9 +441,10 @@ subscriptions of the operator, records measured by the central executor, and end
      scale.
    - Parity: `agent-platform subscriptions history --preview [--fable]` adds `preview` – per line its points, its
      milestones over the next 7 days (the milestones of the page) and `held`, the subscriptions that do not recover
-     without an action (since 2026-12-12), as the hub gives them (§3e), each by its name; `subscriptions summary` names
-     the milestones of each category and, as `not_recovering` and at the end of its line, those subscriptions per
-     reason, each by its name and, for an own further record the provider refused, with the command that logs it in.
+     without an action (since 2026-12-12), as the hub gives them (§3e); `subscriptions summary` names the milestones of
+     each category and, as `not_recovering` and at the end of its line, those subscriptions per reason.
+     Both name each of those subscriptions by its name, and for the reason `blocked` an own further record that verifies
+     also with the command that logs it in again; from a hub that sends no keys in `held` they name none.
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.
