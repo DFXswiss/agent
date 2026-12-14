@@ -5,7 +5,6 @@
 // the waiting question and approval with their controls, the figures, no pull request, one open pull request, several,
 // merged on develop only, on staging, on main, reverted, an unknown stage with its reason, more than ten, the live
 // reload on the task's frames, a failed re-read, the tab "Details" without the fields the head shows, and German.
-// The Playwright spec `e2e/devices/task-glance.spec.ts` runs it against the hub.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
