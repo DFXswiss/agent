@@ -1,6 +1,8 @@
 // The progress of a task's children (ADR-906 section 2; work package WM-06): the hub's count of the children by category
-// (`children` of the caller's per-reader object, `core/work/reader.ts`), as a bar of the completed and the begun part in
-// the lozenge colours and the words "2 of 5 children completed". Every figure is the hub's; the client counts nothing
+// (`children` of the caller's per-reader object, `core/work/reader.ts`), as a bar of the completed share in the colour
+// of done and the words "2 of 5 children completed" (the begun and open counts are said to a screen reader). The bar
+// fills only with what is completed: a begun share drawn into it made "0 of 1 children completed" look full, that is
+// done. Every figure is the hub's; the client counts nothing
 // (invariant 7). While the reader is not answered, or stale after a frame, the part shows an empty bar marked busy and
 // says it is loading - never the value read before. A task without children shows nothing.
 import { formatNumber } from '../../core/i18n';
@@ -21,10 +23,11 @@ export function ProgressBar({ counts, testId }: { readonly counts: TaskChildren;
     <span className="inline-flex min-w-0 items-center gap-2" data-testid={testId} data-total={counts.total}>
       <span className={TRACK} aria-hidden="true">
         {counts.completed > 0 && (
-          <span className="h-full bg-theme-work-done-text" style={{ width: share(counts.completed) }} />
-        )}
-        {counts.inProgress > 0 && (
-          <span className="h-full bg-theme-accent-border" style={{ width: share(counts.inProgress) }} />
+          <span
+            className="h-full bg-theme-work-done-text"
+            style={{ width: share(counts.completed) }}
+            data-testid={`${testId}.done`}
+          />
         )}
       </span>
       <span className="text-xs text-theme-text-muted">

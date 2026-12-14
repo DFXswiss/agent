@@ -107,6 +107,13 @@ describe('a notification names its task by its key on a cold start', () => {
     act(() => setSwitch(t.store, true));
     await waitFor(() => expect(screen.getByTestId('task')).toHaveTextContent(/^SEC-12 Fix the login$/));
     expect(namePulls(t)).toHaveLength(1);
+    // the reader's log goes and comes back (verified late): the text follows, by the handle meanwhile
+    const orgs = t.store.getState().orgs;
+    const { [t.org]: _gone, ...rest } = orgs.byId;
+    act(() => t.store.update('orgs', () => ({ ...orgs, byId: rest })));
+    expect(screen.getByTestId('task')).toHaveTextContent(/^#9 Fix the login$/);
+    act(() => t.store.update('orgs', () => orgs));
+    expect(screen.getByTestId('task')).toHaveTextContent(/^SEC-12 Fix the login$/);
   });
 });
 

@@ -95,6 +95,13 @@ describe('a place that names a task in its own words', () => {
     expect(select(t.store.getState()).get(TASK)).toBe('Fix the login');
     setSwitch(t.store, true);
     expect(select(t.store.getState()).get(TASK)).toBe('SEC-12 Fix the login');
+    // the reader's log goes and comes back (verified late): the key follows it, by the handle meanwhile
+    const orgs = t.store.getState().orgs;
+    const { [t.org]: _gone, ...rest } = orgs.byId;
+    t.store.update('orgs', () => ({ ...orgs, byId: rest }));
+    expect(select(t.store.getState()).get(TASK)).toBe('#9 Fix the login');
+    t.store.update('orgs', () => orgs);
+    expect(select(t.store.getState()).get(TASK)).toBe('SEC-12 Fix the login');
   });
 
   it('names the responsible task of a pull request by its key before its title, else by its number', async () => {

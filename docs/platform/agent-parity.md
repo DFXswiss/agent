@@ -1098,7 +1098,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task transitions --task`, `task move --task --to --resolution`
   - State: done
 - Action: work-parts
-  - Screen: screens/tasks, screens/task (the shared parts of work management, WM-06, ADR-906 §10: the key of a task before its title wherever a task is named - the handle `#<number>` where its topic has no keys -, the type and priority icons, the status lozenge, the epic and the progress of the children in the rows and cards, a key in a sealed text as a link that resolves it, a row moved between the status groups of the task list by drag and drop, keyboard or "Move to …"; only on a hub with work management switched on)
+  - Screen: screens/tasks, screens/task (the shared parts of WM-06, ADR-906 §10: a task's key before its title, the type and priority icons, the status lozenge, the epic and the children's progress, a key in sealed text as a link, a row moved between the status groups by drag and drop, keyboard or "Move to …"; only with work management on)
   - Command: `task key --key`, `task children --task`, `type list --org --archived`, `task move --task --to --resolution`
   - State: done
 - Action: issue-types

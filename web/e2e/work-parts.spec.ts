@@ -204,7 +204,15 @@ test('a row moves between the status groups and waits for the hub, which may ref
     order.push(await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? ''));
   }
   expect(order).toContain('tasks.move.menu');
+  // the focus stays with the moved row's control after every step (the focus rule of the shared drag and drop)
+  const control = (status: string, task: string, id: string) =>
+    group(page, status).locator(`[data-task="${task}"]`).first().getByTestId(id);
+  // Escape puts it back: the handle keeps the focus
   await handle.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('tasks.move.live')).toHaveText('PAY-5 Login fails on Safari put back.');
+  await expect(handle).toBeFocused();
   await page.keyboard.press('Space');
   await expect(page.getByTestId('tasks.move.live')).toHaveText('PAY-5 Login fails on Safari picked up, over To do.');
   await page.keyboard.press('ArrowDown');
@@ -225,6 +233,9 @@ test('a row moves between the status groups and waits for the hub, which may ref
   // no count changes before the hub's answer
   await expect(header(page, 'todo')).toContainText('(5)');
   await expect(header(page, 'completed')).toContainText('(1)');
+  // the row was mounted anew at its drop place: its handle there has the focus, marked as waiting, not disabled
+  await expect(control('completed', seed.bug, 'tasks.move.handle')).toBeFocused();
+  await expect(control('completed', seed.bug, 'tasks.move.handle')).toHaveAttribute('aria-disabled', 'true');
   await picture(page, info, '05-move-pending', pending);
   // the pending mark pulses, and stands still where the system asks for reduced motion
   const dot = pending.locator('[aria-hidden="true"]').first();
@@ -243,11 +254,16 @@ test('a row moves between the status groups and waits for the hub, which may ref
   await expect(page.getByTestId('tasks.move.live')).toHaveText(
     'PAY-5 Login fails on Safari was not moved to Completed: it first needs a person.',
   );
+  // said once: the refusal is shown beside the row and said by the live region, not by an alert as well
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  // back at its old place: the handle there has the focus
+  await expect(control('todo', seed.bug, 'tasks.move.handle')).toBeFocused();
   expect(await axeViolations(page)).toEqual([]);
   await picture(page, info, '06-move-refused', refused);
   await page.unroute(`**/v1/tasks/${seed.bug}/fields`);
   await refused.getByTestId('tasks.move.refused.dismiss').click();
   await expect(refused).toHaveCount(0);
+  await expect(control('todo', seed.bug, 'tasks.move.handle')).toBeFocused();
 
   // by the menu "Move to …": the same move, accepted - the row and the counts follow the hub's answer
   await bugRow.getByTestId('tasks.move.menu').click();
@@ -260,10 +276,26 @@ test('a row moves between the status groups and waits for the hub, which may ref
   await expect(header(page, 'todo')).toContainText('(4)');
   await expect(page.getByTestId('tasks.move.live')).toHaveText('PAY-5 Login fails on Safari is now in Begun.');
   await expect(row(page, seed.bug).getByTestId('tasks.row.ticket.status')).toHaveText('Status: Begun');
+  // the move came from the menu: "Move to …" of the row at its new place has the focus
+  await expect(control('inProgress', seed.bug, 'tasks.move.menu')).toBeFocused();
+
+  // a failed write (the network): the row is back in "Begun" with the reason, its handle has the focus
+  await page.route(`**/v1/tasks/${seed.bug}/fields`, (route) => route.abort('failed'));
+  const begun = control('inProgress', seed.bug, 'tasks.move.handle');
+  await begun.focus();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('tasks.move.refused')).toHaveAttribute('data-reason', 'failed');
+  await expect(control('inProgress', seed.bug, 'tasks.move.handle')).toBeFocused();
+  await page.unroute(`**/v1/tasks/${seed.bug}/fields`);
+  await page.getByTestId('tasks.move.refused.dismiss').click();
 
   // by pointer (a mouse; a finger on the phone): the open sub-task to "Begun"
   if (!info.project.name.startsWith('mobile')) {
     const source = row(page, seed.open).getByTestId('tasks.move.handle');
+    await expect(page.getByTestId('tasks.move.refused')).toHaveCount(0);
+    await source.scrollIntoViewIfNeeded();
     const box = (await source.boundingBox())!;
     const target = (await header(page, 'inProgress').boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -275,6 +307,8 @@ test('a row moves between the status groups and waits for the hub, which may ref
     await page.mouse.up();
     await expect(group(page, 'inProgress').locator(`[data-task="${seed.open}"]`).first()).toBeVisible();
     await expect(header(page, 'inProgress')).toContainText('(3)');
+    // dropped by pointer: the handle of the row at its new place has the focus
+    await expect(control('inProgress', seed.open, 'tasks.move.handle')).toBeFocused();
   }
   expect(await layoutProblems(page)).toEqual([]);
 });

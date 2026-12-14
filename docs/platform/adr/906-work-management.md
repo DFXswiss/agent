@@ -1971,14 +1971,17 @@ bounds, pages and their routes, commands and options, tests.
 **Built by WM-06: the shared parts** (pull request #1078; the specification is 06-web.md §12.3a, "The shared parts
 of work management").
 
-- *What it is.* `web/src/core/work/` (the shared read of the per-reader object `reader.ts` with `refresh.ts`, the
+- *What it is.*
+  `web/src/core/work/` (the shared read of the per-reader object `reader.ts` with `refresh.ts`, the
   sealed names `names.ts`, what each reader sees `naming.ts` and `label.ts`, keys in text `keys.ts`, the closed
   codes `codes.ts`, the own types `types.ts`, the state of a move `dnd.ts`) and `web/src/ui/work/` (lozenge, type
   and priority icons, avatar, progress, epic badge, the part that names a task, the key link, the ticket parts of the
-  existing row and card, drag and drop with "Move to …"). No page, route, navigation entry, hub route, table or event
+  existing row and card, drag and drop with "Move to …").
+  No page, route, navigation entry, hub route, table or event
   kind is added; the client newly calls `GET /v1/orgs/{org}/issue-types` (the icons of own types) and
   `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (the key link) of WM-03 (agent-parity.md, row `work-parts`).
-- *Where it is used now.* The rows and board cards of every task list, the key before the title at every kind of
+- *Where it is used now.*
+  The rows and board cards of every task list, the key before the title at every kind of
   place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
   and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
   WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
@@ -1989,10 +1992,22 @@ of work management").
   the route that answers it is org:member, which such a reader is not. (4) No drag-and-drop library was added
   (the working draft named one): pointer events, the keyboard and a menu cover pointer, touch and keyboard in about
   400 lines, so `CONTRIBUTING.md`'s rule against a dependency where something fits holds. (5) Where the handle
-  `#<number>` stands before a title, the agent's label beside it leaves its own handle out (E-70).
-- *The switch* (invariants 10 and 11). Off, and on a hub from before it, no part renders, nothing is read and every
+  `#<number>` stands before a title, the agent's label beside it leaves its own handle out (E-70). (6) The keyboard
+  focus stays with a moved item - the control the move came from, at the item's new place, after every step of the
+  move; while a move waits the controls stay focusable and ignore activation - and this rule is the shared
+  behaviour's, so WM-20, WM-21 and WM-22 inherit it. (7) The web's shared read of the per-reader object checks only
+  the fields it reads and keeps every other field as it came: the object is an extension point, and a closed check
+  would drop every reader (and read it again in each round) as soon as the hub answers a later package's field.
+  The
+  contract's `task_reader` stays closed (`additionalProperties: false`); each package that adds a field adds it there.
+  (8) A place that names a task in a text through the store pulls the names itself and keys its cached texts by the
+  switch and the logs. (9) The progress bar fills only with the completed share; a begun share drawn into it made
+  "0 of 1 children completed" look done.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, no part renders, nothing is read and every
   existing place renders as before.
-- *Calm pages* (invariant 13). No new page; no entry of the calm guard's allow-list; the one-place check needs no
+- *Calm pages* (invariant 13).
+  No new page; no entry of the calm guard's allow-list; the one-place check needs no
   entry, because no new view or page exists.
 - *Design acceptance.* [design-acceptance/WM-06](../design-acceptance/WM-06/README.md).
 - *Exceptions to the invariants:* none.

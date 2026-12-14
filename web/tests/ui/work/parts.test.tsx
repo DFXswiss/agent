@@ -193,6 +193,20 @@ describe('the progress of the children', () => {
     expect(screen.getByTestId('bar').querySelectorAll('[style]')).toHaveLength(0);
   });
 
+  it('fills the bar only with the completed share: a begun child does not make it look done', async () => {
+    const t = await workWorld();
+    const view = mountWork(t, <ProgressBar counts={{ total: 1, todo: 0, inProgress: 1, completed: 0 }} testId="bar" />);
+    // "0 of 1 children completed" with an empty bar; the begun child is said to a screen reader
+    expect(screen.getByTestId('bar')).toHaveTextContent('0 of 1 children completed (0 to do, 1 begun, 0 completed)');
+    expect(screen.getByTestId('bar').querySelectorAll('[style]')).toHaveLength(0);
+    view.unmount();
+    mountWork(t, <ProgressBar counts={{ total: 4, todo: 1, inProgress: 2, completed: 1 }} testId="bar" />);
+    const filled = screen.getByTestId('bar').querySelectorAll<HTMLElement>('[style]');
+    expect(filled).toHaveLength(1);
+    expect(filled[0]).toHaveAttribute('data-testid', 'bar.done');
+    expect(filled[0]!.style.width).toBe('25%');
+  });
+
   it('shows nothing and reads nothing while the switch is off', async () => {
     const t = await workWorld(false);
     mountWork(t, <Progress task="p" testId="pr" />);
