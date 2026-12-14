@@ -30,6 +30,7 @@ applies it again.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
@@ -152,9 +153,34 @@ def load_migrations(directory: Traversable | None = None) -> list[Migration]:
     return load(default_directory() if directory is None else directory, outside=True)
 
 
+_PLACEHOLDER = re.compile(r"\{\{|\}\}|\{(database|writer)\}")
+"""What `compose` replaces in the text of a migration: `{{` and `}}` (one brace each) and the two placeholders."""
+
+
 def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
-    """The text of a migration with `{database}` and `{writer}` bound as identifiers (`{{`/`}}` are braces)."""
-    return sql.SQL(migration.text).format(database=identifier(database), writer=identifier(writer))
+    """The text of a migration with `{database}` and `{writer}` bound as identifiers; `{{` and `}}` are one brace each,
+    and every other brace stays as written, for example the quantifier of a regular expression (`{0,15}`).
+
+    `sql.SQL(text).format(...)` read such a quantifier as a placeholder and failed before any statement ran (#1085,
+    `20261214092727_device_vm_class`). For every migration it accepted this gives the same statement text; a field with
+    a format spec or conversion (`{writer:}`, `{writer!r}`), which no migration uses, now stays as written.
+    """
+    values = {"database": identifier(database), "writer": identifier(writer)}
+    text = migration.text
+    parts: list[sql.Composable] = []
+    start = 0
+    for match in _PLACEHOLDER.finditer(text):
+        parts.append(sql.SQL(text[start : match.start()]))
+        token = match.group(0)
+        if token == "{{":
+            parts.append(sql.SQL("{"))
+        elif token == "}}":
+            parts.append(sql.SQL("}"))
+        else:
+            parts.append(values[match.group(1)])
+        start = match.end()
+    parts.append(sql.SQL(text[start:]))
+    return sql.Composed(parts)
 
 
 def outside_transaction(migration: Migration) -> bool:
