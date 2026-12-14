@@ -2336,6 +2336,7 @@ The access key is the record's ID, for the primary record `own:<owner>`.
 `identity` is the record version the limit was made for (null for the primary record's).
 `end` is null while the limit holds, else what ended it first: `until` (its time passed), `reading` or `success` (`hub.access_limit.ended_by`; an end without it: `version` for the primary record's block, else `reading`) or `version` (a new version of the record).
 The time of an end by a new version is the write of the next version while the record still holds that version; after a later version it is kept nowhere a reader reads, so `at` is null, and an end at or before the write of the current version is named instead, since it may have come first.
+A limit made for a version the record does not hold - a greater one than the record's, one that is no plain version number, or the one before the record's when that was replaced before the limit was made - does not hold (as the hub decides with it): `end` is `other_version` with `at` null, until the record reaches that version.
 `readable` tells whether the caller reads the session's workgroup (`by_session` of `GET /v1/me/subscriptions/usage`); `wg_id`, `org_id` and `device_id` only then.
 Only the record's owner reads it: any other caller, an unknown or a malformed ID `404 not_found`; a cursor the hub did not make `400 request_invalid` at `/cursor`.
 Read log `read.subscription.limits` |

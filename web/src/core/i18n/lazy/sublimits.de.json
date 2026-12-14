@@ -30,6 +30,7 @@
   "end.success": "Beendet durch eine beantwortete Anfrage",
   "end.version": "Beendet durch eine neue Version des Eintrags",
   "end.version.untimed": "Beendet durch eine neue Version des Eintrags; ihre Zeit ist nicht gespeichert",
+  "end.other_version": "Für eine andere Version des Eintrags gesetzt; sie gilt nicht",
   "session": "Sitzung",
   "task": "Aufgabe",
   "task.open": "Aufgabe öffnen",

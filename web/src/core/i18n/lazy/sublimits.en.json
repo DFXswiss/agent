@@ -30,6 +30,7 @@
   "end.success": "Ended by an answered request",
   "end.version": "Ended by a new version of the record",
   "end.version.untimed": "Ended by a new version of the record; its time is not kept",
+  "end.other_version": "Made for another version of the record; it does not hold",
   "session": "Session",
   "task": "Task",
   "task.open": "Open the task",

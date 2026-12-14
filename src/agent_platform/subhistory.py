@@ -9,7 +9,8 @@ at most 50 limits a page, each with its `kind` (`blocked`, `exhausted`, `deferre
 `at`, the `status` that made it (`401`, `403`, `429`, `402`, `model_not_in_plan`; none for a refusal of the runner's own
 check), the `model` of a refused model, the `reason`, the record version it was made for (`identity`), `until`, the
 session and its task, and `end`: what ended it (`until`, `reading`, `success`, `version`) and when - null while it
-holds; an end by a new version whose time the hub does not keep has `at` null. The workgroup, organization and device of
+holds; an end by a new version whose time the hub does not keep has `at` null; `other_version` (no time): it was made
+for a version the record does not hold, so it does not hold. The workgroup, organization and device of
 the session come only when the user reads that workgroup (`readable`). The provider's own error text is not stored, so
 the status is all there is. Every value is the hub's, checked and given as it is; with `next_cursor` the answer names
 the command of the next page (`next`). Only the owner of the record reads it: for anybody else and an unknown record the
@@ -31,7 +32,7 @@ KINDS = ("blocked", "exhausted", "deferred", "refused_model", "runner_refused")
 """The kinds of a limit (`agent_hub.models.limits`)."""
 STATUSES = ("401", "403", "429", "402", "model_not_in_plan", None)
 """The statuses of an observation that makes a limit; None for a refusal of the runner's own check."""
-CAUSES = ("until", "reading", "success", "version")
+CAUSES = ("until", "reading", "success", "version", "other_version")
 """What ends a limit (SUB-LIMITS)."""
 FIELDS = (
     "id",

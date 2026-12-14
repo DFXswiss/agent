@@ -77,11 +77,11 @@
     },
     "end": {
       "type": "object",
-      "description": "what ended the limit: `until` its time passed, `reading` a newer reading, `success` an answered request, `version` a new version of the record (`at` null when the stored data name no time for it)",
+      "description": "what ended the limit: `until` its time passed, `reading` a newer reading, `success` an answered request, `version` a new version of the record (`at` null when the stored data name no time for it), `other_version` the limit was made for a version the record does not hold, so it does not hold (`at` null)",
       "properties": {
         "cause": {
           "type": "string",
-          "enum": ["until", "reading", "success", "version"]
+          "enum": ["until", "reading", "success", "version", "other_version"]
         },
         "at": {
           "$ref": "#/$defs/time_or_null"

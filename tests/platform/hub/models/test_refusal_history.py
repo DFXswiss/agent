@@ -405,6 +405,67 @@ def test_the_status_is_the_refusal_that_made_the_limit(keys: Keys) -> None:
     assert (item["kind"], item["status"]) == ("blocked", "401")
 
 
+def _holds(keys: Keys, record: str) -> list[str]:
+    """The kinds of the record's limits that hold now as the hub decides with them (`limits.active`)."""
+    with keys.hub.pool.connection() as connection:
+        return [limit.kind for limit in limits.active(connection, [record], _now(keys)).get(record, [])]
+
+
+def test_a_limit_made_for_a_version_the_record_does_not_hold(keys: Keys) -> None:
+    """A `model_not_in_plan` makes its limit before any version check and stamps the version the observation names
+    (`limits._LIMITED`), which may be newer or older than the record's. A limit made for a version the record has not
+    reached does not hold - `other_version`, no time - until the record reaches that version; one made for the version
+    before the record's, replaced before the limit was made, never held; a gap of versions is a new version without a
+    time; an identity that is no version number does not hold and does not break the answer."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session = _session(keys)
+    _wait(keys, 300)
+    ahead = ("refused_model", "model_not_in_plan")
+    assert _observe(keys, session, record, ahead[1], model="model-x", record_version=5) == [ahead[0]]
+    [item] = _history(keys, record)["limits"]
+    assert (item["identity"], item["end"]) == ("5", {"cause": "other_version", "at": None})
+    assert _holds(keys, record) == []
+    # the record reaches version 5: the limit holds, as the hub decides with it
+    _wait(keys, 1)
+    _version(keys, record, 5)
+    assert _holds(keys, record) == ["refused_model"]
+    assert _history(keys, record)["limits"][0]["end"] is None
+    # a refusal naming version 4, the one before the record's version 5 that was written before it: it never held
+    _wait(keys, 1)
+    assert _observe(keys, _session(keys), record, ahead[1], model="model-y", record_version=4) == [ahead[0]]
+    older = _history(keys, record)["limits"][0]
+    assert (older["model"], older["end"]) == ("model-y", {"cause": "other_version", "at": None})
+    assert _holds(keys, record) == ["refused_model"]
+    # naming version 3: two versions behind, a new version whose time is not kept
+    _wait(keys, 1)
+    assert _observe(keys, _session(keys), record, ahead[1], model="model-z", record_version=3) == [ahead[0]]
+    gap = _history(keys, record)["limits"][0]
+    assert (gap["model"], gap["end"]) == ("model-z", {"cause": "version", "at": None})
+    # an identity that is no plain version number
+    for identity in ("v5", "05", "²"):  # "²" is a digit to Python, but no number int() reads
+        keys.execute(
+            "UPDATE hub.access_limit SET identity = %s WHERE access_key = %s AND model = 'model-x'", identity, record
+        )
+        found = [found for found in _history(keys, record)["limits"] if found["model"] == "model-x"]
+        assert [(found[0]["identity"], found[0]["end"])] == [(identity, {"cause": "other_version", "at": None})]
+        assert _holds(keys, record) == []
+
+
+def test_a_new_version_ends_a_limit_at_its_write(keys: Keys) -> None:
+    """A limit of version 1 ends at the write of version 2, never before the limit; the record written at the very
+    time the limit was made ends it at that time."""
+    writer = keys.bill.scene.writer.id
+    record = _further(keys, writer, 20, fetched=_now(keys))
+    session = _session(keys)
+    _wait(keys, 300)
+    assert _observe(keys, session, record, "model_not_in_plan", model="model-x") == ["refused_model"]
+    made = _now(keys)
+    keys.execute("UPDATE hub.credential SET version = 2, updated_at = %s WHERE id = %s", made, record)
+    [item] = _history(keys, record)["limits"]
+    assert item["end"] == {"cause": "version", "at": format_time(made)}
+
+
 def _stored(keys: Keys, record: str) -> list[str | None]:
     """The column `hub.access_limit.ended_by` of every limit of a record, oldest first."""
     rows = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s ORDER BY at, id", record)

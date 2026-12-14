@@ -47,6 +47,7 @@ REFUSED = {
     "end": {"cause": "until", "at": "2026-12-01T10:05:00.000Z"},
 }
 OLDER = {**BLOCKED, "id": "0190f000-0000-7000-8000-000000000703", "end": {"cause": "version", "at": None}}
+AHEAD = {**BLOCKED, "id": "0190f000-0000-7000-8000-000000000704", "end": {"cause": "other_version", "at": None}}
 
 
 def _page(record: str, limits: list[Any], after: str | None) -> dict[str, Any]:
@@ -67,7 +68,10 @@ def _record(hub: HubFake, account: User) -> str:
 def test_the_limits_of_an_own_subscription_page_by_page(tool: Tool, hub: HubFake, account: User) -> None:
     record = _record(hub, account)
     state = state_of(hub)
-    state.limits[record] = {"": _page(record, [BLOCKED, REFUSED], "next-1"), "next-1": _page(record, [OLDER], None)}
+    state.limits[record] = {
+        "": _page(record, [BLOCKED, REFUSED], "next-1"),
+        "next-1": _page(record, [OLDER, AHEAD], None),
+    }
     code, found = tool.run("subscriptions", "limits", "--id", record)
     assert code == 0
     assert found == {
@@ -81,7 +85,7 @@ def test_the_limits_of_an_own_subscription_page_by_page(tool: Tool, hub: HubFake
         "next": f"agent-platform subscriptions limits --id {record} --cursor next-1",
     }
     code, found = tool.run("subscriptions", "limits", "--id", record, "--cursor", "next-1")
-    assert (code, found["limits"], found["next_cursor"]) == (0, [OLDER], None)
+    assert (code, found["limits"], found["next_cursor"]) == (0, [OLDER, AHEAD], None)
     assert "next" not in found
     assert state.limits_queries == [(record, {}), (record, {"cursor": "next-1"})]
 

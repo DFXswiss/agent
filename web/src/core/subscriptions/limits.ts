@@ -16,13 +16,13 @@ export type LimitKind = (typeof LIMIT_KINDS)[number];
 export const LIMIT_STATUSES = ['401', '403', '429', '402', 'model_not_in_plan'] as const;
 export type LimitStatus = (typeof LIMIT_STATUSES)[number];
 
-/** What ended a limit. */
-export const END_CAUSES = ['until', 'reading', 'success', 'version'] as const;
+/** What ended a limit; `other_version`: it was made for a version the record does not hold, so it does not hold. */
+export const END_CAUSES = ['until', 'reading', 'success', 'version', 'other_version'] as const;
 export type EndCause = (typeof END_CAUSES)[number];
 
 export interface LimitEnd {
   readonly cause: EndCause;
-  /** Unix ms; null for a new version whose time the hub does not keep. */
+  /** Unix ms; null for a new version whose time the hub does not keep and for `other_version`. */
   readonly at: number | null;
 }
 

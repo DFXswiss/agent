@@ -47,8 +47,9 @@ Connection = psycopg.Connection[Any]
 
 PAGE = 50
 """The most limits of one answer; `next_cursor` asks for the older ones."""
-UNTIL, VERSION, READING, ENDED = "until", "version", "reading", "ended"
-"""The causes of an end (`end_of`) besides those `hub.access_limit.ended_by` names (`reading`, `success`, `version`)."""
+UNTIL, VERSION, READING, OTHER_VERSION = "until", "version", "reading", "other_version"
+"""The causes of an end (`end_of`) besides those `hub.access_limit.ended_by` names (`reading`, `success`, `version`);
+`other_version`: the limit was made for a version the record does not hold, so it does not hold."""
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 _LIMITS = (
@@ -97,14 +98,26 @@ def access_key(identity: Identity) -> str:
     return limits.own_key(identity.owner.id) if identity.primary else str(identity.id)
 
 
-def _new_version(identity: Identity, made_for: str | None) -> tuple[bool, datetime | None]:
-    """Whether the record has a newer version than the one a limit was made for (`made_for`, its `identity`) and, when
-    the stored record tells it, since when: the record's write time while its version is the next one (every write of
-    a subscription record raises the version by one and sets `updated_at`, `agent_hub.credentials.records`); the time
-    of an older step is not kept in a table any reader reads, so it is None."""
-    if made_for is None or str(identity.version) == made_for:
-        return False, None
-    return True, identity.updated_at if str(identity.version) == str(int(made_for) + 1) else None
+def _made_for(identity: Identity, made_for: str | None, at: datetime) -> tuple[str, datetime | None]:
+    """How the record version a limit was made for (`made_for`, its `identity`; the limit made at `at`) stands to the
+    record: `current` (no version named, or the record's version as `limits.active` compares it, as text: the limit
+    may hold); `newer` (the record's version is greater) with the time of the write when the stored record tells it -
+    every write of a subscription record raises the version by one and sets `updated_at`
+    (`agent_hub.credentials.records`), so while it holds the next version the end is that write, which is never before
+    the limit; the time of an older step is kept nowhere a reader reads, so it is None; or `other`: a version the
+    record does not hold - a greater one (the observation named a version the record has not reached), one that is no
+    plain version number, or the version just before the record's that was replaced before the limit was made (the
+    observation named an older version) -, so the limit does not hold (`limits.active`) and never held as it stands."""
+    if made_for is None or made_for == str(identity.version):
+        return "current", None
+    number = int(made_for) if made_for.isascii() and made_for.isdigit() else None
+    if number is None or str(number) != made_for or number > identity.version:
+        return "other", None
+    if identity.version != number + 1:
+        return "newer", None
+    if identity.updated_at < at:
+        return "other", None
+    return "newer", identity.updated_at
 
 
 def end_of(
@@ -125,15 +138,19 @@ def end_of(
 
     the earliest of them by time. A new version whose time is unknown was written before the record's current version
     (`updated_at`), so it wins over every end after that write; an end at or before it may have come first and is
-    named instead."""
-    kind, until, ended_at, ended_by, made_for = row[1], row[3], row[4], row[5], row[8]
+    named instead. A limit made for a version the record does not hold (`_made_for`: `other`) does not hold whatever
+    else happened: `other_version` without a time."""
+    kind, at, until, ended_at, ended_by, made_for = row[1], row[2], row[3], row[4], row[5], row[8]
+    stands, written = _made_for(identity, made_for, at)
+    if stands == "other":
+        return {"cause": OTHER_VERSION, "at": None}
+    newer = stands == "newer"
     found: list[tuple[datetime, str]] = []
     if ended_at is not None:
         derived = VERSION if key.startswith(limits.OWN) and kind == limits.BLOCKED else READING
         found.append((ended_at, ended_by or derived))
     if until is not None and until <= now:
         found.append((until, UNTIL))
-    newer, written = _new_version(identity, made_for)
     if newer and written is not None:
         found.append((written, VERSION))
     first = min(found, key=lambda item: item[0], default=None)

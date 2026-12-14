@@ -214,16 +214,12 @@ describe('refusals and limits of a subscription', () => {
     expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('3');
   });
 
-  it('keeps the loaded limits when a further page fails, and reads them all again on "Reload"', async () => {
+  /** A first page of two limits with a further page, whose answer `further` gives. */
+  async function failedFurtherPage(further: { answer: () => unknown }): Promise<CredWorld> {
     const t = await world();
-    let fail = true;
-    t.client.on(LIMITS, (_body, target) => {
-      if (target.endsWith('cursor=older')) {
-        if (fail) throw new HubError('unavailable', 503);
-        return page([limit(3)]);
-      }
-      return page([limit(1), limit(2)], 'older');
-    });
+    t.client.on(LIMITS, (_body, target) =>
+      target.endsWith('cursor=older') ? further.answer() : page([limit(1), limit(2)], 'older'),
+    );
     open(t);
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
@@ -231,12 +227,50 @@ describe('refusals and limits of a subscription', () => {
       expect(screen.getByTestId('sublimits.load-failed')).toHaveAttribute('data-code', 'unavailable'),
     );
     expect(rows()).toHaveLength(2);
-    // a second "Load more" while nothing is read is the same request again
-    fail = false;
-    fireEvent.click(screen.getByTestId('sublimits.reload'));
-    await waitFor(() => expect(rows()).toHaveLength(2));
+    return t;
+  }
+
+  const unavailable = () => {
+    throw new HubError('unavailable', 503);
+  };
+
+  it('keeps the loaded limits when a further page fails; a second "Load more" is the same request again', async () => {
+    const further = { answer: unavailable as () => unknown };
+    const t = await failedFurtherPage(further);
+    further.answer = () => page([limit(3)]);
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    // the page arrived: the failure of the first try is gone
     expect(screen.queryByTestId('sublimits.load-failed')).toBeNull();
+    expect(t.client.of(LIMITS).map((request) => request.target)).toEqual([
+      `/v1/subscriptions/${SUB}/limits`,
+      `/v1/subscriptions/${SUB}/limits?cursor=older`,
+      `/v1/subscriptions/${SUB}/limits?cursor=older`,
+    ]);
+  });
+
+  it('reads all limits again on "Reload" after a further page failed', async () => {
+    const t = await failedFurtherPage({ answer: unavailable });
+    fireEvent.click(screen.getByTestId('sublimits.reload'));
+    await waitFor(() => expect(screen.queryByTestId('sublimits.load-failed')).toBeNull());
+    expect(rows()).toHaveLength(2);
     expect(t.client.of(LIMITS).filter((request) => !request.target.includes('cursor'))).toHaveLength(2);
+  });
+
+  it('drops a further page that answers after "Reload"', async () => {
+    const further = { answer: unavailable as () => unknown };
+    const t = await failedFurtherPage(further);
+    let answer: (value: unknown) => void = () => {};
+    further.answer = () => new Promise((resolve) => (answer = resolve));
+    fireEvent.click(screen.getByTestId('sublimits.page.rows.load-more'));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(3));
+    fireEvent.click(screen.getByTestId('sublimits.reload'));
+    await waitFor(() => expect(t.client.of(LIMITS)).toHaveLength(4));
+    await waitFor(() => expect(screen.queryByTestId('sublimits.load-failed')).toBeNull());
+    expect(rows()).toHaveLength(2);
+    // the older read's page arrives late: the new first page stays as it is
+    await act(async () => answer(page([limit(3, { kind: 'deferred', status: '429' })])));
+    expect(kinds()).toEqual(['blocked', 'blocked']);
   });
 
   it('says while it loads, when it failed, and that nothing was ever refused', async () => {
@@ -280,11 +314,26 @@ describe('refusals and limits of a subscription', () => {
     await waitFor(() => expect(kinds()).toEqual(['refused_model']));
   });
 
+  it('says that a limit made for another version of the record does not hold', async () => {
+    const t = await world();
+    t.client.on(LIMITS, () => page([limit(1, { identity: '5', end: { cause: 'other_version', at: null } })]));
+    open(t);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(within(rows()[0]!).getByTestId('sublimits.end')).toHaveTextContent(
+      'Made for another version of the record; it does not hold',
+    );
+    expect(within(rows()[0]!).queryByTestId('sublimits.end.at')).toBeNull();
+    expect(rows()[0]).toHaveAttribute('data-ended', 'yes');
+  });
+
   it('speaks German', async () => {
     const t = await world();
-    t.client.on(LIMITS, () => page([limit(1), limit(4, { kind: 'refused_model', status: 'model_not_in_plan', model: 'model-x', end: { cause: 'version', at: null } })])); // prettier-ignore
+    t.client.on(LIMITS, () => page([limit(1), limit(4, { kind: 'refused_model', status: 'model_not_in_plan', model: 'model-x', end: { cause: 'version', at: null } }), limit(5, { end: { cause: 'other_version', at: null } })])); // prettier-ignore
     open(t, '', 'de');
-    await waitFor(() => expect(rows()).toHaveLength(2));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(within(rows()[2]!).getByTestId('sublimits.end')).toHaveTextContent(
+      'Für eine andere Version des Eintrags gesetzt; sie gilt nicht',
+    );
     expect(screen.getByTestId('sublimits.page.title')).toHaveTextContent('Ablehnungen und Sperren');
     expect(within(rows()[0]!).getByTestId('sublimits.kind')).toHaveTextContent('Abgelehnt');
     expect(within(rows()[0]!).getByTestId('sublimits.status')).toHaveTextContent('Antwort 401');
