@@ -20,7 +20,8 @@ addendum 2026-12-12; extension point `<area>/device_state.py:SECTION`).
   copies of code), so in a checkpoint the rule reaches the conversation: every picture of it becomes the text
   `image_placeholder`. The rule also names the default folders of the screenshot tools, the download folder of the
   platform browser with the picture suffixes whose files there stay out, and the tools whose written files stay out
-  wherever the agent put them: what the export of handed-over files leaves out (`agent_guest.files`).
+  wherever the agent put them: what an export of workspace files into the hub's storage leaves out
+  (`agent_guest.files`), which no runner orders since the ADR-631 addendum of 2026-12-12 (no run is handed over).
 """
 
 from __future__ import annotations

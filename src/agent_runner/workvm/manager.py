@@ -898,7 +898,7 @@ class WorkVms:
         self.pool_wanted = asyncio.Event()
         """Set when a pool entry was assigned: the daemon task refills the pool at once (`tasks.py`)."""
         self.captures: dict[str, set[asyncio.Task[None]]] = {}
-        """Running log captures per work VM (its teardown waits for them)."""
+        """The memory-timeline sends of ended jobs per work VM (its teardown waits for them)."""
         self.mirror_locks: dict[tuple[str, str], asyncio.Lock] = {}
         """One lock per (work VM, session): its mirrors run one after the other (`push`)."""
         self.starting: dict[tuple[str, str], Starting] = {}

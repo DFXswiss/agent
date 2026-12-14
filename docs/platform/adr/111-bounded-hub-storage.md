@@ -746,8 +746,8 @@ checkpoint carries (the transcript with its tool results and tool inputs, [ADR-0
    A longer output is no longer kept as a `log` object either (addendum "no copies of code" above).
 3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
    through the hub's memory only.
-4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on
-   another device and a `test.run` handed to another device (ADR-631 section 8) answer the stored form with every missing content marked (an output or a body empty and `truncated`, a
+4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; the original of a
+   duplicate on another device answers the stored form (no `test.run` is handed to another device since the ADR-631 addendum of 2026-12-12) with every missing content marked (an output or a body empty and `truncated`, a
    pull request whose patches were left out `truncated`, a job's excerpts empty and `cut`, a `host.file` read's
    content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that ran it).
    This
