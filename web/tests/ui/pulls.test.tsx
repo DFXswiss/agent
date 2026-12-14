@@ -1757,7 +1757,9 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     });
     mount(t, SCREEN, `/o/${t.org}/pulls/all`);
     await screen.findByTestId('pulls.item');
-    fireEvent.click(await screen.findByTestId('pulls.all.rows.load-more'));
+    const more = await screen.findByTestId('pulls.all.rows.load-more');
+    await waitFor(() => expect(more).toBeEnabled());
+    fireEvent.click(more);
     const failed = await screen.findByTestId('pulls.error.list');
     expect(failed).toHaveAttribute('data-code', 'unavailable');
     expect(within(screen.getByTestId('pulls.all.intro')).getByTestId('pulls.error.list')).toBe(failed);
@@ -1766,7 +1768,10 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('pulls.reload'));
     await waitFor(() => expect(screen.queryByTestId('pulls.error.list')).toBeNull());
-    fireEvent.click(await screen.findByTestId('pulls.all.rows.load-more'));
+    // the first page is read anew; "Load more" is usable once that read is done
+    const next = await screen.findByTestId('pulls.all.rows.load-more');
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
     await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
   });
 
