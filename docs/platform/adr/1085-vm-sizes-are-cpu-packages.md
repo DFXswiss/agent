@@ -8,6 +8,7 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 - Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.065 USD per package and hour is added but not put in force.
+  The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page, which shows the 12 offers with cores, RAM and disk and no price while no price list is in force.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -18,6 +19,7 @@ The owner, 2026-12-14 ([E-83](../KONZEPT.md#e-83), quoted there in full): the mo
 The price is 0.065 USD per package and hour, calculated as the owner ordered: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ (D11).
 Overbooking is explicitly not yet ordered.
 The disk, the same day: „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“ (D3).
+The public page, the same day: „bitte auch die agent.dfx.swiss page so ergänzen mit diesen 12 Angeboten und schreiben was man bekommt ans CPU, RAM und Speicher“ (D14).
 
 What was built before this decision:
 
@@ -153,6 +155,14 @@ The database changes in two migrations, named in the pull request with their ste
 - one migration of the series `hub` (`src/agent_hub/db/migrations`) adds `workgroup.session_vm_cpus` with a CHECK of 1 to 12 and sets 4 for every existing workgroup.
 
 Reason: a record must say what was handed out in the unit that is billed; history is not rewritten ([E-66](../KONZEPT.md#e-66)).
+
+### D14 - One catalogue, shown on the public page
+
+`contracts/vm/packages.json` is the single source of the 12 packages: for each N its cores, `memory_mib` and `disk_gib` (D3).
+Hub, runner, CLI, web and the public page read it; no other place keeps its own list or table of the sizes.
+The public page agent.dfx.swiss shows the 12 offers and, for each, what one gets: CPU cores, RAM and disk.
+It shows no price while no price list is in force (D11); once the owner puts one in force, the price per package and hour comes from that price list, not from the catalogue.
+Reason: the owner's order to show the 12 offers on the page; one file keeps the page, the refusal sentence of D2 and what a device creates from ever differing.
 
 ## Running VMs
 

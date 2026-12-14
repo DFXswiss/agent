@@ -3544,6 +3544,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Strom eines Jahres: 613.2 kWh (70 W höchste Leistungsaufnahme, durchgehend) zu 26.5 Rp./kWh (Median der Haushalte 2027 der ElCom) = CHF 162.50 = USD 189.12.
      Zusammen USD 1'700.89.
      Bei 25 % Auslastung sind das 12 Pakete × 8'760 h × 0.25 = 26'280 Paketstunden im Jahr; 1'700.89 / 26'280 = 0.0647 USD, aufgerundet auf 0.065 USD, damit die Einnahmen nicht unter den Kosten liegen.
+  8. **Die öffentliche Seite zeigt die 12 Angebote.**
+     Die Seite agent.dfx.swiss zeigt die 12 Angebote und je Angebot, was man bekommt: CPU-Kerne, RAM und Festplatte.
+     Ihre einzige Quelle ist der Katalog `contracts/vm/packages.json`, derselbe für Hub, Runner, CLI, Web und Seite; keine Stelle hält eine eigene Liste der Grössen.
+     Einen Preis zeigt die Seite nicht, solange keine Preisliste in Kraft ist.
 - **Wortlaut:** „geld verdienen wir mit der vermietung von LIM VM Kapazität“ – „der zentrale Hub Koordinator ist kostenlos“ –
   „wir könnnten ram und cpu fix koppeln“ –
   „ok, nehmen wir an das grösste packet das wir verkaufen ist 12 Kern, 24 GB RAM, aber wenn wir mehrere Kunden haben dann überbuchen wir leicht“ –
@@ -3553,12 +3557,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zum Preis: „ich will keinen überschuss im ersten jahr, ich will es so kalkuliert dass die geräteb beschaffung plus verbrauchter strom 1 jahr = einnahmen bei 25% auslastung verkauft“ –
   „das soll jetzt umgesetzt werden! agent hub soll nur noch diese 12 Möglichkeiten anbieten. ich bin mir nicht ganz sicher wie es heute gemacht wird, aber das sollten wir jetzt so umsetzen, fix nur noch diese 12 Möglichkeiten. auch alle LIM VM die Agent Hub vergibt.“ –
   „neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“ –
+  zur öffentlichen Seite: „bitte auch die agent.dfx.swiss page so ergänzen mit diesen 12 Angeboten und schreiben was man bekommt ans CPU, RAM und Speicher“ –
   zu den Einzelheiten der Umsetzung: „eigenständig arbeiten und selber entscheiden“
 - **Bezug:** **Ändert** [E-79](#e-79) Punkt 1: Der Kunde wählt Kerne und RAM nicht mehr unabhängig voneinander, sondern nur die Anzahl Pakete; die Punkte 2 bis 4 von E-79 bleiben, und die grösste Grösse erfüllt Punkt 2.
   Zu E-79 Punkt 5 (Preis je Kern nach Chip-Generation): Der Paketpreis ist vorerst für jede Generation gleich; ein Preis je Generation bleibt offen.
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46); hält [E-78](#e-78) (der Hub entscheidet die Grösse, das Gerät führt aus).
   Der dedizierte Mac ([ADR-325](adr/325-dedicated-mac.md)) ist keine Lima-VM und kein Paket.
-- **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen, die Kerne der Session-VM je Workgroup und die Preisliste vom 2026-12-14 (nicht in Kraft).
+- **Umsetzung:** teilweise – [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md), Pull Request #1085: der Katalog `contracts/vm/packages.json`, die Paketgrössen in API, Werkzeugen der Session, CLI, Web, CI (`.agent/ci.json`) und Deklarationen,
+  die 12 Angebote auf der öffentlichen Seite, die Kerne der Session-VM je Workgroup und die Preisliste vom 2026-12-14 (nicht in Kraft).
   Offen: das Einschalten der Abrechnung (eigener Auftrag des Auftraggebers); was dazu noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
