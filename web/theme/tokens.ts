@@ -170,6 +170,10 @@ export const OWN_TOKENS: readonly OwnToken[] = [
   { name: 'chart-series-2', light: '#b45309', dark: '#f0a04b', raw: true },
   { name: 'chart-series-3', light: '#047857', dark: '#34d399', raw: true },
   { name: 'chart-series-4', light: '#7c3aed', dark: '#b794f6', raw: true },
+  // two further series for a chart that names its own palette (the six computed cost types of the cost monitoring,
+  // `ui/screens/costs/palette.ts`); the charts that cycle the first four keep them
+  { name: 'chart-series-5', light: '#0e7490', dark: '#22d3ee', raw: true },
+  { name: 'chart-series-6', light: '#be185d', dark: '#f472b6', raw: true },
   { name: 'chart-preview-fill', light: '#eff6ff', dark: '#10294f', raw: true },
   { name: 'chart-preview-text', light: '#1e40af', dark: '#a9cdff', raw: true },
   { name: 'chart-now', light: '#111827', dark: '#f1f5fb', raw: true },

@@ -790,7 +790,22 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "attempt": [{"type": "integer", "minimum": 1, "maximum": 4}],
-            "type": [{"type": "string", "enum": ["host.exec", "host.file"]}],
+            "type": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "host.exec",
+                        "host.file",
+                        "host.applescript",
+                        "host.browser.navigate",
+                        "host.browser.snapshot",
+                        "host.browser.click",
+                        "host.browser.type",
+                        "host.browser.evaluate",
+                        "host.browser.screenshot",
+                    ],
+                }
+            ],
             "outcome": [
                 {
                     "type": "string",
@@ -817,6 +832,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "upstream_error",
                         "outdated",
                         "params_lost",
+                        "no_browser",
                     ],
                 }
             ],
@@ -2096,7 +2112,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "pr.conflict": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["detected", "told", "started"]}],
+            "event": [{"type": "string", "enum": ["detected", "told", "started", "untold"]}],
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "unsealed",
+                        "no_session",
+                        "unplaced",
+                        "device_away",
+                        "session_ended",
+                        "unreported",
+                        "untold",
+                        "unread",
+                        "pending",
+                        "unopened",
+                        "owner_gone",
+                        "no_owner",
+                        "identity",
+                        "not_connected",
+                        "repo_not_allowed",
+                        "quota",
+                        "github",
+                        "failed",
+                        "handed",
+                        "waiting",
+                        "in_turn",
+                        "keeper",
+                    ],
+                }
+            ],
         },
         "required": ["epoch", "event"],
     },
@@ -2224,6 +2269,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.audit.verify": {"properties": {}, "required": []},
     "read.org.billing": {"properties": {}, "required": []},
     "read.org.catch_up": {"properties": {}, "required": []},
+    "read.org.costs": {"properties": {}, "required": []},
+    "read.org.costs.person": {"properties": {}, "required": []},
     "read.org.devices": {"properties": {}, "required": []},
     "read.org.invites": {"properties": {}, "required": []},
     "read.org.issue_types": {"properties": {}, "required": []},

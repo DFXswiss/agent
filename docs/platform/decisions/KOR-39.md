@@ -27,7 +27,8 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
 8. **Approvals are prompts** starting with `Approved.` or `Declined.` (English, the same in every locale), so the agent
    needs no new input channel and the web client and the agent tool send the same text.
 9. **"Try again" only where it can help** (session, guest, computer, capacity); a refused action gets "Open task";
-   an empty balance says that the operator sets it (E-14) and offers "Continue".
+   an empty balance says that the operator sets it (E-14) and offers "Continue". Superseded by ADR-796: a refused
+   action gets no control of its own, the entry's title is the link to the task (06-web.md section 4.0).
 10. **Numbers** on the united tree: ADR 076, hub migration `0021_task_attention`, E2E scenario `E2E-58` (renumbered
     at each rebase as packages merged before this one).
 
@@ -77,7 +78,8 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
   composer (`home.context`, `home.org`, `home.wg`, `composer.*`) above the counters and groups instead of a "New task"
   toggle; the chips are open while every group answered empty (the organization shows no task), otherwise behind
   "Suggestions" (`home.suggestions`). `home.all-tasks` moved into the header of "Recently finished"; `home.recent`
-  and `attention.new-task` do not exist.
+  and `attention.new-task` do not exist. Superseded by ADR-796: the composer stands behind the one control "New
+  task" (`home.new`, `?new=1`), which is open while the organization shows no task (06-web.md section 4.0).
 - **Store**: one slice `attention` (records by task, groups per org and category, counters per org). A changed record
   leaves every group of another category and enters its own loaded group only when it sorts before that group's last
   loaded record (or the group is complete), so paging never shows an entry twice. Older records (by `updated_at`,
@@ -88,10 +90,15 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
 - **Window**: 50 entries per group in the DOM, moved by 25 ("Show later entries" / the end of the list coming into view,
   which loads the hub's next page when fewer than 25 loaded entries are left; "Show earlier entries"). Entries are
   memoized; the window keeps its place when its first entry leaves the group. No virtualizer (HOT-05 reasons).
+  Superseded by ADR-796: the start page shows the first ten entries of a list and "Show all {n}"; the full list is
+  the sub-page `/o/:org/situation` in the shared windowed list (`WindowedList`: the same window of 50, moved by 25),
+  whose "Load more" reads the hub's next page on request (06-web.md section 4.0).
 - **Entry** = `TaskItem` with `children`: the row is then not one link; the attention line (reason, main agent state
   once its session is in the store, time in the group, helpers for "Running") follows, then the actions, "Open task"
   and the tree toggle. The task state badge stays the row's state; the main agent's own state is shown when known
-  (from the tree or the task page), because the attention row carries no session state.
+  (from the tree or the task page), because the attention row carries no session state. Superseded by ADR-796: the
+  entry's title is the link to the task (`attention.open`); the other columns, the next step, the pull requests and
+  the tree toggle stand in the entry's detail, and there is no control "Open task" (06-web.md section 4.0).
 - **Unknown task rows** (a frame of a task created elsewhere) are loaded once with `GET /v1/tasks/{task}`; an entry
   whose workgroup the verified log does not let the user read is not rendered (second check after the hub).
 - **Question**: read from the verified `operation.params` of `ref_id` (operation row and event pulled with
@@ -103,7 +110,8 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
   [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, to `/settings/connections` and
   `/subscriptions/access`, the pages of the sections); "Assign a computer" leads
   admins, and every writer of a private organization, to `/o/:org/devices`, others see who can do it. Read-only users
-  see the entry with "Open task" and the tree toggle only (navigation, not controls).
+  see the entry with "Open task" and the tree toggle only (navigation, not controls). Superseded by ADR-796: they see
+  the entry with its title as the link to the task and the tree toggle in its detail (06-web.md section 4.0).
 - **Badge**: `NavEntry` got an optional `Badge` component (Home registers it in its own `nav.ts`); the sidebar/row and
   the bottom bar render it, so no central list changed. The badge shows `needs_decision_mine` (hidden at 0, `99+`).
 - **Notifications**: `task.attention` texts are built from `ref` (`<category>:<reason>:…`) with the reason's plain
@@ -172,7 +180,8 @@ lock order, which an observer list would hide, and the parallel packages edit th
 the volume spec (1 500 entries) stays within its limits, so the binary insert is left as a follow-up. Observing the
 end marker again after every window move was tried and reverted: with the marker in view it moved the window forward
 again right after "Show earlier entries" (volume spec); "Show later entries" stays the way on, the marker loads once
-per reach of the end.
+per reach of the end. (Superseded by ADR-796: the list has no end marker and neither button; the shared windowed list
+of its sub-page moves the window and loads the next page on request only.)
 
 ## After the rebase onto HOT-09
 

@@ -146,6 +146,7 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
         "sealed": link_body,
         "created_at": found["link"]["created_at"],
         "watch": None,  # no report of the conflict watch yet (ADR-608)
+        "untold": None,  # within the bound of ADR-608 (amendment of 2026-12-12)
         "auto_merge": NO_AUTO_MERGE,  # nobody set auto-merge (ADR-695 section 10 point 7)
         "outcome": None,
         "outcome_at": None,
@@ -191,6 +192,40 @@ def test_an_unlinked_pull_request_shows_who_worked_on_it(ops: Ops) -> None:
     # a pull request no platform session touched names nothing
     nothing = context.pr_link_tag(context.pr_link_key(WK), REPO, 999)
     assert error(ops.scene.reader.browser.get(path(ops, nothing))) == (200, EMPTY)
+
+
+def test_a_pull_request_a_task_works_on_without_any_link_is_linked_to_it(ops: Ops) -> None:
+    """ADR-608, amendment of 2026-12-12 (cause d): a task that continued a pull request nothing linked was watched only
+    on its device, and the hub never knew of it. Now a new row of `github.merge_base` or `github.create_pull_request`
+    for a tag no link names links it to the row's task with the row's body, as the device's link would - so the hub's
+    watch assigns it to the device of the task's newest main session; a read or a comment links nothing, and a tag
+    linked already (to whichever task) stays as it is."""
+    desk = ops.desk
+    task, session = ops.session()
+    for op_type, role in (("github.get_pull_request", "read"), ("github.comment", "commented")):
+        operation = done(ops, session, op_type)
+        assert involve(ops, session, operation, role, tag=OTHER) == (200, {"replayed": False})
+    assert desk.rows("SELECT count(*) FROM hub.pr_link") == [(0,)]
+    merged = done(ops, session, "github.merge_base")
+    assert involve(ops, session, merged, "resolved_conflicts", tag=OTHER) == (200, {"replayed": False})
+    [(body,)] = desk.rows("SELECT sealed FROM hub.pr_involvement WHERE id = %s", merged)
+    assert desk.rows("SELECT task_id::text, session_id::text, linked_by, sealed FROM hub.pr_link") == [
+        (task, session, None, body)
+    ]
+    assert [(row[0], row[2], row[3]) for row in audit_rows(desk, "session.pr_linked")] == [
+        ("device", OTHER, {"epoch": 1})
+    ]
+    status, assigned = error(ops.fleet.client(ops.device).get("/v1/device/pr-watch"))
+    assert status == 200
+    assert [(item["tag"], item["task_id"], item["sealed"]) for item in assigned["items"]] == [(OTHER, task, body)]
+    # the same row again, and another task's work on the linked pull request, change no link
+    assert involve(ops, session, merged, "resolved_conflicts", tag=OTHER) == (200, {"replayed": True})
+    second, other = ops.session()
+    again = done(ops, other, "github.merge_base")
+    assert involve(ops, other, again, "resolved_conflicts", tag=OTHER) == (200, {"replayed": False})
+    assert desk.rows("SELECT task_id::text FROM hub.pr_link") == [(task,)]
+    assert len(audit_rows(desk, "session.pr_linked")) == 1
+    del second
 
 
 @pytest.mark.parametrize(("epoch", "tag"), [("0", TAG), ("2147483648", TAG), ("x", TAG), ("1", "short")])

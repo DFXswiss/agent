@@ -2451,6 +2451,7 @@
         "task.reply",
         "skills.failed",
         "monitor.alert",
+        "host.waiting",
         "task.assigned",
         "task.status",
         "task.changed",
@@ -2546,6 +2547,19 @@
           },
           "required": [
             "prompt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "host.waiting (ADR-904 stage S4b): the host operation that waits for the owner's laptop bridge; no command, path or parameter",
+          "properties": {
+            "operation": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "operation"
           ],
           "additionalProperties": false
         },
@@ -4598,6 +4612,9 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "outcome": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -4608,6 +4625,10 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "watching_task_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
             }
           },
           "required": [
@@ -4665,8 +4686,15 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "watching_task_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
             }
           },
           "required": [
@@ -4709,6 +4737,9 @@
             "watch": {
               "$ref": "#/$defs/pr_watch"
             },
+            "untold": {
+              "$ref": "#/$defs/pr_untold"
+            },
             "outcome": {
               "type": "null",
               "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -4719,6 +4750,10 @@
             },
             "auto_merge": {
               "$ref": "#/$defs/pr_link_auto_merge"
+            },
+            "watching_task_id": {
+              "$ref": "../common.json#/$defs/uuid",
+              "description": "ADR-608 (Adopted links): only in a task's list (GET /v1/workgroups/{wg}/pr-links?task=), on a link of a closed task that the listed task is the watching task of - the open task that worked on the pull request last - so its conflict and untold reach that task; task_id stays the task that opened it, to which the sealed body is bound"
             }
           },
           "required": [
@@ -5927,6 +5962,64 @@
             "conflict_since",
             "told_at",
             "current"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "pr_untold": {
+      "description": "ADR-608 (amendment of 2026-12-12): a link of an open task whose current conflict no session of the task was told of, or that no report of the watching device read, for longer than the bound (15 minutes): since when (the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it, the last report that read the link, or the link's creation without any report; basis names which) and why - the hub's own reason (no sealed body, no main session, a session on no device or on a device that is not online, a session that ended while its conflict waits, no report at all, not told, not read) before the reason the device reported; null within the bound, when told or settled, and for a closed task",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "basis": {
+              "type": "string",
+              "enum": [
+                "conflict",
+                "read",
+                "linked"
+              ],
+              "description": "what since is: the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it (conflict), the last report that read the link (read), or the link's creation without any report (linked); the hub's decision, which a client only shows (KONZEPT E-58)"
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "unsealed",
+                "no_session",
+                "unplaced",
+                "device_away",
+                "session_ended",
+                "unreported",
+                "untold",
+                "unread",
+                "pending",
+                "unopened",
+                "owner_gone",
+                "no_owner",
+                "identity",
+                "not_connected",
+                "repo_not_allowed",
+                "quota",
+                "github",
+                "failed",
+                "handed",
+                "waiting",
+                "in_turn",
+                "keeper"
+              ]
+            }
+          },
+          "required": [
+            "since",
+            "basis",
+            "reason"
           ],
           "additionalProperties": false
         },
@@ -7172,6 +7265,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "outcome": {
                   "type": "null",
                   "description": "contracts/changes/PR-LINKS.md: no outcome (the pull request is open or nothing was reported)"
@@ -7231,6 +7327,9 @@
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
                 },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
+                },
                 "auto_merge": {
                   "$ref": "objects.json#/$defs/pr_link_auto_merge"
                 }
@@ -7266,6 +7365,9 @@
                 },
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
+                },
+                "untold": {
+                  "$ref": "objects.json#/$defs/pr_untold"
                 },
                 "outcome": {
                   "type": "null",

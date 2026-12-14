@@ -526,6 +526,29 @@ describe('slice pulls', () => {
     applyFrame(store, 'pr_watch', { ...frame, watch: null }, 0);
     expect('watch' in store.getState().pulls.links[id]!).toBe(false);
   });
+
+  it('sets and clears the untold of a link from the pr_watch frame (ADR-608, the bound)', () => {
+    // review 1 of the bound, round 2, defect 1: the frame carried only `watch`, so a told link kept its old reason
+    const store = createStore();
+    listPage(store, listKey(WGID, null), [link('a')], null, true);
+    const id = `${WGID} 1 a`;
+    const watch = { state: 'conflict', checked_at: '2026-12-12T10:00:00.000Z', conflict_since: null, told_at: null };
+    const untold = { since: '2026-12-12T10:00:00.000Z', basis: 'conflict', reason: 'keeper' };
+    const frame = { wg_id: WGID, epoch: 1, tag: 'a', watch: { ...watch, current: true } };
+    applyFrame(store, 'pr_watch', { ...frame, untold }, 0); // the bound passed while the page is open
+    expect(store.getState().pulls.links[id]!.untold).toEqual(untold);
+    const before = store.getState().pulls;
+    for (const bad of [{ ...untold, basis: 'never' }, { ...untold, reason: 'nonsense' }, 'x']) {
+      applyFrame(store, 'pr_watch', { ...frame, untold: bad }, 0);
+    }
+    expect(store.getState().pulls).toBe(before);
+    applyFrame(store, 'pr_watch', { ...frame, untold: null }, 0); // told: the reason goes, the state stays
+    expect(store.getState().pulls.links[id]).toMatchObject({ watch: { state: 'conflict' } });
+    expect('untold' in store.getState().pulls.links[id]!).toBe(false);
+    applyFrame(store, 'pr_watch', { ...frame, untold }, 0);
+    applyFrame(store, 'pr_watch', frame, 0); // a frame without it clears it as well
+    expect('untold' in store.getState().pulls.links[id]!).toBe(false);
+  });
 });
 
 describe('levelCurrent', () => {

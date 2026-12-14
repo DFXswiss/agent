@@ -101,6 +101,8 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("skills.failed", "skills:x:symlink", None),
         ("skills.failed", f"skills:{ID}:Symlink", None),
         ("skills.failed", "skills", None),
+        ("host.waiting", ID, {"operation": ID}),
+        ("host.waiting", "x", None),
         ("task.done", None, None),
     ],
 )
@@ -147,6 +149,7 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("task.failed", (ORG, WG, None), None, ORG_TARGET),
         ("model.switched", (ORG, WG, TASK), "platform:api_key:", TASK_TARGET),
         ("prompt.waiting_for_device", (ORG, WG, TASK), ID, TASK_TARGET),
+        ("host.waiting", (ORG, WG, TASK), ID, TASK_TARGET),
         ("invite.accepted", (ORG, None, None), ID, {"kind": "members", "org": ORG}),
         ("rotation.required", (ORG, None, None), None, {"kind": "members", "org": ORG}),
         ("device.needed", (ORG, WG, None), WG, {"kind": "devices", "org": ORG}),

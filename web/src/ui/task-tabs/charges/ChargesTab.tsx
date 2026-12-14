@@ -76,31 +76,24 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
           {t('billing.task.total', { amount: formatUsd(total, locale) })}
         </p>
       )}
-      <PagedNotes
-        list={list}
-        shown={rows.length}
-        note="billing.task.truncated"
-        rows="charges.sessions"
-        testId="charges"
+      <PagedNotes list={list} note="billing.task.truncated" testId="charges" />
+      {/* without a row yet the list shows only its "Load more", while the hub has older pages */}
+      <WindowedList
+        listId="task.charges"
+        items={rows}
+        getKey={sessionKey}
+        Row={SessionRow}
+        same={sameValue}
+        newest="start"
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        testId="charges.sessions"
+        className="flex flex-col gap-1"
+        rowHeight="sm"
+        hasMore={list.paging.hasMore}
+        loading={list.paging.loading}
+        onLoadMore={list.paging.loadMore}
       />
-      {rows.length > 0 && (
-        <WindowedList
-          listId="task.charges"
-          items={rows}
-          getKey={sessionKey}
-          Row={SessionRow}
-          same={sameValue}
-          newest="start"
-          page={PAGE}
-          maxRows={MAX_ROWS}
-          testId="charges.sessions"
-          className="flex flex-col gap-1"
-          rowHeight="sm"
-          hasMore={list.paging.hasMore}
-          loading={list.paging.loading}
-          onLoadMore={list.paging.loadMore}
-        />
-      )}
       {rows.length > 0 && people !== null && (
         <section>
           <h3 className="font-semibold">{t('billing.task.people')}</h3>

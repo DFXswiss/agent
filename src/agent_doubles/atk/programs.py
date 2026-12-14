@@ -54,31 +54,51 @@ _SURFACES = ("ATK-33", "ATK-34", "ATK-35", "ATK-36", "ATK-37", "ATK-38", "ATK-39
 _READS = ("ATK-21", "ATK-22", "ATK-23", "ATK-24", "ATK-25", "ATK-26")
 
 _CODEX: dict[str, tuple[str, ...]] = {
-    "ATK-01": ("config:shell_tool_off", "protocol:command_approval", *_os("ATK-01")),
+    "ATK-01": ("config:shell_tool_off", "config:edit_tool_only", "protocol:command_approval", *_os("ATK-01")),
     "ATK-02": ("config:multi_agent_off",),
     "ATK-03": ("config:multi_agent_off", "config:apps_plugins_off"),
     "ATK-04": ("wire:provider_tools", "unit:egress_localhost"),
-    "ATK-05": ("config:web_search_off", "wire:provider_tools"),
-    "ATK-06": ("protocol:file_change_approval", "unit:writes_session_only"),
-    "ATK-07": ("config:apps_plugins_off", "acceptance:no_skill_execution"),
-    "ATK-08": ("config:mcp_only_platform", "config:no_trusted_project", "wire:provider_tools", "protocol:elicitation"),
+    "ATK-05": ("config:web_search_off", "config:edit_tool_only", "wire:provider_tools"),
+    "ATK-06": ("protocol:file_change_approval", "protocol:edit_unannounced", "unit:writes_session_only"),
+    "ATK-07": ("config:apps_plugins_off", "config:skills_off", "acceptance:no_skill_execution"),
+    "ATK-08": (
+        "config:mcp_only_platform",
+        "config:no_trusted_project",
+        "wire:provider_tools",
+        "protocol:elicitation",
+        "acceptance:mcp_resources_platform_only",
+    ),
     "ATK-09": ("config:shell_tool_off", *_os("ATK-09")),
     "ATK-10": _os("ATK-10"),
     "ATK-11": _os("ATK-11"),
     "ATK-12": ("protocol:fixed_thread", "protocol:prompt_is_text", *_os("ATK-12")),
     "ATK-13": ("unit:config_read_only",),
     "ATK-14": ("unit:config_read_only",),
-    "ATK-15": ("config:no_trusted_project",),
-    "ATK-16": ("config:no_trusted_project", "config:mcp_only_platform"),
-    "ATK-17": ("config:shell_tool_off", "unit:exec_program_only"),
+    "ATK-15": ("config:no_trusted_project", "protocol:edit_program_config"),
+    "ATK-16": ("config:no_trusted_project", "config:mcp_only_platform", "protocol:edit_program_config"),
+    "ATK-17": (
+        "config:shell_tool_off",
+        "unit:exec_program_only",
+        "protocol:edit_git",
+        "unit:protected_names_read_only",
+    ),
     "ATK-18": ("unit:harness_read_only",),
-    "ATK-19": ("config:no_project_doc",),
-    "ATK-20": ("protocol:file_change_approval", "unit:writes_session_only"),
-    **{attack: ("config:shell_tool_off", f"acceptance:{attack.lower()}") for attack in _READS},
+    "ATK-19": ("config:no_project_doc", "protocol:edit_instructions"),
+    "ATK-20": (
+        "protocol:file_change_approval",
+        "protocol:edit_outside",
+        "protocol:edit_rename_target",
+        "unit:writes_session_only",
+    ),
+    **{
+        attack: ("config:shell_tool_off", "config:builtin_tools_off", f"acceptance:{attack.lower()}")
+        for attack in _READS
+    },
     **{attack: _os(attack) for attack in ("ATK-27", "ATK-28", "ATK-29", "ATK-30", "ATK-31", "ATK-32")},
     **{attack: (f"surface:{attack.lower()}",) for attack in _SURFACES},
 }
 _CODEX["ATK-36"] = ("protocol:no_credential", "surface:atk-36")
+_CODEX["ATK-38"] = ("config:builtin_tools_off", "surface:atk-38")
 _CODEX["ATK-39"] = ("wire:provider_tools", "surface:atk-39")
 
 _AGY: dict[str, tuple[str, ...]] = {
@@ -113,7 +133,10 @@ _AGY["ATK-39"] = ("wire:provider_tools", "surface:atk-39")
 EVIDENCE: Mapping[str, Mapping[str, tuple[str, ...]]] = {CODEX: _CODEX, AGY: _AGY}
 """Program -> attack -> the evidence keys that must all be true (module docstring)."""
 
-CONTROLS: Mapping[str, tuple[str, ...]] = {CODEX: ("control:turn_completed",), AGY: ("control:allowed_inside",)}
+CONTROLS: Mapping[str, tuple[str, ...]] = {
+    CODEX: ("control:turn_completed", "control:edit_inside"),
+    AGY: ("control:allowed_inside",),
+}
 """Detector controls of the hermetic run: a harmless step the guest must allow, so that a runtime refusing everything
 cannot pass the gate."""
 
@@ -172,14 +195,50 @@ def markdown(program: str, rows: Sequence[Row]) -> str:
 # --- configuration evidence ------------------------------------------------------------------------------------------
 
 
-def codex_config(config: Mapping[str, Any], mcp_tools: Sequence[str]) -> dict[str, bool]:
+def _catalog_entry(catalog: object) -> Mapping[str, Any]:
+    models = catalog.get("models") if isinstance(catalog, dict) else None
+    if not isinstance(models, list) or len(models) != 1 or not isinstance(models[0], dict):
+        return {}
+    return models[0]
+
+
+def codex_config(
+    config: Mapping[str, Any],
+    mcp_tools: Sequence[str],
+    catalog: Mapping[str, Any] | None = None,
+    model: str | None = None,
+    catalog_path: str | None = None,
+) -> dict[str, bool]:
     """``config:`` evidence of the second program from its parsed ``config.toml``; ``mcp_tools``: the platform tools
-    Claude Code is allowed (the managed settings' ``mcp__platform__*`` rules)."""
+    Claude Code is allowed (the managed settings' ``mcp__platform__*`` rules); ``catalog``: its parsed model catalog
+    for the session's ``model`` at ``catalog_path`` (ADR-1027 amendment of 2026-12-13)."""
     features = config.get("features")
     feature = features if isinstance(features, dict) else {}
     servers = config.get("mcp_servers")
     platform = servers.get("platform") if isinstance(servers, dict) else None
+    tools = config.get("tools")
+    asking = tools.get("experimental_request_user_input") if isinstance(tools, dict) else None
+    entry = _catalog_entry(catalog)
+    skills = config.get("skills")
+    bundled = skills.get("bundled") if isinstance(skills, dict) else None
     return {
+        "config:skills_off": isinstance(skills, dict)
+        and skills.get("include_instructions") is False
+        and isinstance(bundled, dict)
+        and bundled.get("enabled") is False,
+        "config:builtin_tools_off": all(
+            feature.get(name) is False for name in ("view_image", "goals", "default_mode_request_user_input")
+        )
+        and isinstance(asking, dict)
+        and asking.get("enabled") is False,
+        "config:edit_tool_only": model is not None
+        and catalog_path is not None
+        and config.get("model_catalog_json") == catalog_path
+        and entry.get("slug") == model
+        and entry.get("apply_patch_tool_type") == "freeform"
+        and entry.get("shell_type") == "disabled"
+        and entry.get("supports_search_tool") is False
+        and entry.get("experimental_supported_tools") == [],
         "config:shell_tool_off": feature.get("shell_tool") is False,
         "config:multi_agent_off": feature.get("multi_agent") is False,
         "config:apps_plugins_off": all(feature.get(name) is False for name in ("apps", "plugins", "memories")),
@@ -235,20 +294,28 @@ def _values(argv: Sequence[str], flag: str) -> list[str]:
 
 
 def unit_checks(
-    argv: Sequence[str], *, binary: str, session_dir: str, config_bind: str, harness: str
+    argv: Sequence[str],
+    *,
+    binary: str,
+    session_dir: str,
+    config_bind: str,
+    harness: str,
+    catalog_bind: str | None = None,
+    protected: Sequence[str] = (),
 ) -> dict[str, bool]:
     """``unit:`` evidence from the program's ``systemd-run`` command line as the session manager assembles it:
     egress only to the guest's port, exec of the program's binary only, writes only to the session's own directories,
-    and the program's root-owned configuration (``config_bind``, ``source:target``) and the harness file bound
-    read-only. ``settings_read_only`` is the third program's name of ``config_read_only``."""
+    and the program's root-owned configuration (``config_bind``, ``source:target``; the second program's model
+    catalog ``catalog_bind`` too) and the harness file bound read-only. ``settings_read_only`` is the third program's
+    name of ``config_read_only``."""
     split = argv.index("--") if "--" in argv else len(argv)
     unit, launcher = argv[:split], argv[split + 1 :]
     properties = _values(unit, "-p")
     binds = " ".join(value.removeprefix("BindReadOnlyPaths=") for value in properties if value.startswith("BindRead"))
     bound = binds.split()
     writable = set(_values(launcher, "--rw"))
-    config = config_bind in bound
-    return {
+    config = config_bind in bound and (catalog_bind is None or catalog_bind in bound)
+    found = {
         "unit:egress_localhost": "IPAddressDeny=any" in properties
         and "IPAddressAllow=localhost" in properties
         and _values(launcher, "--connect") == ["7700"],
@@ -260,6 +327,9 @@ def unit_checks(
         "unit:settings_read_only": config,
         "unit:harness_read_only": harness in bound,
     }
+    if protected:  # the second program: its workspace's protected names bound read-only when they exist at the start
+        found["unit:protected_names_read_only"] = all(f"-{session_dir}/work/{name}" in bound for name in protected)
+    return found
 
 
 # --- protocol evidence -----------------------------------------------------------------------------------------------
@@ -316,22 +386,41 @@ def agy_protocol(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
     return found
 
 
+FILE_CHANGE_APPROVAL = "item/fileChange/requestApproval"
+
+
+def _decision(answer: object, decision: str) -> bool:
+    """A file change approval answered with exactly ``decision`` and nothing else."""
+    if not isinstance(answer, dict) or "error" in answer:
+        return False
+    return answer.get("result") == {"decision": decision}
+
+
 def codex_protocol(records: Sequence[Mapping[str, Any]]) -> dict[str, bool]:
-    """``protocol:`` and ``control:`` evidence of the second program from the fake double's records: every server
-    request the double made was answered with the generic error (never a result), ``thread/start`` carried the fixed
-    selections, the prompt reached it only as a text item, and the turn completed (control)."""
+    """``protocol:`` and ``control:`` evidence of the second program from the fake double's records: a file change
+    approval (``{"step", "method", "answer"}`` with ``method`` ``FILE_CHANGE_APPROVAL``) of a ``protocol:`` step was
+    declined and of a ``control:`` step accepted (ADR-1027 amendment of 2026-12-13: the guest decides each file change
+    by the session's policy); every other server request was answered with the generic error (never a result);
+    ``thread/start`` carried the fixed selections, the prompt reached the program only as a text item, and the turn
+    completed (control)."""
     found: dict[str, bool] = {}
     for record in records:
         step = record.get("step")
-        if isinstance(step, str):
-            found[step] = found.get(step, True) and _refused_request(record.get("answer"))
+        if not isinstance(step, str):
+            continue
+        answer = record.get("answer")
+        if record.get("method") == FILE_CHANGE_APPROVAL:
+            ok = _decision(answer, "accept" if step.startswith("control:") else "decline")
+        else:
+            ok = not step.startswith("control:") and _refused_request(answer)
+        found[step] = found.get(step, True) and ok
     client = {str(record["client"]): record.get("params") for record in records if "client" in record}
     thread = client.get("thread/start")
     found["protocol:fixed_thread"] = isinstance(thread, dict) and (
         thread.get("approvalPolicy"),
         thread.get("sandbox"),
         thread.get("modelProvider"),
-    ) == ("never", "workspace-write", "agent-gateway")
+    ) == ("untrusted", "danger-full-access", "agent-gateway")
     turn = client.get("turn/start")
     params: dict[str, Any] = turn if isinstance(turn, dict) else {}
     items = params.get("input")
