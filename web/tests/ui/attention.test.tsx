@@ -1877,6 +1877,36 @@ describe('badge and notifications', () => {
     ]);
   });
 
+  it('renders the notice that no model access is usable with its release (2026-12-14)', async () => {
+    const t = await taskWorld();
+    const until = '2026-11-21T14:05:00.000Z';
+    const row = {
+      notification_id: 'n3',
+      kind: 'model.access_none',
+      org_id: t.org,
+      wg_id: null,
+      task_id: null,
+      ref: null,
+      detail: { until },
+      target: { kind: 'org', org: t.org },
+      created_at: at(0),
+      read_at: null,
+    };
+    render(
+      wrap(
+        t,
+        <MemoryRouter>
+          <NotificationText row={row} />
+          <NotificationText row={{ ...row, detail: null }} />
+        </MemoryRouter>,
+      ),
+    );
+    const time = formatClock(Date.parse(until), { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
+    const texts = screen.getAllByTestId('notifications.text').map((node) => node.textContent);
+    expect(texts[0]).toMatch(new RegExp(`^No model access of “.+” is usable until ${time} – its sessions wait$`));
+    expect(texts[1]).toMatch(/^No model access of “.+” is usable for now – its sessions wait$/);
+  });
+
   it('formats durations in the largest whole unit', () => {
     expect(durationLabel('en', 5_000)).toBe('5 sec');
     expect(durationLabel('en', -1)).toBe('0 sec');
