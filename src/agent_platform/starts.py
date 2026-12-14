@@ -18,6 +18,8 @@
   /v1/tasks/{task}/pin`): the task comes first in every browser and here.
 
 Rows the hub sends that do not fit the API shape are left out and counted (`unverified`).
+A node of a task's main session, the answer of `--task` and the answers of pin and unpin carry the task's link `url`
+(`agent_platform.weblinks`; null for the tree of a whole organization).
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.sessions import metas
+from agent_platform.weblinks import of_task, task_url
 from agent_runner.crypto.ids import is_uuid7
 
 MODEL = re.compile(r"^claude-([a-z]+)-(\d+)-(\d+)$")
@@ -113,6 +116,9 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
     for wg in sorted({str(row["wg_id"]) for row, *_ in tasks}):
         titles.update(metas(account, org, wg))
     nodes = _tree(tasks, sessions, names, titles)
+    for node in nodes:
+        if "task_id" in node:  # a task's main session: the task's link beside its ID
+            node["url"] = task_url(account, org, node["task_id"])
     shown = [node for node in nodes if node["kind"] == "session"]
     counts: dict[str | None, int] = {}
     for node in shown:
@@ -121,6 +127,7 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
     return {
         "org_id": org,
         "task_id": focus,
+        "url": task_url(account, org, focus),
         "generated_at": answer.get("generated_at"),
         "sessions": len(shown),
         "models": [
@@ -238,10 +245,11 @@ def _tree(
 def pin(account: Account, task: str, pinned: bool) -> dict[str, Any]:
     """`task pin` / `task unpin` (module docstring)."""
     target = f"/v1/tasks/{segment(uuid_argument(task))}/pin"
+    link = of_task(account, task)  # read before the write: a refused read changes nothing
     answer = account.call("PUT", target, {}) if pinned else account.call("DELETE", target)
     if answer.get("task_id") != task:
         raise unverified("response_invalid")
-    return {"task_id": task, "pinned": pinned, "pinned_at": answer.get("pinned_at")}
+    return {"task_id": task, **link, "pinned": pinned, "pinned_at": answer.get("pinned_at")}
 
 
 def _starts(account: Account, args: Any, context: Context) -> dict[str, Any]:

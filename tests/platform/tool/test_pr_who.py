@@ -97,10 +97,12 @@ def test_who_names_the_person_the_task_and_the_session_in_one_read(
         "wg_id": wg,
     }
     assert (creator["role"], creator["session_id"], creator["at"]) == ("created", main, at(1))
+    assert creator["url"] == f"{hub.origin}/o/{org}/t/{first}"  # the task's page (`agent_platform.weblinks`)
     person = creator["person"]
     assert (person["user_id"], person["you"], person["verified"]) == (account.id, True, True)
     assert (person["owner_id"], person["owner_kind"]) == (account.id, "user")
     [also] = found["others"]
+    assert also["url"] == f"{hub.origin}/o/{org}/t/{second}"
     assert (also["task_id"], also["title"], also["roles"], also["sessions"]) == (
         second,
         "Finish it",
