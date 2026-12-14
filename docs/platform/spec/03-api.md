@@ -3337,7 +3337,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `?since&until&by=task|session&before&limit` → `{workgroup_id,since,until,by,total,rows,next_before}`: the sessions of the workgroup started in the period (or their tasks) with their whole usage counters, charged amount, runtime and operation counts; `total` on the first page only (ADR-097 §4)
 - Endpoint: `GET /v1/device/workgroups/{wg}/audit` **(KOR-53)**
   - Right: device:wg
-  - Request → Response: `?since&until&action&task&session&group_by=action&before&limit` → `{rows,next_before}` (the workgroup's audit rows newest first, as `GET /v1/orgs/{org}/audit`; without `since` the last 92 days, also for `operations`) or `{groups:[{action,result,count}],truncated}`
+  - Request → Response: `?since&until&action&task&session&group_by=action&before&limit` → `{rows,next_before}` (the workgroup's audit rows newest first, as `GET /v1/orgs/{org}/audit` but with at most 16 `detail` entries the hub chooses, §8.1; without `since` the last 92 days, also for `operations`) or `{groups:[{action,result,count}],truncated}`
 - Endpoint: `GET /v1/device/workgroups/{wg}/operations` **(KOR-53)**
   - Right: device:wg
   - Request → Response: `?since&until&type&state&group_by=type&before&limit` → `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` or `{groups:[{type,state,error_code,count}],truncated}`
@@ -3651,7 +3651,8 @@ receive → browser frame: p95 < 300 ms on LAN.
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;
     it answers its shown reason, with `state` `waiting` where the shown state is null because that field of the answer is never null (`reason` `workgroup_off` or `no_merge_account` when the switch holds it, null when nothing wants it or its pull request ended without the hub's merge) and orders nothing.
-    Audited `pr.auto_merge {epoch, event (ordered, merged, refused, outdated, stopped), attempt, reason, code, …facts}` (actor the device, target the link; the facts as flat flags and states, never a key or a time) and counted after the commit as `agent_auto_merge_total{result}` (the log line `metric agent_auto_merge_total result=<event>`).
+    Audited `pr.auto_merge {epoch, event (ordered, merged, refused, outdated, stopped, waiting), attempt, reason, code, …facts}` (actor the device, target the link; the facts as flat flags and states, never a key or a time) and counted after the commit as `agent_auto_merge_total{result}` (the log line `metric agent_auto_merge_total result=<event>`).
+    The event `waiting` is audited when a candidate's head or first missing condition is new, or its facts became unread; its `attempt` is null.
     **ADR-608 amendment of 2026-12-12:** an item with `checking` or `conflict` may carry `reason` - why the device did not read the link (`pending`, `unopened`, `owner_gone`, `no_owner`, `identity`, `not_connected`, `repo_not_allowed`, `quota`, `github`, `failed`) or did not tell its conflict (`handed`, `waiting`, `in_turn`, `keeper`);
     with another state it is `400 request_invalid` at `/items/<i>/reason`.
     The hub keeps it with the state (`pr_link_watch.reason`; `checking` renews it with `polled_at`, a settled state clears it) and keeps `conflict_at`, the time the conflict became untold - its first report, or the first key after one a session of the task was told of; a newer key of a conflict nobody was told of (the base moved) keeps it.
@@ -4224,8 +4225,10 @@ read one workgroup each (`workgroup_id`, default the own) under this read scope,
 the organization level (audit rows without a workgroup, the organization's billing) is not read by sessions.
 The
 runner checks every row of the hub's answer (organization and workgroup, the contract's form) and drops the rest; an
-audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,64}`, values integers, booleans, null or
-strings of `[A-Za-z0-9_.:/@+=-]` up to 128 characters), a `target_id` outside that alphabet as null.
+audit row's `detail` reaches the model only as flat tokens (keys `[a-z_]{1,32}`, values integers, booleans, null or
+strings of `[A-Za-z0-9_.:/+=-]` up to 64 characters), a `target_id` outside that alphabet as null.
+The hub chooses at most 16 detail entries of a row (§6.1): `event`, `reason`, `code`, `attempt` and `state` first,
+then the key the value of `reason` names when the detail has it, then the others by key order (ADR-097 §3).
 
 ### 8.2 Hooks contract (guest side; behaviour in `05-runner.md` §5)
 
