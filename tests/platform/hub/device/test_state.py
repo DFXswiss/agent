@@ -10,6 +10,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.config import SubagentLimits
+from agent_hub.contexts import device_state as contexts_state
 from agent_hub.device import state
 from agent_hub.device.access import device_view
 from agent_hub.device.state import Section, StateRequest
@@ -54,7 +55,13 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "monitor": {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []},  # ADR-940 (notices, turns: P3)
     "restore_reports": True,  # agent_hub.contexts.start_failures
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
-    "contexts": {"api": 2, "max_object_bytes": 32 * 1024 * 1024, "log_max_object_bytes": 8 * 1024**3},
+    # ADR-072 addendum 2026-12-12: api 2, the restore outcome from git; what a checkpoint leaves out (no pictures)
+    "contexts": {
+        "api": 2,
+        "max_object_bytes": 32 * 1024 * 1024,
+        "log_max_object_bytes": 8 * 1024**3,
+        "exclude": dict(contexts_state.EXCLUDE),
+    },
     # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`
     "central": {
         "api": 2,
@@ -101,7 +108,19 @@ def test_the_contexts_section_carries_the_object_limits(fleet: Fleet) -> None:
         answer = fleet.client(device).get("/v1/device/state").json()
     finally:
         app_state.hub = original
-    assert answer["contexts"] == {"api": 2, "max_object_bytes": 1000, "log_max_object_bytes": 2000}
+    assert answer["contexts"] == {
+        "api": 2,
+        "max_object_bytes": 1000,
+        "log_max_object_bytes": 2000,
+        "exclude": {
+            "screenshot_dirs": [".browser/screenshots", ".workvm/screenshots"],
+            "download_dir": ".browser/downloads",
+            "picture_suffixes": list(contexts_state.EXCLUDE["picture_suffixes"]),
+            "screenshot_tools": ["browser_screenshot", "workvm_browse"],
+            "image_placeholder": "[image not stored: the hub stores no pictures]",
+        },
+    }
+    assert ".png" in answer["contexts"]["exclude"]["picture_suffixes"]
 
 
 def test_unassigned_platform_device(fleet: Fleet) -> None:

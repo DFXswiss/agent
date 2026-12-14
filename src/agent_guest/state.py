@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from agent_guest import journalseal
+from agent_guest import journalseal, screenshots
 from agent_guest.clock import iso_ms, uuid7
 from agent_guest.journal import Journal, canonical
 from agent_guest.journalseal import ANSWER, REQUEST
@@ -217,10 +217,12 @@ class Pending:
     def answer(self, pending_id: str, answer: dict[str, Any]) -> None:
         text = canonical(answer)
         with self.journal.transaction() as db:
-            row = db.execute("SELECT session_id, state, answer FROM pending WHERE id = ?", (pending_id,)).fetchone()
+            row = db.execute(
+                "SELECT session_id, state, answer, kind, request FROM pending WHERE id = ?", (pending_id,)
+            ).fetchone()
             if row is None:
                 raise StateError("not_found")
-            session_id, state, stored = row
+            session_id, state, stored, kind, request = row
             if state == "answered":
                 # the same answer again is no change; one that does not open any more (a locked folder) is taken as it
                 if self._opened(session_id, ANSWER, stored) not in (text, None):
@@ -230,7 +232,16 @@ class Pending:
                 "UPDATE pending SET state = 'answered', answer = ?, answered_at = ? WHERE id = ?",
                 (self._sealed(session_id, ANSWER, text), iso_ms(self.journal.clock.now()), pending_id),
             )
+            if kind == "workvm":
+                self._screenshot(db, session_id, request, answer)
             self.journal.after_commit(self._wake)
+
+    def _screenshot(self, db: sqlite3.Connection, session_id: str, request: str, answer: dict[str, Any]) -> None:
+        """Record the file a screenshot tool's answer says it wrote (``screenshots``, ADR-072 addendum 2026-12-12)."""
+        tool = json.loads(self._opened(session_id, REQUEST, request) or "{}").get("tool")
+        path = screenshots.written(tool, answer)
+        if path is not None:
+            screenshots.record(db, self.journal.sealer, session_id, str(tool), path)
 
     def _wake(self) -> None:
         with self._cond:

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from agent_guest import contexts, draftpr, sessions
+from agent_guest import contexts, draftpr, screenshots, sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import purge as purge_route
 from agent_guest.state import StateError
@@ -104,6 +104,28 @@ def test_purge_removes_an_ended_session_at_once(
         rows = db.execute("SELECT session_id, body FROM journal").fetchall()
     assert not any(FIRST in f"{session} {body}" for session, body in rows)
     assert control(control_client, FIRST) == (404, {"error": "not_found"})  # purged: the guest knows it no more
+
+
+def test_purge_forgets_the_screenshot_files_of_the_session(
+    manager: sessions.SessionManager, control_client: ControlClient, fake_system: FakeSystem
+) -> None:
+    """Review 2 of #1041: the record of the files a screenshot tool wrote (``guest_meta`` ``screenshots:<session>``,
+    written from the runner's answer to the forwarded call) goes with the purge of its session
+    (``SessionManager.purge``, ``screenshots.forget``); the record of another session stays."""
+    context = manager.context
+    for session_id in (FIRST, LIVE):
+        manager.create(request(session_id=session_id))
+        pending_id = context.pending.create(session_id, "workvm", {"tool": "browser_screenshot", "arguments": {}})
+        answer = {"status": "ok", "result": {"file": {"path": "shots/a.png", "name": "a.png", "bytes": 4}}}
+        context.pending.answer(pending_id, answer)
+    with context.journal.transaction() as db:
+        assert screenshots.recorded(db, context.journal.sealer, FIRST) == {("browser_screenshot", "shots/a.png")}
+    assert {screenshots.key(FIRST), screenshots.key(LIVE)} <= set(meta_keys(context))
+    manager.stop(FIRST)
+    ack_all(context)
+    assert control(control_client, FIRST) == (200, {})
+    assert screenshots.key(FIRST) not in meta_keys(context)
+    assert screenshots.key(LIVE) in meta_keys(context)
 
 
 def test_purge_refuses_a_session_that_has_not_ended(

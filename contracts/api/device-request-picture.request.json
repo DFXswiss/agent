@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-request-picture.request.json",
+  "title": "POST /v1/device/requests/{id}/picture request",
+  "description": "Body of POST /v1/device/requests/{id}/picture (03-api.md section 6.1; ADR-100 amendment of 2026-12-12): the picture of a check for humans of a claude.login root, a response envelope sealed to the requester whose header seq is the picture's number (frame, 1-100) and final false; its plaintext is requests/claude.login.picture.json. The hub relays it only (unlogged, the newest per request) and never stores it.",
+  "type": "object",
+  "properties": {
+    "envelope": {
+      "$ref": "../common.json#/$defs/device_response_envelope"
+    }
+  },
+  "required": [
+    "envelope"
+  ],
+  "additionalProperties": false
+}

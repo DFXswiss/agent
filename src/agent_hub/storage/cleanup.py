@@ -7,8 +7,13 @@ at any time: every phase finds its remaining work anew. Phases (`--phase` runs a
 1. `terminal`: every stored terminal event (`agent_hub.storage.terminal`, rule E-46: the hub refuses the kind, so
    one run removes them all), `--batch` events per transaction.
 2. `browser` - only when named with `--phase browser`, never in a default run: every stored `browser.action` event,
-   the platform browser's record with a JPEG of the page per action (ADR-085), the same way as `terminal`. Prepared;
-   the owner has not decided on these pictures.
+   the platform browser's record, the same way as `terminal`. Before 2026-12-12 an entry carried a JPEG of the page
+   per action; since the owner's decision of that day (ADR-085 amendment: the hub stores no pictures) an entry is text
+   only (readers show the older ones without their pictures). The hub cannot tell the sealed entries apart, so the
+   phase removes the text record with the pictures (rule E-66). Done on production: on 2026-12-12 it removed all
+   19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded.
+   Still stored: the pictures of the checks for humans in the `verify` responses written before that day (sealed rows
+   of `hub.device_response`, not cleaned, E-66) and the pictures inside the context checkpoints stored before it.
 
 The checkpoints, outbox receipts and raw metric samples have no phase any more (rule E-66: the hub does not delete):
 their retention jobs move the old rows into archives (`hub.<table>_removed`, migration

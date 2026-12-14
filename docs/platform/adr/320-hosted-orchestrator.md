@@ -192,6 +192,9 @@ tool, no web search).
 - What: the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web)
   - Agent tool command (MCP server `orchestrator`): `modes list`, `task mode on|off`, the connector tool `set_task_mode`
   - Hub route: `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}`
+- What: a monitor's state; pause and resume a monitor ([ADR-940](940-monitor-mode.md) §7, added 2026-12-11: an orchestration write like stopping a session; questions and instructions to a monitor are `task prompt`)
+  - Agent tool command (MCP server `orchestrator`): `monitor list`, `monitor show`, `task pause|resume`
+  - Hub route: `GET /v1/monitors`, `GET` and `PUT /v1/tasks/{task}/monitor` (only `paused`: `403 forbidden` `paused_only` for any other field)
 - What: ask the user
   - Agent tool command (MCP server `orchestrator`): in its own chat (no operation; mirrored to the user's linked Telegram chats, ADR-706)
   - Hub route: –
