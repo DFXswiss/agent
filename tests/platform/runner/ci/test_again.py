@@ -6,6 +6,7 @@ in-memory doubles of `test_controller.py`."""
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ import pytest
 
 from agent_hub.handover import ci_retry
 from agent_runner.ci.area import BACKOFF_MAX_S, NOT_READY, schedule_of
-from agent_runner.ci.controller import UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
+from agent_runner.ci.controller import LEDGER, UNJUDGED_KEEP_S, Controller, Orphan, orphan_of
 from agent_runner.ci.github import Commands, Order
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import Repository
@@ -407,6 +408,16 @@ def test_after_a_restart_a_light_check_whose_retry_passed_stays_a_success(tmp_pa
     assert not any(description.startswith("retry") for _state, description in _statuses(github2, "agent/unit"))
 
 
+def _without_status(tmp_path: Path) -> None:
+    """The ledger as a controller before round 6 wrote it: no `status` of an ended run, so a restart rebuilds the
+    status from the kept reason and count."""
+    ledger = tmp_path / "spool" / LEDGER
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    for entry in data.get("ended", []):
+        entry.pop("status", None)
+    ledger.write_text(json.dumps(data), encoding="utf-8")
+
+
 def _restarted(
     tmp_path: Path, schedule: dict[str, Any] | None, keys: dict[str, str], link: JoinLink, clock: list[float]
 ) -> tuple[Controller, JoinLink, FakeGitHub, list[float]]:
@@ -439,6 +450,7 @@ def test_after_a_restart_a_check_that_used_its_runs_gets_no_fresh_budget(tmp_pat
     _tick(control, poll=False)
     final = ("error", "error (upstream_error) after 2 attempts")
     assert _statuses(github, "agent/unit")[-1] == final
+    _without_status(tmp_path)  # the status comes back from the kept reason and count alone
     restarted, link2, github2, clock2 = _restarted(tmp_path, schedule, keys, link, clock)
     _tick(restarted)
     for _ in range(3):
@@ -493,6 +505,7 @@ def test_after_a_restart_a_final_error_stays_ended_when_the_runner_forgot_its_ke
         _tick(control, poll=False)
     final = ("error", "error (upstream_error) after 2 attempts" if bound else "error (upstream_error)")
     assert _statuses(github, "agent/unit")[-1] == final
+    _without_status(tmp_path)  # the status comes back from the kept reason and count alone
     ended: dict[str, Any] = {}
     for restart in range(2):  # the second restart reads what the first wrote: it stays final
         restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)  # a runner that knows no key
