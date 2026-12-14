@@ -12,6 +12,7 @@ import { TILES } from '../../src/core/attention/tiles';
 import { createI18n } from '../../src/core/i18n';
 import { putSummary } from '../../src/core/store/slices/attention';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { START_NET_FREE, startNetFreeOn } from '../../src/core/work/features';
@@ -22,7 +23,9 @@ import { nav as homeNav } from '../../src/ui/screens/home/nav';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { preloadScreens } from '../../src/ui/lazy/screen';
+import { workgroupName } from '../../src/ui/screens/tasks/FirstTask';
 import { nav as tasksNav } from '../../src/ui/screens/tasks/nav';
+import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { TasksLandingScreen } from '../../src/ui/screens/tasks/TasksLandingScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -77,6 +80,7 @@ function mount(t: TaskWorld, path: string, locale: 'en' | 'de' = 'en') {
       { path: '/o/:org/situation', element: <HomeSituationScreen /> },
       { path: '/o/:org/people', element: <HomePeopleScreen /> },
       { path: '/o/:org/tasks', element: <TasksLandingScreen /> },
+      { path: '/o/:org/tasks/all', element: <OverviewScreen /> },
       { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
     ],
@@ -331,9 +335,15 @@ describe('the landing page of the tasks', () => {
     expect(within(views).queryByTestId('home.read-only')).toBeNull();
     fireEvent.click(within(analysis).getByTestId('tasks.org-analysis.toggle'));
     expect(within(analysis).getByTestId('analysis.open')).toHaveAttribute('data-scope', 'org');
+    // its workgroups named as the start page's composer named them
+    fireEvent.click(within(analysis).getByTestId('analysis.open'));
+    expect(await screen.findByTestId('analysis.wg')).toHaveTextContent(/^Default$/);
+    fireEvent.click(screen.getByTestId('analysis.cancel'));
     // no task yet: how to create one, and the way to the composer of the default workgroup
     const empty = await screen.findByTestId('tasks.empty');
-    expect(empty).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Workgroup');
+    // one word for the workgroup in both texts of the empty state, as the button's fallback names it
+    expect(empty).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(empty).not.toHaveTextContent('Workgroup');
     const create = screen.getByTestId('tasks.overview.create');
     expect(create).toHaveTextContent('Task in Default anlegen');
     fireEvent.click(create);
@@ -343,10 +353,23 @@ describe('the landing page of the tasks', () => {
     expect(await screen.findByTestId('composer.chips')).toBeVisible();
   });
 
-  it('names a workgroup without a name by the word of the catalog', async () => {
+  it('names a workgroup without a name as the start page did, the default one as such, in German too', async () => {
     const t = await world(true, { unnamed: true });
     mount(t, `/o/${t.org}/tasks`);
-    expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task in Workgroup$/);
+    expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(
+      /^Create a task in Default workgroup$/,
+    );
+    cleanup();
+    mount(t, `/o/${t.org}/tasks`, 'de');
+    expect(await screen.findByTestId('tasks.overview.create')).toHaveTextContent(
+      /^Task in Standard-Arbeitsgruppe anlegen$/,
+    );
+    expect(screen.getByTestId('tasks.empty')).toHaveTextContent('auf der Seite einer Arbeitsgruppe');
+    // any other workgroup without a name: the word of the start page's composer
+    const state = t.store.getState().orgs.byId[t.org]!.log!.state;
+    expect(workgroupName(createI18n('de').t, EMPTY_DIRECTORY, state, 'another')).toBe('Arbeitsgruppe');
+    expect(workgroupName(createI18n('en').t, EMPTY_DIRECTORY, state, 'another')).toBe('Workgroup');
+    expect(workgroupName(createI18n('en').t, EMPTY_DIRECTORY, state, t.wg)).toBe('Default workgroup');
   });
 
   it('offers no analysis to a person who writes no workgroup', async () => {
@@ -389,5 +412,141 @@ describe('the landing page of the tasks', () => {
     mount(t, `/o/${t.org}/w/${t.wg}?new=1`);
     expect(await screen.findByTestId('composer.prompt')).toBeVisible();
     expect(screen.queryByTestId('composer.chips')).toBeNull();
+  });
+});
+
+describe('the full list of the tasks without a task', () => {
+  it('leads to "New task" of the default workgroup while the switch is on, as the landing page, in German too', async () => {
+    const t = await world(true);
+    const router = mount(t, `/o/${t.org}/tasks/all`);
+    const empty = await screen.findByTestId('tasks.empty');
+    expect(empty).toHaveTextContent(
+      /^There are no tasks yet\.To create a task, open New task on the page of a workgroup, describe what the agent should do and press Send\. Every request becomes a task\.Create a task in Default$/,
+    );
+    expect(empty).not.toHaveTextContent('Home');
+    fireEvent.click(screen.getByTestId('tasks.overview.create'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}`));
+    expect(router.state.location.search).toBe('?new=1');
+    cleanup();
+    mount(t, `/o/${t.org}/tasks/all`, 'de');
+    const german = await screen.findByTestId('tasks.empty');
+    expect(german).toHaveTextContent('Öffne „Neuer Task“ auf der Seite einer Arbeitsgruppe');
+    expect(german).not.toHaveTextContent('Start');
+    expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task in Default anlegen$/);
+  });
+
+  it('offers nothing to create to a person who writes no workgroup while the switch is on', async () => {
+    const t = await world(true, { member: true });
+    await t.world.batch(t.ada, [{ type: 'remove', subject: t.me.id }]);
+    setLog(t.store, t.org, t.world.log!);
+    mount(t, `/o/${t.org}/tasks/all`);
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent(/^There are no tasks yet\.$/);
+    expect(screen.queryByTestId('tasks.overview.create')).toBeNull();
+  });
+
+  it('is the empty state of before while the switch is off, in German too', async () => {
+    const t = await world(false);
+    const router = mount(t, `/o/${t.org}/tasks/all`);
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('To create a task, open Home');
+    expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Create a task on Home$/);
+    fireEvent.click(screen.getByTestId('tasks.overview.create'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}`));
+    cleanup();
+    mount(t, `/o/${t.org}/tasks/all`, 'de');
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('Öffne „Start“');
+    expect(screen.getByTestId('tasks.overview.create')).toHaveTextContent(/^Task auf der Startseite anlegen$/);
+  });
+});
+
+describe('the numbers of a situation on its sub-page', () => {
+  it('split the number of the tile into here and the other organizations while the switch is on, in German too', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/situation?show=done`);
+    const scope = await screen.findByTestId('home.situation.scope');
+    expect(scope).toHaveTextContent(/^2 here, 5 in other organizations – 7 together, as in the tile$/);
+    expect(scope).toHaveAttribute('data-count', '2');
+    expect(screen.getByTestId('home.situation.intro')).toContainElement(scope);
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=done`, 'de');
+    expect(await screen.findByTestId('home.situation.scope')).toHaveTextContent(
+      /^2 hier, 5 in anderen Organizations – zusammen 7 wie in der Kachel$/,
+    );
+  });
+
+  it("name the hub's number of this organization where no other has tasks of the situation", async () => {
+    const t = await world(true);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => {
+      await held;
+      return served(body, target);
+    });
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.hint');
+    // unknown counters: no number
+    expect(screen.queryByTestId('home.situation.scope')).toBeNull();
+    await act(async () => release());
+    const scope = await screen.findByTestId('home.situation.scope');
+    expect(scope).toHaveTextContent(/^1 in this organization$/);
+    expect(scope).toHaveAttribute('data-count', '1');
+    cleanup();
+    // "Needs a decision": the tasks alone, as "Show all {n}" of the start page named them (the two subscriptions that
+    // need their owner stand on both sides of its tile, no other organization has some)
+    mount(t, `/o/${t.org}/situation?show=decision`, 'de');
+    expect(await screen.findByTestId('home.situation.scope')).toHaveTextContent(/^4 in dieser Organization$/);
+  });
+
+  it('are not added while the switch is off', async () => {
+    const t = await world(false);
+    mount(t, `/o/${t.org}/situation?show=done`);
+    await screen.findByTestId('home.situation.back');
+    expect(screen.queryByTestId('home.situation.scope')).toBeNull();
+    expect(screen.queryByText(/as in the tile/)).toBeNull();
+  });
+});
+
+describe('the other organizations on the sub-page of every person', () => {
+  it('names them with their open tasks while the switch is on, each a link to its people, in German too', async () => {
+    const t = await world(true);
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => {
+      const answer = (await served(body, target)) as { orgs: { org_id: string; summary: object }[] };
+      return {
+        ...answer,
+        orgs: answer.orgs.map((entry) =>
+          entry.org_id === OTHER ? { ...entry, summary: { ...entry.summary, open_total: 3 } } : entry,
+        ),
+      };
+    });
+    mount(t, `/o/${t.org}/people`);
+    const elsewhere = await screen.findByTestId('overview.elsewhere');
+    expect(screen.getByTestId('home.people.intro')).toContainElement(elsewhere);
+    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
+    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
+    const links = within(elsewhere).getAllByTestId('overview.elsewhere.org');
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute('href', `/o/${OTHER}/people`);
+    expect(links[0]).toHaveAttribute('data-count', '3');
+    expect(links[0]).toHaveTextContent(/^3 in another organization: /);
+    cleanup();
+    mount(t, `/o/${t.org}/people`, 'de');
+    expect(
+      within(await screen.findByTestId('overview.elsewhere')).getByTestId('overview.elsewhere.toggle'),
+    ).toHaveTextContent('In anderen Organisationen (1)');
+  });
+
+  it('names none where no other organization has open tasks, and none while the switch is off', async () => {
+    const t = await world(true);
+    mount(t, `/o/${t.org}/people`);
+    await screen.findByTestId('home.people.back');
+    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    cleanup();
+    const off = await world(false);
+    mount(off, `/o/${off.org}/people`);
+    await screen.findByTestId('home.people.back');
+    expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
+    expect(off.client.of('GET /v1/me/attention/summary')).toHaveLength(0);
   });
 });

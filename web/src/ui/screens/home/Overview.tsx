@@ -18,7 +18,7 @@
 import { type ReactNode, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { refreshAcross } from '../../../core/attention/load';
-import { TILE_FIELD, TILES, type Tile, tileCount } from '../../../core/attention/tiles';
+import { TILE_FIELD, TILES, type Tile, tileCount, tileSplit } from '../../../core/attention/tiles';
 import { formatNumber, type I18n } from '../../../core/i18n';
 import type { AttentionAcross, AttentionSummary } from '../../../core/store/slices/attention';
 import { orgEntry } from '../../../core/store/slices/orgs';
@@ -100,6 +100,36 @@ function TileCount({ name, count, pressed, onShow }: TileProps) {
  *  list and beside a situation behind "More situations", and while the start page of net free is on (ADR-1189) on the
  *  sub-page of a situation and beside its link on the landing page of the tasks. */
 export const tileHint = (t: I18n['t'], name: Tile): string => t(`attention.overview.hint.${name}`);
+
+/**
+ * How the list of a situation in `org` relates to the number of its tile (06-web.md section 4.0), as the hub counted
+ * them: `line` splits the tile's number into this org, the others and the sum where the others have some (the
+ * subscriptions that need their owner count on both sides of "Needs a decision", as in its tile), else null; `here` is
+ * the hub's number of the situation's tasks in `org` (null while unknown). The start page names both at its list – the
+ * line below the heading, the number in "Show all {n}" – and, while the start page of net free is on (ADR-1189), the
+ * sub-page of the situation.
+ */
+export function tileScope(
+  t: I18n['t'],
+  locale: I18n['locale'],
+  show: Tile,
+  org: string,
+  across: AttentionAcross | null,
+): { readonly line: string | null; readonly here: number | null } {
+  const lead = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
+  const split = tileSplit(show, org, across, lead);
+  return {
+    line:
+      split !== null && split.total > split.here
+        ? t('attention.overview.list.scope', {
+            here: formatNumber(split.here, locale),
+            other: formatNumber(split.total - split.here, locale),
+            total: formatNumber(split.total, locale),
+          })
+        : null,
+    here: tileSplit(show, org, across)?.here ?? null,
+  };
+}
 
 /** The hint of a situation (`tileHint`) as a quiet line of text. */
 export function TileHint({ name, testId }: { readonly name: Tile; readonly testId?: string }) {

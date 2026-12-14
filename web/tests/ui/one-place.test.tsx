@@ -185,11 +185,16 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'start page shows nothing else of the subscriptions and links to their one place',
   },
   ElsewhereList: {
-    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/home/Overview.tsx'],
+    modules: [
+      'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/home/Overview.tsx',
+      'src/ui/screens/home/people/PeopleScreen.tsx',
+    ],
     reason:
       "the other organizations with tasks of a situation and the hub's number of each: beside the tiles of the start " +
       'page, and on the sub-page of the situation while the start page of net free shows no tile (ADR-1189) - one ' +
-      'component, the same counters, never both at once',
+      'component, the same counters, never both at once; likewise the other organizations with open tasks of the ' +
+      'view by person, on the sub-page of every person while the start page of net free is on',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -420,10 +425,11 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   ],
   // every person with open main agents: "Show all {n}" of the start page's view "By person" (`HomeScreen.tsx`); while
   // the start page of net free is on (ADR-1189), the link "By person" of the landing page of the tasks and the start
-  // page's redirect of `?by=person`
+  // page's redirect of `?by=person`, and the other organizations of its sub-page (`PeopleScreen.tsx`)
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
+    'src/ui/screens/home/people/PeopleScreen.tsx',
     'src/ui/screens/tasks/TasksLandingScreen.tsx',
   ],
 };
