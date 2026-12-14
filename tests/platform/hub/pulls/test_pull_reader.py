@@ -25,7 +25,7 @@ from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
 from agent_hub.pulls import core_repos, jobs, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
-from agent_hub.pulls.github_app import AppCredentials, GitHubApp
+from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
@@ -589,6 +589,67 @@ def test_a_changed_waiver_list_derives_the_unchanged_pull_requests_again(scene: 
         if operation == "reconcile" and variables["name"] == "invented-core"
     ] == [True]
     assert "pull" not in scene.operations()[count:]
+
+
+def test_a_changed_waiver_list_whose_reads_were_lost_with_the_process_heals(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.author = "dev-one"
+    pull.comments = [comment(102, review(1))]
+    scene.run()
+    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
+    # the guard file changes; the reconciliation writes the new list, but the process ends before it reads the queue
+    scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
+
+    async def ended(*args: Any) -> None:
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.reader, "_read_queue", ended)
+        scene.run(600)
+    assert scene.one("SELECT one_review_authors FROM hub.core_repo WHERE full_name = %s", NAME) == ([],)
+    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
+    # a new hub process: the reader's memory and queue are gone; it reads the guard file again in its first pass
+    scene.reader.queue = DirtyQueue(clock=scene.now)
+    scene.reader.due.clear()
+    scene.reader.guard_read.clear()
+    scene.reader.waivers.clear()
+    scene.reader.retries.clear()
+    count = len(scene.github.queries)
+    for _ in range(12):
+        scene.run(60)
+    assert True in [
+        variables["guard"]
+        for operation, variables in scene.github.queries[count:]
+        if operation == "reconcile" and variables["name"] == "invented-core"
+    ]
+    assert scene.pull(11, "merge_ready, class") == (False, "waiting")
+    assert ("class", "merge_ready", "waiting", "reconcile") in scene.changes(11)
+    # healed once: the next reconciliations read it no more
+    assert scene.operations()[count:].count("pull") == 1
+
+
+def test_a_changed_waiver_list_whose_read_failed_heals_at_the_next_reconciliation(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.author = "dev-one"
+    pull.comments = [comment(102, review(1))]
+    scene.run()
+    scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
+
+    async def unavailable(*args: Any) -> bool:
+        raise GitHubAppError("unavailable", 502)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.reader, "read_pull", unavailable)
+        scene.run(600)
+    # the failed read is dropped from the queue; the stored row still rests on the old list
+    assert scene.reader.queue.stats()["waiting"] == 0
+    assert scene.pull(11, "merge_ready, class") == (True, "merge_ready")
+    scene.run(60)
+    assert scene.pull(11, "merge_ready, class") == (False, "waiting")
 
 
 def test_a_reader_that_has_not_read_the_guard_file_derives_with_the_stored_list(scene: Scene) -> None:

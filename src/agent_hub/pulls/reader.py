@@ -13,10 +13,13 @@ pass at a time. A pass:
    listed branches and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors`
    it writes to `hub.core_repo.one_review_authors` (an empty list for a missing file or key); it puts every pull request
    whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
-   differing once GitHub lists an answer) or whose stored `counted` the repository's counting base (its listed
-   branches and the default branch just read) no longer gives, every one the hub holds open that GitHub no longer
-   lists, and every one the hub holds open when the `one_review_authors` it just read differ from the stored list,
-   into the dirty queue (`queue.QUEUE`, reason `reconcile`);
+   differing once GitHub lists an answer), whose stored `counted` the repository's counting base (its listed
+   branches and the default branch just read) no longer gives, or whose stored class or `merge_ready` its stored
+   facts no longer give under the current waiver list (the one just read, else the one this process or the database
+   keeps), and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
+   `reconcile`). The waiver comparison rests on the stored row, not on a change of the list: a changed list written
+   to the database while its re-reads were lost (a restart) or failed still finds every stale row at the next
+   reconciliation;
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
@@ -44,7 +47,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import core_repos, derive, frames, store
+from agent_hub.pulls import core_repos, derive, frames, rules, store
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
@@ -63,7 +66,6 @@ from agent_hub.pulls.graphql import (
     variables,
 )
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Item, Key
-from agent_hub.pulls.rules import ci_of
 
 LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 1.0
@@ -174,7 +176,7 @@ class Reader:
         cursor: str | None = None
         counting_base: str | None = None
         changed = False
-        waiver_changed = False
+        waiver: tuple[str, ...] = ()
         while True:
             first = cursor is None
             answer = await self.app.graphql(
@@ -197,20 +199,26 @@ class Reader:
             if first:
                 changed = self._write_first(context, repo, page, now) or changed
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
-                # `merge_ready` of a stored pull request may rest on the one-review waiver: a list other than the one
-                # the database kept makes every open pull request the hub holds be read and derived again
-                waiver_changed = page.guard is not None and page.guard != repo.one_review_authors
+                # the waiver list a read of a pull request derives with now: a stored class or `merge_ready` that
+                # rests on another list differs, so a stale row heals at every reconciliation, whatever the database
+                # keeps and whether the read queued before was lost (a restart) or failed
+                waiver = self._waiver(repo)
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed, counting_base):
+                if _differs(stored.get(listed.number), listed, counting_base, waiver):
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
                 break
             cursor = page.cursor
         for number, row in stored.items():
-            if row.state == "open" and (number not in seen or waiver_changed):
+            if row.state == "open" and number not in seen:
                 self.queue.enqueue(Key.pull(repo.id, number), "reconcile")
         return changed
+
+    def _waiver(self, repo: store.Repo) -> tuple[str, ...]:
+        """The waiver list this process read last, else the one the database keeps (`hub.core_repo.one_review_authors`,
+        shared with the webhook hand-off); none read yet: no waiver, two reviews stay required."""
+        return self.waivers.get(repo.id, repo.one_review_authors or ())
 
     def _write_first(self, context: Any, repo: store.Repo, page: Page, now: datetime) -> bool:
         if page.guard is not None:
@@ -292,10 +300,7 @@ class Reader:
         assert pull is not None
         whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
         entry = self.entries.get(repo.key)
-        # the waiver list this process read last, else the one the database keeps (`hub.core_repo.one_review_authors`,
-        # shared with the webhook hand-off); none read yet: no waiver, two reviews stay required
-        waiver = self.waivers.get(repo.id, repo.one_review_authors or ())
-        context_of = store.Context(frozenset(() if entry is None else entry.heavy_suites), waiver)
+        context_of = store.Context(frozenset(() if entry is None else entry.heavy_suites), self._waiver(repo))
         with transaction(context.pool) as connection:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
@@ -312,17 +317,22 @@ class Reader:
         self.queue.enqueue(key, "mergeable", delay=MERGEABLE_DELAYS[min(tries, len(MERGEABLE_DELAYS) - 1)])
 
 
-def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | None) -> bool:
-    """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), or its stored
-    `counted` from the one the repository's current counting base gives (a changed default branch or listing)."""
+def _differs(stored: store.Stored | None, listed: Listed, counting_base: str | None, waiver: tuple[str, ...]) -> bool:
+    """Whether a listed pull request's state fields differ from the stored ones (ADR-1137 section 3), its stored
+    `counted` from the one the repository's current counting base gives (a changed default branch or listing), or its
+    stored class or `merge_ready` from the ones its stored facts give under the current waiver list `waiver` (a
+    changed `one_review_authors`)."""
     if stored is None or stored.state != "open":
         return True
     if stored.counted != derive.counts(stored.base, stored.head, counting_base):
         return True
+    derived = derive.derive(stored.facts(), counting_base, one_review=rules.one_review(stored.author, waiver))
+    if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
+        return True
     if (stored.updated_at, stored.head_sha, stored.ci, stored.comments) != (
         listed.updated_at,
         listed.head_sha,
-        ci_of(listed.rollup),
+        rules.ci_of(listed.rollup),
         listed.comments,
     ):
         return True

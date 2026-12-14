@@ -286,6 +286,16 @@ def stored(**change: Any) -> store.Stored:
         "base": "develop",
         "head": "feat/invented",
         "counted": True,
+        "author": "dev-two",
+        "draft": False,
+        "title": "Add a feature",
+        "labels": (),
+        "review1_result": "no_defect",
+        "review1_head_sha": SHA,
+        "review2_result": "no_defect",
+        "review2_head_sha": SHA,
+        "pull_class": "merge_ready",
+        "merge_ready": True,
     }
     values.update(change)
     return store.Stored(**values)
@@ -306,25 +316,46 @@ def listed(**change: Any) -> graphql.Listed:
 
 def test_what_makes_a_listed_pull_request_differ() -> None:
     base = "develop"
-    assert not reader._differs(stored(), listed(), base)
-    assert reader._differs(None, listed(), base)
-    assert reader._differs(stored(state="closed"), listed(), base)
-    assert reader._differs(stored(), listed(comments=1), base)
-    assert reader._differs(stored(), listed(rollup="FAILURE"), base)
-    assert reader._differs(stored(), listed(mergeable="CONFLICTING"), base)
-    assert reader._differs(stored(mergeable_current=False), listed(), base)
+
+    def differs(row: store.Stored | None, pull: graphql.Listed, counting_base: str | None) -> bool:
+        return reader._differs(row, pull, counting_base, ())
+
+    assert not differs(stored(), listed(), base)
+    assert differs(None, listed(), base)
+    assert differs(stored(state="closed"), listed(), base)
+    assert differs(stored(), listed(comments=1), base)
+    assert differs(stored(), listed(rollup="FAILURE"), base)
+    assert differs(stored(), listed(mergeable="CONFLICTING"), base)
+    assert differs(stored(mergeable_current=False), listed(), base)
     # a stored row still waiting for the merge state is read once GitHub lists an answer (a lost retry heals)
-    assert reader._differs(stored(pending=True), listed(), base)
-    assert reader._differs(stored(pending=True, mergeable="conflict"), listed(mergeable="CONFLICTING"), base)
+    assert differs(stored(pending=True), listed(), base)
+    assert differs(stored(pending=True, mergeable="conflict"), listed(mergeable="CONFLICTING"), base)
     # GitHub still computes: only a merge state nobody waits for is read
-    assert reader._differs(stored(), listed(mergeable="UNKNOWN"), base)
-    assert not reader._differs(stored(pending=True), listed(mergeable="UNKNOWN"), base)
+    assert differs(stored(), listed(mergeable="UNKNOWN"), base)
+    assert not differs(stored(pending=True), listed(mergeable="UNKNOWN"), base)
     # a stored `counted` the counting base no longer gives is read again (a wrongly derived row heals)
-    assert reader._differs(stored(), listed(), "main")
-    assert reader._differs(stored(), listed(), None)
-    assert reader._differs(stored(counted=False), listed(), base)
-    assert not reader._differs(stored(counted=False, base="main"), listed(), base)
-    assert not reader._differs(stored(counted=False, head="develop", base="main"), listed(), "main")
+    assert differs(stored(), listed(), "main")
+    assert differs(stored(), listed(), None)
+    assert differs(stored(counted=False), listed(), base)
+    assert not differs(stored(counted=False, base="main"), listed(), base)
+    assert not differs(stored(counted=False, head="develop", base="main", pull_class="release"), listed(), "main")
+
+
+def test_a_stored_class_or_merge_ready_the_current_waiver_list_no_longer_gives_differs() -> None:
+    base = "develop"
+    # Review 1 alone: merge-ready only while the author is on the waiver list (matched without case)
+    one_review: dict[str, Any] = {"author": "dev-one", "review2_result": None, "review2_head_sha": None}
+    waived = stored(**one_review)
+    assert not reader._differs(waived, listed(), base, ("DEV-ONE",))
+    assert reader._differs(waived, listed(), base, ())
+    assert reader._differs(waived, listed(), base, ("dev-two",))
+    # the healed row (read again under the empty list) no longer differs; under the old list it would again
+    healed = stored(**one_review, pull_class="waiting", merge_ready=False)
+    assert not reader._differs(healed, listed(), base, ())
+    assert reader._differs(healed, listed(), base, ("dev-one",))
+    # a stored class alone that the facts do not give differs as well
+    assert reader._differs(stored(pull_class="waiting"), listed(), base, ())
+    assert not reader._differs(stored(draft=True, pull_class="draft", merge_ready=False), listed(), base, ())
 
 
 def test_a_copy_of_an_answer_is_parsed_alike() -> None:

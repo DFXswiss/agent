@@ -11,8 +11,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `write_branch`: a listed branch's head, CI and checks.
-- `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`), for
-  the reconciliation's comparison.
+- `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
+  the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison.
 - `write_pull`: one pull request in full, with its checks, its A38 reviews, the computed state (merge state, CI,
   reviews, class, `counted`, `merge_ready`, `release`) and its change rows.
 
@@ -214,15 +214,49 @@ class Stored:
     base: str
     head: str
     counted: bool
+    author: str
+    draft: bool
+    title: str
+    labels: tuple[str, ...]
+    review1_result: str | None
+    review1_head_sha: str | None
+    review2_result: str | None
+    review2_head_sha: str | None
+    pull_class: str
+    merge_ready: bool
+
+    def facts(self) -> derive.Facts:
+        """The stored facts the derived fields were computed from (`derive.Facts`)."""
+        return derive.Facts(
+            state=self.state,
+            draft=self.draft,
+            title=self.title,
+            labels=self.labels,
+            base=self.base,
+            head=self.head,
+            head_sha=self.head_sha,
+            mergeable=self.mergeable,
+            mergeable_current=self.mergeable_current,
+            ci=self.ci,
+            review1_result=self.review1_result,
+            review1_head_sha=self.review1_head_sha,
+            review2_result=self.review2_result,
+            review2_head_sha=self.review2_head_sha,
+        )
 
 
 def stored_pulls(connection: Any, repo: Repo) -> dict[int, Stored]:
     rows = connection.execute(
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
-        " ci, comments, base, head, counted FROM hub.core_pull WHERE repo_id = %s",
+        " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
+        " review2_result, review2_head_sha, class, merge_ready FROM hub.core_pull WHERE repo_id = %s",
         (repo.id,),
     ).fetchall()
-    return {row[0]: Stored(*row[1:]) for row in rows}
+    found: dict[int, Stored] = {}
+    for number, *values in rows:
+        values[14] = tuple(values[14])  # labels
+        found[number] = Stored(*values)
+    return found
 
 
 @dataclass(frozen=True)
