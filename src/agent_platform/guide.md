@@ -456,6 +456,7 @@ agent-platform task wait --task <task_id> [--timeout 600]        # blocks until 
 # timed_out true: the answer may be an older one
 # agent_state and next_action as task show names them; next_action answer or approve: the task waits for a person
 # a task that no longer works and waits for a person's answer returns at once, without the 300 s
+# a prompt still in its queue is waited for there too (prompt_pending), question or not
 # while the task still works with an open question, it is waited for as every task
 agent-platform task list --wg <wg_id> [--state open|closed]
 ```
@@ -1052,6 +1053,7 @@ record with its `since_kind`, `overview`, `situation` and the person it `waits_f
 `task wait` answers with the same `agent_state` and `next_action`.
 A question or an approval of the agent stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
+A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
 While the agent still works with the question open, `task wait` waits as for every task and names the two fields once the task settled.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.

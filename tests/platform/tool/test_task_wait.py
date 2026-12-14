@@ -613,7 +613,8 @@ def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
 ) -> None:
     """2026-12-14 (task 01a27503, ADR-076 addendum 2026-12-14): an orchestrator watching with `task wait` must see that
     the task waits for a person - the answer names `agent_state` and `next_action` as `task show` does, and the open
-    question is not held for the final message of the turn (`ANSWER_GRACE_S`)."""
+    question is not held for the final message of the turn (`ANSWER_GRACE_S`). The queue is read once, as for every
+    waiting task, and is empty."""
     stamp = stamped(monkeypatch)
     task, write = working_task(tool, hub, account)
     child = subagent(hub, task)
@@ -631,9 +632,34 @@ def test_a_task_that_waits_for_a_persons_answer_settles_at_once(
         False,
         False,
         0,
-        [],
+        [1],
     )
     assert (waited["agent_state"], waited["next_action"]) == ("question", "answer")
+
+
+def test_a_prompt_in_the_queue_holds_the_wait_of_a_task_with_an_open_question(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1229: a person sent a prompt while the main session worked; in that turn the session asked a
+    question and the turn ended with the prompt undelivered. The open question does not settle the wait: the earlier
+    text is not the answer to the queued prompt, so the wait goes on and `prompt_pending` says so when the time is
+    up."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", {"message_id": "m1", "role": "assistant", "text": QUESTION, "turn": 1})
+    hub.tasks[task]["task"]["state"] = "idle"
+    asking(hub, task)
+    reads = queue(hub, task, [[queued("01930004-0000-7000-8000-000000000001")]])
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["answer"], waited["timed_out"], waited["prompt_pending"], clock.sleeps) == (
+        "idle",
+        QUESTION,
+        True,
+        True,
+        2,
+    )
+    assert (waited["agent_state"], waited["next_action"]) == ("question", "answer")
+    assert len(reads) == 3  # one read per poll: at 0, 2 and 4 seconds
 
 
 def test_an_open_question_does_not_settle_the_wait_while_the_session_works_on(

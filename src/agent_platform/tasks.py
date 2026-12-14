@@ -10,7 +10,8 @@ whose main session's final message of the turn that just ended has not reached t
 subagent's), the pull request addresses the task's sessions and operations named, `timed_out`, `prompt_pending`,
 `next_after` and, as `task show`, `agent_state` and `next_action` of the task's attention record. A task that no longer
 works and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval,
-ADR-076 addendum 2026-12-14) has settled at once, without that grace; while it still works it is waited for as before.
+ADR-076 addendum 2026-12-14) has settled at once, without that grace, unless a prompt is still in its queue; while it
+still works it is waited for as before.
 
 Length (HOT-29): no command holds a whole chat. `task show` reads the newest `--limit` chat events (default
 `SHOW_DEFAULT`) from the end and names `next_before`, the `--before` of the older ones; `task wait` reads the chat page
@@ -1116,8 +1117,10 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
 
     A task that no longer works and waits for a person's answer (`asks_person`) has settled at once and is never held
     for the output of its turn: `agent_state` and `next_action` (as `task show` names them) tell the caller that it
-    waits for a person (2026-12-14, task 01a27503). While its session works on in a turn the platform started, the
-    question stays open but the task works: the wait goes on as for every task and names the two fields when it ends.
+    waits for a person (2026-12-14, task 01a27503). Its queue is read like every waiting task's: a prompt still in it
+    (sent while the session worked, in the turn that asked) holds the wait and sets `prompt_pending`, question or not.
+    While its session works on in a turn the platform started, the question stays open but the task works: the wait
+    goes on as for every task and names the two fields when it ends.
     """
     if not 0 <= timeout <= WAIT_MAX_S:
         raise PlatformError("invalid_argument")
@@ -1136,7 +1139,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
             after = max(after, _pulls(account, place, ring, items, pulls))
         found = task_answer(account, task)
         pending = False
-        if not asks_person(found) and found["task"].get("state") in WAITING_FOR_ANSWER:
+        if found["task"].get("state") in WAITING_FOR_ANSWER:
             waiting = bool(queued(account, task)["prompts"])
             # the row again after the queue: a prompt delivered between the two reads has left the queue and made the
             # task `working` in the same hub transaction, so an empty queue and a waiting row mean the turn has ended
@@ -1144,7 +1147,8 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
             pending = waiting and found["task"].get("state") in WAITING_FOR_ANSWER
         row = found["task"]
         asks = asks_person(found)
-        settled = asks or (row.get("state") in SETTLED and not pending)
+        # a prompt still in the queue holds the wait also for a task that asks a person: its answer is yet to come
+        settled = row.get("state") in SETTLED and not pending
         # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
         # starts the grace anew - never for a task that waits for a person's answer
         held = (
