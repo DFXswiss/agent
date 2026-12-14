@@ -327,12 +327,14 @@ def capacity(
 
 @dataclass(frozen=True)
 class Measured:
-    """The measured CPU of one session or work VM in the window, for the owner of its session."""
+    """The measured CPU of sessions or of work VMs in the window, for the owner of their sessions: of one entity, or the
+    sums of `entities` of them (`measured` sums per person and kind in the database)."""
 
     user_id: str
     entity_kind: str
     core_seconds: float
     measured_seconds: int
+    entities: int = 1
 
 
 def people_of(entities: Iterable[Measured], seconds: int) -> dict[str, Any]:
@@ -359,7 +361,7 @@ def people_of(entities: Iterable[Measured], seconds: int) -> dict[str, Any]:
         person["core_seconds"] += entity.core_seconds
         person["measured_seconds"] += entity.measured_seconds
         person[f"{kind}_core_seconds"] = (person[f"{kind}_core_seconds"] or 0.0) + entity.core_seconds
-        person[f"{kind}s"] += 1
+        person[f"{kind}s"] += entity.entities
     total = sum(person["core_seconds"] for person in people.values())
     listed = sorted(people.values(), key=lambda person: (-person["core_seconds"], person["user_id"]))
     for person in listed:
@@ -431,11 +433,13 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
         # instead of 5 ms, measured)
         f" UNION ALL SELECT o.entity_kind, o.entity_id, g.owner_id, NULL::timestamptz FROM ({owners(candidates)}) o"
         " JOIN hub.session g ON g.id = o.session_id AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[]))"
-        " SELECT e.owner_id, e.entity_kind, f.core, f.measured FROM e CROSS JOIN LATERAL"
-        f" (SELECT sum(u.core) AS core, sum(u.secs) AS measured FROM ({units}) u) f WHERE f.core IS NOT NULL",
+        # summed per person and kind here, exactly in `numeric`, so the answer carries a few rows, not one per entity
+        " SELECT e.owner_id, e.entity_kind, sum(f.core)::float8, sum(f.measured), count(*) FROM e CROSS JOIN LATERAL"
+        f" (SELECT sum(u.core) AS core, sum(u.secs) AS measured FROM ({units}) u) f WHERE f.core IS NOT NULL"
+        " GROUP BY e.owner_id, e.entity_kind",
         {"org": org, "wgs": list(wgs), "start": window.start, "end": window.end, **bounds},
     ).fetchall()
-    return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3])) for row in rows]
+    return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3]), int(row[4])) for row in rows]
 
 
 def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window) -> dict[str, Any]:

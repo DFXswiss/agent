@@ -141,6 +141,13 @@ def test_people_of_sums_per_person_and_orders_by_core_seconds() -> None:
     }
 
 
+def test_people_of_sums_given_per_person_and_kind_equal_those_per_entity() -> None:
+    """`measured` gives the sums of a person's sessions and of its work VMs with their count."""
+    each = people_of([Measured(BOB, "workvm", 30.0, 15), Measured(BOB, "workvm", 60.0, 30)], 300)
+    summed = people_of([Measured(BOB, "workvm", 90.0, 45, entities=2)], 300)
+    assert summed == each
+
+
 def test_people_of_a_person_with_work_vms_only() -> None:
     found = people_of([Measured(BOB, "workvm", 30.0, 15), Measured(BOB, "workvm", 60.0, 30)], 300)
     assert found["people"][0] | {"mean_cores": None} == {
