@@ -111,7 +111,7 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
   - Empty state of "Tasks": "Create a task in <workgroup>" (`tasks.overview.create`) leads to `/o/:org/w/<wg>?new=1` of the workgroup the former composer preselected (`newTaskTarget` of `web/src/core/tasks/send.ts`: the default workgroup if the user may write it, else the first one the user may write); for a user who may write none, neither the link nor its explaining sentence is rendered
   - Old address: `/o/:org?new=1` leads to "New task" of the workgroup the former composer preselected (the default workgroup, else the first one the user may write); a user who may write none stays on the start page
   - Empty state of the full list `/o/:org/tasks/all`: the same as on "Tasks", through the same component (`FirstTask` of `web/src/ui/screens/tasks/FirstTask.tsx`)
-  - Name of the workgroup in "Create a task in <workgroup>": as the former composer named it (`workgroupName`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other; the German sentence says "Arbeitsgruppe" as the button does
+  - Name of the workgroup in "Create a task in <workgroup>": as the former composer named it (`workgroupLabel`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other; the German sentence says "Arbeitsgruppe" as the button does
 - Part: "Optimize processes" of the organization (scope `org`)
   - Place: the closed control "Process analysis" (`tasks.org-analysis`) on "Tasks", for a user who may write a workgroup
 - Part: the note for a user who may write no workgroup (`home.read-only`)

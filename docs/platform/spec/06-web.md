@@ -1607,7 +1607,7 @@ older links keep working.
 While that feature is on, the pages around it also keep what the start page offered:
 
 - the full list `/o/:org/tasks/all` shows the same empty state, through the same component (`FirstTask`);
-- the link names the workgroup as the composer of the situation view did (`workgroupName`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other;
+- the link names the workgroup as the composer of the situation view did (`workgroupLabel`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other;
 - the sub-page `/o/:org/situation?show=<tile>` names below what the situation means the split line of the situation view's list (`attention.overview.list.scope`, `tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.

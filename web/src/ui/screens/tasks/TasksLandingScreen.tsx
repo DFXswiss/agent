@@ -52,7 +52,7 @@ import { useI18n } from '../../i18n';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { useSummary } from '../home/hooks';
 import { TileHint, useAcross } from '../home/Overview';
-import { FirstTask, workgroupName } from './FirstTask';
+import { FirstTask, workgroupLabel } from './FirstTask';
 import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
@@ -114,8 +114,8 @@ export function TasksLandingScreen() {
   if (userId === null) return loading;
   const base = `/o/${encodeURIComponent(org)}/tasks`;
   const writable = writableWorkgroups(state, userId);
-  // a workgroup as the start page's composer named it (`workgroupName`)
-  const wgName = (id: string) => workgroupName(t, directory, state, id);
+  // a workgroup as the start page's composer named it (`workgroupLabel`)
+  const wgName = (id: string) => workgroupLabel(t, directory, state, id);
   if (FULL_LIST_KEYS.some((key) => params.has(key)))
     return <Navigate replace to={`${base}/all?${params.toString()}`} />;
   const figure = (id: string, label: string, value: number | undefined, query: string): Figure => ({

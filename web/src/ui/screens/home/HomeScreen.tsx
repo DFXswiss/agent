@@ -52,7 +52,7 @@ import { useI18n } from '../../i18n';
 import { Composer } from '../../composer/Composer';
 import { AnalysisButton } from '../../analysis/AnalysisButton';
 import { useAppEnv } from '../../shell/context';
-import { workgroupName } from '../tasks/FirstTask';
+import { workgroupLabel } from '../tasks/FirstTask';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
@@ -133,7 +133,7 @@ export function HomeScreen() {
   if (userId === null) return loading;
   const writable = writableWorkgroups(state, userId);
   const wg = chosen !== null && writable.includes(chosen) ? chosen : writable[0];
-  const wgName = (id: string) => workgroupName(t, directory, state, id);
+  const wgName = (id: string) => workgroupLabel(t, directory, state, id);
   const list = tileList(show, userId, now);
   // the subscriptions that need their owner: first in the list of "Needs a decision" and counted in its tile – the
   // number is the hub's, from the database (owner rule 2026-12-10), never a count of the rows this browser opened

@@ -3,7 +3,7 @@
 // page of net free off it says how to create a task on the start page and links there. While it is on (ADR-1189), whose
 // start page has no composer, it leads with "Create a task in <workgroup>" to "New task" of the workgroup the start
 // page's composer preselected (`newTaskTarget`), and offers nothing to create for a user who may write no workgroup.
-// A workgroup is named as the start page's composer named it (`workgroupName`).
+// A workgroup is named as the start page's composer named it (`workgroupLabel`).
 import { Link } from 'react-router-dom';
 import type { I18n } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
@@ -17,7 +17,7 @@ import '../../../core/i18n/lazy/tasks';
 
 /** A workgroup's name from the directory; without one the default workgroup is "Default workgroup", any other
  *  "Workgroup" – the words of the start page's composer, which uses this too. */
-export const workgroupName = (t: I18n['t'], directory: Directory, state: OrgState, wg: string): string =>
+export const workgroupLabel = (t: I18n['t'], directory: Directory, state: OrgState, wg: string): string =>
   directory.workgroups.get(wg) ?? t(wg === state.defaultWg ? 'home.wg.default' : 'home.wg.unnamed');
 
 export function FirstTask(props: {
@@ -44,7 +44,7 @@ export function FirstTask(props: {
           >
             {create.wg === null
               ? t('tasks.overview.create')
-              : t('tasks.overview.create.workgroup', { wg: workgroupName(t, props.directory, state, create.wg) })}
+              : t('tasks.overview.create.workgroup', { wg: workgroupLabel(t, props.directory, state, create.wg) })}
           </Link>
         </>
       )}

@@ -23,7 +23,7 @@ import { nav as homeNav } from '../../src/ui/screens/home/nav';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
 import { StartScreen } from '../../src/ui/screens/home/routes';
 import { preloadScreens } from '../../src/ui/lazy/screen';
-import { workgroupName } from '../../src/ui/screens/tasks/FirstTask';
+import { workgroupLabel } from '../../src/ui/screens/tasks/FirstTask';
 import { nav as tasksNav } from '../../src/ui/screens/tasks/nav';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
@@ -367,9 +367,9 @@ describe('the landing page of the tasks', () => {
     expect(screen.getByTestId('tasks.empty')).toHaveTextContent('auf der Seite einer Arbeitsgruppe');
     // any other workgroup without a name: the word of the start page's composer
     const state = t.store.getState().orgs.byId[t.org]!.log!.state;
-    expect(workgroupName(createI18n('de').t, EMPTY_DIRECTORY, state, 'another')).toBe('Arbeitsgruppe');
-    expect(workgroupName(createI18n('en').t, EMPTY_DIRECTORY, state, 'another')).toBe('Workgroup');
-    expect(workgroupName(createI18n('en').t, EMPTY_DIRECTORY, state, t.wg)).toBe('Default workgroup');
+    expect(workgroupLabel(createI18n('de').t, EMPTY_DIRECTORY, state, 'another')).toBe('Arbeitsgruppe');
+    expect(workgroupLabel(createI18n('en').t, EMPTY_DIRECTORY, state, 'another')).toBe('Workgroup');
+    expect(workgroupLabel(createI18n('en').t, EMPTY_DIRECTORY, state, t.wg)).toBe('Default workgroup');
   });
 
   it('offers no analysis to a person who writes no workgroup', async () => {
