@@ -158,10 +158,10 @@ It gives no call any room.
 The rule requires the following; this decision states them as requirements, not as things that exist:
 
 - The hub records the duration of every request, per route, as section 2 measures it, and the duration of every statement, without bodies, parameters or secrets.
-- A metric of these durations and an alarm for every answer over the bound.
+- A metric of these durations and an alarm for every single request and every statement over the bound.
 - A view for the operator of the routes and statements that broke the bound recently, with their figures.
-- A test in CI that fails when a route exceeds its budget at the test volume.
-- A statement timeout and pool settings that fit the rule: no statement may hold a connection for seconds, and no call may wait 30 s for a connection.
+- A test in CI that fails when a single request of a route, or a statement behind it, takes longer than 100 ms, measured as section 2 says, at a volume like production's.
+- A statement timeout and pool settings that fit the rule: no statement runs longer than 100 ms, and no call waits for a connection so long that it cannot answer within 100 ms.
 - A bound on every wait for a lock inside a request, also for the advisory locks the hub takes with `pg_advisory_xact_lock`: no request path sets a `lock_timeout` today, so such a wait has no bound (section 9).
 - A bound on identical work that runs at the same time: the same expensive request of several callers does not run several times side by side.
 - An inventory in the repository that lists every known violation with its route or statement, its figures and the pull request that repairs it, until it lists none.
