@@ -3289,6 +3289,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   error answer with a provider's `Retry-After` of whole seconds adds them as `retry_after` (FIX-02 amendment
   2026-12-11, guest change `RETRY-AFTER`): the continuation of the turn it ends is not due before that time
   (`model.retry`, the section on model rate limits below).
+  A request the gateway answered itself - a missing credential (`503`), the turn gate (`403`), a model outside the allow-list (`400`), the daily budget (`429`), a provider it could not reach (`502`) - adds `gateway_refusal: true` (guest change `OWN-REFUSAL`).
+  Its status is no answer of the provider: the runner sends no `access_observation` for it and brings no quota read forward (`model.orders.observation`, `model.usage`).
 - OpenRouter provider allow-list (catalog `providers_allowed`, empty = any): a `provider` outside the list is
   recorded as audit `model.provider_outside_allowlist` (metadata) and counted; the request is not blocked
   (provider is only known after the response starts).
