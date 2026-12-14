@@ -191,6 +191,11 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
     # another kind is never renewed without a request, also by the measuring device
     key = desk.record(writer, "openai_api_key", author=other, body={"key": "k"})
     assert _renew(desk.client(other), writer, key, 0).json() == {"error": "forbidden"}
+    # nor the first program's stored subscription: its renewal keeps its own way (`PUT /v1/device/subscriptions/{id}`)
+    stored = desk.record(writer, "claude_subscription")
+    assert desk.put(writer, stored, 0).status_code == 200
+    claude = desk.record(writer, "claude_subscription", author=other, version=2, record_id=stored["header"]["id"])
+    assert _renew(desk.client(other), writer, claude, 1).json() == {"error": "forbidden"}
     # the measuring device of an owner without a stored record: nothing to renew
     reader = desk.scene.reader
     alone = desk.record(reader, "openai_subscription", author=other, body=PROGRAM_LOGIN)
