@@ -252,9 +252,11 @@ def test_the_route_gives_the_export_the_session_state(
     seen: list[str | None] = []
     real = contexts.settle
 
-    def spy(base: int, session: Session, slug: str, clock: contexts.Settle) -> None:
+    def spy(
+        base: int, session: Session, slug: str, clock: contexts.Settle, conversation: contexts.Conversation | None
+    ) -> None:
         seen.append(clock.state())
-        real(base, session, slug, clock)
+        real(base, session, slug, clock, conversation)
 
     monkeypatch.setattr(contexts, "settle", spy)
     reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", LIMITS)

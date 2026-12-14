@@ -15,7 +15,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.auth.keys import KeyContext, ResolvedKey
 from agent_hub.config import HubConfig, load_config
-from agent_hub.http.headers import CSP
+from agent_hub.http.headers import CSP, server_timing
 from agent_hub.http.routing import HubRouter
 from agent_hub.static_routes import SPA_ROUTES, asset_path
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
@@ -112,6 +112,36 @@ def test_api_responses_are_not_stored(web: HubHarness) -> None:
     assert web.anon.get("/v1/nothing").headers["cache-control"] == "no-store"
 
 
+SERVER_TIMING_RE = re.compile(r"^hub;dur=[0-9]+\.[0-9]$")
+
+
+@router.get("/v1/test/own-timing", auth="anon", right="anon")
+async def own_timing() -> JSONResponse:
+    return JSONResponse({}, headers={"Server-Timing": "db;dur=1"})
+
+
+def test_api_responses_name_the_hub_time_once(web: HubHarness) -> None:
+    """06-web.md section 12.2a: every API answer, also an error, names the hub's own time once (`Server-Timing`, a
+    route's own value replaced); the web build and the SPA page do not."""
+    answers = [
+        web.anon.get("/v1/config"),
+        web.anon.get("/v1/nothing"),
+        web.anon.get("/v1/test/loose-csp"),
+        web.anon.get("/v1/test/own-timing"),
+    ]
+    for response in answers:
+        values = response.headers.get_list("server-timing")
+        assert len(values) == 1, values
+        assert SERVER_TIMING_RE.fullmatch(values[0]), values
+    for response in (web.anon.get("/assets/app-1a2b.js"), web.anon.get("/")):
+        assert "server-timing" not in response.headers
+
+
+def test_server_timing_value() -> None:
+    assert server_timing(0.01234) == (b"server-timing", b"hub;dur=12.3")
+    assert server_timing(-1.0) == (b"server-timing", b"hub;dur=0.0")
+
+
 def test_failure_below_the_pipeline_is_unavailable_with_headers(
     web: HubHarness, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -189,9 +219,12 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # of the task pages (calm pages WP-1, ADR-796); the four pages of direct messages (ADR-1050): the conversations,
     # their full list, one conversation and its full list; the eight pages of milestones (ADR-1049 section 9: the
     # overview, the full list, new, one milestone, its edit and its three full lists); cost monitoring (ADR-1010,
-    # 06-web.md section 9.3): its six routes; and the organization's task handling (ADR-1012, 06-web.md section 8.6)
-    assert len(SPA_ROUTES) == 77
+    # 06-web.md section 9.3): its six routes; the organization's task handling (ADR-1012, 06-web.md section 8.6); the
+    # full lists of the pull requests of the default and of a workgroup (calm pages WP-6); and the page "Monitors" and
+    # its full list (ADR-940, 06-web.md section 5.1d)
+    assert len(SPA_ROUTES) == 81
     assert "/o/{org}/repos/{watch}" in SPA_ROUTES
+    assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/settings/task-handling" in SPA_ROUTES
     assert {
         "/o/{org}/costs",
@@ -204,6 +237,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
     # start page by person, every task of every readable workgroup and of one workgroup
     assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
+    # the full lists of the pull requests of a workgroup (calm pages WP-6)
+    assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
     assert "/o/{org}/messages/{member}/all" in SPA_ROUTES
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES

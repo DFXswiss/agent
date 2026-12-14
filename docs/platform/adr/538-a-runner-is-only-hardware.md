@@ -28,6 +28,8 @@ gateway's provisioning, the relay's checks and reports - and the interface of pr
 which ADR-1027 adds further families without changing the relay.
 Amended 2026-12-14 (owner decision 14.12.2026, pull request #1069, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section "Amendment (2026-12-14, pull request #1069)"): §3 - the credentials of the family `openai` are owner records under `CK` like the first program's and take its dual path (the relay while one is online, §3a; the direct provisioning otherwise);
 the family `google` stays relay only.
+Amended 2026-12-14 (owner decision 14.12.2026, rule E-83, pull request #1137, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the read of the pull requests of the core repositories is no function of the central executor; the hub runs it itself with a read-only GitHub App whose key lies in the hub's service environment;
+no runner device holds or reads anything for it.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -94,6 +96,7 @@ request, `adr/README.md`.)
     context and the personal harness rules (`sessions/harness.py`, `rules/session_request.py`).
 - The hub application is blind by design ([ADR-003](003-zero-knowledge-hub.md), [§5](../KONZEPT.md#k-5)): it must not
   take these functions over in its own process.
+  Changed by rule E-83 (2026-12-14) for one function: the hub reads the pull requests of the core repositories itself with a read-only GitHub App ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 ## Decision
 
@@ -154,6 +157,7 @@ sentence names devices of an organization itself, that sentence holds.
   The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
   rights and metadata only.
+  Changed by rule E-83 (2026-12-14): the hub application also holds the key of a read-only GitHub App and keeps the pull requests of the core repositories in the clear ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 ### 2. What moves where
 
@@ -1228,8 +1232,8 @@ path is removed only after every running session moved over by itself.
   pull-request links, involvement rows, the CI area's link reads and its `ci.check` events of section 4a (with (b)
   like the dedupe tags).
   The same decision places two paths of the work and test VMs: the logs of test runs and work
-  VM jobs, which the runner seals today under `k_log` from the workgroup key (`contexts/logs.py`) - the central
-  executor seals them, the runner carries what the VM gives it to the central executor sealed to its key - and the
+  VM jobs, which the runner sealed under `k_log` from the workgroup key until the ADR-080 addendum of 2026-12-12 (no log is stored since) - the central
+  executor would seal them, the runner carries what the VM gives it to the central executor sealed to its key - and the
   workspace mirror between a session VM and its work and test VMs, which have no boot key: until they get one (a step
   of P7), the runner carries that workspace in plaintext, a residual of section 8.
   It also places the two groups of

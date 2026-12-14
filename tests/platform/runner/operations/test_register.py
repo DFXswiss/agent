@@ -60,6 +60,23 @@ def test_decisions_outside_the_contract_are_retried(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_a_refusal_with_a_code_of_a_newer_hub_ends_the_operation_at_once(rig: Rig) -> None:
+    """The incident of 2026-12-14: a hub with ADR-983 refused the runners without it with `label_forbidden`, a code
+    their parser did not know; they retried the answer as invalid until every `github.update_pull_request` expired as
+    `hub_unreachable` ten minutes later. The refusal is the hub's decision: it ends the operation with the first
+    answer."""
+
+    async def body(env: Any) -> None:
+        kit_, sid = await ready(env)
+        kit_.hub.raw[:] = [{"state": "rejected", "error_code": "code_of_a_newer_hub"}]
+        op = await kit_.run(sid, "task.set_title", {"title": "x"})
+        assert (op.state, op.error_code) == ("rejected", "upstream_error")
+        assert len(kit_.hub.requests) == 1
+        assert not any("decision_invalid" in line for line in kit_.lines)
+
+    run(rig, body)
+
+
 def test_ten_minutes_without_a_decision_expire_the_operation(rig: Rig) -> None:
     async def body(env: Any) -> None:
         kit_, sid = await ready(env)
@@ -188,6 +205,9 @@ UUID = "01930005-0000-7000-8000-000000000001"
         ),
         ({"state": "denied", "error_code": "limit_exceeded"}, Decision("denied", error_code="limit_exceeded")),
         ({"state": "rejected", "error_code": "params_invalid"}, Decision("rejected", error_code="params_invalid")),
+        # a code of a newer hub this runner does not know: still the hub's refusal (the incident of 2026-12-14)
+        ({"state": "rejected", "error_code": "code_of_a_newer_hub"}, Decision("rejected", error_code="upstream_error")),
+        ({"state": "denied", "error_code": "code_of_a_newer_hub"}, Decision("denied", error_code="upstream_error")),
     ],
 )
 def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
@@ -211,6 +231,8 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "duplicate", "duplicate_of": UUID, "original": {"state": "succeeded", "result_event_id": 1}},
         {"state": "denied"},
         {"state": "denied", "error_code": "Bad"},
+        {"state": "denied", "error_code": 7},
+        {"state": "rejected", "error_code": "x" * 65},
         {"state": "rejected", "error_code": "x", "duplicate_of": UUID},
     ],
 )

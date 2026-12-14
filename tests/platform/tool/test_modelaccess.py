@@ -198,6 +198,67 @@ def test_settings_fallback(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("settings", "set", "--fallback", "maybe")[1]["error"] == "invalid_argument"
 
 
+def _settings_sent(hub: HubFake) -> list[dict[str, Any]]:
+    return [json.loads(r.raw) for r in hub.requests if (r.method, r.path) == ("PUT", "/v1/me/settings")]
+
+
+def test_settings_subagent_model(tool: Tool, hub: HubFake, account: User) -> None:
+    """`settings set --subagent-model <model-id|default>` (ADR-1032): the model of the person's subagents."""
+    sonnet = "claude-sonnet-5-5"
+    # without the option the body names no such field: the hub keeps the stored one
+    assert tool.run("settings", "set", "--locale", "de")[0] == 0
+    assert _settings_sent(hub)[-1] == {"model_access": "auto", "model_id": None, "locale": "de"}
+    # a model sets it; the main agent's model is another option and stays
+    code, document = tool.run("settings", "set", "--subagent-model", sonnet)
+    assert code == 0, document
+    assert _settings_sent(hub)[-1] == {
+        "model_access": "auto",
+        "model_id": None,
+        "locale": "de",
+        "subagent_model_id": sonnet,
+    }
+    assert document["settings"]["subagent_model_id"] == sonnet
+    # `status` shows it in the settings, next to the model
+    shown = tool.run("status")[1]["settings"]
+    assert (shown["model_id"], shown["subagent_model_id"]) == (None, sonnet)
+    assert tool.run("settings", "set", "--model", "claude-opus-5-5", "--subagent-model", sonnet)[0] == 0
+    assert (_settings_sent(hub)[-1]["model_id"], _settings_sent(hub)[-1]["subagent_model_id"]) == (
+        "claude-opus-5-5",
+        sonnet,
+    )
+    # `default` clears it: like the main agent
+    assert tool.run("settings", "set", "--subagent-model", "default")[0] == 0
+    assert _settings_sent(hub)[-1]["subagent_model_id"] is None
+    # only the form is checked here; nothing is sent for a malformed one
+    before = len(_settings_sent(hub))
+    refused = tool.run("settings", "set", "--subagent-model", "a model")[1]
+    assert (refused["error"], refused["reason"]) == ("invalid_argument", "model_invalid")
+    assert len(_settings_sent(hub)) == before
+    # a model the hub does not offer for the access preference: its refusal names `agent-platform models`
+    pointer = ["/subagent_model_id"]
+    hub.hooks[("PUT", "/v1/me/settings")] = lambda body, request: (
+        400,
+        {"error": "params_invalid", "detail": {"pointers": pointer}},
+    )
+    unknown = tool.run("settings", "set", "--subagent-model", "claude-unknown")[1]
+    assert (unknown["error"], unknown["reason"], unknown["hub_error"]) == (
+        "invalid_argument",
+        "model_unknown",
+        "params_invalid",
+    )
+    # any other refusal of the hub passes as it is
+    pointer[0] = "/model_id"
+    other = tool.run("settings", "set", "--model", "claude-unknown")[1]
+    assert (other["hub_error"], other.get("reason")) == ("params_invalid", None)
+    assert other["error"] != "invalid_argument"
+
+
+def test_subagent_body() -> None:
+    assert modelaccess.subagent_body(None) == {}
+    assert modelaccess.subagent_body("default") == {"subagent_model_id": None}
+    assert modelaccess.subagent_body("claude-sonnet-5-5") == {"subagent_model_id": "claude-sonnet-5-5"}
+
+
 def test_fallback_body() -> None:
     assert modelaccess.fallback_body(None, None, None) is None
     assert modelaccess.fallback_body({"fallback": None}, None, None) is None

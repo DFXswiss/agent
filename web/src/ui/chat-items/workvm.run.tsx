@@ -1,6 +1,8 @@
 // Chat item `workvm.run` (13-work-vm.md sections 8 and 10): a job of the session's work VM – kind, command, a state
-// badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed monospace block ("show all" opens it) and, when the
-// output was longer than the event keeps, "Open full log" (the encrypted log object, `ui/logs`); an ended job offers its
+// badge, exit code and duration, the size the job got and why (`resources`, ADR-390); the output tail in a collapsed
+// monospace block ("show all" opens it) and, when the output was longer than the event keeps, its log reference
+// (`ui/logs`: the size and that the output stays on the machine, or "Open full log" for a log the hub stored before
+// 2026-12-12); an ended job offers its
 // memory timeline (JOB-TIMELINE, `OpenJobMemory`; on the chat card only, not in the work VM panel's list of the same
 // jobs, and not for a job of a dedicated Mac, which records none). The timeline keeps
 // only the latest event of a job, so a running item is replaced by its final one (`core/chat/workvm.ts`). A body

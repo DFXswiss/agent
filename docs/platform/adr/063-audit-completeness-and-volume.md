@@ -91,9 +91,10 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
 
 ### 3. Reads: durable before the answer, repeats counted
 - The first authenticated read of a **read key** – action, result, actor kind and ID, agent, device, the four scope IDs,
-  the target and a fingerprint of the query (so paging, cursors and filters are distinct keys: reading many pages is
-  many rows) – within a window of `READ_WINDOW_SECONDS` (300 s) is appended **before** the response leaves the hub; if
-  that write fails the client gets `503 unavailable` instead of the data (no read without a record).
+  the target and a fingerprint of the query (so paging and filters are distinct keys: reading many pages is many rows;
+  the position of a polled feed is not, see the addendum of 2026-12-14 below) – within a window of
+  `READ_WINDOW_SECONDS` (300 s) is appended **before** the response leaves the hub; if that write fails the client gets
+  `503 unavailable` instead of the data (no read without a record).
 - Every further read with the same key in that window only increments a counter in memory.
   When the window ends (a
   sweep every 5 s, and at shutdown) a key with repeats gets one row `audit.repeat` with the same IDs and
@@ -112,6 +113,24 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   Before, every
   poll of `get_operation` or `get_subagent_result` was a row of its own (390 000 rows in one workgroup by
   2026-12-12).
+- Addendum of 2026-12-14 (task 01a2699c, owner decision d): the position of a polled feed is no part of the read key.
+  A route declares the query parameters that name where its reader stands in a feed (`read_cursor` of the route
+  declaration, `agent_hub.http.routing`), and the fingerprint leaves them out (`agent_hub.http.readlog.query_key`):
+  `cursor` of `GET /v1/device/pull` (which also names the scopes pulled), `after` of `GET /v1/device/github-events`
+  and `after` of `GET /v1/scopes/{scope_id}/events`.
+  The polls of one feed by one reader are one row and a counted `audit.repeat` per window, as identical reads are;
+  every other parameter (`kinds`, `task`, `limit`, ...) stays part of the key, so another filter is another row.
+  `before` of `GET /v1/scopes/{scope_id}/events` pages back through history (the web's newest page always names the
+  same `before`) and stays part of the key: reading many history pages is many rows, as decision 8 of KOR-40 asks.
+  The remaining trade-off, accepted by decision d for these three feeds: a forward catch-up through many pages with
+  `after` or `cursor` in one window is now one row plus a count, not a row per page.
+  This covers the runner's first sync through `GET /v1/device/pull` and its re-fetch of a wiped task's range
+  (`agent_runner.queries.refetch`: up to 1000 pages with a moving `cursor` and the same `kinds` and `limit`).
+  Before, every poll with a moved position was a key of its own and a row of its own (about 65 000
+  `read.scope.events` rows of one workgroup on 13 and 14 December 2026, most of the hub's roughly one million audit
+  rows a day).
+  The row of a feed read never named its position (the query is in the key as a fingerprint only), so no reader of
+  the audit loses a fact it could see: the row still says that this reader read this feed in that window.
 - `GET /v1/stream` gets read rows: `read.stream` per opened stream (the organization) and `read.stream.terminal` per
   watched session (its terminal output).
   The route declaration allows `read_resource` on streaming `GET` routes; the

@@ -75,6 +75,8 @@ CATEGORIES: dict[str, str] = {
     "watchers": "Watchers and mentions of a task (ADR-906 section 9): who watches which task since when and why "
     "(by choice, as creator, assignee or mentioned person), who ended a watch when; who was named as mentioned in "
     "which event of which task by whom and when; a person's notification preferences per kind (switches)",
+    "worklogs": "Time logging and estimates of a task (ADR-906 section 9): who logged how many seconds of whose work "
+    "on which task from when, who voided or replaced a log when; a task's original and remaining estimate in seconds",
 }
 
 # Content type → SQL types it may have.
@@ -226,6 +228,7 @@ pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids sessio
   sealed:code@ciphertext linked_by:uuid@ids outcome:code outcome_at:time outcome_seen_at:time
 pr_link_watch: contexts | wg_id:uuid@ids epoch:number tag:code state:code conflict_key:code checked_at:time
   polled_at:time conflict_since:time told_key:code told_at:time told_session_id:uuid@ids conflict_at:time reason:code
+  text_codes:code text_at:time
 pr_link_notice: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids conflict_key:code
   sealed:code@ciphertext created_at:time
 pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids
@@ -271,7 +274,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   local_seen_at:time local_control:code draft_missing_since:time@contexts
   release_requested_at:time release_closed_at:time release_target:uuid release_cut:flag
   release_event_id:uuid release_outcome:code release_need_mib:number@metrics moved_from:uuid
-  requested_model:code
+  requested_model:code subagent_setting_model:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
@@ -290,12 +293,15 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   state_at:time last_activity_at:time closed_at:time placement_device_id:uuid placement_vm_id:code
   github_identity:uuid model_consent:flag agent_profile:json@profiles analysis:json
   number:number@mainagents status:code urgency:code assignee_id:uuid topic_id:uuid request_operation_id:uuid
-  completed_by:code moved_at:time move_after_turn:time
+  completed_by:code moved_at:time move_after_turn:time estimate_seconds:number@worklogs
+  remaining_seconds:number@worklogs
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time
   ended_by:uuid
 task_mention: watchers | id:uuid org_id:uuid task_id:uuid event_id:uuid user_id:uuid by_id:uuid at:time
+work_log: worklogs | id:uuid org_id:uuid task_id:uuid user_id:uuid started_at:time seconds:number created_at:time
+  created_by:uuid voided_at:time voided_by:uuid replaces_id:uuid
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
@@ -337,6 +343,7 @@ user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs rec
   id_sig:bytes@logs id_invite_seq:number@logs
 user_settings: settings | user_id:uuid model_access:code model_id:code locale:code updated_at:time
   fallback_own_to_dfx:flag fallback_operator_to_platform:flag theme:code work_notifications:json@watchers
+  subagent_model_id:code
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid

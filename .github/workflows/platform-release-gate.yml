@@ -1,18 +1,30 @@
-# A38 stage 3 (docs/a38.md, "Test and review protocol"; ADR-1065): the release gate of the release pull request
-# staging -> main. Before every merge into main the exact head of that pull request has a green run of each light
-# check and of each heavy suite, a release review record and a Cloudflare security review record. This workflow judges
-# that, posts the result as the commit status `a38/release-gate` on the head and ends its job red when the judged pull
-# request did not pass; the ruleset of main requires that status from the source GitHub Actions and requires this
-# workflow file of main to pass ("Require workflows to pass"), which GitHub enforces through the run of the
-# `pull_request` event of the release pull request's head.
+# Stage 3 of the test and review protocol (docs/a38.md, "Test and review protocol"; ADR-1065, with the owner's
+# decision of 2026-12-14): the release gate of the release pull request staging -> main. Before every merge into main
+# the exact head of that pull request has a green run of each light check and of each heavy suite, a release review
+# record and a Cloudflare security review record. This workflow judges that and shows it on the head as commit
+# statuses: one per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`,
+# `release gate / Cloudflare security review`) and the overall `release gate`. The ruleset of main requires the status
+# `release gate` from the source GitHub Actions and requires this workflow file of main to pass ("Require workflows to
+# pass"), which GitHub enforces through the run of the `pull_request` event of the release pull request's head. No
+# check, status, job or workflow name of it contains the name of the standard.
+#
+# The states of an item, on the head and with the deciding run (or comment) as its link: a heavy suite without a counted
+# run is `pending` ("not started - start by hand: ..."), its newest counted run queued, waiting or in progress is
+# `pending` ("running (attempt N)"), a newest run that succeeded with every job of its latest attempt succeeded is
+# `success`, anything else (failure, cancelled, timed out, skipped, a job that did not succeed) is `failure` ("failed:
+# <conclusion>; start a new run by hand"). A record kind without any entry is `pending` ("not recorded yet"), one that
+# passes the record rule below is `success`, a `fail` or a blocked entry is `failure` with its fixed reason. The overall
+# `release gate` is `success` only when every item (the light checks and the head included) is `success`, `failure`
+# when any item is `failure`, else `pending`. The light checks get no status of their own (their push runs are checks of
+# the head already); they count for the overall status.
 #
 # The status alone is forgeable. A commit status cannot be tied to one workflow file: every account that can push a
 # branch of this repository - a person or an agent - can add a workflow with a `push` or `pull_request` trigger and
 # `statuses: write`, and GitHub runs it on that push before any review (the limit of ADR-902 that platform-static.yml
 # names), with the source GitHub Actions; other tokens with the right to write statuses exist as well (the App of the
-# A38 guard action, the dispatch token of the deploy workflow, a personal token). Only the ruleset rule "Require
-# workflows to pass" pinned to this file on main ties the merge to this workflow's own run. Without that rule the gate
-# does not hold against an account, an agent included, that pushes a workflow.
+# guard action, the dispatch token of the deploy workflow, a personal token). Only the ruleset rule "Require workflows
+# to pass" pinned to this file on main ties the merge to this workflow's own run. Without that rule the gate does not
+# hold against an account, an agent included, that pushes a workflow.
 #
 # A skipped job counts as passed for a required workflow. This job is skipped for every pull request into main that is
 # not staging of this repository (another head branch, a fork), so for those it holds nothing by itself: there the
@@ -20,56 +32,60 @@
 # into staging or main and fails in its first step for any head other than staging of this repository opened by the
 # release automation, blocks the merge. Both files belong under "Require workflows to pass" of main's ruleset.
 #
-# The required run is the `pull_request` run of the head, and it judges the state at its own time. Suites and records
-# come after a release pull request's head was pushed, so that run fails first: once the suites ended and the records
+# The required run is the `pull_request` run of the head, and it judges the state at its own time. It posts no status
+# (a status of it could overwrite a newer one of the other runs, which run in another group); its verdict is its job:
+# green only when the overall verdict is `success`, red only on a real `failure`, and while the overall verdict is
+# `pending` (a suite not started or still running, a record not posted yet) it cancels its own run, so the check shows
+# `cancelled`: neither green nor red, and the required workflow stays unsatisfied. Once the suites ended and the records
 # are posted, a person re-runs it (Re-run jobs on its run). Whatever happens after the required run passed - a later
-# `fail` record, an edited record, a newer failed suite - is enforced only by the status, which the comment and suite
+# `fail` record, an edited record, a newer failed suite - is enforced only by the statuses, which the comment and suite
 # runs update, and the status is forgeable as above; the person who merges re-runs the required run right before the
 # merge when anything changed.
 #
-# It starts nothing. It reads the release pull request, the workflow runs of the head and the comments through the
-# API, checks out nothing and runs no code of the pull request. The heavy suites stay manual (ADR-863, ADR-902): a
-# person starts each by hand on staging (Actions -> <suite> -> Run workflow, branch staging). Each suite runs as its own
-# workflow run, in its own concurrency group `<suite>-refs/heads/staging`; the gate calls none of them, so no two suites
-# share a group and none cancels another. A push to staging cancels them (ci-cancel.yml) and moves the head, which then
+# It starts nothing. It reads the release pull request, the workflow runs of the head, the statuses of the head and the
+# comments through the API, checks out nothing and runs no code of the pull request. The heavy suites stay manual
+# (ADR-863, ADR-902): a person starts each by hand on staging (Actions -> <suite> -> Run workflow, branch staging). Each
+# suite runs as its own workflow run, in its own concurrency group `<suite>-refs/heads/staging`; the gate calls none of
+# them, so no two suites share a group and none cancels another. A push to staging cancels none of them (ci-cancel.yml
+# gives it a group of its own): it moves the head, the running suites report on the older head only, and the new head
 # needs its own runs.
 #
 # When it judges: (a) the release pull request staging -> main of this repository is opened, reopened, synchronized,
 # edited or marked ready; (b) a comment on a pull request is created, edited or deleted whose body holds the record
 # marker, or held it before the edit (`changes.body.from`, so editing the marker out of a record judges again); (c) a
-# run of one of the six workflows on staging of this repository completed, also a run that names no pull request (a
-# manual run); (d) a person dispatches it on main (Actions -> platform-release-gate -> Run workflow, branch main). Every
-# other event gives a skipped job. (a) judges exactly the pull request and head of its event (EVENT_PR, EVENT_HEAD)
-# and fails without a status when the pull request moved to another head meanwhile (the newer head's run judges it) or
-# is not open into main. (b), (c) and (d) look up the open release pull requests staging -> main of this
-# repository through the API and judge each, whatever pull request the event came from; with none they post nothing
-# and end green. (b) and (c) run the workflow file of the default branch, (a) the one of the pull request's merge
-# commit (with the ruleset: the one of main), (d) the one of main; a dispatch on any other branch is skipped, and its
-# script refuses it as well. A judgement whose pull request did not pass ends red.
+# run of one of the six workflows on staging of this repository is requested, in progress or completed, also a run that
+# names no pull request (a manual run), so a suite shows `running` while it runs; (d) a person dispatches it on main
+# (Actions -> release gate -> Run workflow, branch main). Every other event gives a skipped job. (a) judges exactly the
+# pull request and head of its event (EVENT_PR, EVENT_HEAD) and ends red without judging when the pull request moved to
+# another head meanwhile (the newer head's run judges it) or is not open into main. (b), (c) and (d) look up the open
+# release pull requests staging -> main of this repository through the API, judge each, post the statuses that changed
+# and end green; with none they post nothing. (b) and (c) run the workflow file of the default branch, (a) the one of
+# the pull request's merge commit (with the ruleset: the one of main), (d) the one of main; a dispatch on any other
+# branch is skipped, and its script refuses it as well.
 #
 # Concurrency: the `pull_request` runs of a pull request are in the group `<workflow>-pr-<number>`, the other judging
 # runs in `<workflow>-release`, and every skipped run in a group of its own (`none-<run id>`). So a comment or suite
 # run never cancels the required run, and a newer head's run cancels the older head's run
-# (`cancel-in-progress: true`); within `release` the newest judges last. The two groups run side by side, so the
-# required run posts only `failure` and never `pending` or `success`: its `success` could overwrite a newer `failure`
-# that a `release` run posted meanwhile. `pending` and `success` come only from the `release` runs, the newest of which
-# posts last; the required run's own verdict is the green or red of its job. Decided so: the required run must never
-# be cancelled by another trigger.
+# (`cancel-in-progress: true`); within `release` the newest judges last, and only those runs post statuses.
 #
-# Every judgement of the `release` group first sets the status of the head it reads to `pending`, then to `success` or
-# `failure`; a run that breaks leaves `pending`, which blocks the merge (fail closed). The status belongs to the commit,
-# so a newer head starts without one: a missing required status blocks the merge as well.
+# Statuses are posted only when they change (state, the description as posted - at most 140 characters - and the link
+# compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
+# the workflow's page, so a newer run that now decides is posted even with the same text, while the overall status
+# links this evaluation's own run and compares no link), so no run re-posts an unchanged status; their texts are
+# built from fixed words, workflow names, conclusions, attempt numbers and comment IDs only, never from a comment, a
+# title or a branch name. A run of the `release` group that breaks sets the overall `release gate` to `pending` ("could
+# not judge this head"), which blocks the merge (fail closed). The status belongs to the commit, so a newer head starts
+# without one: a missing required status blocks the merge as well.
 #
-# Passed means, for the head SHA the run read: (1) the pull request is open, comes from staging of this repository
-# and targets main; (2) for each light workflow (platform-static, platform-pr-check) and each heavy suite (test,
+# Counted runs: for each light workflow (platform-static, platform-pr-check) and each heavy suite (test,
 # platform-runner with platform-guest-linux, platform-web, platform-web-e2e) the newest run of the workflow file at
-# that head SHA among the runs of event `push` or `workflow_dispatch` of this repository (a `pull_request` run runs the
-# workflow file of another branch and never counts) completed with `success` and every job of its latest attempt ended
-# `success` (no job may be skipped);
-# (3) for each kind the record rule below holds: no listed recorder's newest entry is `fail` or `blocked`, and at
-# least one is `pass`. A record is a comment on the pull request that
-# holds exactly one `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review"|"cloudflare-security-review",
-# "head":"<40-char sha>","result":"pass"|"fail"} -->` with exactly these keys. Its poster's login must be listed in the
+# that head SHA among the runs of event `push` or `workflow_dispatch` of this repository decides (a `pull_request` run
+# runs the workflow file of another branch and never counts; a newer queued, running or cancelled run is never passed
+# over for an older green one). The head must be staging of this repository (compared with case).
+#
+# Records: a record is a comment on the pull request that holds exactly one `<!-- A38-RELEASE-RECORD:v1
+# {"kind":"release-review"|"cloudflare-security-review","head":"<40-char sha>","result":"pass"|"fail"} -->` with exactly
+# these keys (the marker is a fixed text of the comment, no name of a check). Its poster's login must be listed in the
 # repository variable A38_RELEASE_RECORDERS (a JSON array or a comma-separated list of GitHub logins, which only an
 # admin can change; unset, empty or malformed: no record counts); a record of an unlisted login is ignored. Any comment
 # of a listed recorder on the pull request that was edited (`updated_at` differs from `created_at`) or posted through
@@ -88,7 +104,7 @@
 # Residual: `updated_at` has a resolution of one second, so an edit within the second of the creation is not seen.
 # The platform checks of .agent/ci.json do not replace a heavy suite here: they test a selection of the change and skip
 # a change outside their paths, and there is no platform check of the end-to-end suite.
-name: platform-release-gate
+name: release gate
 
 on:
   pull_request:
@@ -98,11 +114,11 @@ on:
     types: [created, edited, deleted]
   workflow_run:
     workflows: [platform-static, platform-pr-check, test, platform-runner, platform-web, platform-web-e2e]
-    types: [completed]
+    types: [requested, in_progress, completed]
   workflow_dispatch:
 
 permissions:
-  actions: read
+  actions: write
   contents: read
   issues: read
   pull-requests: read
@@ -125,7 +141,10 @@ concurrency:
 
 jobs:
   gate:
-    name: release gate
+    # The job's check run is named `release gate run`, never `release gate` or `release gate / <item>`: a check run
+    # of a status context's name would count for that required status, and this job is skipped (a skipped check run
+    # counts as passed) on every pull request into main that is no release pull request.
+    name: release gate run
     if: >-
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
@@ -136,27 +155,36 @@ jobs:
       (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.head_branch == 'staging')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Judge stage 3 of the release pull request and post the status a38/release-gate
+      - name: Judge the release pull request and post the release gate statuses
         shell: python3 -I {0}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           EVENT_PR: ${{ github.event.pull_request.number }}
           EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
           RECORDERS: ${{ vars.A38_RELEASE_RECORDERS }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          START_HINT: "gh workflow run {file} --ref staging"
         run: |
-          import json, os, re, subprocess, sys
+          import json, os, re, subprocess, sys, time
 
-          CONTEXT = "a38/release-gate"
-          # Every light workflow and every heavy suite of the agent row of stage 3; every job of each must succeed.
-          LIGHT = ("platform-static.yml", "platform-pr-check.yml")
-          HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
-          KINDS = ("release-review", "cloudflare-security-review")
+          CONTEXT = "release gate"
+          # Every light workflow and every heavy suite of the agent row of stage 3 (file -> workflow name); every job of
+          # each must succeed. Only the heavy suites and the records get a status of their own.
+          LIGHT = {"platform-static.yml": "platform-static", "platform-pr-check.yml": "platform-pr-check"}
+          HEAVY = {
+              "test.yml": "test",
+              "platform-runner.yml": "platform-runner",
+              "platform-web.yml": "platform-web",
+              "platform-web-e2e.yml": "platform-web-e2e",
+          }
+          KINDS = {"release-review": "release review", "cloudflare-security-review": "Cloudflare security review"}
           RESULTS = ("pass", "fail")
           MARKER = "<!-- A38-RELEASE-RECORD:v1 "
           TOKEN = re.compile(r"A38-RELEASE-RECORD", re.IGNORECASE)
@@ -170,6 +198,8 @@ jobs:
           MALFORMED = "malformed record - post a new record comment"
           EVENTS = ("push", "workflow_dispatch")
           NOT_FOUND = re.compile(r"\(HTTP 404\)")
+          LIMIT = 140
+          RERUN = "start a new run by hand"
 
 
           def gh(*args):
@@ -184,13 +214,33 @@ jobs:
               return [json.loads(line) for line in gh("api", "--paginate", path, "--jq", jq).splitlines() if line]
 
 
-          def post(repo, sha, state, description):
-              """The commit status of the head; GitHub keeps the newest status per context."""
+          def item(name, context, state, description, url):
+              return {"name": name, "context": context, "state": state, "description": description[:LIMIT], "url": url}
+
+
+          def post(repo, sha, wanted, current):
+              """Post the status of a context only when it differs from the newest one on the head, as posted: its state,
+              its description and its link - a run or comment link, so a status never keeps the link of a run that no
+              longer decides. An entry that links this evaluation's own run (the overall status) compares no link,
+              since every evaluation is another run."""
+              own = wanted["url"] == os.environ.get("RUN_URL", "")
+              have = current.get(wanted["context"])
+              if have is not None and have[:2] == (wanted["state"], wanted["description"]) and (own or have[2] == wanted["url"]):
+                  return
               gh(
                   "api", "-X", "POST", f"repos/{repo}/statuses/{sha}",
-                  "-f", f"state={state}", "-f", f"context={CONTEXT}",
-                  "-f", f"description={description[:140]}", "-f", f"target_url={os.environ.get('RUN_URL', '')}",
+                  "-f", f"state={wanted['state']}", "-f", f"context={wanted['context']}",
+                  "-f", f"description={wanted['description']}", "-f", f"target_url={wanted['url']}",
               )
+
+
+          def statuses(repo, sha):
+              """The newest status of each context on the head as (state, description, link)."""
+              answer = api(f"repos/{repo}/commits/{sha}/status?per_page=100")
+              return {
+                  entry.get("context"): (entry.get("state"), entry.get("description") or "", entry.get("target_url") or "")
+                  for entry in answer.get("statuses") or []
+              }
 
 
           def strict(pairs):
@@ -264,7 +314,7 @@ jobs:
           def refusal(repo, comment, known):
               """Why a listed recorder's untainted record does not count, else None: the poster is no user of type
               User, or has no write, maintain or admin permission (no collaborator: 404; any other read error fails
-              the run and leaves the status pending)."""
+              the run)."""
               user = comment.get("user") or {}
               login = user.get("login")
               if user.get("type") != "User":
@@ -280,8 +330,9 @@ jobs:
               return None if known[login] else f"{login} has no write access"
 
 
-          def suite_problem(repo, workflow, head):
-              """Why the newest run of `workflow` at `head` does not count, else None."""
+          def suite_item(repo, workflow, name, context, head):
+              """The item of a light workflow or heavy suite at `head`: the newest counted run decides."""
+              page = f"{os.environ.get('SERVER', 'https://github.com')}/{repo}/actions/workflows/{workflow}"
               runs = api(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={head}&per_page=100")
               # only a push or a dispatch of this repository runs the workflow file at the head itself; a pull_request
               # run (into a crafted base, or from a fork) runs another file and must never count
@@ -291,31 +342,28 @@ jobs:
                   and (run.get("head_repository") or {}).get("full_name") == repo
               ]
               if not runs:
-                  return f"{workflow}: no run at {head[:12]}"
-              run = max(runs, key=lambda item: item["id"])
+                  hint = os.environ.get("START_HINT", "").format(file=workflow)
+                  return item(name, context, "pending", f"not started - start by hand: {hint}", page)
+              run = max(runs, key=lambda entry: entry["id"])
+              url = run.get("html_url") or page
+              attempt = run.get("run_attempt") or 1
               if run.get("status") != "completed":
-                  return f"{workflow}: run {run['id']} is {run.get('status')}"
+                  return item(name, context, "pending", f"running (attempt {attempt})", url)
               if run.get("conclusion") != "success":
-                  return f"{workflow}: run {run['id']} ended {run.get('conclusion')}"
+                  return item(name, context, "failure", f"failed: {run.get('conclusion')}; {RERUN}", url)
               jobs = lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", ".jobs[] | tojson")
               if not jobs:
-                  return f"{workflow}: run {run['id']} has no job"
+                  return item(name, context, "failure", f"failed: no job; {RERUN}", url)
               for job in jobs:
                   if job.get("conclusion") != "success":
-                      return f"{workflow}: job {job.get('name')!r} of run {run['id']} ended {job.get('conclusion')}"
-              return None
+                      return item(name, context, "failure", f"failed: {job.get('conclusion')}; {RERUN}", url)
+              return item(name, context, "success", f"passed (attempt {attempt})", url)
 
 
-          def judge(repo, pull, allowed):
-              """Every reason why stage 3 is not complete for the head of the pull request (empty: passed)."""
+          def record_items(repo, pull, allowed):
+              """The items of the two record kinds under the record rule."""
               head = pull["head"]["sha"]
-              reasons = []
-              if pull["head"].get("ref") != "staging" or (pull["head"].get("repo") or {}).get("full_name") != repo:
-                  reasons.append("the head is not staging of this repository")
-              for workflow in (*LIGHT, *HEAVY):
-                  problem = suite_problem(repo, workflow, head)
-                  if problem:
-                      reasons.append(problem)
+              pull_url = pull.get("html_url") or ""
               # The record rule of all repositories: per kind, each listed recorder's NEWEST entry counts. An entry is a
               # clean record of the head (`pass` or `fail`), or a tainted comment of that recorder - edited, posted
               # through an App, or holding the record token without being one exact record - which counts as
@@ -323,9 +371,10 @@ jobs:
               # only when no recorder's newest entry is a `fail` or `blocked` and at least one is a `pass`. A recorder
               # corrects their own mistake and lifts their own block by posting a newer clean record; another
               # recorder's `pass` never overrides a `fail` or a block.
-              latest, known = {}, {}
+              latest, known, links = {}, {}, {}
               comments = lines(f"repos/{repo}/issues/{pull['number']}/comments?per_page=100", ".[] | tojson")
-              for comment in sorted(comments, key=lambda item: item["id"]):
+              for comment in sorted(comments, key=lambda entry: entry["id"]):
+                  links[comment["id"]] = comment.get("html_url") or pull_url
                   login = (comment.get("user") or {}).get("login")
                   listed = isinstance(login, str) and login.lower() in allowed
                   found = record(comment.get("body"))
@@ -349,41 +398,84 @@ jobs:
                       print(f"release gate: comment {comment['id']}: {refused}; ignored")
                       continue
                   latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2], None)
-              for kind in KINDS:
+              items = []
+              for kind, label in KINDS.items():
+                  context = f"{CONTEXT} / {label}"
                   entries = list(latest.get(kind, {}).values())
                   bad = [entry for entry in entries if entry[1] != "pass"]
                   if bad:
                       newest_bad = max(bad)
                       if newest_bad[1] == "blocked":
-                          reasons.append(f"the {kind}: {newest_bad[2]} (comment {newest_bad[0]})")
+                          text = f"{newest_bad[2]} (comment {newest_bad[0]})"
                       else:
-                          reasons.append(f"the {kind} record (comment {newest_bad[0]}) says {newest_bad[1]}")
-                  elif not entries:
-                      reasons.append(f"no {kind} record for {head[:12]}")
-              return reasons
+                          text = f"failed: record (comment {newest_bad[0]}) says {newest_bad[1]}"
+                      items.append(item(label, context, "failure", text, links.get(newest_bad[0], pull_url)))
+                  elif entries:
+                      newest = max(entries)
+                      items.append(item(label, context, "success", f"passed (comment {newest[0]})", links[newest[0]]))
+                  else:
+                      items.append(item(label, context, "pending", "not recorded yet", pull_url))
+              return items
 
 
-          def verdict(repo, pull, allowed, required_run):
-              """Judge one pull request and post its status; True when it passed. The required run (the
-              `pull_request` run, in its own group) posts only `failure`: a `pending` or `success` of it could overwrite
-              a newer `failure` that a run of the shared `release` group posted meanwhile, so those two states come only
-              from the runs of that group, where the newest judges last. The required run's verdict is its job."""
+          def overall(repo, pull, items):
+              """The overall `release gate`: success only when every item succeeded and the head is staging of this
+              repository, failure when any of them failed, else pending."""
+              url = os.environ.get("RUN_URL", "")
+              if pull["head"].get("ref") != "staging" or (pull["head"].get("repo") or {}).get("full_name") != repo:
+                  return item(CONTEXT, CONTEXT, "failure", "the head is not staging of this repository", url)
+              failed = [entry for entry in items if entry["state"] == "failure"]
+              if failed:
+                  return item(CONTEXT, CONTEXT, "failure", f"{failed[0]['name']}: {failed[0]['description']}", url)
+              waiting = [entry["name"] for entry in items if entry["state"] != "success"]
+              if waiting:
+                  return item(CONTEXT, CONTEXT, "pending", "waiting for: " + ", ".join(waiting), url)
+              return item(CONTEXT, CONTEXT, "success", "all suites and both records passed", url)
+
+
+          def judge(repo, pull, allowed):
+              """Every item of the head and the overall verdict."""
               head = pull["head"]["sha"]
-              if not required_run:
-                  post(repo, head, "pending", "A38 stage 3: judging this head")
-              reasons = judge(repo, pull, allowed)
-              for reason in reasons:
-                  print(f"release gate: pull request {pull['number']}: {reason}")
-              if reasons:
-                  post(repo, head, "failure", f"A38 stage 3 incomplete: {reasons[0]}")
-                  print(f"release gate: {head} failure ({len(reasons)} open)")
-                  return False
-              if required_run:
-                  print("release gate: the required run posts no success status; the release group's runs post it")
-              else:
-                  post(repo, head, "success", "A38 stage 3 complete: suites, release review, Cloudflare review")
-              print(f"release gate: {head} success")
-              return True
+              items = [suite_item(repo, workflow, name, None, head) for workflow, name in LIGHT.items()]
+              items += [suite_item(repo, workflow, name, f"{CONTEXT} / {name}", head) for workflow, name in HEAVY.items()]
+              items += record_items(repo, pull, allowed)
+              verdict = overall(repo, pull, items)
+              for entry in [*items, verdict]:
+                  print(f"release gate: {entry['name']}: {entry['state']} - {entry['description']}")
+              print(f"release gate: {head} overall {verdict['state']}")
+              return items, verdict
+
+
+          def publish(repo, pull, allowed):
+              """A run of the `release` group: post every status that changed. A run that breaks sets the overall
+              status to pending (fail closed) before it ends red."""
+              head = pull["head"]["sha"]
+              try:
+                  items, verdict = judge(repo, pull, allowed)
+                  current = statuses(repo, head)
+                  for entry in [*items, verdict]:
+                      if entry["context"]:
+                          post(repo, head, entry, current)
+              except Exception:
+                  wanted = item(CONTEXT, CONTEXT, "pending", "could not judge this head; it is judged again on the next event", os.environ.get("RUN_URL", ""))
+                  post(repo, head, wanted, {})
+                  raise
+
+
+          def cancel_own_run(repo):
+              """The required run while the overall verdict is pending: cancel its own run, so the check ends neither
+              green nor red, and wait for the cancel; if it does not take effect, end red, never green."""
+              run_id = os.environ.get("RUN_ID", "")
+              if not run_id.isdigit():
+                  stop("no run ID to cancel; the required run ends red instead of green")
+              print(f"release gate: the overall verdict is pending; run {run_id} cancels itself")
+              sys.stdout.flush()
+              gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/cancel")
+              wait = int(os.environ.get("CANCEL_WAIT_SECONDS", "300"))
+              deadline = time.monotonic() + wait
+              while time.monotonic() < deadline:
+                  time.sleep(5)
+              stop(f"the cancel of run {run_id} did not take effect; the required run ends red instead of green")
 
 
           def stop(text):
@@ -396,30 +488,35 @@ jobs:
               if event == "workflow_dispatch" and os.environ.get("REF") != DISPATCH_REF:
                   stop(f"a dispatch runs only on {DISPATCH_REF}, not {os.environ.get('REF')}; nothing posted")
               if event == "pull_request":
-                  # the run main's ruleset requires: it judges exactly the pull request and head of its event
+                  # the run main's ruleset requires: it judges exactly the pull request and head of its event, posts
+                  # nothing and decides by its job
                   number, event_head = os.environ.get("EVENT_PR", ""), os.environ.get("EVENT_HEAD", "")
                   if not number.isdigit() or not SHA.fullmatch(event_head):
-                      stop(f"the event names no pull request and head ({number!r}, {event_head!r}); nothing posted")
+                      stop(f"the event names no pull request and head ({number!r}, {event_head!r}); nothing judged")
                   pull = api(f"repos/{repo}/pulls/{number}")
                   if pull.get("state") != "open" or (pull.get("base") or {}).get("ref") != "main":
-                      stop(f"pull request {number} is not open into main; nothing posted")
+                      stop(f"pull request {number} is not open into main; nothing judged")
                   if pull["head"]["sha"] != event_head:
                       stop(f"pull request {number} moved from {event_head} to {pull['head']['sha']}; the newer run judges")
-                  pulls = [pull]
-              else:
-                  owner = repo.split("/", 1)[0]
-                  query = f"repos/{repo}/pulls?state=open&base=main&head={owner}:staging&per_page=100"
-                  pulls = [
-                      pull for pull in lines(query, ".[] | tojson")
-                      if pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
-                  ]
-                  if not pulls:
-                      print("release gate: no open release pull request staging -> main; nothing posted")
-                      return
+                  _items, verdict = judge(repo, pull, recorders())
+                  if verdict["state"] == "failure":
+                      stop(f"the release gate failed: {verdict['description']}")
+                  if verdict["state"] != "success":
+                      cancel_own_run(repo)
+                  print("release gate: the required run passed")
+                  return
+              owner = repo.split("/", 1)[0]
+              query = f"repos/{repo}/pulls?state=open&base=main&head={owner}:staging&per_page=100"
+              pulls = [
+                  pull for pull in lines(query, ".[] | tojson")
+                  if pull.get("state") == "open" and (pull.get("base") or {}).get("ref") == "main"
+              ]
+              if not pulls:
+                  print("release gate: no open release pull request staging -> main; nothing posted")
+                  return
               allowed = recorders()
-              passed = [verdict(repo, pull, allowed, event == "pull_request") for pull in pulls]
-              if not all(passed):
-                  sys.exit(1)
+              for pull in pulls:
+                  publish(repo, pull, allowed)
 
 
           if __name__ == "__main__":

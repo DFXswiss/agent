@@ -244,7 +244,7 @@ class Estate:
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
-        repo_watch, repo_item = new_id(), new_id()
+        repo_watch, repo_item, core_repo = new_id(), new_id(), new_id()
         workflow, statuses = new_id(), (new_id(), new_id())
         own_type, keyed_topic = new_id(), new_id()
         milestone = new_id()
@@ -404,6 +404,47 @@ class Estate:
                 (new_id(), org, writer.id, repo_watch, "B" * 42 + "Q", now),
             ),
             (
+                # a core repository of the org with a branch, a pull request, its check, review comment, change and
+                # task link, in the clear (ADR-1137 sections 4 and 8)
+                "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, open_issues)"
+                " VALUES (%s, %s, 'dfxswiss/agent', %s, %s, 3)",
+                (core_repo, org, now, now),
+            ),
+            (
+                "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
+                " VALUES (%s, %s, %s, 'develop', %s, %s, 'success', '{\"success\": 2}')",
+                (new_id(), org, core_repo, now, "a" * 40),
+            ),
+            (
+                "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
+                " head, head_sha, created_at, updated_at, review_decision, mergeable, mergeable_head_sha, class,"
+                " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
+                " false, '{bug,\"needs review\"}', 'open', 'develop', 'fix-typo', %s, %s, %s, 'REVIEW_REQUIRED',"
+                " 'clean', %s, 'waiting', true, false, false, %s, 'reconcile')",
+                (new_id(), org, core_repo, "b" * 40, now, now, "b" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+                " github_id, updated_at, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'platform-static', 'lint',"
+                " 'completed', 'success', 11, %s, %s)",
+                (new_id(), org, core_repo, "b" * 40, now, now),
+            ),
+            (
+                "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
+                " author, at, read_at) VALUES (%s, %s, %s, 7, 12, 1, %s, 'no_defect', 0, 'someone', %s, %s)",
+                (new_id(), org, core_repo, "b" * 40, now, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+                " VALUES (%s, %s, %s, 7, %s, 'opened', 'open', 'reconcile')",
+                (new_id(), org, core_repo, now),
+            ),
+            (
+                "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+                " VALUES (%s, %s, %s, 7, %s, 'title', %s)",
+                (new_id(), org, core_repo, self.task, now),
+            ),
+            (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
                 "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
                 " VALUES (%s, %s, %s, %s, %s, 'creator')",
@@ -413,6 +454,12 @@ class Estate:
                 "INSERT INTO hub.task_mention (id, org_id, task_id, event_id, user_id, by_id, at)"
                 " VALUES (%s, %s, %s, %s, %s, %s, %s)",
                 (new_id(), org, self.task, new_id(), writer.id, writer.id, now),
+            ),
+            (
+                # the writer logged an hour of work on the task (ADR-906 section 9)
+                "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by)"
+                " VALUES (%s, %s, %s, %s, %s, 3600, %s, %s)",
+                (new_id(), org, self.task, writer.id, now, now, writer.id),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
@@ -1093,6 +1140,33 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'runtime', 3000, 30000)",
                 (org, date(2026, 11, 21), wg, device.id),
             ),
+            # referral credit (ADR-1104): the org's relation, its purchased and other credit, a purchase that paid
+            # earning deficit, the cover of a charge and a booked day row of what it earned as referrer
+            (
+                "INSERT INTO hub.referral (org_id, referrer_org_id, invite_id, since, created_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, new_id(), "A" * 21 + "Q", now, now),
+            ),
+            (
+                "INSERT INTO hub.credit_origin (org_id, purchased_micro_usd, other_micro_usd, deficit_micro_usd,"
+                " deficit_runtime_micro_usd, entry_n, referral_earned_micro_usd, referral_credited_micro_usd,"
+                " referral_day, updated_at) VALUES (%s, 0, 5000000, 0, 0, 1, 1000, 100, %s, %s)",
+                (org, date(2026, 11, 21), now),
+            ),
+            (
+                "INSERT INTO hub.referral_paid (org_id, entry_n, earning_micro_usd, at) VALUES (%s, 1, 500, %s)",
+                (org, now),
+            ),
+            (
+                "INSERT INTO hub.charge_cover (charge_id, org_id, at, amount_micro_usd, purchased_micro_usd,"
+                " other_micro_usd, uncovered_micro_usd) VALUES (%s, %s, %s, 3000, 1000, 2000, 0)",
+                (new_id(), org, now),
+            ),
+            (
+                "INSERT INTO hub.referral_earning (org_id, invite_id, day, earning_micro_usd, sources, booked_entry_n,"
+                " booked_at, updated_at) VALUES (%s, %s, %s, 1000, 3, 1, %s, %s)",
+                (org, "B" * 21 + "Q", date(2026, 11, 20), now, now),
+            ),
             # the consumption per person and a withdrawn prompt (KOR-46)
             (
                 "INSERT INTO hub.charge_person_daily (org_id, day, user_id, kind, amount_micro_usd, quantity)"
@@ -1247,7 +1321,9 @@ class Estate:
                 " VALUES (%s, '0.1.0', 'home', 1, 1, 300, 1)",
                 (date(2026, 11, 21),),
             ),
-            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took (moved to archives)
+            # a checkpoint, an attachment, a receipt and the monitoring rows the retention took: the two objects move to
+            # their archives, the chunks, the receipt and the monitoring rows are deleted (owner's decision of
+            # 2026-12-14, migration 20261214104832_drop_unneeded_archives)
             (
                 "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, chunks,"
                 " size, created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', 1, 40, %s, %s)",
@@ -1286,7 +1362,7 @@ class Estate:
                 (device.id, datetime(2026, 8, 13, 12, 0, tzinfo=UTC), device.id),  # a bucket start 100 days back
             ),
             ("DELETE FROM hub.metric_rollup WHERE ts < %s", (now - timedelta(days=90),)),
-            # a nonce that left the replay window (moved to its archive)
+            # a nonce that left the replay window (deleted)
             (
                 "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'old-nonce', %s)",
                 (now - timedelta(hours=1),),
@@ -1367,7 +1443,7 @@ class Estate:
         }
         for key in [*keys["own"], *keys["foreign"]]:
             assert insert_nonce(self.hub.pool, key, f"estate-{len(key)}-{key[-6:]}", now - timedelta(seconds=1))
-        # the other org's session nonce left the window: it is in the archive, still the other org's
+        # the other org's session nonce left the window: it is deleted and in no export
         with self.hub.pool.connection() as connection, connection.transaction():
             connection.execute("DELETE FROM hub.request_nonce WHERE key_id = %s", (keys["foreign"][0],))
         NONCE_KEYS.update(keys)

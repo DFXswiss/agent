@@ -1056,7 +1056,7 @@
         },
         "agent_profiles": {
           "type": "object",
-          "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup - to a device that has not announced orchestrator.lookups the built-in orchestrator without its read-only lookups and every profile without the right browser.input also without browser.open (ADR-912 section 4); always sent by a hub of this release, optional in the schema for older hubs",
+          "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup - to a device that has not announced orchestrator.lookups the built-in orchestrator without its read-only lookups and every profile without the right browser.input also without browser.open (ADR-912 section 4), and only to a device that announced profile.tools what it applies beyond the types (withheld_tools, brief, children_at_hub; rule E-76, ADR-1012 section 2); always sent by a hub of this release, optional in the schema for older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1071,7 +1071,7 @@
               "additionalProperties": {
                 "anyOf": [
                   {
-                    "$ref": "../common.json#/$defs/agent_profile"
+                    "$ref": "../common.json#/$defs/device_agent_profile"
                   },
                   {
                     "type": "null"
@@ -1090,7 +1090,7 @@
                   "$ref": "../common.json#/$defs/agent_profile_name"
                 },
                 "additionalProperties": {
-                  "$ref": "../common.json#/$defs/agent_profile"
+                  "$ref": "../common.json#/$defs/device_agent_profile"
                 }
               }
             }
@@ -1372,7 +1372,7 @@
         },
         "contexts": {
           "type": "object",
-          "description": "ADR-111 addendum \"a refused checkpoint stores nothing\": the hub's limits of one checkpoint and of one log (AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES, AGENT_HUB_LOG_MAX_OBJECT_BYTES). A hub that sends it accepts size in PUT /v1/device/contexts/{object}/chunks/{index} and refuses an object declared above its limit at its first chunk; the runner sends size only to such a hub. Absent from older hubs",
+          "description": "ADR-111 addendum \"a refused checkpoint stores nothing\": the hub's limit of one checkpoint (AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES); log_max_object_bytes is still sent for older runners and bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12). A hub that sends it accepts size in PUT /v1/device/contexts/{object}/chunks/{index} and refuses an object declared above its limit at its first chunk; the runner sends size only to such a hub. Absent from older hubs",
           "properties": {
             "api": {
               "type": "integer",
@@ -1383,7 +1383,8 @@
               "$ref": "../common.json#/$defs/count"
             },
             "log_max_object_bytes": {
-              "$ref": "../common.json#/$defs/count"
+              "$ref": "../common.json#/$defs/count",
+              "description": "AGENT_HUB_LOG_MAX_OBJECT_BYTES, still sent for older runners; bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12)"
             },
             "exclude": {
               "$ref": "../guest/objects.json#/$defs/context_exclude",
@@ -1414,7 +1415,7 @@
         },
         "capacity_move": {
           "type": "object",
-          "description": "ADR-631: sent by a hub that accepts everything of ADR-631 the runner sends - the outbox items session_release and child_prompt, the field jobs of a session transition, the stop reason device_short, the object kind workspace, workspace_copy of a test.run registration and the endpoints of /v1/device/ci-handovers (POST /v1/device/ci-handovers, POST /v1/device/ci-handovers/room, the report and the cancel of a handover); a hub sends it only from ADR-631 implementation step 5 on, when it accepts all of these (the hubs of steps 1 to 4 never send it). The runner sends them only to such a hub - session_release and the stop reason device_short also to a hub that sends queue_move (ADR-953). Absent from older hubs",
+          "description": "ADR-631: sent while the hub runs with AGENT_HUB_CAPACITY_MOVE; the hub accepts the outbox items session_release and child_prompt, jobs of a session_transition and the reason device_short, and the runner sends them only to such a hub. Since the ADR-631 addendum of 2026-12-12 no test run and no CI check is handed to another device and the hub takes no copy of a workspace (no object kind workspace, no workspace_copy, no /v1/device/ci-handovers). Absent otherwise",
           "properties": {
             "api": {
               "type": "integer",
@@ -1488,6 +1489,28 @@
                 },
                 "minItems": 1,
                 "maxItems": 100
+              },
+              "setting_failure": {
+                "type": "object",
+                "description": "ADR-1032 section 3: the child failed at its start because no model access serves its model, and that model came from the task owner's setting for subagents (settings.subagent_model_id): the model and the session's failure reason. The parent's device fails the subagent.request with the sentence that names the setting. Absent for every other child",
+                "properties": {
+                  "model_id": {
+                    "$ref": "../common.json#/$defs/model_id"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "model_access_unavailable",
+                      "model_quota_exhausted",
+                      "combination_unavailable"
+                    ]
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "reason"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -1498,47 +1521,6 @@
           },
           "minItems": 0,
           "maxItems": 10000
-        },
-        "handed_runs": {
-          "type": "array",
-          "description": "ADR-631 section 8: test runs of sessions of other devices that the hub handed to this device - each while it has not started, and one that started while it must end (cancel); the device fetches the workspace copy (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the command in a fresh VM and reports the operation and its log as the session's device would; it ends a run listed with cancel. Absent: none",
-          "items": {
-            "$ref": "../common.json#/$defs/handed_run"
-          },
-          "minItems": 0,
-          "maxItems": 1000
-        },
-        "ci_handovers": {
-          "type": "array",
-          "description": "ADR-631 section 8: CI checks other devices handed to this device (ci.handover) that are booked or running; the device fetches the object (GET /v1/device/contexts/{object}, kind workspace), decrypts it with the task's scope key, runs the check like a local one, stores the log for the owner's task and reports through POST /v1/device/ci-handovers/{handover}/report; a cancel ends it cancelled. Absent: none",
-          "items": {
-            "$ref": "../common.json#/$defs/ci_handover"
-          },
-          "minItems": 0,
-          "maxItems": 1000
-        },
-        "ci_handovers_out": {
-          "type": "array",
-          "description": "ADR-631 section 8: the CI checks this device handed to another device (ci.handover) while open and for an hour after their end (the hub keeps every one): the device answers the controller's result from them. Absent: none",
-          "items": {
-            "$ref": "../common.json#/$defs/ci_handover_out"
-          },
-          "minItems": 0,
-          "maxItems": 1000
-        },
-        "handed_runs_out": {
-          "type": "array",
-          "description": "ADR-631 section 8: the test runs this device handed to another device that ended in the last hour, with the hub's final state; the device ends such a run from it instead of reading the hub's operation. Absent: none",
-          "items": {
-            "$ref": "../common.json#/$defs/handed_run_out"
-          },
-          "minItems": 0,
-          "maxItems": 1000
-        },
-        "handover_room": {
-          "type": "boolean",
-          "const": true,
-          "description": "ADR-631 section 8: sent while the hub runs with AGENT_HUB_CAPACITY_MOVE, this device is short for a CI check (a work or CI start waits in its VM queue) and another device has room; the CI area may then answer the controller's capacity probe with fits and hand the check over. A hint: the handover may still be refused. Absent: no room elsewhere"
         },
         "central": {
           "type": "object",

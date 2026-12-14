@@ -452,7 +452,21 @@ agent-platform task create --wg <wg_id> --text - --model <model_id>  < prompt.tx
 agent-platform task model --task <task_id> --model <model_id>   # change it (the task's owner only); default clears it
 ```
 
-The main session and every subagent that names no model of its own run on the task's model.
+The main session and every subagent that names no model of its own run on the task's model - unless the task's owner
+set a model for their subagents (ADR-1032):
+
+```sh
+agent-platform settings set --subagent-model <model_id>   # your subagents run it when the main agent names no model
+agent-platform settings set --subagent-model default      # like the main agent again (the default)
+agent-platform status                                     # settings.subagent_model_id, next to settings.model_id
+```
+
+A subagent then runs that model before the task's model and your default; a `model_id` the main agent names in its
+`subagent.request` still comes first.
+On a task handled by an orchestrator session the setting is not used: its subagents keep the organization's
+`executor_model` and the rules below (ADR-1012).
+It is never replaced by another model: when no access of yours serves it, the subagent fails at its start and the
+request says that the model came from this setting.
 Every session is bound to
 its model and provider family for its whole lifetime (ADR-791): a change applies to the task's next session, never to
 a running one (`session show` names the binding).
@@ -587,6 +601,14 @@ agent-platform task watchers --task <task_id> --add <user_id>   # another person
 agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"
 # sends the text as a prompt and tells the hub whom it mentions (the hub cannot read the text): they watch the task
 # and are notified. For a text you wrote before: --event <event_id> (the event_id `whiteboard add` answers)
+agent-platform task estimate --task <task_id> --original 2d --remaining "1d 4h"   # set the estimates (none clears)
+agent-platform task log-work --task <task_id> --time "1h 30m" --note "reproduced the failure"
+# times are 2w 3d 4h 30m (a day is 8h, a week 5d; a bare number is minutes); the remaining estimate is lowered by the
+# logged time unless --remaining sets it or --leave leaves it; --started (default now), --user (another person's work
+# needs an admin); --replaces <worklog_id> corrects a log (the old one is voided); the note is sealed here
+agent-platform task worklogs --task <task_id> [--void <worklog_id>]   # the logs with their notes, or void one
+# a void leaves the remaining estimate unless --remaining <time> sets it in the same step
+agent-platform task estimate --task <task_id>   # the task's time and the hub's sums over its children
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
@@ -914,7 +936,9 @@ The session then reports, ending with `result: ❗ …` when your user has to ac
 
 ```sh
 agent-platform task create --wg <wg_id> --text - --monitor 5m  < prompt.txt   # = --mode monitor, check every 5 min
-agent-platform monitor list                     # every monitor you read: one line each (state, interval, open hits);
+agent-platform monitor list                     # every monitor you read: a first line with the hub's figures
+                                                # (total <n>: running, degraded, stale, paused, off), then one line
+                                                # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
@@ -933,8 +957,8 @@ A hit is shown by its digest only: the platform never sees what the check
 found.
 Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
 can.
-A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off takes no pause
-(`monitor_off`).
+A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off or whose task is
+closed takes no pause (`monitor_off`): switch the mode on again, or reopen the task.
 
 **Hosted orchestrator: questions about a monitor (ADR-940 §7).**
 A text of your user (also over Telegram) that is about
@@ -1009,8 +1033,8 @@ branch, spec 16 section 18.2): they run under the repository's fixed task withou
 `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
 `log` with its size); `test show` adds the last 8 KiB of the output (`tail`) only for a run whose event was written
-before 2026-12-12 (the platform stores no output since; the session got it with the run's answer, and a longer
-output is in the run's `log`) and, once the run ended, its memory
+before 2026-12-12 (the platform stores no output since; the session got it with the run's answer; the run's
+`log` names only the size of a longer output and where it stays, the hub keeps no full log) and, once the run ended, its memory
 timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none).
@@ -2231,6 +2255,8 @@ top-up.
 With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
+A credit of kind `purchase` is credit the organization bought; one of kind `referral` is the referral credit for customers the organization's user invited with a platform invitation (ADR-1104): 10 % of each VM charge of such a customer that bought credit paid, without a time limit, booked together for all charges since the last one.
+Its `referral_invite_ids` name those invitations, as `platform list` shows them.
 
 `costs overview` and `costs person` are the cost monitoring of an organization (ADR-1010), for every member: the
 **real costs** (`real_micro_usd`: the charges booked to the credit, `tokens` and `runtime`) and the **computed costs**

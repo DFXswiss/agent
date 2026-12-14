@@ -1,0 +1,18 @@
+{
+  "state": "accepted",
+  "child_session_id": "01930029-0000-7000-8000-000000000029",
+  "child_access": {
+    "seq": 1,
+    "kind": null,
+    "wait": null,
+    "cause": {
+      "trigger": "child",
+      "reason": "model_access_unavailable"
+    }
+  },
+  "child_model": {
+    "model_id": "claude-sonnet-5-5",
+    "required": true,
+    "source": "subagent_setting"
+  }
+}

@@ -5,8 +5,10 @@
   `subagent.request` with the parameter `profile`, that profile must be known in the session's workgroup and within
   the session's effective profile (`rights_denied`); the checked name is returned for the registration
   (`child_profile`). Without a profile (no section from the hub, or none for the session) nothing is refused. A session
-  with the built-in profile `task_orchestrator` (ADR-1012 section 2) needs only a known name: its children are bound by
-  the task's ceiling without the computed profile, which the hub alone knows and checks bindingly (E-76).
+  whose profile the hub marked `children_at_hub` (the computed `task_orchestrator`, ADR-1012 section 2;
+  `model.ceiling_at_hub`) needs only a known name: its children are bound by the task's ceiling without the computed
+  profile, which the hub alone knows and checks bindingly (E-76). A profile from a hub or runner without
+  `profile.tools` carries no mark, so such a session's child profile must lie within its own profile.
 - `tool(conn, session, tool, target)`: a work VM or browser tool (`model.tool_type`) needs the type it stands for
   (`mac.request` for a work VM tool with `target: "mac"`; the right `browser.input` for a browser tool that acts in a
   page, ADR-912); the sentence of a refusal, None when allowed.

@@ -158,7 +158,11 @@ def scope_page(
 
 
 @router.get(
-    "/v1/scopes/{scope_id}/events", auth="browser", right=("org:member", "wg:read"), read_resource="scope.events"
+    "/v1/scopes/{scope_id}/events",
+    auth="browser",
+    right=("org:member", "wg:read"),
+    read_resource="scope.events",
+    read_cursor=("after",),
 )
 async def get_scope_events(
     context: Context,

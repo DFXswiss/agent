@@ -158,6 +158,24 @@ def _row(table: str) -> dict[str, Any]:
             "price_version": 1,
             "quantity": "{}",
         },
+        # referral credit (ADR-1104, migration 20261214090514_referral_credit)
+        "referral": {
+            "org_id": new(),
+            "referrer_org_id": new(),
+            "invite_id": "A" * 22,
+            "since": NOW,
+            "created_at": NOW,
+        },
+        "charge_cover": {
+            "charge_id": new(),
+            "org_id": new(),
+            "at": NOW,
+            "amount_micro_usd": 3,
+            "purchased_micro_usd": 1,
+            "other_micro_usd": 1,
+            "uncovered_micro_usd": 1,
+        },
+        "referral_paid": {"org_id": new(), "entry_n": 1, "earning_micro_usd": 10, "at": NOW},
         # the load measurements of the devices (ADR-819 section 3, migration 20261210092700_device_load); `device_id`
         # refers to a device row, which `_insert` creates first
         "device_load": {
@@ -207,8 +225,44 @@ def _row(table: str) -> dict[str, Any]:
             "reason": None,
             "at": NOW,
         },
+        # every change of a core pull request and every task link of one (ADR-1137 section 4, migration
+        # 20261214110324_core_pulls); `repo_id` is set by `_insert` (foreign key)
+        "core_pull_change": {
+            "id": new(),
+            "org_id": new(),
+            "repo_id": None,
+            "number": 1,
+            "at": NOW,
+            "kind": "opened",
+            "from_value": None,
+            "to_value": "open",
+            "cause": "reconcile",
+            "delivery_seq": None,
+        },
+        "core_pull_task": {
+            "id": new(),
+            "org_id": new(),
+            "repo_id": None,
+            "number": 1,
+            "task_id": new(),
+            "session_id": None,
+            "operation_id": None,
+            "role": None,
+            "source": "title",
+            "at": NOW,
+        },
     }
     return rows[table]
+
+
+def _core_repo(connection: psycopg.Connection[Any]) -> uuid.UUID:
+    """A core repository row: what a change or task link of a core pull request refers to (ADR-1137, foreign key)."""
+    repo = uuid.uuid4()
+    connection.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, 'dfxswiss/agent', %s)",
+        (repo, uuid.uuid4(), NOW),
+    )
+    return repo
 
 
 def _milestone(connection: psycopg.Connection[Any]) -> uuid.UUID:
@@ -240,6 +294,8 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
         row["device_id"] = _device(connection)
     if table == "milestone_transition":
         row["milestone_id"] = _milestone(connection)
+    if table in ("core_pull_change", "core_pull_task"):
+        row["repo_id"] = _core_repo(connection)
     connection.execute(
         sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             sql.Identifier("hub", table),
@@ -326,6 +382,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # delete and before a truncate, also by the previous hub code (ADR-1050, migration 20261212154500_direct_messages)
     expected.append(("direct_message", "direct_message_kept", "A", 1 | 2 | 8 | 16, "direct_message_kept"))
     expected.append(("direct_message", "direct_message_no_truncate", "A", 2 | 32, "direct_message_kept"))
+    # and a work log that is only voided, once, never changed or deleted, also under replication (ADR-906 section 9,
+    # migration 20261214072516_work_logs; 8 = delete, 16 = update)
+    expected.append(("work_log", "work_log_kept", "A", 1 | 2 | 8 | 16, "work_log_kept"))
     assert sorted(rows) == sorted(expected)
 
 

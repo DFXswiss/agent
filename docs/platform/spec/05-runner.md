@@ -295,7 +295,7 @@ CPU and disk.
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
 - Name: `LOG_MAX_MIB`
   - Default: 256
-  - Notes: KOR-43: the kept output of one test run or long work VM job, its last part (1–1000000; 13-work-vm.md §12.3)
+  - Notes: KOR-43: the bound of the host mirror of one test run's output, its last part (1–1000000; 13-work-vm.md §12.3); nothing of it is uploaded since the ADR-080 addendum of 2026-12-12
 - Name: `WORKVM_IDLE_SECONDS` / `WORKVM_KEEP_STOPPED_SECONDS`
   - Default: 600 / 86400
   - Notes: work VMs (ADR-059 addendum 4, §3.7): an idle work VM is stopped and gives its slot back (60–604800); a stopped one keeps its disk that long (600–2592000); the other `WORKVM_*` settings: 13-work-vm.md
@@ -1306,9 +1306,10 @@ and a switch by hand (`Switch now`, ADR-093 section 5) does not override this ho
 `TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, an export the guest refused as too
 large with them (`size_exceeded`, taken again without them), or a repository whose commit's tree the runner could not
 learn (`gittree.record_unknown`: the parent of a `github.commit` had no recorded tree and GitHub did not list it;
-as the one exception, this cause also ends before the session's end: the next `github.commit` on that parent or a
-`github.checkout` of the directory records a whole tree, and after its push the next checkpoint is counted and can
-be `git`) -,
+as the one exception, this cause also ends before the session's end: the next `github.commit` on the commit whose
+tree is unknown (the branch head after its push) records a whole tree, and after that commit's push the next
+checkpoint is counted and can be `git`; a `github.checkout` of the directory records a pushed whole tree, so the next
+checkpoint is counted at once) -,
 a walk the kernel broke off, and an older guest's export that left its workspace out above `CONTEXT_WORKSPACE_MIB`
 (`omitted_too_large`); for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries
 left out),
@@ -2536,7 +2537,9 @@ Deltas of different subscriptions are not merged.
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
   `stopped` or `failed` (observer `contexts.checkpoint`), every `CONTEXT_INTERVAL_SECONDS` (600) while it is
-  `working`, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
+  `working` - counted from the start of the turn (the guest's `prompt_accepted` after the turn before ended,
+  `store.turn_ended`; not a prompt typed into an open turn, not a guest `working`) when the checkpoint before was
+  taken (`store.working_since`), so the idle time before a turn never makes a second checkpoint of it -, and before its VM is stopped (idle, LRU, unhealthy) or deleted (retire hook `contexts.checkpoint` of
   `vm/extensions.py`, bounded to 120 s; a stopped VM with due checkpoints is restarted instead of replaced by a newer
   golden).
   A due checkpoint of a VM that exists but does not run stays due until the VM runs or is deleted.
@@ -2574,8 +2577,9 @@ Deltas of different subscriptions are not merged.
   accepted chunks
   or a commit refused for missing chunks (the hub expired the upload) makes the checkpoint due again as a new object.
   Tables `runner.context_session`, `runner.context_object`, `runner.context_pr_link` (migration `0017_context.sql`).
-  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; the workspace copy of a
-  handed test run or CI check, ADR-631 §8, is uploaded with the hub's object kind `workspace`, 13-work-vm.md §12.2a), `runner.test_run` (one row
+  KOR-43 (migration `0022_test_runs.sql`): `runner.context_object.kind` (`context`, `log`; since the ADR-080
+  addendum of 2026-12-12 no log is sealed and one an older runner sealed is never sent, 13-work-vm.md §12.3),
+  `runner.test_run` (one row
   per test run, 13-work-vm.md §12.2), `runner.workvm` scope `run` and the teardown reasons `run_ended`,
   `credit_exhausted`, `session_paused`.
 - Restore (request amender `contexts.restore`, also for a resume whose VM changed; the session's `vm_id` changes only
@@ -3557,6 +3561,16 @@ what the runner does: it carries the order out and reports facts.
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
   runs on, as a preference.
+  The hub may name the model of such a subagent as the one of its task owner's setting for
+  subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
+  task's, which the runner starts the child on in the same way.
+  It decides nothing about it: when the hub ordered
+  no access for that model, the child fails at its start with the order's reason, and the runner fails the
+  `subagent.request` with a sentence that names the model, the setting, that reason and the two ways on
+  (`model.orders.setting_failure`, the operation's `upstream_error` with that message).
+  The setting is no part of
+  the session environment of §10.3: `CLAUDE_CODE_SUBAGENT_MODEL` and the other model slots stay as they are, and the
+  agent's own helper tools stay disallowed (ADR-1032 §7).
 - **Exhaustion and limits.**
   The runner keeps none.
   A gateway `usage` record with status `401`, `403`, `429` or
@@ -4750,7 +4764,11 @@ Pipeline for every `request_operation`:
     an A38 review comment skips the visible rule, a valid report keeps the visible shape `agent a38 run` writes (`EN:`/`DE:`, a title and one sentence each) and review results in it are refused;
     a pull request text with a review block, a review record's title or review results is refused with `review_unmarked`, one with a local CI report marker with `local_ci_report_invalid` (`text_rules.pull_shape`, KONZEPT E-80) before its visible rule, and a given `title` of `github.create_pull_request` or `github.update_pull_request` is judged by `pull_shape` as well (pointer `/params/title`);
     after its summary a pull request text may show the sections `Production impact` and `Depends on` (also `Depends on / conflicts with`), in either order, each once and at most six sentences or lines, ending where a closed `<details>` outside any other starts, with no other heading (`#`, setext or HTML) after them (`text_rules.sections`, ADR-702:
-    `section_unknown`, `section_repeated`, `section_too_long`).
+    `section_unknown`, `section_repeated`, `section_too_long`);
+    where the repository's `CONTRIBUTING.md` requires them (its `Title:` and `Required sections:` lines, ADR-702 amendment of 2026-12-14, `pull_text`) a title the operation sets needs the prefix `<8 hex> - ` (`title_prefix`, pointer `/params/title`)
+    and a text it sets both sections with text, or `Production impact: none — docs only` for a Markdown-only pull request (`section_missing`, `docs_only_impact`),
+    Markdown-only read from `GET /repos/{r}/compare/{base}...{head}` (new) or `GET /repos/{r}/pulls/{n}/files` (existing; 500 or more changed files are not Markdown-only);
+    a release pull request of the release automation is exempt; the same check runs in `github.merge` (`rights_denied`), in auto-merge (`criteria` false, attempt `refused`) and in the central watch (`text` of the report).
     Refusal: `params_invalid`, pointer `/params/body`, message `comment_rules=<codes>: <rule and fix per code>`; a read failure `upstream_error`
 - Type: `github.comment`
   - Steps: `POST /repos/{r}/issues/{n}/comments` (issues and pull requests alike); with `a38_review: true` (FIX-02), and for every body with the A38 review marker (ADR-382), first `GET /user` (a company account's GitHub App: the bot's account ID of its record, no request, ADR-681 §5) and the A38 guard's verdict on the comment (`agent_cli.a38_review.check_comment`:
@@ -5358,7 +5376,8 @@ The device decides nothing (rule E-76); the hub decides every use.
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model.
   A child that names no model runs the model
-  of the answer: the task's as a required model (ADR-641 §2), else the model of the binding it takes over from its
+  of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
+  a required model (ADR-641 §2), else the model of the binding it takes over from its
   parent (ADR-791 §2), else the owner's default; when nothing of the answer is remembered any more (the device
   state lists the child already, or the daemon restarted) the model of the child's own entry
   (`controller.listed_model`), and only without either the model its parent runs, as a preference.
@@ -5450,7 +5469,9 @@ The device decides nothing (rule E-76); the hub decides every use.
   (`upstream_error`, naming `agent_start_failed`) when it is listed `failed` or ended - the child's device fails a
   placed child whose request event it cannot take with `agent_start_failed`, which also ends its booking at the hub:
   `PARAMS_WAIT_S` (600 s) after a pull since it first saw the child drained the workgroup's inbox scope (no `more`, not
-  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains;
+  blocked), or at the latest `PARAMS_CEILING_S` (3600 s) after it first saw the child when that scope never drains
+  (a failed child the hub lists with `setting_failure` fails the request with the sentence that names the task
+  owner's setting for subagents instead, ADR-1032 §3, `model.orders.listed_setting_failure`);
   `subagent.instruct` and `subagent.stop` pass the same pre-check against the child's state at the hub
   (`remote_children`) and are routed through the hub (outbox item `child_prompt`, step `routed`); an instruction
   succeeds once the hub lists it accepted by the child's device (`remote_children[].accepted`) and fails with the
@@ -5522,10 +5543,12 @@ It enforces the effective profile three times:
   `subagent.request` with `profile` needs a name known in the
   workgroup that allows nothing beyond the session's own profile; the name is registered as `child_profile`.
   A
-  session whose effective profile is the built-in `task_orchestrator` (the main session of a task handled by an
-  orchestrator session, [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a
-  known name: the hub checks the child's profile against the ceiling without the computed profile and answers the
-  child's own effective profile as `child_profile`, which the runner keeps for the child instead of its parent's.
+  session whose effective profile the hub marked `children_at_hub` (the built-in `task_orchestrator` of the main
+  session of a task handled by an orchestrator session,
+  [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) §2) needs only a known name: the hub checks
+  the child's profile against the ceiling without the computed profile and answers the child's own effective profile
+  as `child_profile`, which the runner keeps for the child instead of its parent's. The runner decides this by the
+  field, never by the profile's name (rule E-76).
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -5538,8 +5561,15 @@ Every session start carries the profile in `POST /v1/sessions` (`profile`, guest
 not offer the excluded tools and records an excluded operation as locally rejected) and one harness line naming the
 profile.
 The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
-`orchestrator` or `task_orchestrator`, and gives the main session of `task_orchestrator` the brief "Orchestrator
-session" of the rules (ADR-1012 §2).
+`orchestrator` or with a profile whose `withheld_tools` names one of them, and gives a main session whose profile
+carries `brief: "orchestrator_session"` the brief "Orchestrator session" of the rules (ADR-1012 §2).
+What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
+a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
+`children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
+`task_orchestrator` only, so never for a child of the orchestrator session).
+The runner keeps them with the profile and sends `withheld_tools` and `brief` with `POST /v1/sessions` only to a
+guest with the change `ADR-1012-tools` (or a new VM); an older guest gets the profile without them and decides as its
+golden was built.
 Merges (`github.merge`), verdicts (`review.verdict`) and the workgroup's merge criteria and separation of
 duties are §12.1 and 03-api.md §9.
 

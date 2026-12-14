@@ -108,8 +108,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: (a browser's own subscription: an agent has no service worker and no push service, it reads `notifications list`)
   - State: n/a
 - Action: settings-model
-  - Screen: settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on)
-  - Command: `settings set --model-access --model --fallback --fallback-platform`
+  - Screen: settings/model (also the two fallback settings of ADR-081: own subscription used up → DFX access, default off; operator subscriptions used up → DFX access over OpenRouter, default on; and the model in two rows, "Main agent" and "Subagents", ADR-1032: the model of the subagents a main agent starts without naming one, "Like the main agent" by default)
+  - Command: `settings set --model-access --model --subagent-model --fallback --fallback-platform`, `status`
   - State: done
 - Action: settings-billing
   - Screen: settings/billing on the page screens/billing (`/o/:org/billing`, ADR-642: credit balance, prices, credit history, consumption per day and workgroup, KOR-31)
@@ -1025,19 +1025,19 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task show --task`
   - State: done
 - Action: monitor-create
-  - Screen: – (the task form's "Arbeitsweisen" with the mode `monitor`; the interval of the web's monitor block follows with package P4 of ADR-940: the shorthand of the mode plus its interval, ADR-940 §1)
+  - Screen: screens/tasks (the task form's "Arbeitsweisen" with the mode `monitor`; the web sets no interval, the monitor runs at the hub's default until the agent tool sets one, ADR-940 §1)
   - Command: `task create --monitor`
   - State: done
 - Action: monitors-list
-  - Screen: – (the page "Monitors" and the chip in the task list follow with package P4 of ADR-940: every monitor the user reads with its state, ADR-940 §8)
-  - Command: `monitor list`
+  - Screen: screens/monitors (the page "Monitors", `/monitors` and `/monitors/all`: every monitor the user reads with its state, the figures `total` and `by_state`, and the monitor chip in the task list, ADR-940 §8)
+  - Command: `monitor list` (the same figures, total and by_state, in its first line, then each monitor with its state)
   - State: done
 - Action: monitor-view
-  - Screen: – (the monitor block of the task page follows with package P4 of ADR-940: state, reason, interval, last run, open hits, ADR-940 §8)
+  - Screen: screens/task (the monitor block of the Details tab: state, reason, interval, last run, open hits, ADR-940 §8)
   - Command: `monitor show --task`
   - State: done
 - Action: monitor-pause
-  - Screen: – (pause and resume in the monitor block of the task page follow with package P4 of ADR-940, ADR-940 §6)
+  - Screen: screens/task (Pause and Resume in the monitor block of the Details tab, ADR-940 §6)
   - Command: `task pause --task`, `task resume --task`
   - State: done
 - Action: task-capture
@@ -1138,6 +1138,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: notification-preferences
   - Screen: – (agent only until the web package WM-17 builds the preferences page: the user's switch per notification kind of work management, stored with the settings on the hub; work management, behind its switch; ADR-906 §9, work package WM-16a)
   - Command: `notifications settings --set`
+  - State: done
+- Action: task-time
+  - Screen: – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b)
+  - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
 - Action: task-import
   - Screen: – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7)
@@ -1422,6 +1426,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-watchers
 - Route: `POST /v1/tasks/{task}/mentions`
   - Actions: task-mentions
+- Route: `GET /v1/tasks/{task}/worklogs`
+  - Actions: task-time
+- Route: `POST /v1/tasks/{task}/worklogs`
+  - Actions: task-time
+- Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
+  - Actions: task-time
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`

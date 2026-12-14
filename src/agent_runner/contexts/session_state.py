@@ -4,7 +4,16 @@ review KOR-33 nos. 15 and 16).
 In the journal page's transaction, for main sessions:
 
 - `idle`, `suspended`, `stopped`, `failed`: a checkpoint becomes due (`store.mark_due`) and the export loop is woken
-  (the guest keeps the directories after an end, so the export still works);
+  (the guest keeps the directories after an end, so the export still works); the turn is marked ended
+  (`store.turn_ended`);
+- `prompt_accepted` (the guest's report of an accepted prompt, `agent_guest.prompts`, for both agent programs; the
+  runner records it as `working`): when it opens a turn - the turn before ended - it starts the periodic interval
+  anew (`store.working_since`): after a checkpoint that was taken, the time the session sat idle is no working time;
+  else a session idle for longer than the interval got a periodic checkpoint seconds into its next turn and a second
+  one at its end (two checkpoints per turn end). A prompt accepted inside an open turn (text typed into the pane while
+  the session works) moves nothing, or each one would push the periodic checkpoint of a long turn back. A guest
+  `working` record is no turn's start either: the guest repeats its current state when the Claude session ID changes
+  in the middle of a turn (`agent_guest.transcript`);
 - the restore part (`restore.observe`): `agent_starting` of a session that starts from a checkpoint sends its audit
   row `session.context_restored` (only now: the guest accepted the restore and the agent starts); `working`, `idle`
   or `suspended` closes its start window; `failed` with `agent_start_failed`/`sandbox_failed` inside that window
@@ -26,6 +35,8 @@ from agent_runner.sessions.extensions import StateObserver
 from agent_runner.sessions.records import LocalSession
 
 CHECKPOINT_STATES = frozenset({"idle", "suspended", "stopped", "failed"})
+TURN_START = "prompt_accepted"
+"""The guest's report of a turn's start (`agent_guest.prompts.PromptRegistry.decide`)."""
 
 
 async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSession, body: Mapping[str, Any]) -> None:
@@ -33,6 +44,10 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         return
     env = journal.env
     await restore.observe(conn, env.outbox, session, body)
+    at = datetime.fromtimestamp(env.wall(), UTC)
+    if body.get("state") == TURN_START:
+        await store.working_since(conn, session.id, at)
+        return
     if body.get("state") not in CHECKPOINT_STATES:
         return
     await store.mark_due(
@@ -41,8 +56,9 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
         task_id=session.task_id,
         org_id=session.org_id,
         wg_id=session.wg_id,
-        at=datetime.fromtimestamp(env.wall(), UTC),
+        at=at,
     )
+    await store.turn_ended(conn, session.id)
     found = existing(env.context)
     if found is not None:
         found.wake.set()

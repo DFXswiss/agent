@@ -1,15 +1,29 @@
 # ADR-1035: The central repository overview
 
-Status: Accepted (2026-12-12)
+Status: Accepted (2026-12-12); amended by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (2026-12-14)
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
 - Summary: An organization keeps a list of watched repositories at the hub.
   The central executor keeps the state of every listed repository current - one GraphQL read per changed pull request on GitHub's webhook events, a full read of each repository as the bounded fallback - and reports it to the hub: per open pull request its class and states in the clear beside an opaque tag, its number, title, author and branches sealed under the workgroup key.
   The hub counts, totals and keeps every change append-only; `GET /v1/orgs/{org}/repo-overview` answers the page `/o/:org/repos` (live without reload) and `agent-platform repo overview` in one read without a GitHub token on the client.
-  Behind the feature switch `repo_overview` (dev on, stg and prd off).
+  Behind the feature switch `repo_overview` (`src/agent_hub/features.json`).
 
 (Numbered after its pull request, `adr/README.md`.)
+
+Amended 2026-12-14 (owner decision of that day, pull request #1137): the hub itself reads the pull requests of the core repositories of `docs/a38.md` with a read-only GitHub App and keeps their state in the clear.
+Sections 1 to 5, 9 and 10 of this ADR are retired by ADR-1137 (`agent-platform repo watch add` and the watched list are gone; the owner's steps are those of the runbook `hub-operation.md` section 2.1).
+Of sections 6 to 8, ADR-1137 section 9 names each part; in short:
+
+- Stays: the counting rule, the classes `release`, `superseded`, `draft`, `conflict`, `red` and `waiting`, the counts and `blocked`; the page `/o/:org/repos` with its table, total row, summary figures, list and filters; the CLI `agent-platform repo overview` and its options.
+- Replaced:
+  - the classes decided by the executor → computed by the hub at write time (ADR-1137 section 5);
+  - class 6 `ready`, its count and the filter value `ready` → `merge_ready` (ADR-1137 section 5);
+  - the task join over `pr_link` tags → the clear join of ADR-1137 section 6;
+  - the address `:watch` → `/o/:org/repos/:owner/:name`;
+  - the frame `repo_overview` per workgroup → the frame `pulls` `{org_id}`;
+  - `GET /v1/orgs/{org}/repo-overview` with `watch=`, the watched list and the opening with workgroup keys → the clear routes per organization of ADR-1137 section 7.
+- Retired: `/o/:org/repos/manage`.
 
 ## Context
 
@@ -22,6 +36,7 @@ for pull requests linked to tasks.
 
 The hub cannot read GitHub (it holds no credential, rule [E-62](../KONZEPT.md#e-62)) and stores no repository, commit, pull request number or
 text in the clear (04-crypto.md section 7; ADR-608 for links, ADR-798 A1.3a for webhook deliveries).
+Changed by rule E-83 (2026-12-14) for the core repositories: the hub reads their pull requests itself and keeps them in the clear (ADR-1137).
 The central
 executor holds the credentials, the workgroup keys of the organizations it serves and the platform key the webhook
 deliveries are sealed for (ADR-538, ADR-798 addendum 1).
@@ -167,8 +182,11 @@ The class of an open pull request, the first that applies:
 3. `draft`;
 4. `conflict`: GitHub reports `mergeable` `CONFLICTING`;
 5. `red`: the CI rollup of the head is `FAILURE` or `ERROR`;
-6. `ready`: CI `SUCCESS` (or no checks), mergeable, review not `CHANGES_REQUESTED`;
-7. `waiting`: everything else (CI running, mergeable unknown, changes requested).
+6. `merge_ready`: open and not a draft, `mergeable` clean for the current head and base, CI `success` on the head, and Review 1 and Review 2 (or the one-review waiver of `.github/pr-guard.json`) naming the current head without defects.
+   Amended 2026-12-14 by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) section 5 (the owner's rule): it replaces `ready` (CI `SUCCESS` or no checks, mergeable, review not `CHANGES_REQUESTED`);
+7. `waiting`: everything else (CI running, mergeable unknown, a review missing or with defects).
+
+The count `ready` of this section is the count `merge_ready` since that amendment; GitHub's `reviewDecision` decides no class.
 
 `counted` is true for a pull request that is no release pull request and whose base is `develop`, or the default
 branch in a repository without `develop` (the owner's counting rule).
@@ -227,7 +245,7 @@ GitHub token and answers within one second for the eight repositories (the hub's
 
 ### 9. The feature switch
 
-`repo_overview` in `src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off.
+`repo_overview` in `src/agent_hub/features.json`, one line per environment.
 While it is off the routes
 of sections 1, 2, 4 and 8 do not exist (`404`), the page and its navigation entry are not shown, the CLI says so, and
 the executor's job asks nothing (its assignment answers `404`).
@@ -264,6 +282,7 @@ The owner, 2026-12-14: a person leaves pull requests they chose to ignore out of
 ## Rejected alternatives
 
 - **The hub reads GitHub itself**: the hub holds no credential (rule [E-62](../KONZEPT.md#e-62)) and must not see repositories in the clear.
+  Chosen after all by the owner's decision of 2026-12-14 (rule E-83, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)) for the core repositories.
 - **One sealed snapshot per repository**: the hub could not count, total or filter (the client would compute figures,
   E-58), and every change would store the whole repository again (some 30 KB each, several hundred times a day per
   busy repository, kept forever by E-66).
