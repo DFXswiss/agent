@@ -321,7 +321,8 @@ def test_the_counted_code_is_what_the_runner_answers_for_a_failed_work_vm_start(
 
 RUNNER_PIPELINE = ROOT / "src" / "agent_runner" / "operations" / "pipeline.py"
 RUNNER_ERRORS = ROOT / "src" / "agent_runner" / "workvm" / "jobs.py"
-RUNNER_EXTENSIONS = ROOT / "src" / "agent_runner" / "operations" / "extensions.py"
+RUNNER_FAILURES = ROOT / "src" / "agent_runner" / "operations" / "failures.py"
+"""Where `known_code` lives (moved out of `operations/extensions.py`, which still names it for the pipeline)."""
 
 
 def _raised_codes(function: ast.AST, name: str) -> set[str]:
@@ -378,8 +379,8 @@ def test_a_code_outside_the_closed_list_counts_too() -> None:
     (`contracts/enums/operation-error-codes.json`) is `health.WORKVM_START_FAILED`, and `unavailable` - the code the
     work VM manager raises when a declared command's workspace cannot be read - is outside that list. Such a request
     counts as a start failure of the device on purpose (module docstring of `agent_hub.scheduler.health`)."""
-    extensions = ast.parse(RUNNER_EXTENSIONS.read_text(encoding="utf-8"))
-    [known] = [node for node in ast.walk(extensions) if isinstance(node, ast.FunctionDef) and node.name == "known_code"]
+    failures = ast.parse(RUNNER_FAILURES.read_text(encoding="utf-8"))
+    [known] = [node for node in ast.walk(failures) if isinstance(node, ast.FunctionDef) and node.name == "known_code"]
     [fallback] = [arg for arg in known.args.args if arg.arg == "fallback"]
     defaults = dict(
         zip([arg.arg for arg in known.args.args][-len(known.args.defaults) :], known.args.defaults, strict=True)

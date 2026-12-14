@@ -1010,7 +1010,7 @@ def register(tree: Tree) -> None:
         _on,
         "switch the laptop bridge on and serve the host operations of your own released tasks",
         example="agent-platform host on",
-        words=words + " an einschalten start",
+        words="einschalten an start " + words,
         then="agent-platform host status",
     )
     sub.add_argument("--once", action="store_true", help="serve one poll of the hub and return")
@@ -1025,7 +1025,7 @@ def register(tree: Tree) -> None:
         _off,
         "switch the laptop bridge off and stop what it runs at once",
         example="agent-platform host off",
-        words=words + " aus ausschalten stop stopp",
+        words="ausschalten aus stop stopp " + words,
     )
     tree.command(
         group,
@@ -1033,15 +1033,15 @@ def register(tree: Tree) -> None:
         _status,
         "the laptop bridge: switch, last seen, releases and the laptop's own gate",
         example="agent-platform host status",
-        words=words + " status zustand",
+        words="zustand status " + words,
     )
     sub = tree.command(
         group,
         "release",
         _release,
         "release the laptop bridge to a workgroup of your private organization where you alone write",
-        example="agent-platform host release --wg <workgroup_id>",
-        words=words + " freigeben freigabe release",
+        example="agent-platform host release --wg <wg_id>",
+        words="freigeben freigabe release " + words,
         then="agent-platform host status",
     )
     sub.add_argument("--wg", required=True, help="the workgroup ID")
@@ -1052,7 +1052,7 @@ def register(tree: Tree) -> None:
         _confirm,
         "ask on the laptop before every host operation (on, the default) or not (off)",
         example="agent-platform host confirm on",
-        words=words + " bestätigen bestätigung confirm nachfrage",
+        words="bestätigen bestätigung confirm nachfrage " + words,
     )
     sub.add_argument("state", choices=("on", "off"))
     sub = tree.command(
@@ -1061,7 +1061,7 @@ def register(tree: Tree) -> None:
         _allow,
         "a standing permission for one task's shell, file, AppleScript or Chrome operations for a limited time",
         example="agent-platform host allow --task <task_id> --category shell --minutes 30",
-        words=words + " erlauben erlaubnis dauerhaft permission allow",
+        words="erlauben erlaubnis dauerhaft permission allow " + words,
     )
     sub.add_argument("--task", required=True, help="the task ID")
     sub.add_argument("--category", required=True, choices=tuple(dict.fromkeys(hostgate.CATEGORIES.values())))
@@ -1072,6 +1072,6 @@ def register(tree: Tree) -> None:
         _revoke,
         "remove the standing permissions of a task (of every task without --task)",
         example="agent-platform host revoke --task <task_id>",
-        words=words + " widerrufen entziehen revoke",
+        words="widerrufen entziehen revoke " + words,
     )
     sub.add_argument("--task", help="the task ID")

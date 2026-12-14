@@ -30,6 +30,7 @@ import { pushSignOut } from '../../push/start';
 import { RecoveryCodeStep } from '../invite/RecoveryCodeStep';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
+import '../../../core/i18n/lazy/recover';
 
 type Step =
   | { readonly step: 'code'; readonly busy: boolean; readonly notice: string | null }
