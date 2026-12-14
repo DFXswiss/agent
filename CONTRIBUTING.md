@@ -36,7 +36,7 @@ The review does not change files.
   Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
   This rule takes precedence over every older text that allows more.
 - **A customer orders a VM in packages of 1 CPU core and 2 GiB RAM, nothing else** ([KONZEPT E-83](docs/platform/KONZEPT.md#e-83), changing [E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
-  A Lima VM the hub hands out has N packages, N = 1 to 12: N cores and 2N GiB RAM, exactly 12 sizes (1/2 ... 12/24 cores/GiB), and 15N GiB disk given free with the cores, never chosen on its own and never overbooked on a device.
+  A Lima VM the hub hands out has N packages, N = 1 to 12: N cores and 2N GiB RAM, exactly 12 sizes (1/2 ... 12/24 cores/GiB), and 15N GiB disk given free with the cores, never chosen on its own and never overbooked on a device of class M6 (the operator's own devices of class M5 keep how many VMs they hold, [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md) D15).
   Every request for a VM states the number of CPU cores N, the only size input; RAM and everything else follow from it ([ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Session, work, test, browser, subagent and pool VMs and CI runs are treated identically.
   Never offer a size other than the 12 packages, never take a size input other than the number of cores (no size names, no free RAM or disk, no rounding, fallback or default for a request), never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.

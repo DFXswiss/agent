@@ -1759,13 +1759,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
   - Rule (short): Lima VM capacity is sold only in packages of 1 CPU core and 2 GiB RAM: a VM has N = 1 to 12 packages, exactly 12 sizes, the largest 12 cores and 24 GiB.
-    Every package brings 15 GiB disk free of charge; the disk follows from the cores, is never chosen on its own, has no own price and is not overbooked on a device.
+    Every package brings 15 GiB disk free of charge; the disk follows from the cores, is never chosen on its own, has no own price and is not overbooked on a device of class M6.
     Every request for a VM states the number of cores N, the only size input; RAM and everything else follow, and a request without cores, outside 1 to 12 or with RAM other than 2N GiB is refused without rounding, fallback or default.
     Session, work, test, browser, subagent and pool VMs and CI runs for GitHub are treated identically.
     The price is 0.072 USD per package and hour held, calculated so that one device and its electricity for a year equal the income of a year at 25 % utilisation after a 10 % referral; overbooking is not ordered yet.
     How the referral is paid is rule E-84 (pull request #1104), and how a whole Mac mini is booked is rule E-85 (pull request #1106).
     A dedicated Mac (a whole Mac mini) costs per hour exactly what a VM of 12 packages costs (12 × 0.072 = 0.864 USD), derived from the package price, never a second number.
-    The ratio of RAM and disk belongs to a device class the hub keeps per device: class M6 (above) is the only class sold, offered and priced; class M5, the operator's own devices, gives 6 GiB RAM and 24 GiB disk per core, is never charged and never offered to another organization; the hub derives the class from the device, no member names it.
+    The ratio of RAM and disk belongs to a device class the hub keeps per device: class M6 (above) is the only class sold, offered and priced;
+    class M5, the operator's own devices, has an open ratio (interim 2 GiB RAM and 15 GiB disk per core, no disk-sum check, so its devices hold no fewer VMs than before), is never charged and never offered to another organization; the hub derives the class from the device, no member names it.
     Every consumption, in every class and also on own devices never charged, is computed and recorded with its USD equivalent at the hub's market prices; real costs (charged, class M6) and computed costs stay apart.
   - Status: teils
   - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md); the price list of 2026-12-14 is not in force and billing is not switched on (a separate order of the owner)

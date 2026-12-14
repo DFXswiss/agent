@@ -281,7 +281,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   end with it (A25).
 - A change offers a VM size other than the 12 packages of 1 CPU core and 2 GiB RAM (1/2 ... 12/24 cores/GiB), takes
   a size input other than the number of cores (a size name, a free RAM or disk value, a rounding, fallback or default
-  for a request), gives a VM a disk other than 15 GiB per core or hands out more disk than a device has, treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
+  for a request), gives a VM a disk other than 15 GiB per core or hands out more disk than a device of class M6 has, lowers how many VMs the operator's own devices of class M5 hold at once (ADR-1085 D15), treats one kind of VM or a CI run differently in this, offers a VM larger than fits on an M6 Mac mini with
   32 GB of RAM, or lets a customer choose the hardware (E-83 and E-79, [KONZEPT](docs/platform/KONZEPT.md#e-83),
   [ADR-1085](docs/platform/adr/1085-vm-sizes-are-cpu-packages.md)).
   Not a defect: the old size names in stored history and in the translation of an old device setting that ADR-1085

@@ -5,11 +5,12 @@ Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, 
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-79](../KONZEPT.md#e-79), [E-78](../KONZEPT.md#e-78), [E-15](../KONZEPT.md#e-15), [Idee 46](../KONZEPT.md#k-idee-46), [A25](../KONZEPT.md#a-25)
 - Deviates from DESIGN.md: no
-- Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked.
+- Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 15·N GiB, given free with every core and never overbooked on a device of class M6.
   Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
   The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.072 USD per package and hour (with 10 % referral included) is added but not put in force.
   The one catalogue of the 12 sizes is `contracts/vm/packages.json`, read by hub, runner, CLI, web and the public page; this pull request adds the public hub route `GET /api/public/vm-offers` with the offers, their prices and the cost calculation, and a separate pull request builds the page, which sells autonomous agents in high numbers.
-  These figures are those of device class M6, the only class sold; the operator's own devices form class M5 with 6 GiB RAM and 24 GiB disk per core, never charged and never offered to other organizations, but its consumption is computed in USD with the hub's market prices like every consumption, and the hub derives the class from the device the work runs on (D15).
+  These figures are those of device class M6, the only class sold; the operator's own devices form class M5, whose ratio is open again (interim 2 GiB RAM and 15 GiB disk per core, without the disk-sum check), never charged and never offered to other organizations,
+  but its consumption is computed in USD with the hub's market prices like every consumption, and the hub derives the class from the device the work runs on (D15).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -65,7 +66,7 @@ Reason: the same mistake gives the same answer in API, tools, CLI, web and CI, a
 
 A package is 1 core, 2 GiB RAM and 15 GiB disk: `memory_mib` = 2048·N and `disk_gib` = 15·N.
 The disk follows from the cores, is never chosen on its own and has no price of its own.
-Disk is not overbooked: the sum of the disks of the VMs a device hands out must fit on the device.
+Disk is not overbooked on a device of class M6: the sum of the disks of the VMs such a device hands out must fit on the device (class M5: D15).
 Reason: the owner's order „der festplattenplatz wird analog dem ram gratis zur cpu dazugegeben“.
 
 Why 15 GiB per package (measurements on the platform's Mac mini M6 on 2026-12-14):
@@ -209,17 +210,33 @@ The input stays the same in every class: the number of cores N, 1 to 12 (D1).
 - **Class M6** is everything D1 to D14 say: per core 2 GiB RAM and 15 GiB disk, 0.072 USD per package and hour.
   It is the only class sold to other teams and the only one on the public route and page, in the offers, the calculator and the price list.
 - **Class M5** is the operator's own devices: a MacBook Pro M5 Max with 18 cores and about 124 GiB for VMs, and two Mac Studio M5 Ultra with 36 cores each and about 232 and 488 GiB.
-  Per core it gives 6 GiB RAM and 24 GiB disk.
-  6 GiB is the largest whole number with which every core is usable on all three devices, verified against the runner's accounting: in the worst case, full of 1-core VMs, the MacBook needs 111.7 of 124 GiB and a Mac Studio 223.3 of 232 GiB; 7 GiB would need 129.7 and 259.3 GiB.
-  24 GiB is the largest disk per core that fits a Mac Studio with 1 TB, the smallest SSD of an M5 Ultra; for the MacBook it cannot be verified, and the runtime check of free disk protects it; to be confirmed on the devices.
+  Its ratio is open again and is the owner's decision.
+  Until then the interim value is 2 GiB RAM and 15 GiB disk per core, marked interim and configured in the catalogue `contracts/vm/packages.json`.
   Class M5 is never charged, never offered to another organization, has no customer price and is not on the public route or page.
+
+**Correction of the first version of D15.**
+That version gave class M5 6 GiB RAM and 24 GiB disk per core.
+It was derived from physical cores and RAM only, it is wrong against how the devices really run, and it is not implemented.
+Measurements on the live platform, 2026-12-14 about 09:10 UTC:
+
+- session VMs: 12 vCPU / 8 GiB on the two Mac Studio M5 Ultra, 4 vCPU / 8 GiB on the Mac mini M6;
+- work VMs: mostly 4 vCPU / 8 GiB, otherwise 8/16 or 16/32;
+- running at that time: the Mac Studio with 256 GB 3 session and 18 work VMs (about 152 vCPU on 36 cores), the one with 512 GB 6 and 41 (about 248 vCPU on 36 cores), the Mac mini 2 and 4 (24 vCPU on 12 cores);
+- over 1'392 tasks since 2026-12-02: 49'932 reserved vCPU-hours and 71'039 GiB-hours, about 1.4 GiB per vCPU;
+- with 6 GiB per vCPU the Mac Studio with 512 GB would have held only about 81 vCPU, the one with 256 GB about 38.
+
+Rule: the change must not reduce how many VMs the operator's own devices hold at once.
+Therefore the disk-sum check of D3 (no disk overbooking) applies only to class M6; class M5 keeps today's runtime check of free disk.
+
+Consequences, stated plainly:
+
+- A session VM with 12 vCPU and 8 GiB would get more RAM under any ratio above 0.67 GiB per core.
+  With the interim 2 GiB a 12-core session VM would have 24 GiB, so session VMs keep 4 cores and 8 GiB by default (D5): fewer vCPU than the 12 they have on the Mac Studios today.
+- Work VMs with 16 vCPU are no longer possible; the largest has 12 (D4).
 
 Every consumption is computed, in every class and on every device, also on own devices that are never charged: each is recorded with its USD equivalent, and "not charged" never means "not computed".
 The valuation uses the market prices the hub already stores ([ADR-477](477-what-every-task-has-consumed.md) §7): vCPU-hour 0.02290217 USD, GiB-hour 0.003069707 USD, plus disk and network egress as today.
-Side by side, per package and hour, before disk and egress:
-
-- class M5 (1 vCPU + 6 GiB): computed at about 0.0413 USD, never charged;
-- class M6 (1 vCPU + 2 GiB): computed at about 0.0290 USD, priced at 0.072 USD.
+Side by side, per package and hour, before disk and egress: 1 vCPU + 2 GiB is computed at about 0.0290 USD; in class M6 it is priced at 0.072 USD, in class M5 at the interim ratio the same amount is computed and never charged.
 
 Real costs (charged against the credit, class M6 only) and computed costs (the USD equivalent) stay apart, as [ADR-1010](1010-cost-monitoring.md) shows them.
 Reason: the owner's correction quoted in the context; choosing the stored market prices adds no second price list for a class that is never sold.
@@ -228,7 +245,7 @@ The class is a property of the device, kept on the hub and set by the operator.
 The hub derives the class of a VM from the device the work runs on, and sends the RAM and disk that follow with the order; no member names a class, and no input other than the cores exists.
 Reason: the owner's wording ties the class to the devices („die M5er bleiben dfx workspace geräte“), and a device decides nothing ([E-76](../KONZEPT.md#e-76)): the device does not choose its own ratio, the hub sends it.
 
-Consequences for [E-79](../KONZEPT.md#e-79): a VM of class M5 (up to 12 cores and 72 GiB) does not fit the minimum hardware, a Mac mini M6 with 32 GB, so it runs only on devices of class M5 (point 3); and capacity is now tied to a class (point 4).
+Consequences for [E-79](../KONZEPT.md#e-79): class M5 runs only on the operator's own devices, and a future M5 ratio above 2 GiB per core would give VMs that do not fit the minimum hardware (point 3); capacity is now tied to a class (point 4).
 The catalogue `contracts/vm/packages.json` (D14) carries the classes and their ratios; the price list prices class M6 only.
 
 Open, and not done in this task: the two Mac Studios also serve other organizations today.
@@ -264,7 +281,7 @@ The guest tools change with the runner, because the guest is part of the runner'
 - Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
 - The public page itself: a separate pull request (D14).
 - Restricting the devices of class M5 (the two Mac Studios also serve other organizations today) to the operator's workspace: a change on the live hub, an operation of the owner (D15).
-- The M5 disk of 24 GiB per core is to be confirmed on the devices (D15); the 6 GiB RAM are verified.
+- The ratio of class M5: a decision of the owner; until then the interim 2 GiB RAM and 15 GiB disk per core (D15).
 - A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
 - The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
 - Overbooking: not ordered (for the disk it is excluded by D3).
