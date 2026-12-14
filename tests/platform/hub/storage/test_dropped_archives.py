@@ -75,7 +75,9 @@ def _files(connection: Connection) -> dict[str, int]:
 def _previous(tmp_path: Path) -> tuple[Path, int]:
     previous = tmp_path / "previous"
     previous.mkdir()
-    before = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem != DROPPED_BY]
+    # the schema right before the drop: without it and without the migrations that build on it
+    after = {item.stem for item in load_migrations() if DROPPED_BY in item.requires}
+    before = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem not in {DROPPED_BY, *after}]
     for path in before:
         shutil.copy(path, previous / path.name)
     return previous, len(before)

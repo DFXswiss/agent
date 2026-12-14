@@ -88,8 +88,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "outbox_receipt": (
             "retention",
-            "1 h below the device's position (outbox.prune_receipts); deleted without a copy on every database"
-            " (owner's decisions of 2026-12-14)",
+            "1 h below the device's position (outbox.prune_receipts); deleted without a copy (owner's decision of"
+            " 2026-12-14), also where outbox_receipt_removed exists (decision B)",
         ),
         "metric_sample": (
             "retention",
@@ -118,7 +118,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_nonce": (
             "retention",
             "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
-            " a copy on every database (owner's decisions of 2026-12-14)",
+            " a copy (owner's decision of 2026-12-14), also where request_nonce_removed exists (decision B)",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
         "request_picture": (
