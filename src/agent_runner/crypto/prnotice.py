@@ -30,17 +30,6 @@ own key of the workgroup epoch, so the hub compares heads and facts without lear
   time of the read and would change the key on every read, so an ordered merge would always be `outdated`; the head
   key pins the head, and the hub checks the quiet time on the reported `head_at` (a read-time `head_at` never lets a
   quiet time pass: fail closed).
-
-The auto-fix of a conflict (ADR-1088 section 5) adds two more, each under its own key of the workgroup epoch:
-
-- `k_fix_head = HKDF(ikm=WK_e, info=P || "pr-fix-head")`, `fix_head_key = b64u(HMAC-SHA256(k_fix_head,
-  canonical({"head": head_sha, "tag": tag})))`: the hub tells "same head, other base" from "other head" without
-  learning either (`fix_head_key`);
-- `k_fix_step = HKDF(ikm=WK_e, info=P || "pr-fix-step")`, `sealed_step = b64u(nonce(12) || AES-256-GCM(k_fix_step,
-  pad(canonical({"owner": owner, "reason": reason, "url": url})), AAD))`, padded with zero bytes to `STEP_BYTES`, with
-  `AAD = P || "pr-fix-step\\0" || wg_id || "\\0" || epoch || "\\0" || tag || "\\0" || task_id`: the step that unblocks a
-  branch the task cannot write (for a fork without the platform's GitHub App: its install link and the fork's owner),
-  which the hub keeps and a person's client opens (`seal_step`, `open_step`).
 """
 
 from __future__ import annotations
@@ -68,15 +57,7 @@ CONFLICT_INFO = b"pr-notice-key"
 NOTICE_INFO = b"pr-notice-body"
 HEAD_INFO = b"pr-automerge-head"
 FACTS_INFO = b"pr-automerge-facts"
-FIX_HEAD_INFO = b"pr-fix-head"
-FIX_STEP_INFO = b"pr-fix-step"
 LABEL = b"pr-notice\x00"
-STEP_LABEL = b"pr-fix-step\x00"
-STEP_BYTES = 1024
-"""The padded plaintext of a sealed step (its length tells nothing about the step)."""
-STEP_SEALED_BYTES = aead.NONCE_BYTES + STEP_BYTES + aead.TAG_BYTES
-STEP_REASONS = frozenset({"fork_unwritable", "branch_protected", "repo_not_allowed", "identity", "not_connected"})
-"""The reasons a branch is not writable (`enums/auto-fix-reasons.json` of the facts, ADR-1088 section 5)."""
 NOTICE_BYTES = 16384
 """The padded plaintext of a sealed notice."""
 SEALED_BYTES = aead.NONCE_BYTES + NOTICE_BYTES + aead.TAG_BYTES
@@ -141,65 +122,11 @@ def facts_key(key: bytes, *, facts: Mapping[str, Any], head_sha: str, tag: str) 
     return _mac(key, {"facts": kept, "head": _sha(head_sha), "tag": tag})
 
 
-def fix_head_mac_key(workgroup_key: bytes) -> bytes:
-    """`k_fix_head = HKDF(WK_e, info=P || "pr-fix-head")`: the HMAC key of `fix_head_key` (ADR-1088)."""
-    return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + FIX_HEAD_INFO)
-
-
-def fix_head_key(key: bytes, *, head_sha: str, tag: str) -> str:
-    """The opaque key of one head of a link under `k_fix_head` (module docstring)."""
-    return _mac(key, {"head": _sha(head_sha), "tag": tag})
-
-
-def fix_step_key(workgroup_key: bytes) -> bytes:
-    """`k_fix_step = HKDF(WK_e, info=P || "pr-fix-step")`: the AEAD key of a sealed step (ADR-1088)."""
-    return hkdf(require_bytes(workgroup_key, KEY_BYTES), P + FIX_STEP_INFO)
-
-
-def _step_body(reason: str, url: str, owner: str) -> bytes:
-    if reason not in STEP_REASONS or not all(isinstance(value, str) for value in (url, owner)):
-        fail("header_invalid")
-    body = canonical({"owner": owner, "reason": reason, "url": url})
-    if len(body) > STEP_BYTES:
-        fail("header_invalid")
-    return body
-
-
-def seal_step(
-    key: bytes,
-    *,
-    wg_id: str,
-    epoch: int,
-    tag: str,
-    task_id: str,
-    reason: str,
-    url: str,
-    owner: str,
-    nonce: bytes | None = None,
-) -> str:
-    """The b64u sealed step (module docstring); `nonce` is fixed only by tests."""
-    body = _step_body(reason, url, owner)
-    padded = body + bytes(STEP_BYTES - len(body))
-    aad = _aad(wg_id, epoch, tag, task_id, STEP_LABEL)
-    return b64u_encode(aead.seal_blob(require_bytes(key, KEY_BYTES), padded, aad, nonce))
-
-
-def open_step(key: bytes, *, wg_id: str, epoch: int, tag: str, task_id: str, sealed: object) -> dict[str, str]:
-    """`{owner, reason, url}` of a sealed step; refused as `open_notice` refuses a notice."""
-    blob = b64u_decode(sealed, STEP_SEALED_BYTES)
-    padded = aead.open_blob(require_bytes(key, KEY_BYTES), blob, _aad(wg_id, epoch, tag, task_id, STEP_LABEL))
-    text = padded.rstrip(b"\x00")
-    found: dict[str, Any] = require_keys(parse_json(text), frozenset({"owner", "reason", "url"}))
-    if _step_body(found["reason"], found["url"], found["owner"]) != text:
-        fail("header_invalid")
-    return {"owner": found["owner"], "reason": found["reason"], "url": found["url"]}
-
-
-def _aad(wg_id: str, epoch: int, tag: str, task_id: str, label: bytes = LABEL) -> bytes:
+def _aad(wg_id: str, epoch: int, tag: str, task_id: str) -> bytes:
     if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 1:
         fail("header_invalid")
     parts = (fields.uuid(wg_id), str(epoch), tag, fields.uuid(task_id))
-    return P + label + "\x00".join(parts).encode("ascii")
+    return P + LABEL + "\x00".join(parts).encode("ascii")
 
 
 def _body(actor: str | None, key: str, text: str) -> bytes:

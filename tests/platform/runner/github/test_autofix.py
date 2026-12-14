@@ -35,8 +35,8 @@ from ..operations.kit import TASK
 from .conftest import REPO
 from .run10_kit import R10, MockDouble, run10
 from .test_keeper import SIGNED, Deliverer, PromptGuest, state
-from .test_merge_base import world
-from .test_watch import Hub, assign, checked_out, conflicting, with_hub
+from .test_merge_base import APP, advance, world
+from .test_watch import Hub, also_assign, assign, checked_out, conflicting, with_hub
 
 ORDER = "01a27394-0000-7000-8000-000000000001"
 PROMPT = "01a27394-0000-7000-8000-0000000000f1"
@@ -592,18 +592,22 @@ def test_the_hint_and_the_task_fetch_the_orders(monkeypatch: pytest.MonkeyPatch)
 def test_while_an_order_is_open_neither_the_watch_nor_the_keeper_tells_the_conflict(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One prompt per conflict: an assignment item with `auto_fix {open: true}` is read and reported as a conflict with
+    """One prompt per conflict: an assignment item with `auto_fix {open: true}` whose pull request an order of the hub
+    names (`chat {repo, number}`, read from the hub's orders, no GitHub) is read and reported as a conflict with
     `handed`, but the watch hands no notice (also not to a working session it would tell itself), the keeper holds no
-    candidate of it, and nothing is sealed for an ended session; once the order is no longer open the conflict is told
-    as ADR-608 says."""
+    candidate of it, and nothing is sealed for an ended session; once no order names it the conflict is told as
+    ADR-608 says."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
+    orders = OrderHub()
+    with_orders(monkeypatch, orders)
     files = guest_of(tmp_path)
     conflicting(github)
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
+        orders.orders = [order(sid)]
         for session_state in ("working", "idle", "stopped"):
             await state(r, sid, session_state)
             await assign(r, hub, sid, state_name=session_state)
@@ -624,5 +628,51 @@ def test_while_an_order_is_open_neither_the_watch_nor_the_keeper_tells_the_confl
         [(to, _id, text, line)] = files.prompts
         assert (to, line) == (sid, keeper.LINE)
         assert "Conflicting files (1): src/app.py" in text
+
+    run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_an_open_order_holds_back_only_the_notice_of_its_own_pull_request(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 defect 2: the hub marks `auto_fix.open` on every link of the task with an open order, so the device
+    holds back only the notice of the link whose pull request the order names (`chat {repo, number}`): a second
+    conflicting pull request of the same task is still told, and the first is told once no order names it any more."""
+    found = world()
+    found["repositories"][0]["pulls"].append(
+        {"title": "Topic", "head": "topic", "base": "main", "draft": False, "user": "octo-user"}
+    )
+    github = start_github(world=found)
+    hub = Hub()
+    with_hub(monkeypatch, hub)
+    orders = OrderHub()
+    with_orders(monkeypatch, orders)
+    files = guest_of(tmp_path)
+    conflicting(github)
+    advance(github, "topic", {APP: "x = 4\n"})  # the second pull request changes the same line: a conflict too
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        await state(r, sid, "working")
+        orders.orders = [order(sid)]  # the order names pull request #1
+        await assign(r, hub, sid, state_name="working")
+        await also_assign(r, hub, sid, 2)
+        for item in hub.items:
+            item["auto_fix"] = {"open": True}  # marked per task
+        for _round in range(2):
+            await watch.run_once(deliverer)
+        reports = {report["tag"]: report for report in hub.reports[-2:]}
+        first, second = (reports[item["tag"]] for item in hub.items)
+        assert (first["state"], first["reason"], first["notice"]) == ("conflict", "handed", None)
+        assert second["state"] == "conflict"
+        assert len(files.prompts) == 1  # the second pull request's notice
+        context = r.ok.kit.session_env.context
+        assert autofix.fixes(context, sid, REPO.upper(), 1)
+        assert not autofix.fixes(context, sid, REPO, 2)
+        orders.orders = []  # the order ended: an open mark alone holds nothing back
+        for _round in range(2):
+            await watch.run_once(deliverer)
+        assert len(files.prompts) == 2
+        assert {prompt[0] for prompt in files.prompts} == {sid}
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)

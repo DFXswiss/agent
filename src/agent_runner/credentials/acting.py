@@ -175,13 +175,12 @@ TURN_TYPED = "COALESCE((SELECT s.turn_typed FROM runner.session s WHERE s.id = %
 """SQL of whether that turn was typed into the pane (parameter: the session ID), recorded with a pause next to the
 acting user, so its continuation keeps the person for the audit and stays a typed turn (`continuation`)."""
 CONTINUED = "session.continued"
-CAUSES = frozenset({"credit", "model", "retry", "branch", "mode", "wait", "monitor", "conflict_fix"})
+CAUSES = frozenset({"credit", "model", "retry", "branch", "mode", "wait", "monitor"})
 """The causes of a prompt the runner writes itself: a credit or model pause, a model retry, the branch keeper's notice
 (`github.keeper`), the wake of a working mode's driver (`modes.drivers.wake`, migration `0064_mode_wake`), the wake
-of a main session for a subagent or an operation it waits for (`pings.wake`, migration `20261210102738_wait_wake`),
-a monitor's notice to the owner's hosted orchestrator (`monitor.notices`, migration
-`20261211195312_monitor_cause`, ADR-940 section 7) and the hub's priority-1 order "fix merge conflicts"
-(`github.autofix`, ADR-1088 section 6; its row carries `priority`, `continuation`)."""
+of a main session for a subagent or an operation it waits for (`pings.wake`, migration `20261210102738_wait_wake`)
+and a monitor's notice to the owner's hosted orchestrator (`monitor.notices`, migration
+`20261211195312_monitor_cause`, ADR-940 section 7)."""
 
 
 class Acting(Protocol):
@@ -277,7 +276,6 @@ async def continuation(
     actor_id: str | None,
     cause: str,
     actor_typed: bool = False,
-    priority: int | None = None,
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
@@ -285,18 +283,15 @@ async def continuation(
     dropped meanwhile, the person again once they write again. The row so never names a person the latest check did
     not keep, and it names the person `session.continued` names. `actor_typed`: the continued turn was typed into the
     pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and the continuation is a typed
-    turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636 point 5). `priority`: the
-    hub's priority of the prompt (1 for its order "fix merge conflicts", ADR-1088 section 6), None for every other;
-    while such a row is not accepted the deliverer registers no person's prompt for the session
-    (`prompts.deliver.Deliverer.advance`)."""
+    turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636 point 5)."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
-        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed, priority)"
-        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
+        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
+        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
         " actor_typed = EXCLUDED.actor_typed"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
-        (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None, priority),
+        (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
     )
 
 

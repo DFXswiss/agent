@@ -4437,9 +4437,12 @@ also when it was never handed: the hub wakes the task) or `refused` with the gue
 older guest that refuses `first` (the order is never handed without its priority, and its row holds no person's
 prompt), `prompt_id_reused` when another session of the device holds the prompt ID; a refused order is not handed again
 while the hub lists it.
-An item of the conflict watch's assignment with `auto_fix {open: true}` has such an order open: its conflict is read and
-reported with the reason `handed`, and the watch, a relayed notice and the keeper hand no conflict notice of it (the link
-is no candidate of the keeper), so a conflict gets one prompt.
+An item of the conflict watch's assignment with `auto_fix {open: true}` belongs to a task with such an order open; the
+hub marks every link of that task, so the watch fetches the orders right then and holds back only the link whose pull
+request an order of the link's session names (`chat {repo, number}`, the repository compared without case).
+That link's conflict is read and reported with the reason `handed`, and the watch, a relayed notice and the keeper hand
+no conflict notice of it (the link is no candidate of the keeper), so a conflict gets one prompt; every other conflicting
+pull request of the task is told as before.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 

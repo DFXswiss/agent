@@ -1,7 +1,9 @@
 """The platform instruction "fix merge conflicts", version 2 (ADR-1088 section 9, amending ADR-084 section 3).
 
-The single Python source of the text: `agent_platform.pulls` (`pr fix-conflicts`) imports it, and
-`web/src/core/pulls/instruction.ts` is its twin, kept equal by a test.
+This module is the agent tool's copy of the text: `agent_platform.pulls` (`pr fix-conflicts`) imports it, and no code
+of the device uses it. The hub has its own copy, `agent_hub/autofix/instruction.py`, because the hub imports nothing of
+the runner and the tool nothing of the hub; the web's `web/src/core/pulls/instruction.ts` is the third.
+`tests/platform/test_fix_instruction_twins.py` keeps all three equal.
 
 - `INSTRUCTION`: the text a person's `pr fix-conflicts` and the web's "Fix conflicts" send (`instruction`), with
   `{repo}` and `{number}` replaced; it names no reason.
@@ -9,8 +11,8 @@ The single Python source of the text: `agent_platform.pulls` (`pr fix-conflicts`
   `{base_ref}` at `{base_sha}` on head `{head_sha}`, and the order's ID. `{base_sha}` and `{head_sha}` are the first
   `SHA_SHOWN` characters of the commits.
 
-The device that hands the hub's order builds the text where it opens the link (`agent_runner.github.autofix`); the hub
-never sees it (the link is sealed, 04-crypto.md section 4.11a).
+The hub builds the text of its order with the reason line from its own copy and the central pull request state, and
+the device hands that text unchanged (`agent_runner.github.autofix`, ADR-1088 sections 5 and 6).
 """
 
 from __future__ import annotations
