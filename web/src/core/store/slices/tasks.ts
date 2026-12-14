@@ -209,6 +209,10 @@ export interface TasksState {
   /** The open hold by urgency per task as the hub names it (`urgency_hold` of `GET /v1/tasks/{task}`, kept as received;
    * `core/urgency/hold.ts` reads it, ADR-1148). */
   readonly urgencyHolds: Readonly<Record<string, unknown>>;
+  /** How many live `session` frames arrived per session in this page's life (only the frame counts, never a `GET`).
+   * The hub sends one for every hold by urgency that begins or ends, also when the row and its newest transition stay
+   * as they are (ADR-1148 section 7.2); `ui/screens/task/UrgencyHoldLine.tsx` reads the task again on it. */
+  readonly sessionFrames: Readonly<Record<string, number>>;
 }
 
 declare module '../store' {
@@ -227,6 +231,7 @@ export const slice: Slice<'tasks'> = {
     hubOffsetMs: null,
     modelSwitches: {},
     urgencyHolds: {},
+    sessionFrames: {},
   }),
 };
 
@@ -490,5 +495,10 @@ export const frames: Readonly<Record<string, (store: Store, data: unknown, now: 
   session: (store, data, now) => {
     if (!isRecord(data) || !isSessionRow(data.session)) return;
     putSession(store, data.session, isTransition(data.transition) ? [data.transition] : [], now);
+    const id = data.session.session_id;
+    store.update('tasks', (state) => ({
+      ...state,
+      sessionFrames: { ...state.sessionFrames, [id]: (state.sessionFrames[id] ?? 0) + 1 },
+    }));
   },
 };

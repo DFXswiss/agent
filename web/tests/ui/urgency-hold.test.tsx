@@ -12,7 +12,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { putTasks, putUrgencyHold } from '../../src/core/store/slices/tasks';
+import { frames, putTasks, putUrgencyHold } from '../../src/core/store/slices/tasks';
 import { urgencyHolds } from '../../src/core/urgency/hold';
 import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -26,7 +26,7 @@ import { record } from '../core/attention/rows';
 import { credWorld } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { answer, SUMMARY, variant } from '../core/subscriptions/answer';
-import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
+import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { MEASURED, servedHold, servedHolds } from '../core/urgency/served';
 import { mount } from './chat-world';
 
@@ -131,6 +131,61 @@ describe('the line of the task page', () => {
     // the live `attention` frame of the record the hub derived with the release
     act(() => putAttention(t.store, row.org_id, { ...held, category: 'done', reason: 'unstarted', seq: 5 }));
     await waitFor(() => expect(screen.queryByTestId('task.urgency-hold')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+  });
+
+  // an open question stays above the hold (`needs_decision/question` before and after, ADR-076 rule 3a) and a session
+  // held while idle stays `suspended`: the live `session` frame the hub sends with every hold that begins or ends is
+  // the moment, although its row and newest transition are the same as before
+  const asking = (task: string) =>
+    record(task, { category: 'needs_decision', reason: 'question', ref_kind: 'operation', seq: 4 });
+  const sessionFrame = (t: TaskWorld, session: string) => {
+    const apply = frames.session;
+    if (apply === undefined) throw new Error('the tasks slice applies no session frame');
+    act(() =>
+      apply(
+        t.store,
+        { session: sessionRow(t, { session_id: session, state: 'suspended' }), transition: null },
+        Date.now(),
+      ),
+    );
+  };
+
+  it('reads the task again on a frame of its main session: a hold that begins under an open question shows', async () => {
+    const t = await taskWorld();
+    const main = '0190f000-0000-7000-8000-0000000000a1';
+    const row = taskRow(t, { state: 'idle', main_session_id: main });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putAttention(t.store, row.org_id, asking(row.task_id));
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [], urgency_hold: servedHold() }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.queryByTestId('task.urgency-hold')).toBeNull();
+    // a frame of another session reads nothing
+    sessionFrame(t, '0190f000-0000-7000-8000-0000000000a2');
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(0);
+    sessionFrame(t, main);
+    expect(await screen.findByTestId('task.urgency-hold')).toBeVisible();
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+    expect(t.store.getState().attention.rows[row.task_id]?.reason).toBe('question');
+  });
+
+  it('reads the task again on a frame of its main session: a hold released under an open question goes', async () => {
+    const t = await taskWorld();
+    const main = '0190f000-0000-7000-8000-0000000000a1';
+    const row = taskRow(t, { state: 'idle', main_session_id: main });
+    switched(t, true);
+    putTasks(t.store, [row]);
+    putUrgencyHold(t.store, row.task_id, servedHold());
+    putAttention(t.store, row.org_id, asking(row.task_id));
+    t.client.on(`GET /v1/tasks/${row.task_id}`, () => ({ task: row, sessions: [], urgency_hold: null }));
+    mount(t, [{ path: '/t', element: <Live task={row.task_id} /> }], '/t');
+    expect(screen.getByTestId('task.urgency-hold')).toBeVisible();
+    sessionFrame(t, main);
+    await waitFor(() => expect(screen.queryByTestId('task.urgency-hold')).toBeNull());
+    expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
+    // the read itself is no frame: it reads nothing again
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(t.client.of(`GET /v1/tasks/${row.task_id}`)).toHaveLength(1);
   });
 
