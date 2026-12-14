@@ -3283,7 +3283,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     ADR-631 (a task moves off a device short of room, §4.6.2–§4.6.5; a move, a release request and a child placed on another device only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, except `failovers[].cut` and the release request of a task whose work VM start is stuck (ADR-953 decision 4, listed whatever the switch);
     `parent_elsewhere`, `child_prompts`, `jobs` and `remote_children` are listed whatever the switch and list no child while no child was ever placed elsewhere): `outside_claims:{api:1}` (LOKI-02, ADR-775 §3) – sent while `AGENT_HUB_CAPACITY_MOVE` is on and the hub holds a login at the log store:
     the device claims every start or resume of a session on an ordered access outside the permitted one at `POST /v1/device/loki/claim` first; absent otherwise.
-    `capacity_move:{api:1}` – the hub accepts the outbox items `session_release` and `child_prompt`, `jobs` of a `session_transition`, the reason `device_short`, the object kind `workspace`, `workspace_copy` of a `test.run` registration, the endpoints of `/v1/device/ci-handovers` (post, room, report, cancel),
+    `capacity_move:{api:1}` – the hub accepts the outbox items `session_release` and `child_prompt`, `jobs` of a `session_transition`, the reason `device_short` (no object kind `workspace`, no `workspace_copy` and no `/v1/device/ci-handovers` since the ADR-631 addendum of 2026-12-12: no test run or CI check is handed to another device),
     and the runner sends them only to such a hub (`session_release` and the reason `device_short` also to a hub that sends `queue_move`); the hub sends it only from implementation step 5 on (behind `AGENT_HUB_CAPACITY_MOVE=1`, which stays off until then);
     `queue_move:{api:1}` (ADR-953) - sent by every hub: it accepts `session_release` and the reason `device_short` and asks for the release of a task whose work VM start is stuck also with the switch off; the runner answers release requests with `queue_move` or `capacity_move` and takes nothing else of ADR-631 from `queue_move`;
     `sessions[].release:{reason:"device_short",within_s,cut,prompt_event_id?,requested_at}` – the hub asks the device to release this main session (`prompt_event_id` exactly with `cut: true`: the queue prompt of the turn to cut and repeat;
@@ -3291,13 +3291,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     `sessions[].parent_elsewhere:true` with `child_prompts:[{operation_id,params_event_id,triggered_by}]` – a child the hub placed on this device for a parent on another device and its instructions the device has neither accepted nor refused yet, while their operation is `accepted` or `executing` (the `subagent.request` and the routed `subagent.instruct` operations;
     the device starts it although it did not ask for it), and with it `jobs:true` – the hub keeps a job of this child reported running (`jobs` of its `session_transition`; the device reports again while that differs from its own work VM jobs);
     `remote_children:[{session_id,parent_session_id,state?,accepted?,refused?}]` – children of this device's sessions placed on another device (until an hour after their end) with their state at the hub, the `subagent.instruct` operations the child's device accepted and those it refused for good (`refused:[{operation_id,code}]`, the device fails the operation with `code`),
-    each while the parent's device has not completed the operation; `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off);
-    `handed_runs:[{operation_id,session_id,task_id,wg_id,object_id,decided_at?,cancel?}]` – test runs of other devices' sessions the hub handed to this device with the object of their workspace copy (`13-work-vm.md` §12.2a), each while it has not started and a started one while it must end:
-    `decided_at` the hub time of the operation's acceptance (the hub expires the run 30 minutes later while it has not started), `cancel` `"task_closed"|"session_ended"|"operation_ended"` – the device ends the run of that operation alone (`operation_ended`: the hub or the session's device ended the operation while its session and task live on);
-    `handed_runs_out:[{operation_id,state:"succeeded"|"failed"|"expired",error_code,result_event_id}]` – the test runs this device handed away that ended in the last hour, with the hub's final state, from which the device ends them and takes only the attested result;
-    `ci_handovers:[{handover_id,session_id,task_id,wg_id,org_id,object_id,state:"booked"|"running",cancel?}]` – CI checks handed to this device, and `ci_handovers_out:[{handover_id,target_id,state:"booked"|"running"|"ended"|"gone",result,started_at?}]` – the checks this device handed away that are open or ended in the last hour (the hub keeps every one),
-    from which it answers the controller's `result` (16-ci-runners.md §18.1 step 5; `started_at` the hub time the target reported `running`, absent: it never started there, so the source may run a `gone` check itself);
-    `handover_room:true` – behind `AGENT_HUB_CAPACITY_MOVE`, this device is short for a CI check and another device has room (a hint: the CI area may answer the controller's capacity probe with fits and hand the check over, which may still be refused).
+    each while the parent's device has not completed the operation; `failovers[].cut:true` – the session repeats a turn the device of `from_session` cut for a move: the accepted row of the cut prompt is reopened (also on the same device) and the restore waits for the final checkpoint of `from_session` (listed with the gate off as well, for a session cut before the gate went off).
     `central:{api:2,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1 and P2, §4.16a; `agent_hub.central.device_state`;
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
@@ -3352,7 +3346,7 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: as §4.3 for the device as recipient / wrapper (W2)
 - Endpoint: `POST /v1/device/operations`
   - Right: device:session
-  - Request → Response: §8.3 → decision; a `test.run` of a device short of room may carry `workspace_copy:{object_id,memory_mib}` (ADR-631 §8: the sealed copy of its workspace as a `workspace` object), and the accepted decision then names `handed_to`, the device with room that runs it (absent: it runs on the session's device)
+  - Request → Response: §8.3 → decision; a `test.run` runs on the session's device, a registration with `workspace_copy` is refused `400 request_invalid` and no decision names `handed_to` (ADR-631 addendum of 2026-12-12)
 - Endpoint: `POST /v1/device/orchestrator-pairings`, `GET /v1/device/sessions/{session}/orchestrator`
   - Right: device:session
   - Request → Response: the keys an orchestrator session drew, with the device's signature `device_sig`, and the session's orchestrator work with the task owner's signed handover (KOR-57, ADR-082 §6; `11-agent-access.md` §4 and §11); `GET /v1/device/state` adds `orchestrators:[{session_id,step:"keys"|"handover",pairing_id}]`
@@ -3449,12 +3443,11 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device:session
   - Request → Response: `{session_id,ct,kind?,size?}` (`size`: the sealed bytes of the whole object, its manifest's `size`; an object declared above its limit is refused at the first chunk sent, before anything of it is stored - ADR-111, addendum "a refused checkpoint stores nothing";
     a runner sends it only to a hub whose device state carries `contexts?:{api,max_object_bytes,log_max_object_bytes}`, the hub's limits of one checkpoint and one log; `ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11;
-    `kind` `context` (default), `workspace` (ADR-631 §8, only to a hub that sends `capacity_move`: the sealed copy of a workspace a `test.run` or a CI check is handed over with, committed like a checkpoint and read by the target device with the reads below;
-    released (kept, no longer readable) when the run or check ends, never deleted (KONZEPT E-66), never a checkpoint) or `log` (KOR-43: a log, chunks up to 256 KiB + 28 B, `04-crypto.md` §4.12; it may belong to a subagent session; a chunk of another kind than its object's is `409 id_conflict`; quotas `AGENT_HUB_LOG_MAX_OBJECT_BYTES` per log and `AGENT_HUB_LOG_ORG_BYTES` apart from the checkpoints;
-    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP`; checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
+    `kind` `context` (the default and the only kind: the hub stores no copy of code, also not encrypted - `log` and `workspace` are refused `400 request_invalid` at `/kind`, a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12;
+    a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint (a log or a workspace copy: `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; `limit` names the limit that applied), `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -3463,12 +3456,11 @@ receive → browser frame: p95 < 300 ms on LAN.
     In the same transaction (one commit per task at a time) the task's complete checkpoints beyond the newest `AGENT_HUB_CONTEXT_KEEP` (order §4.6.3; never the one just committed) are deleted; audit `session.context_saved {chunks,size,pruned}`
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session
-  - Request → Response: `{session_id,ct,kind?}` (`ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11; `kind` `context` (default), `workspace` (ADR-631 §8, only to a hub that sends `capacity_move`: the sealed copy of a workspace a `test.run` or a CI check is handed over with, committed like a checkpoint and read by the target device with the reads below;
-    released (kept, no longer readable) when the run or check ends, never deleted (KONZEPT E-66), never a checkpoint) or `log` (KOR-43: a log, chunks up to 256 KiB + 28 B, `04-crypto.md` §4.12; it may belong to a subagent session; a chunk of another kind than its object's is `409 id_conflict`; quotas `AGENT_HUB_LOG_MAX_OBJECT_BYTES` per log and `AGENT_HUB_LOG_ORG_BYTES` apart from the checkpoints;
-    the commit checks it as a log and prunes the task's logs beyond `AGENT_HUB_LOG_KEEP` (moved to `context_object_removed` / `context_chunk_removed`, E-66); checkpoint listing, pruning, the device state's `context` and the device downloads see only `context`); the body may use the 4 MiB batch limit) → `{replayed}`.
+  - Request → Response: `{session_id,ct,kind?}` (`ct` = one sealed chunk, 29 B – 2 MiB + 28 B, `04-crypto.md` §4.11; `kind` `context` (the default and the only kind: the hub stores no copy of code, also not encrypted - `log` and `workspace` are refused `400 request_invalid` at `/kind`,
+    a chunk of such an upload begun before is `409 id_conflict` and its commit `400 request_invalid` at `/kind`; ADR-080 and ADR-631, addenda of 2026-12-12; a log stored before is read with `GET /v1/tasks/{task}/logs/{object}`); the body may use the 4 MiB batch limit) → `{replayed}`.
     A context's session must be a main session (`400 request_invalid` at `/session_id`) that runs or ran on the calling device in a workgroup it is assigned to (`403 forbidden`); the first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint (a log or a workspace copy: `AGENT_HUB_LOG_MAX_OBJECT_BYTES`; `limit` names the limit that applied), `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for every object of the organisation (serialised per organisation); each refusal is audited as `session.context_refused`
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
   - Right: device:session
   - Request → Response: `{manifest,sig}` → `{completed_at,replayed}`: only the author device of an assigned workgroup (`403`); the manifest (`04-crypto.md` §4.11) names exactly the object's IDs and an epoch of the workgroup (`400 request_invalid` at the field), its signature verifies with the device key (`401 signature_invalid`),
@@ -3478,29 +3470,6 @@ receive → browser frame: p95 < 300 ms on LAN.
 - Endpoint: `GET /v1/device/contexts/{object}` / `GET /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:wg
   - Request → Response: → `{manifest,sig,created_at,completed_at}` / `{ct}` of a **complete** object of a workgroup the device is assigned to (a restore may run on any device of the workgroup); an upload in progress, an object of another workgroup or a missing chunk is `404 not_found`
-- Endpoint: `POST /v1/device/ci-handovers` **(ADR-631 §8)**
-  - Right: device:session
-  - Request → Response: `{handover_id,session_id,object_id,memory_mib}` → `{target,replayed}`: a device short of room hands a CI check of a pull request its session created to a device with room (the object: kind `workspace` of that session by that device, holding the controller's head archive and the check);
-    the session runs on the calling device (`404`/`403`), the object is a complete `workspace` object of it by that device (`400` at `/object_id`).
-    While the device is short, the check is booked on the first device with room that announced a CI area (live-channel feature `ci.checks`; the room computed before the audit lock, the bookings read again under it) and `target` names it, or `target` is `null` (the hub released the object; the check waits on the source as before);
-    the same `handover_id` again answers the same (`replayed`), other content `409 id_conflict`; audit `ci.handover {target_id,memory_mib}`.
-    Only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`
-- Endpoint: `POST /v1/device/ci-handovers/room` **(ADR-631 §8)**
-  - Right: device:session
-  - Request → Response: `{session_id,memory_mib}` → `{room}`: before it uploads a CI check, a device short of room asks whether `POST /v1/device/ci-handovers` would book a device with room for it now (`session_id` the owner's session as there, with the same session checks `404`/`403`, `memory_mib` the RAM of the check's VM; the same plan, the bookings read without the lock);
-    `false`: the gate is off, the device is not short or no device has room - the device uploads nothing and the check stays queued.
-    A hint: the handover decides.
-    The hub writes nothing and appends no audit row of its own (only the request pipeline's windowed `request.write`).
-    Only to a hub that sends `capacity_move`
-- Endpoint: `POST /v1/device/ci-handovers/{handover}/report` **(ADR-631 §8)**
-  - Right: device:session (the target)
-  - Request → Response: `{state:"running"|"ended"|"gone",result?}` (`result` exactly with `ended`, the controller's answer) → `{}`: a step of the target - `running` (the check stays booked on the target until a heartbeat or connect of it came 15 s after this step), `ended`, or `gone` for a check it lost in a restart or one whose copy it cannot read now (`restore_failed`, `context_unavailable`);
-    `booked` → `running`/`ended`/`gone`, `running` → `ended`/`gone`, the current state again changes nothing, every other step `409 id_conflict`, a step of the source `403`; a final step releases the object; audit `ci.handover_reported {state}`.
-    The source reads the state and result from `ci_handovers_out` of its device state
-- Endpoint: `POST /v1/device/ci-handovers/{handover}/cancel` **(ADR-631 §8)**
-  - Right: device:session (the source)
-  - Request → Response: `{reason:"superseded"|"closed"|"stopped"}` → `{}`: the controller's cancel, kept (the first wins; an ended check keeps its result) and listed to the target in `ci_handovers`, which ends the check; a cancel of the target `403`; audit `ci.handover_cancelled {reason}`.
-    Only the source and the target know a handover (`404 not_found` for every other device)
 - Endpoint: `GET /v1/device/attachments/{object}/chunks/{index}` **(new, ATT-01)**
   - Right: device:wg
   - Request → Response: → `{ct}` of a chunk of a **complete** attachment of a workgroup the device is assigned to (ADR-109 §5: the runner fetches the files a prompt names before it types the prompt (target of ADR-538 §4a, rule E-62, step P7: the party that seals the prompt to the session key fetches and opens them, and the runner carries ciphertext)); read log `read.device.attachment.chunk`;
@@ -4324,10 +4293,8 @@ cut (§4.6.5) never counts it.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
 another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
 it (implementation step 4).
-`test.run` with `workspace_copy {object_id, memory_mib}` (the sealed copy of the workspace
-as an object of kind `workspace` of the session, and the RAM of the run's VM): the accepted answer names `handed_to`
-when the hub booked the run on a device with room, which runs it; without `handed_to` the copy is released and the run
-starts on the session's device (`13-work-vm.md` §12.2a, implementation step 5).
+A `test.run` runs on the session's device:
+the hub hands no run to another device and takes no copy of its workspace (`13-work-vm.md` §12.2a, ADR-631 addendum of 2026-12-12).
 
 ## 9. Operation types (formal rules)
 

@@ -607,13 +607,10 @@ all start.
    existing idle rule ([05 §3.7](05-runner.md#37-work-vm-slots-adr-059-addendum-4)): stopped, disk kept, started
    again on demand.
    Whether CI demand may trigger the last step: D-22.
-4. A request that does not fit **waits; the budget is not exceeded** (a CI check waits on its own device; no check is
-   handed to another device, ADR-631 addendum of 2026-12-12). CI jobs wait at GitHub (at most 24 h, §3.1): the
-   controller takes a job only for capacity it has reserved, because an untaken job is queued again after 60 s (§3.1).
+4. A request that does not fit **waits; the budget is not exceeded** (a CI check waits on its own device; no check is handed to another device, ADR-631 addendum of 2026-12-12).
+   CI jobs wait at GitHub (at most 24 h, §3.1): the controller takes a job only for capacity it has reserved, because an untaken job is queued again after 60 s (§3.1).
    How the scale-set client limits the offered capacity is **to be measured** (M-8).
-   Work VMs keep their queue
-   (`13-work-vm.md` §7); sessions keep `capacity_exhausted` and the new placement by the hub, with the clear message
-   of [E-02](../KONZEPT.md#e-02).
+   Work VMs keep their queue (`13-work-vm.md` §7); sessions keep `capacity_exhausted` and the new placement by the hub, with the clear message of [E-02](../KONZEPT.md#e-02).
 5. Freed capacity goes to the waiting request of the kind with the fewest active instances, then the older one;
    within a kind its own queue keeps the arrival order.
 
@@ -1985,11 +1982,9 @@ before the hub's link.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
-- `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission
-  (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota. The controller acquires a job only
-  while this holds (§6.6: no job without capacity); otherwise the check stays queued at the controller and starts here
-  once `can_start` holds. A check is never handed to another device (ADR-631, addendum of 2026-12-12: the hub stores
-  no copy of code, the head archive is one).
+- `capacity`: `WorkVms.can_start(size, kind=ci)` - ready image and boundary, a free slot, the device's one admission (`agent_runner.admission`, kind `ci`, fewest active first) and the disk quota.
+  The controller acquires a job only while this holds (§6.6: no job without capacity); otherwise the check stays queued at the controller and starts here once `can_start` holds.
+  A check is never handed to another device (ADR-631, addendum of 2026-12-12: the hub stores no copy of code, the head archive is one).
 - `vm`: `WorkVms.obtain(scope=ci, kind=ci)`; the row names the job's task, workgroup, organization and the session
   that bears its runtime.
   An organization without credit gets none (`credit_exhausted`).
@@ -2230,54 +2225,24 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`).
-   A check, light or heavy, starts only once the defect-free Review 1 comment of its
-   head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift
-   that, a new head needs its own comment; a release rule's head is not held; this replaces "a light check needs none"
-   of ADR-889 and the queuing of step 4a only decides which checks wait)
-   ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md); target of
-   [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the
-   central executor, which runs `github.comment` from P4, gives the controller the `review`
-   answer): the controller asks the
-   runner's `review` (repository, head SHA; a succeeded `github.comment` of this device whose result names the first
-   run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued
-   and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment
-   counts only when its author's numeric user ID is the pull request author's, its machine block is well-formed, names
-   exactly the head and reports 0 defects, and the A38 guard's own check counts it as the first run on that head
-   (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and
-   `agent_ci_checks_held_total` counts the ticks.
-   The head of a release rule's pull request (§18.2) is not held: its
-   commits were each reviewed in their own pull request.
-   It then starts only while a CI VM of its size would start now
-   (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller. A check is never handed
-   to another device: the hub stores no copy of code, and the head archive is one (ADR-631, addendum of 2026-12-12,
-   section 8 withdrawn). The
-   area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session
-   (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`), runs
-   the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test
-   run
-   ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the
-   organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that
-   stops answering (`error`, `vm_lost`).
-   As for a test run (HOT-45), a poll without an answer does not end the check:
-   the area asks again every poll, reports the silence to the work VMs (their alarm `workvm_unresponsive` after two
-   minutes) and ends the check `vm_lost` only after 15 minutes without any answer (log line `runner.ci unresponsive`),
-   at once when the VM no longer knows the job or its row is no longer `running`. Always: the counts of the summary line
-   are read (`testrun.summarize`), the log reference is taken (`{bytes, kept: "nowhere"}`: the complete output goes with
-   the VM, the hub stores no full log, ADR-080 addendum of 2026-12-12) and the VM is deleted (`ci_ended`).
-   Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check`
-   (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as
-   `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers, no
-   credential - so a command can fetch the history the archive leaves out; and when room is short the controller
-   starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks
-   develop" or label `unblocks-develop`), then the rest, each rank in the order the controller accepted the heads
-   (ADR-889; before, the order the Review 1 comments were found);
-   once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
-   A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the
-   first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
-   A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back,
-   it runs anew.
-   A restart of the runner ends every check; the controller marks it `error`
-   (`runner_restarted`) and never repeats it silently (D-14 open).
+   A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment; a release rule's head is not held;
+   this replaces "a light check needs none" of ADR-889 and the queuing of step 4a only decides which checks wait) ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md);
+   target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the central executor, which runs `github.comment` from P4, gives the controller the `review` answer): the controller asks the runner's `review` (repository, head SHA;
+   a succeeded `github.comment` of this device whose result names the first run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment counts only when its author's numeric user ID is the pull request author's,
+   its machine block is well-formed, names exactly the head and reports 0 defects, and the A38 guard's own check counts it as the first run on that head (§18.6); until then the status is `pending` "waiting for the defect-free Review 1 comment of this head" and `agent_ci_checks_held_total` counts the ticks.
+   The head of a release rule's pull request (§18.2) is not held: its commits were each reviewed in their own pull request.
+   It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
+   A check is never handed to another device: the hub stores no copy of code, and the head archive is one (ADR-631, addendum of 2026-12-12, section 8 withdrawn).
+   The area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`),
+   runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that stops answering (`error`, `vm_lost`).
+   As for a test run (HOT-45), a poll without an answer does not end the check: the area asks again every poll, reports the silence to the work VMs (their alarm `workvm_unresponsive` after two minutes) and ends the check `vm_lost` only after 15 minutes without any answer (log line `runner.ci unresponsive`), at once when the VM no longer knows the job or its row is no longer `running`.
+   Always: the counts of the summary line are read (`testrun.summarize`), the log reference is taken (`{bytes, kept: "nowhere"}`: the complete output goes with the VM, the hub stores no full log, ADR-080 addendum of 2026-12-12) and the VM is deleted (`ci_ended`).
+   Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check` (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers,
+   no credential - so a command can fetch the history the archive leaves out; and when room is short the controller starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks develop" or label `unblocks-develop`), then the rest, each rank in the order the controller accepted the heads (ADR-889;
+   before, the order the Review 1 comments were found); once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
+   A second `check` with the same key (repository, pull request, head, digest of the definition, name) joins the first: a restarted controller does not start a check twice, and a changed definition never joins an earlier check.
+   A check the controller cancelled as `superseded` is not joined: when its head or the base's definition comes back, it runs anew.
+   A restart of the runner ends every check; the controller marks it `error` (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
@@ -2419,37 +2384,18 @@ with the real PostgreSQL store and the fake Lima and job helper of the work VM t
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
 **The page of a head** ([ADR-691](../adr/691-ci-check-page.md)).
-GitHub gets states only; the detail of every check
-is on agent.dfx.swiss.
-Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with
-every acceptance).
-Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1,
-`queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the
-encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start,
-end, duration, exit code, test counts and the log reference). The web
-shows the runs on the task's tab **CI**; one run alone is
-`<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`):
-the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`.
-The status of a definition that does
-not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with
-`unknown_op` (an older runner, whose page would stay empty), until the controller restarts.
-The
-log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step 5): the hub stores no full log (ADR-080,
-addendum of 2026-12-12), so the page shows the state, the counts and the size of the output and says that the full
-log is not kept by the hub; a log stored before (`{object_id, ...}`, under the job ID of the check's command) is still
-shown; there is no live log. The event carries names, states, closed reasons, times and counts - never the
-command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for
-a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that
-device wrote first; devices never pull it.
+GitHub gets states only; the detail of every check is on agent.dfx.swiss.
+Each head the controller accepts is a run with an ID of its own (`Head.run`, UUIDv7, new with every acceptance).
+Each change of a check's state as the page shows it (`held` while step 5 holds it for Review 1, `queued`, `running`, the final state, `superseded`) goes to the runner's CI area (op `report`), which writes it as the encrypted event `ci.check` of the head's task and session with `ref` = the run, adding what it knows itself (start, end, duration, exit code,
+test counts and the log reference).
+The web shows the runs on the task's tab **CI**; one run alone is `<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`): the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`.
+The status of a definition that does not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with `unknown_op` (an older runner, whose page would stay empty), until the controller restarts.
+The log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step 5): the hub stores no full log (ADR-080, addendum of 2026-12-12), so the page shows the state, the counts and the size of the output and says that the full log is not kept by the hub; a log stored before (`{object_id, ...}`, under the job ID of the check's command) is still shown; there is no live log.
+The event carries names, states, closed reasons, times and counts - never the command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that device wrote first; devices never pull it.
 The readers are the task's readers.
-A report that fails changes no check
-and no status.
-A running check is reported once more when its VM is ready (its start); a final report waits while the
-area still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to
-15 minutes.
-A restarted controller follows
-a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as
-replaced (a run of another device never replaces one).
+A report that fails changes no check and no status.
+A running check is reported once more when its VM is ready (its start); a final report waits while the area still keeps the check's log (`not_ready`), and the last reports of a head that ended are asked again for up to 15 minutes.
+A restarted controller follows a head again under a new run; the page lists the newest run of a head by the same device and shows an older one as replaced (a run of another device never replaces one).
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
@@ -2705,18 +2651,12 @@ re-registrations of adopted pull requests stay `pending` with backoff (`adopted_
 adopted pull request is `done` only once the device read answers its body sealed as adopted), so the older links
 still name a creator until the hub is updated - nothing is lost, the runner goes on by itself afterwards.
 
-**D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request`
-is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
-The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its
-CI VMs are billed to the repository's fixed task and its session.
+**D-12 and D-13** are unchanged in substance: only a pull request a session created through `github.create_pull_request` is checked (a person's link is not), and its CI VMs are billed to that session, whose task and workgroup the hub books.
+The one exception since 2026-12-06 is a release rule's pull request (§18.2): it is checked whoever opened it, and its CI VMs are billed to the repository's fixed task and its session.
 What changed is that the creating session may run on another device than the controller.
-The hub therefore accepts
-from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a
-workgroup the device is assigned to on another device, when that session registered a pull-request link
-(`outbox/handlers_metrics.session_of_workvm`; the hub finds such a link by the index `pr_link_session` of hub migration
-`0079_pr_link_session`); runtime was already booked for a session of a served organization
-(`billing.outbox.served_session`). No log is uploaded any more (ADR-080, addendum of 2026-12-12), and no check is handed
-to another device (ADR-631, addendum of 2026-12-12).
+The hub therefore accepts from the controller's device a `workvm` metric sample and a `job_memory` item (JOB-TIMELINE) that name a session of a workgroup the device is assigned to on another device, when that session registered a pull-request link (`outbox/handlers_metrics.session_of_workvm`;
+the hub finds such a link by the index `pr_link_session` of hub migration `0079_pr_link_session`); runtime was already booked for a session of a served organization (`billing.outbox.served_session`).
+No log is uploaded any more (ADR-080, addendum of 2026-12-12), and no check is handed to another device (ADR-631, addendum of 2026-12-12).
 
 **Review 1** (`AppGitHub.first_review`, `Controller._reviewed`; target of ADR-538 §4a, last steps of P7: the central
 executor gives the `review` answer instead of the runner, note in §18.1): the runner's record of this device first, every tick;

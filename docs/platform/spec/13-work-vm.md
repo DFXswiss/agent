@@ -1273,20 +1273,13 @@ The work VM stays unrestricted (E-08).
   "nowhere"}`, §12.3), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
   The complete output is kept nowhere: it goes with the run's VM and its scratch directory.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result).
-  After a restart every
-  run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found
-  `executing` (`timeout`): a run is never executed twice.
-  A run of this daemon (`active`) is never taken for such a
-  leftover.
-  While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing
-  (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again
-  every round. The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the
-  runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained
-  meanwhile stays). For a run whose VM is still `running`, the newest job of the VM with the run's command is killed
-  (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and
-  `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`). A VM that is gone or
-  not running and a job that is not found leave the run without tail and log, as before. Log line
-  `runner.testrun ended run_id= state=error reason=restart`.
+  After a restart every run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found `executing` (`timeout`): a run is never executed twice.
+  A run of this daemon (`active`) is never taken for such a leftover.
+  While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
+  The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
+  For a run whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).
+  A VM that is gone or not running and a job that is not found leave the run without tail and log, as before.
+  Log line `runner.testrun ended run_id= state=error reason=restart`.
 - A run of a session on a device that failed (ADR-087 §3.3) is ended by the hub: the operation `test.run` ends
   `failed` with the error code `device_failed`.
   The platform does not run it again; the successor session is told
@@ -1308,16 +1301,12 @@ The same holds for a CI check (16-ci-runners.md §18.1 step 5):
 it runs on the device whose controller holds its head archive.
 
 ### 12.3 Logs
-- The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a
-  Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision. No output is sealed
-  or uploaded; a log an older runner sealed into its cache is never sent (`upload_skipped code=log_not_kept`).
-- A result names its log as `{bytes, kept}`: `bytes` the full length of the output, `kept` where the complete output
-  stays - `machine` (a work VM job or a job on a Mac: in that VM or on that Mac while it lives, read with
-  `workvm_output` and an offset) or `nowhere` (a `test.run` and a CI check: their VM goes with them; the result keeps
-  the `tail` and the counts). `null` without output.
-- A log the hub stored before 2026-12-12 (`{object_id, bytes, stored_bytes, truncated}`, an object of kind `log`,
-  04-crypto.md §4.12) stays (E-66): members with `task:read` read it with `GET /v1/tasks/{task}/logs/{object}` and
-  `.../chunks/{index}` and open it in the browser or `agent-platform test log`. The hub sees sizes, never content.
+- The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.
+  No output is sealed or uploaded; a log an older runner sealed into its cache is never sent (`upload_skipped code=log_not_kept`).
+- A result names its log as `{bytes, kept}`: `bytes` the full length of the output, `kept` where the complete output stays - `machine` (a work VM job or a job on a Mac: in that VM or on that Mac while it lives, read with `workvm_output` and an offset) or `nowhere` (a `test.run` and a CI check: their VM goes with them; the result keeps the `tail` and the counts).
+  `null` without output.
+- A log the hub stored before 2026-12-12 (`{object_id, bytes, stored_bytes, truncated}`, an object of kind `log`, 04-crypto.md §4.12) stays (E-66): members with `task:read` read it with `GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}` and open it in the browser or `agent-platform test log`.
+  The hub sees sizes, never content.
 
 ### 12.4 Event `test.run`
 Scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task` set: `{run_id,

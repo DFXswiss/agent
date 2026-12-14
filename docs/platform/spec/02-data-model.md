@@ -418,44 +418,20 @@ stays) and `interruption_ended_at` (its device was back before a move; interrupt
 `failover_of` (the lost session a successor continues), `redeliver_event_id` (the prompt a lost session hands to its
 successor again), `restore_object` (the checkpoint pinned for a successor).
 
-A task that moves off a device short of room (ADR-631, hub migration `0103_task_move_marks`; a mark is set only while
-the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` - or, whatever the gate says, for a task whose work VM start is stuck
-(ADR-953 decision 4, its audit row `task.queue_wait` `moving` names the request) - off until implementation step 5 is merged; with the gate off an open
-mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move
-of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main
-session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the
-request; not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an
-answer within `RELEASE_TIMEOUT`, or at the end of the session; the mark is open while the first is set and the second
-is not), `release_target` (the device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request
-cuts a turn that waits for a work VM,
-ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut; CHECK
-`session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item
-`session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts
-waiting in a VM start queue -, booked on the target while the mark is open and for the next session until it has a VM,
-also after the device withdrew the waiting start at a cut; CHECK `session_release_mark`: set exactly when
-`release_requested_at` is set, kept after the mark is cleared like `release_target`); on the next main session a move
-created, `moved_from` (the released session, unique: at most one next session per release) and, after a cut,
-`failover_of` = the cut session, read as `session_row.cut`; on the task, `task.moved_at` (its newest move to another
-device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`; a request answered `busy` or not answered starts
-none) and `task.move_after_turn` (set while a turn that could not be cut runs, ADR-631 §6 step 5).
-The reason with
-which the device ends a released session `stopping` and `stopped` is the session failure reason `device_short`
-(`contracts/enums/session-failure-reasons.json`), the reason of the request and of the audit row `task.moved` is
-`contracts/common.json#/$defs/move_reason`.
-The `release_*` columns hold only the newest request of the session, which
-the next request replaces; every request, answer, cut and clearing is kept for good in `session_release` [AO] (KONZEPT
-E-66, the hub does not delete; table above), and `moved_from` restricts the delete of the session it names (`ON DELETE
-RESTRICT`). A test run handed to a device with room was booked on the operation row (`operation.handed_to`,
-`handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover` (migration `0105_handed_runs`); since the
-ADR-631 addendum of 2026-12-12 nothing is handed and nothing writes them, the rows written before stay (E-66); a child placed on another device keeps its instructions in
-`child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4);
-the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
-`session.outside_claimed_at` (timestamptz NULL) and `session.outside_claim_position` (bigint NULL, ≥ 0; migration
-`0108_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the
-session outside the permitted model access (`POST /v1/device/loki/claim`) and, while that claim is open, the
-position of the device's outbox at it; the admission of a log query counts the session as outside while the
-position is set, and the hub clears it when it applies a transition of the session that changes its state, other than
-`resuming`, from a higher position.
+A task that moves off a device short of room (ADR-631, hub migration `0103_task_move_marks`; a mark is set only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1` - or, whatever the gate says, for a task whose work VM start is stuck (ADR-953 decision 4, its audit row `task.queue_wait` `moving` names the request) - off until implementation step 5 is merged;
+with the gate off an open mark is still cleared - by the job's `marks.expire` and at the end of the session, whose carry-over completes the move of a session released before - and kept in `session_release`, so switching the gate off strands no mark): on the main session the hub asks to release, the mark `release_requested` - `session.release_requested_at` (hub time of the request;
+not a state, the session keeps its state) and `release_closed_at` (cleared again on `busy`, without an answer within `RELEASE_TIMEOUT`, or at the end of the session;
+the mark is open while the first is set and the second is not), `release_target` (the device with room the hub chose, `ON DELETE RESTRICT`), `release_cut` (the request cuts a turn that waits for a work VM, ADR-631 §6) with `release_event_id` (the queue prompt of that turn, set exactly with a cut;
+CHECK `session_release_mark`), `release_outcome` (`releasing`, `cutting` or `busy`, the device's outbox item `session_release`) and `release_need_mib` (integer ≥ 0: the task's need at the request - its work VMs and its starts waiting in a VM start queue -, booked on the target while the mark is open and for the next session until it has a VM,
+also after the device withdrew the waiting start at a cut; CHECK `session_release_mark`: set exactly when `release_requested_at` is set, kept after the mark is cleared like `release_target`);
+on the next main session a move created, `moved_from` (the released session, unique: at most one next session per release) and, after a cut, `failover_of` = the cut session, read as `session_row.cut`; on the task, `task.moved_at` (its newest move to another device: the cooldown `MOVE_COOLDOWN` of the job `capacity.rebalance`;
+a request answered `busy` or not answered starts none) and `task.move_after_turn` (set while a turn that could not be cut runs, ADR-631 §6 step 5).
+The reason with which the device ends a released session `stopping` and `stopped` is the session failure reason `device_short` (`contracts/enums/session-failure-reasons.json`), the reason of the request and of the audit row `task.moved` is `contracts/common.json#/$defs/move_reason`.
+The `release_*` columns hold only the newest request of the session, which the next request replaces; every request, answer, cut and clearing is kept for good in `session_release` [AO] (KONZEPT E-66, the hub does not delete; table above), and `moved_from` restricts the delete of the session it names (`ON DELETE RESTRICT`).
+A test run handed to a device with room was booked on the operation row (`operation.handed_to`, `handed_object`, `handed_mib`) and a handed CI check in `hub.ci_handover` (migration `0105_handed_runs`); since the ADR-631 addendum of 2026-12-12 nothing is handed and nothing writes them, the rows written before stay (E-66);
+a child placed on another device keeps its instructions in `child_prompt` and each run of its jobs in `child_jobs` (migration `0104_child_prompts`, §2.5, implementation step 4); the hub accepts the outbox item `child_prompt` from migration `0086_child_prompt_item` (the contracts).
+`session.outside_claimed_at` (timestamptz NULL) and `session.outside_claim_position` (bigint NULL, ≥ 0; migration `0108_outside_claims`, ADR-775 section 3, LOKI-02): the hub's time of the newest claim of a start or resume of the session outside the permitted model access (`POST /v1/device/loki/claim`) and, while that claim is open, the position of the device's outbox at it;
+the admission of a log query counts the session as outside while the position is set, and the hub clears it when it applies a transition of the session that changes its state, other than `resuming`, from a higher position.
 
 Platform recovery (HOT-51, ADR-371, migration `0059_session_recovery`): `session.recovery_of` (the failed main session
 the hub's automatic next attempt continues), `recovery_cause` (its failure reason, a session failure reason),
@@ -477,7 +453,8 @@ main session failed and no retry is pending; `closed` only by user action.
 
 - Table: `context_object`
   - Columns: `id` uuid PK (UUIDv7 of the author device), `org_id`, `wg_id`, `task_id` → `task` **on delete cascade**, `session_id` (a main session), `author_id` (device), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `epoch` NULL, `digest` NULL, `manifest_text` NULL, `sig` bytea NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL,
-    `kind` CHECK in (`context`,`log`,`workspace`) default `context` (`context` a checkpoint, the only kind the hub takes; `log` - the output of a test run or work VM job, ADR-080 §3 - and `workspace` - the sealed copy of a workspace or head archive a handed test run or CI check carried, ADR-631 §8, migration `0105_handed_runs` - were written until the addenda of ADR-080 and ADR-631 of 2026-12-12 only:
+    `kind` CHECK in (`context`,`log`,`workspace`) default `context` (`context` a checkpoint, the only kind the hub takes; `log` - the output of a test run or work VM job, ADR-080 §3 - and `workspace` - the sealed copy of a workspace or head archive a handed test run or CI check carried, ADR-631 §8,
+    migration `0105_handed_runs` - were written until the addenda of ADR-080 and ADR-631 of 2026-12-12 only:
     the hub stores no copy of code, refuses both kinds at the upload and completes no upload of them begun before;
     the rows stay (KONZEPT E-66), a stored log is read by the members with `task:read`, a workspace copy by nobody;
     listing, pruning by `AGENT_HUB_CONTEXT_KEEP`, the device state's `context` and the device downloads see only `context`; `released_at` NULL marks a workspace copy no run or check used any more; neither `contexts.expire` nor `storage.context_retention` removes a workspace copy)
