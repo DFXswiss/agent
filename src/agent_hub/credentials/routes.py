@@ -26,10 +26,12 @@ and foreign owners are `404 not_found` for reads and `403 forbidden` for device 
 **Renewal without a request** (the owner decision of 2026-12-14: the second agent program's credentials are handled
 exactly like the first program's). A device writes the owner's stored `openai_subscription` record (`RENEWABLE`) with
 `renewal: true` instead of a `request_id` - exactly one of the two, else `400 request_invalid` with the pointer
-`/renewal` - by the rule of the first program's renewal of a further subscription (`PUT /v1/device/subscriptions/{id}`,
-`agent_hub.credentials.renewal.may_renew`): a re-seal of a record under an older epoch, the device that measures the
-owner, a central executor that takes the measurement of an owner measured centrally, else the device that wrote the
-stored version. Without a stored record `404 not_found`; any other kind or device `403 forbidden`.
+`/renewal` - only from the device the hub names for the owner in `quota_poll_owners` (the one renewing party of the
+first program's further subscriptions, `PUT /v1/device/subscriptions/{id}`, with the central executors that take the
+measurement; `agent_hub.credentials.renewal.measures_owner`), announced with `subscriptions.api` 7. The record is
+checked as every device write (`records.put_record`: form, author = the device, header owner and kind, the current
+epoch, `409 version_conflict` against `expected_version`). Any other kind or device `403 forbidden`; the measuring
+device without a stored record `404 not_found`.
 
 A stored model credential (`claude_subscription`, `anthropic_api_key`), by the owner or by a device answering the
 owner's request, lets the owner's tasks that failed for want of model access continue (`agent_hub.sessions.model_retry`,
@@ -137,7 +139,7 @@ RENEWABLE = frozenset({"openai_subscription"})
 """The kinds a device renews or re-seals without a request (`renewal: true`): the second agent program's subscription
 login, renewed by the one measuring device like the first program's further subscriptions (`PUT
 /v1/device/subscriptions/{id}`, ADR-092 section 2; the owner decision of 2026-12-14). The rule is
-`agent_hub.credentials.renewal.may_renew`."""
+`agent_hub.credentials.renewal.measures_owner`."""
 
 
 class RulesPutBody(RecordBody):
@@ -333,19 +335,13 @@ async def put_device_credential(
             return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
         if kind not in RENEWABLE:
             return False
-        stored = records.stored_epoch(connection, owner_id, kind)
-        if stored is None:
+        if not renewal.measures_owner(
+            connection, owner=owner_id, device=device, now=now, root_key=context.config.platform_root_key
+        ):
+            return False
+        if records.stored_epoch(connection, owner_id, kind) is None:
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
-        epoch, header_text = stored
-        return renewal.may_renew(
-            connection,
-            owner=owner_id,
-            device=device,
-            epoch=epoch,
-            header_text=header_text,
-            now=now,
-            root_key=context.config.platform_root_key,
-        )
+        return True
 
     def work(connection: Any) -> records.Change:
         if not is_eligible(connection, device, owner_id) or not allowed(connection):

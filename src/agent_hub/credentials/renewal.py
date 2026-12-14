@@ -32,6 +32,16 @@ from agent_hub.usage.polling import central_for, polls_for
 from agent_hub.wraps.rules import cred_epoch
 
 
+def measures_owner(connection: Any, *, owner: UUID, device: UUID, now: datetime, root_key: bytes) -> bool:
+    """The device is the one the hub names for the owner in `quota_poll_owners` now (rule 2 of the module docstring,
+    with the central executors that take the measurement, rule 3): the one renewing party of a subscription login.
+    The second agent program's renewal without a request (`renewal: true` of `PUT
+    /v1/device/credentials/{owner}/openai_subscription`, `subscriptions.api` 7) takes this device only - the contract
+    agreed with the runner's side; a re-seal of its record comes with the owner's rotation of `CK`
+    (`agent_hub.credentials.records.rotate`), never from a device."""
+    return polls_for(connection, device, owner, now, binding.online_window(), central=measuring(connection, root_key))
+
+
 def may_renew(
     connection: Any, *, owner: UUID, device: UUID, epoch: int, header_text: str, now: datetime, root_key: bytes
 ) -> bool:

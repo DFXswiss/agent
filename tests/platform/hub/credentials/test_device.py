@@ -150,17 +150,15 @@ def test_the_second_programs_login_goes_to_a_runner_device_like_the_first_progra
 def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_first_programs(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`renewal: true` instead of a `request_id` (`agent_hub.credentials.renewal.may_renew`, the rule of `PUT
-    /v1/device/subscriptions/{id}`): the device that wrote the stored version renews it while the owner is not measured
-    centrally, and so does the device that measures the owner; another device that does neither is refused; a record
-    under an older `CK` epoch is re-sealed by any eligible device. Only for `openai_subscription`, only with a stored
-    record, and never with a request as well."""
+    """`renewal: true` instead of a `request_id` (`subscriptions.api` 7; `agent_hub.credentials.renewal.measures_owner`):
+    only the device the hub names for the owner in `quota_poll_owners` - the one renewing party, as for the first
+    program's further subscriptions - renews the stored record; every other device is refused, also the one that wrote
+    the stored version. Only for `openai_subscription`, only with a stored record, never with a request as well; the
+    record checks and `expected_version` hold as for every device write."""
     writer, device, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
     measuring: list[str] = []  # the device that measures the writer (`polling.polls_for`), none at first
     monkeypatch.setattr(renewal, "polls_for", lambda _c, found, *_args, **_kw: str(found) in measuring)
     first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
-    # nothing stored yet: nothing to renew
-    assert _renew(desk.client(device), writer, first, 0).status_code == 404
     request_id = _request(desk, writer, device, "model.login")
     assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
     record_id = first["header"]["id"]
@@ -172,33 +170,35 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
         400,
         {"error": "request_invalid", "detail": {"pointers": ["/renewal"]}},
     )
-    # another device that neither measures the owner nor wrote the stored version
-    by_other = desk.record(writer, "openai_subscription", author=other, version=2, record_id=record_id, body=renewed)
-    assert _renew(desk.client(other), writer, by_other, 1).json() == {"error": "forbidden"}
-    # the device that wrote the stored version renews it: the next version under the same ID
-    assert _renew(desk.client(device), writer, both, 1).json() == {"version": 2}
-    [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
-    assert (actor_kind, str(actor_id)) == ("device", device.id)
-    # the device that measures the owner renews it although it did not write the stored version
+    # no device measures the owner: nobody renews, not even the device that wrote the stored version
+    assert _renew(desk.client(device), writer, both, 1).json() == {"error": "forbidden"}
+    # the measuring device renews: the next version under the same ID, authored by it
     measuring.append(other.id)
-    by_measuring = desk.record(
-        writer, "openai_subscription", author=other, version=3, record_id=record_id, body=PROGRAM_LOGIN
-    )
-    assert _renew(desk.client(other), writer, by_measuring, 2).json() == {"version": 3}
-    measuring.clear()
-    # another kind is never renewed without a request
-    key = desk.record(writer, "openai_api_key", author=device, body={"key": "k"})
-    assert _renew(desk.client(device), writer, key, 0).json() == {"error": "forbidden"}
-    # a record under an older epoch than the owner's current CK: any eligible device re-seals it
-    desk.ck(writer, 2)
-    resealed = desk.record(
-        writer, "openai_subscription", author=device, version=4, epoch=2, record_id=record_id, body=renewed
-    )
-    assert _renew(desk.client(device), writer, resealed, 3).json() == {"version": 4}
-    # a device that is not eligible for the owner's CK writes nothing
+    by_other = desk.record(writer, "openai_subscription", author=other, version=2, record_id=record_id, body=renewed)
+    assert _renew(desk.client(device), writer, both, 1).json() == {"error": "forbidden"}
+    assert _renew(desk.client(other), writer, by_other, 1).json() == {"version": 2}
+    [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
+    assert (actor_kind, str(actor_id)) == ("device", other.id)
+    # the usual checks: a stale `expected_version` is `409 version_conflict`, the author must be the writing device
+    stale = desk.record(writer, "openai_subscription", author=other, version=2, record_id=record_id, body=PROGRAM_LOGIN)
+    assert _renew(desk.client(other), writer, stale, 1).json() == {
+        "error": "version_conflict",
+        "detail": {"expected": 2},
+    }
+    foreign = desk.record(writer, "openai_subscription", author=device, version=3, record_id=record_id)
+    assert _renew(desk.client(other), writer, foreign, 2).status_code in (400, 401)
+    # another kind is never renewed without a request, also by the measuring device
+    key = desk.record(writer, "openai_api_key", author=other, body={"key": "k"})
+    assert _renew(desk.client(other), writer, key, 0).json() == {"error": "forbidden"}
+    # the measuring device of an owner without a stored record: nothing to renew
+    reader = desk.scene.reader
+    alone = desk.record(reader, "openai_subscription", author=other, body=PROGRAM_LOGIN)
+    assert _renew(desk.client(other), reader, alone, 0).status_code == 404
+    # a device that is not eligible for the owner's CK writes nothing, even if it were named
     outsider = desk.stranger_device()
-    late = desk.record(writer, "openai_subscription", author=outsider, version=5, epoch=2, record_id=record_id)
-    assert _renew(desk.client(outsider), writer, late, 4).json() == {"error": "forbidden"}
+    measuring.append(outsider.id)
+    late = desk.record(writer, "openai_subscription", author=outsider, version=3, record_id=record_id)
+    assert _renew(desk.client(outsider), writer, late, 2).json() == {"error": "forbidden"}
 
 
 @pytest.mark.parametrize(
