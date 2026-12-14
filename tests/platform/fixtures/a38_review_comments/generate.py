@@ -31,7 +31,7 @@ FIRST = ("conformity-a", "logic-a")
 SECOND = ("conformity-b", "logic-b")
 
 
-def lane(lane_id: str, *, prompt: str = PROMPT, model: str = MODEL, **change: Any) -> dict[str, Any]:
+def lane(lane_id: Any, *, prompt: Any = PROMPT, model: Any = MODEL, **change: Any) -> dict[str, Any]:
     found: dict[str, Any] = {
         "id": lane_id,
         "result": "pass",
@@ -209,7 +209,7 @@ def cases() -> Iterator[tuple[str, str]]:  # noqa: PLR0915 - one list of cases
     yield "lanes-empty", comment(payload(lanes=[]))
     yield "lane-not-object", comment(payload(lanes=["x", lane("logic-a")]))
     yield "lane-id-unknown", comment(payload(lanes=[lane("conformity-z"), lane("logic-a")]))
-    yield "lane-id-number", comment(payload(lanes=[lane(7), lane("logic-a")]))  # type: ignore[arg-type]
+    yield "lane-id-number", comment(payload(lanes=[lane(7), lane("logic-a")]))
     yield "lane-twice", comment(payload(lanes=[lane("logic-a"), lane("logic-a")]))
     yield "half-run", comment(payload(lanes=[lane("conformity-a")]))
     yield "two-runs", comment(payload(lanes=[lane(i) for i in (*FIRST, *SECOND)]))

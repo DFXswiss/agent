@@ -121,7 +121,7 @@ def write_repo(
         " read_error = NULL, read_at = %s WHERE id = %s",
         (github_id, private, default_branch, open_issues, now, repo.id),
     )
-    return tuple(before) != (github_id, private, default_branch, open_issues, None)
+    return tuple(before or ()) != (github_id, private, default_branch, open_issues, None)
 
 
 def _write_checks(
@@ -183,7 +183,7 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
         (branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
     checks = _write_checks(connection, repo, branch.head_sha, branch.checks, heavy=frozenset(), now=now)
-    return before is None or tuple(before) != (branch.head_sha, ci, counts) or checks
+    return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
 
 
 @dataclass(frozen=True)

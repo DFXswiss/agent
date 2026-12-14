@@ -127,7 +127,8 @@ class Reader:
         assert self.app is not None
         period = float(self.app.guard.reconcile_seconds(at) or 0)
         if self.was_held:
-            self.due = {}
+            # after a hold every repository is read at once, before any queued read (ADR-1137 section 3)
+            self.due = {repo.id: at for repo in repos}
             self.was_held = False
         for index, repo in enumerate(repos):
             self.due.setdefault(repo.id, at + index * period / len(repos))

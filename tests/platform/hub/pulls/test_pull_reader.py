@@ -1,0 +1,580 @@
+"""The hub's pull reader (ADR-1137 sections 2, 3 and 5; `agent_hub.pulls.reader`), on a real PostgreSQL with GitHub
+as a double in its current answer forms (`github_double`).
+
+The reader runs as the job does: `Reader.run(context)` once per pass, with one clock for the hub, the App client's rate
+guard and the dirty queue. No repository or person here is real.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Iterator
+from datetime import timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import httpx
+import psycopg
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.db.pool import open_pool
+from agent_hub.jobs import check_jobs
+from agent_hub.pulls import core_repos, jobs, reader, store, sync
+from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.pulls.github_app import AppCredentials, GitHubApp
+from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.registry import JOBS, concat_sequences
+from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
+from tests.platform.fixtures.a38_review_comments import generate as reviews
+from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
+from tests.platform.hub.pulls.github_double import (
+    FakeBranch,
+    FakePull,
+    FakeRepo,
+    GitHub,
+    check_run,
+    comment,
+    status,
+)
+
+ORG = "01a2742e-0000-7000-8000-0000000000aa"
+CORE = CoreRepo("DFXswiss/Invented-Core", None, ("develop", "staging", "main"), ("platform-runner",))
+DOCS = CoreRepo("DFXswiss/invented-docs", None, ("main",), ())
+ALIAS = CoreRepo(None, "api", ("main",), ())
+NAME = "dfxswiss/invented-core"
+HEAD = reviews.HEAD
+OTHER = reviews.OTHER
+D_SHA, S_SHA, R_SHA = "d" * 40, "e" * 40, "f" * 40
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def pool(migrated_db: HubDatabase) -> Iterator[Any]:
+    opened = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    try:
+        yield opened
+    finally:
+        opened.close()
+
+
+@pytest.fixture
+def frames() -> Iterator[MemoryPublisher]:
+    found = MemoryPublisher()
+    previous = set_publisher(found)
+    try:
+        yield found
+    finally:
+        set_publisher(previous)
+
+
+@pytest.fixture(autouse=True)
+def entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(core_repos, "load", lambda path=core_repos.PATH: (CORE, DOCS, ALIAS))
+
+
+def review(run: int, head: str = HEAD, **change: Any) -> str:
+    """An A38 review comment of the shared fixture builder: Review 1 or 2 without defect on `head`."""
+    data = reviews.payload(reviews.SECOND if run == 2 else reviews.FIRST, head=head, **change)
+    return reviews.comment(data)
+
+
+def ready_pull() -> FakePull:
+    return FakePull(
+        11,
+        HEAD,
+        author="dev-two",
+        contexts=[check_run("test", 2, workflow="platform-pr-check"), status("agent/migrations")],
+        comments=[
+            comment(101, "Looks fine.", author="dev-three", at="2026-11-21T11:00:00Z"),
+            comment(102, review(1), at="2026-11-21T11:10:00Z"),
+            comment(103, review(2), at="2026-11-21T11:20:00Z"),
+        ],
+    )
+
+
+def world() -> GitHub:
+    github = GitHub()
+    github.repos[NAME] = FakeRepo(
+        branches={
+            "develop": FakeBranch(D_SHA, "SUCCESS", [check_run("lint", 1)]),
+            "staging": FakeBranch(S_SHA, "FAILURE", [check_run("lint", 5, conclusion="FAILURE", suite_id=901)]),
+        },
+        pulls={
+            11: ready_pull(),
+            12: FakePull(12, OTHER, draft=True, labels=("wip",), mergeable="CONFLICTING", rollup=None, author=None),
+            13: FakePull(
+                13,
+                R_SHA,
+                title="Release develop to staging",
+                head="develop",
+                base="staging",
+                contexts=[check_run("run", 3, workflow="platform-runner", suite_id=902)],
+            ),
+        },
+    )
+    github.repos["dfxswiss/invented-docs"] = FakeRepo(default_branch="main", guard=None)
+    return github
+
+
+class Scene:
+    """The reader of one test with its hub clock, queue, GitHub double and database."""
+
+    def __init__(self, writer: psycopg.Connection[Any], pool: Any, key: rsa.RSAPrivateKey, github: GitHub) -> None:
+        self.writer = writer
+        self.clock = FixedClock()
+        self.github = github
+        self.queue = DirtyQueue(clock=self.now)
+        credentials = AppCredentials(app_id=42, installation_id=77, key=key)
+        app = GitHubApp(credentials, transport=github.transport(), clock=self.now, api_url="https://api.github.test")
+        self.reader = reader.Reader(app, queue=self.queue)
+        self.context = SimpleNamespace(pool=pool, clock=self.clock, config=SimpleNamespace(github_app=credentials))
+        # the core repository is listed first, so it is the first of the minute
+        with writer.transaction():
+            sync.write_list(writer, ORG, (CORE, ALIAS), {}, self.clock() - timedelta(seconds=1))
+        with writer.transaction():
+            sync.write_list(writer, ORG, (CORE, DOCS, ALIAS), {}, self.clock())
+
+    def now(self) -> float:
+        return self.clock().timestamp()
+
+    def run(self, seconds: float = 0.0) -> set[UUID]:
+        self.clock.advance(seconds)
+        return self.reader.run(self.context)
+
+    def repo(self, name: str = NAME) -> store.Repo:
+        with self.writer.transaction():
+            return next(repo for repo in store.listed(self.writer) if repo.full_name == name)
+
+    def one(self, sql: str, *params: Any) -> Any:
+        row = self.writer.execute(sql, params).fetchone()
+        assert row is not None
+        return row
+
+    def pull(self, number: int, columns: str) -> Any:
+        return self.one(f"SELECT {columns} FROM hub.core_pull WHERE number = %s", number)
+
+    def changes(self, number: int) -> list[tuple[str, Any, Any, str]]:
+        rows = self.writer.execute(
+            "SELECT kind, from_value, to_value, cause FROM hub.core_pull_change WHERE number = %s ORDER BY at, kind",
+            (number,),
+        ).fetchall()
+        return [tuple(row) for row in rows]
+
+    def operations(self) -> list[str]:
+        return [operation for operation, _ in self.github.queries]
+
+
+@pytest.fixture
+def scene(writer: psycopg.Connection[Any], pool: Any, key: rsa.RSAPrivateKey, frames: MemoryPublisher) -> Scene:
+    return Scene(writer, pool, key, world())
+
+
+def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPublisher) -> None:
+    changed = scene.run()
+    assert changed == {UUID(ORG)}
+    assert [(item.audience, item.frame, item.data) for item in frames.items()] == [
+        (Audience("org", UUID(ORG)), "pulls", {"org_id": ORG})
+    ]
+    # the first repository at once, the second in the middle of the minute; then the three pull requests
+    assert scene.operations() == ["reconcile", "pull", "pull", "pull"]
+    reconcile = scene.github.queries[0][1]
+    assert reconcile["first"]
+    assert reconcile["guard"]
+    assert reconcile["branch0"] == "refs/heads/develop"
+    assert scene.one(
+        "SELECT github_id, private, default_branch, open_issues, read_error, reader, reconcile_seconds, read_at"
+        " FROM hub.core_repo WHERE full_name = %s",
+        NAME,
+    ) == (4242, False, "main", 3, None, "ok", 60, FIXED_NOW)
+    # an alias without mapping is listed and never read; the docs repository waits for its time
+    assert scene.one("SELECT reader, read_at FROM hub.core_repo WHERE alias = 'api'") == ("ok", None)
+    assert scene.one("SELECT read_at FROM hub.core_repo WHERE full_name = 'dfxswiss/invented-docs'") == (None,)
+    branches = scene.writer.execute(
+        "SELECT name, head_sha, ci, ci_counts FROM hub.core_branch b JOIN hub.core_repo r ON r.id = b.repo_id"
+        " WHERE r.full_name = %s ORDER BY name",
+        (NAME,),
+    ).fetchall()
+    assert branches == [
+        ("develop", D_SHA, "success", {"success": 1}),
+        ("main", None, "none", {}),
+        ("staging", S_SHA, "failure", {"failure": 1}),
+    ]
+    assert scene.pull(
+        11,
+        "state, class, merge_ready, counted, release, ci, ci_counts, mergeable, mergeable_current, review1_count,"
+        " review1_result, review1_on_head, review2_result, review2_on_head, comments, comment_id, comment_author,"
+        " written_by, author",
+    ) == (
+        "open",
+        "merge_ready",
+        True,
+        True,
+        False,
+        "success",
+        {"success": 2},
+        "clean",
+        True,
+        1,
+        "no_defect",
+        True,
+        "no_defect",
+        True,
+        3,
+        103,
+        "dev-one",
+        "reconcile",
+        "dev-two",
+    )
+    assert scene.pull(12, "class, draft, labels, mergeable, ci, author, counted") == (
+        "draft",
+        True,
+        ["wip"],
+        "conflict",
+        "none",
+        "ghost",
+        True,
+    )
+    assert scene.pull(13, "class, release, counted") == ("release", True, False)
+    checks = scene.writer.execute(
+        "SELECT head_sha, kind, workflow, name, status, conclusion, heavy FROM hub.core_check ORDER BY head_sha, kind,"
+        " name"
+    ).fetchall()
+    assert (R_SHA, "check_run", "platform-runner", "run", "completed", "success", True) in checks
+    assert (R_SHA, "check_suite", "platform-runner", "platform-runner", "completed", "success", True) in checks
+    assert (HEAD, "status", "", "agent/migrations", "completed", "success", False) in checks
+    assert (HEAD, "check_run", "platform-pr-check", "test", "completed", "success", False) in checks
+    assert scene.writer.execute(
+        "SELECT comment_id, run, head_sha, result, defects, author FROM hub.core_review ORDER BY comment_id"
+    ).fetchall() == [(102, 1, HEAD, "no_defect", 0, "dev-one"), (103, 2, HEAD, "no_defect", 0, "dev-one")]
+    assert scene.changes(11) == [("opened", None, "open", "reconcile")]
+
+
+def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryPublisher) -> None:
+    scene.run()
+    frames.clear()
+    assert scene.run(1) == set()
+    assert scene.operations() == ["reconcile", "pull", "pull", "pull"]
+    # the docs repository in the middle of the minute: its facts, no pull request
+    assert scene.run(29) == {UUID(ORG)}
+    assert scene.operations()[-1] == "reconcile"
+    assert scene.one("SELECT open_issues FROM hub.core_repo WHERE full_name = 'dfxswiss/invented-docs'") == (3,)
+    frames.clear()
+    # a minute after the first: the core repository again, and nothing differs
+    count = len(scene.github.queries)
+    assert scene.run(30) == set()
+    assert scene.operations()[count:] == ["reconcile"]
+    assert frames.items() == []
+    # a change at GitHub: the differing pull request alone is read in full
+    pull = scene.github.repos[NAME].pulls[12]
+    pull.draft, pull.updated = False, "2026-11-21T12:01:00Z"
+    count = len(scene.github.queries)
+    scene.run(60)
+    # both repositories are due again; the differing pull request alone is read in full
+    assert scene.operations()[count:] == ["reconcile", "reconcile", "pull"]
+    assert scene.github.queries[-1][1]["number"] == 12
+    assert ("draft", "True", "False", "reconcile") in scene.changes(12)
+    assert ("class", "draft", "conflict", "reconcile") in scene.changes(12)
+
+
+def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.state, pull.merged, pull.merged_by = "MERGED", True, "dev-four"
+    pull.merged_at = pull.closed_at = "2026-11-21T12:00:30Z"
+    scene.run(60)
+    assert scene.pull(11, "state, merged_by, merge_ready, class") == ("merged", "dev-four", False, "waiting")
+    assert "state" not in {kind for kind, *_ in scene.changes(11)}
+    assert ("merged", "open", "merged", "reconcile") in scene.changes(11)
+    # closed and opened again
+    pull.state, pull.merged, pull.merged_by, pull.merged_at = "CLOSED", False, None, None
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "pull_request")
+    scene.run(3)
+    assert ("closed", "merged", "closed", "read") in scene.changes(11)
+    pull.state, pull.closed_at = "OPEN", None
+    scene.run(60)
+    assert ("reopened", "closed", "open", "reconcile") in scene.changes(11)
+
+
+def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:
+    scene.github.repos[NAME].pulls[14] = FakePull(14, OTHER, state="CLOSED", closed_at="2026-11-21T10:00:00Z")
+    scene.run()
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 14), "pull_request")
+    scene.run(3)
+    assert scene.pull(14, "state, closed_at IS NOT NULL") == ("closed", True)
+    assert scene.changes(14) == [("closed", None, "closed", "read")]
+
+
+def test_every_kind_of_change_is_one_row(scene: Scene) -> None:
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.head_sha, pull.updated = OTHER, "2026-11-21T12:05:00Z"
+    pull.rollup = "PENDING"
+    pull.comments.append(comment(104, "One more thought.", at="2026-11-21T12:04:00Z"))
+    scene.run(60)
+    kinds = {(kind, old, new) for kind, old, new, _ in scene.changes(11)}
+    assert ("head", HEAD, OTHER) in kinds
+    assert ("ci", "success", "pending") in kinds
+    assert ("comment", "3", "4") in kinds
+    assert ("review", "1:no_defect@head 2:no_defect@head", "1:no_defect 2:no_defect") in kinds
+    assert ("class", "merge_ready", "waiting") in kinds
+    # the merge state answered for the old head stays, no longer current
+    assert scene.pull(11, "mergeable, mergeable_current, merge_ready") == ("clean", True, False)
+
+
+def test_githubs_unknown_merge_state_is_read_again_until_answered(scene: Scene) -> None:
+    scene.github.repos[NAME].pulls[12].mergeable = "UNKNOWN"
+    scene.run()
+    assert scene.pull(12, "mergeable, mergeable_current, mergeable_pending_since") == (None, False, FIXED_NOW)
+    reads = [variables for operation, variables in scene.github.queries if operation == "pull"]
+    assert [variables["number"] for variables in reads] == [11, 12, 13]
+    # 2 seconds asked, but one read per 3 seconds (the queue's coalescing), then 4 seconds after that read
+    scene.run(2)
+    assert len(scene.github.queries) == 4
+    scene.run(1)
+    assert len(scene.github.queries) == 5
+    assert scene.github.queries[-1][1]["number"] == 12
+    scene.run(3)
+    assert len(scene.github.queries) == 5
+    scene.run(1)
+    assert len(scene.github.queries) == 6
+    # then 8 seconds after that read, when GitHub has its answer
+    scene.github.repos[NAME].pulls[12].mergeable = "MERGEABLE"
+    scene.run(7)
+    assert len(scene.github.queries) == 6
+    scene.run(1)
+    assert len(scene.github.queries) == 7
+    assert scene.pull(12, "mergeable, mergeable_current, mergeable_pending_since") == ("clean", True, None)
+    assert ("mergeable", None, "clean", "read") in scene.changes(12)
+    assert scene.reader.retries == {}
+    # an answered state the stored one lacks makes the listed pull request differ
+    with scene.writer.transaction():
+        scene.writer.execute("UPDATE hub.core_pull SET mergeable_current = false WHERE number = 12")
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:] == ["reconcile", "reconcile", "pull"]
+
+
+def test_an_unknown_merge_state_keeps_the_last_answer_for_its_head(scene: Scene) -> None:
+    scene.run()
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.mergeable, pull.updated = "UNKNOWN", "2026-11-21T12:01:00Z"
+    scene.run(60)
+    assert scene.pull(11, "mergeable, mergeable_current, mergeable_pending_since IS NOT NULL") == ("clean", True, True)
+    pull.base_sha, pull.updated = "c" * 40, "2026-11-21T12:02:00Z"
+    scene.run(60)
+    assert scene.pull(11, "mergeable, mergeable_current, merge_ready") == ("clean", False, False)
+    # a merge state GitHub never computes for an ended pull request waits for nothing
+    pull.state, pull.merged = "CLOSED", False
+    scene.run(60)
+    assert scene.pull(11, "state, mergeable_pending_since") == ("closed", None)
+
+
+def test_the_reader_is_throttled_until_the_reset(scene: Scene, frames: MemoryPublisher) -> None:
+    scene.github.remaining = 150
+    scene.run()
+    frames.clear()
+    count = len(scene.github.queries)
+    assert scene.run(1) == {UUID(ORG)}
+    assert scene.one(
+        "SELECT reader, reader_reset_at, reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME
+    ) == (
+        "throttled",
+        FIXED_NOW.replace(hour=13, microsecond=0),
+        None,
+    )
+    assert len(scene.github.queries) == count
+    assert [item.frame for item in frames.items()] == ["pulls"]
+    # after the reset: every repository first, at once
+    scene.github.remaining = 4990
+    scene.github.reset_at = "2026-11-21T14:00:00Z"
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 12), "comment")
+    scene.run(3600)
+    # the reads the hold stopped in the first pass wait in the queue with the new one
+    assert scene.operations()[count:] == ["reconcile", "reconcile", "pull", "pull", "pull"]
+    assert scene.one("SELECT reader, reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME) == ("ok", 60)
+
+
+def test_below_a_thousand_points_the_reconciliation_waits_300_seconds(scene: Scene) -> None:
+    scene.github.remaining = 900
+    scene.run()
+    scene.run(1)
+    assert scene.one("SELECT reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME) == (300,)
+
+
+def test_a_secondary_limit_ends_the_pass_and_keeps_the_queue(scene: Scene) -> None:
+    scene.run()
+    repo = scene.repo().id
+    scene.reader.queue.enqueue(Key.pull(repo, 11), "comment")
+    scene.reader.queue.enqueue(Key.pull(repo, 12), "review")
+    scene.github.answers.append(httpx.Response(429, headers={"retry-after": "30"}))
+    scene.run(3)
+    assert scene.reader.queue.stats() == {"waiting": 2, "reading": 0, "dropped": 0}
+    scene.run(1)
+    assert scene.one("SELECT reader FROM hub.core_repo WHERE full_name = %s", NAME) == ("throttled",)
+    count = len(scene.github.queries)
+    scene.run(30)
+    assert scene.operations()[count:] == ["reconcile", "reconcile", "pull", "pull"]
+
+
+def test_a_failed_write_leaves_the_queue_whole(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene.run()
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(store, "write_pull", broken)
+    with pytest.raises(RuntimeError):
+        scene.run(3)
+    assert scene.reader.queue.stats()["waiting"] == 1
+
+
+@pytest.mark.parametrize(("error", "read_error"), [("NOT_FOUND", "not_installed"), ("FORBIDDEN", "forbidden")])
+def test_a_repository_the_app_cannot_read_keeps_its_read_error(scene: Scene, error: str, read_error: str) -> None:
+    scene.run()
+    scene.github.errors[NAME] = error
+    assert scene.run(60) == {UUID(ORG)}
+    assert scene.one("SELECT read_error, open_issues FROM hub.core_repo WHERE full_name = %s", NAME) == (read_error, 3)
+    # a read of one of its pull requests finds the same
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
+    assert scene.run(3) == set()
+    del scene.github.errors[NAME]
+    scene.run(60)
+    assert scene.one("SELECT read_error FROM hub.core_repo WHERE full_name = %s", NAME) == (None,)
+
+
+def test_a_failed_read_is_logged_with_its_code_only(scene: Scene, caplog: pytest.LogCaptureFixture) -> None:
+    scene.github.answers.append(httpx.Response(502, text="Bad Gateway"))
+    with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+        scene.run()
+    assert "failed: unavailable" in caplog.text
+    repo = scene.repo().id
+    scene.github.answers.append(
+        httpx.Response(
+            200,
+            json={
+                "data": {
+                    "rateLimit": {"remaining": 4000, "resetAt": "2026-11-21T13:00:00Z"},
+                    "repository": {"databaseId": "not a number"},
+                }
+            },
+        )
+    )
+    scene.reader.queue.enqueue(Key.repo(repo), "issues")
+    with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+        scene.run(3)
+    assert "failed: invalid_answer" in caplog.text
+    assert NAME not in caplog.text
+
+
+def test_every_page_is_read(scene: Scene) -> None:
+    scene.github.page = 1
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts.append(check_run("lint", 7, workflow="platform-static", suite_id=903))
+    scene.run()
+    assert scene.pull(11, "comments, review1_count, review2_count, ci_counts") == (3, 1, 1, {"success": 3})
+    reconciles = [variables for operation, variables in scene.github.queries if operation == "reconcile"]
+    assert [variables["cursor"] for variables in reconciles] == [None, "1", "2"]
+    assert [variables["first"] for variables in reconciles] == [True, False, False]
+
+
+def test_the_queue_reads_repositories_branches_and_skips_what_is_not_listed(scene: Scene) -> None:
+    scene.run()
+    repo = scene.repo().id
+    count = len(scene.github.queries)
+    scene.reader.queue.enqueue(Key.repo(repo), "issues")
+    scene.reader.queue.enqueue(Key.branch_of(repo, "develop"), "push")
+    scene.reader.queue.enqueue(Key.pull(UUID(int=7), 1), "comment")
+    scene.run(3)
+    assert scene.operations()[count:] == ["reconcile", "reconcile"]
+    assert scene.reader.queue.stats() == {"waiting": 0, "reading": 0, "dropped": 0}
+
+
+def test_a_pull_request_github_does_not_have_is_left_alone(scene: Scene) -> None:
+    scene.run()
+    scene.reader.queue.enqueue(Key.pull(scene.repo().id, 99), "comment")
+    assert scene.run(3) == set()
+    assert scene.writer.execute("SELECT count(*) FROM hub.core_pull WHERE number = 99").fetchone() == (0,)
+
+
+def test_the_one_review_waiver_and_the_guard_file_every_ten_minutes(scene: Scene) -> None:
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.author = "dev-one"
+    pull.comments = [comment(102, review(1))]
+    scene.run()
+    assert scene.pull(11, "merge_ready, review2_count") == (True, 0)
+
+    def guard_reads() -> list[bool]:
+        return [
+            variables["guard"]
+            for operation, variables in scene.github.queries
+            if operation == "reconcile" and variables["name"] == "invented-core"
+        ]
+
+    assert guard_reads() == [True]
+    scene.run(60)
+    scene.run(540)
+    assert guard_reads() == [True, False, True]
+    # an author the file does not name needs Review 2
+    scene.github.repos[NAME].guard = json.dumps({"one_review_authors": []})
+    pull.updated = "2026-11-21T12:20:00Z"
+    scene.run(600)
+    assert scene.pull(11, "merge_ready, class") == (False, "waiting")
+
+
+def test_without_the_app_every_repository_is_not_configured(
+    writer: psycopg.Connection[Any], pool: Any, frames: MemoryPublisher
+) -> None:
+    with writer.transaction():
+        sync.write_list(writer, ORG, (CORE,), {}, FIXED_NOW)
+        writer.execute("UPDATE hub.core_repo SET reader = 'ok', reconcile_seconds = 60")
+    context = SimpleNamespace(pool=pool, clock=FixedClock(), config=SimpleNamespace(github_app=None))
+    found = reader.Reader(None)
+    assert found.run(context) == {UUID(ORG)}
+    assert writer.execute("SELECT reader, reconcile_seconds FROM hub.core_repo").fetchall() == [
+        ("not_configured", None)
+    ]
+    assert found.run(context) == set()
+
+
+def test_the_job_makes_one_reader_from_the_configuration(
+    writer: psycopg.Connection[Any], pool: Any, key: rsa.RSAPrivateKey, frames: MemoryPublisher
+) -> None:
+    reader._state["reader"] = None
+    try:
+        context = SimpleNamespace(pool=pool, clock=FixedClock(), config=SimpleNamespace(github_app=None))
+        assert reader.read_pulls(context) == set()
+        first = reader._state["reader"]
+        assert first is not None
+        assert first.app is None
+        assert reader.reader_of(context) is first
+        reader._state["reader"] = None
+        configured = SimpleNamespace(github_app=AppCredentials(app_id=42, installation_id=77, key=key))
+        made = reader.reader_of(SimpleNamespace(config=configured))
+        assert made.app is not None
+        assert repr(made.app) == "GitHubApp(app_id=42, installation_id=77)"
+    finally:
+        reader._state["reader"] = None
+    [job] = [job for job in check_jobs(concat_sequences(JOBS)) if job.name == "pulls.read"]
+    assert job is jobs.JOBS[1]
+    assert (job.interval_seconds, job.initial_delay_seconds, job.at_start) == (1.0, 1.0, False)
+    assert job.run is reader.read_pulls
+
+
+def test_a_listed_branch_github_does_not_have_keeps_its_head(scene: Scene) -> None:
+    scene.run()
+    del scene.github.repos[NAME].branches["develop"]
+    scene.github.repos[NAME].branches["staging"].rollup = None
+    scene.run(60)
+    assert scene.writer.execute(
+        "SELECT name, head_sha, ci FROM hub.core_branch WHERE name IN ('develop', 'staging') AND head_sha IS NOT NULL"
+        " ORDER BY name"
+    ).fetchall() == [("develop", D_SHA, "success"), ("staging", S_SHA, "none")]
