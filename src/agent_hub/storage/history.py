@@ -583,6 +583,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "review_claim": (
+            "kept",
+            "never deleted; released_at is set once when its operation fails or expires (ADR-1145,"
+            " 20261214181503_review_claims, operations/reviews.py)",
+        ),
         "device_request": ("kept", "never deleted; its state moves forward"),
         "device_response": ("kept", "never deleted or changed"),
         "device_enrollment": ("kept", "never deleted; certified_at is set once"),

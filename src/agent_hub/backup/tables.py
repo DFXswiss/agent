@@ -341,6 +341,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_prompt", SESSION_ROWS),
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
+    # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
+    # and number of defects (ADR-1145, migration 20261214181503_review_claims); a released claim stays
+    TableRule("review_claim", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
     # the sealed direct messages between members of the org (ADR-1050)
     TableRule("direct_message", ORG_ROWS),

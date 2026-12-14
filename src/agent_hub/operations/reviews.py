@@ -55,6 +55,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub.auth.fields import B64u32, Strict
+from agent_hub.operations import dedupe
 
 Connection = psycopg.Connection[Any]
 Epoch = Annotated[int, Field(ge=1, le=2**31 - 1)]
@@ -136,6 +137,16 @@ def release(connection: Connection, operation: UUID, now: datetime) -> None:
     connection.execute(
         "UPDATE hub.review_claim SET released_at = %s WHERE operation_id = %s AND released_at IS NULL", (now, operation)
     )
+
+
+def release_ended(connection: Connection, operation: UUID, now: datetime) -> None:
+    """An operation ended without success - a device reported `failed` or `expired`, or the hub itself ended it
+    (`operations.jobs.expire`: accepted too long without executing; `failover.sweep.end_operations`: its session's
+    device failed): its dedupe slot is freed (`dedupe.release`) and its review claim released (`release`), so the
+    request, and the review, can be sent again. Every ending of the hub goes through here, so no claim stays live after
+    its operation ended (Review 2 of #1145)."""
+    dedupe.release(connection, operation)
+    release(connection, operation, now)
 
 
 def refusal(operation_type: str, facts: ReviewFacts | None) -> str | None:

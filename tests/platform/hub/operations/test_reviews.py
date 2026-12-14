@@ -8,11 +8,14 @@ apart) is refused."""
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.operations import reviews
+from agent_hub.failover import sweep
+from agent_hub.operations import jobs, reviews
 from agent_hub.operations.device_state import API
+from agent_hub.sessions.effects import Effects
 from agent_runner.subagents.guest_features import REVIEW_CODES
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NO_IDENTITY, NO_REVIEW, NOT_CONTRACT, Ops, tag
@@ -145,6 +148,30 @@ def test_a_review_that_failed_may_be_posted_again(ops: Ops, state: str) -> None:
     first, _answer = decide(ops, session, "github.comment", facts(posted=[]))
     assert decide(ops, session, "github.comment", facts(posted=[]))[1] == REFUSED
     ops.finish(first, state)
+    again, answer = decide(ops, session, "github.comment", facts(posted=[]))
+    assert answer == {"state": "accepted"}
+    assert claims(ops) == [(first, "first", 0, True), (again, "first", 0, False)]
+
+
+@pytest.mark.parametrize(
+    ("ending", "ended"),
+    [("expire", ("expired", "timeout")), ("device_failed", ("failed", "device_failed"))],
+)
+def test_a_review_the_hub_itself_ended_may_be_posted_again(ops: Ops, ending: str, ended: tuple[str, str]) -> None:
+    """Review 2 of #1145 at 9bc61ca2: the hub's own endings release the claim with the dedupe slot - the expiry job
+    (`operations.expire`: accepted 30 minutes without executing) and the failover sweep (`end_operations`: the
+    session's device failed) - so the review is accepted again, as after an end a device reported."""
+    _task, session = ops.session()
+    first, _answer = decide(ops, session, "github.comment", facts(posted=[]))
+    assert decide(ops, session, "github.comment", facts(posted=[]))[1] == REFUSED
+    context = ops.hub.app.state.hub
+    if ending == "expire":
+        ops.hub.clock.advance(30 * 60)
+        assert jobs.expire(context) == 1
+    else:
+        with context.pool.connection() as connection, connection.transaction():
+            sweep.end_operations(connection, [UUID(session)], context.clock(), Effects())
+    assert ops.operation(first)[:2] == ended
     again, answer = decide(ops, session, "github.comment", facts(posted=[]))
     assert answer == {"state": "accepted"}
     assert claims(ops) == [(first, "first", 0, True), (again, "first", 0, False)]

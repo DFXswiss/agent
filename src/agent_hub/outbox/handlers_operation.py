@@ -171,8 +171,7 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         (operation, operation, body.state, body.error_code, at, item.device),
     )
     if body.state in RELEASES_SLOT:
-        connection.execute("DELETE FROM hub.dedupe_slot WHERE operation_id = %s", (operation,))
-        reviews.release(connection, operation, item.now)  # ADR-1145: the review may be posted again
+        reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
     append_audit(
         connection,
         AuditRow(

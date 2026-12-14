@@ -308,6 +308,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
+        "review_claim": (
+            "entity",
+            "one per review comment operation the hub accepted (ADR-1145); a released claim stays with its operation",
+        ),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (

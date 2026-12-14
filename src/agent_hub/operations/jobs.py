@@ -6,11 +6,12 @@
   `hub_unreachable` (a registration is decided in its own transaction, so this is a safety net);
 - `accepted` for `ACCEPTED_LIMIT` (30 min after the decision) without `executing` - `expired` with `timeout`.
 
-Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot,
-writes the audit row `operation.expired` (actor: the hub), refreshes the task's attention record
-(`agent_hub.attention.store`, ADR-076) and, after the commit, sends the `operation` frame and the
-signal `operation.finished`. A later `operation_transition` of the runner for such an operation is answered by the
-outbox's state rules (`expired` again changes nothing; any other step is refused as `rejected`).
+Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot
+and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
+hub), refreshes the task's attention record (`agent_hub.attention.store`, ADR-076) and, after the commit, sends the
+`operation` frame and the signal `operation.finished`. A later `operation_transition` of the runner for such an
+operation is answered by the outbox's state rules (`expired` again changes nothing; any other step is refused as
+`rejected`).
 
 The job takes the global audit lock **before** it locks operation rows and skips operation rows another transaction
 holds (`FOR UPDATE SKIP LOCKED`), so it never waits for an operation row. The slot of an operation it locked can only
@@ -28,7 +29,7 @@ from typing import Any
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.jobs import Job
-from agent_hub.operations import dedupe
+from agent_hub.operations import reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.effects import Effects
@@ -60,7 +61,7 @@ def _expire_batch(context: Any) -> int:
                 (code, now, ref.id),
             )
             add_transition(connection, ref.id, "expired", code, at=now, by_id=None)
-            dedupe.release(connection, ref.id)
+            reviews.release_ended(connection, ref.id, now)  # its dedupe slot and its review claim (ADR-1145)
             audit_step(connection, ref, "expired", now, actor_kind="hub", actor_id=None, error_code=code)
             effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
             attention.refresh(connection, ref.task_id, now, effects)
