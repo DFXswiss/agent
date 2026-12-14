@@ -339,6 +339,9 @@
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
+    "agent_runner.sessions.desired": {
+      "vm_size_choice": "format"
+    },
     "agent_runner.sessions.lookahead": {
       "BACKOFF_S": "transport"
     },

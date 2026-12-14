@@ -151,7 +151,9 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "assigned": [],
         "rotation_pending": [],
         **EMPTY_SECTIONS,
-        "vm_class": "M6",  # the class of the device, also without sessions
+        # the class of the device, also without sessions: none for a device just enrolled, which has reported no
+        # hardware name yet (ADR-1085 D15, fail closed)
+        "vm_class": None,
         "hub_time": "2026-11-21T12:00:00.123Z",
     }
     fleet.execute("INSERT INTO hub.device_stream (device_id, last_origin_seq) VALUES (%s, 41)", device.id)

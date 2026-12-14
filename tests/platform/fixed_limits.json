@@ -871,7 +871,8 @@
    "dfx_key_max_usd_per_day": "setting",
    "log_max_mib": "size",
    "vm_load_max_percent": "setting",
-   "workvm_max_cpus": "setting"
+   "workvm_max_cpus": "setting",
+   "workvm_max_size_name": "setting"
   },
   "src/agent_runner/contexts/archive.py": {
    "CONTEXT_JSON_MAX": "size",
@@ -2675,6 +2676,7 @@
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/standard/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/xlarge/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_package_hour/anyOf/0/maximum": "integer",
+   "/$defs/price_list_body/properties/runtime/properties/per_package_hour/anyOf/2/properties/M6/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/tokens/properties/factors/properties/operator/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/tokens/properties/factors/properties/platform/anyOf/0/maximum": "integer",
    "/$defs/price_list_token_amount/anyOf/0/maximum": "integer",
@@ -3575,7 +3577,6 @@
    "/$defs/body_audit/oneOf/28/properties/detail/properties/count/maximum": "page",
    "/$defs/body_audit/oneOf/28/properties/detail/properties/waited_seconds/maximum": "time",
    "/$defs/body_audit/oneOf/29/properties/detail/properties/rows/maximum": "page",
-   "/$defs/body_audit/oneOf/31/properties/detail/properties/cpus/maximum": "integer",
    "/$defs/body_audit/oneOf/31/properties/detail/properties/duration_ms/anyOf/0/maximum": "integer",
    "/$defs/body_audit/oneOf/33/properties/detail/properties/attempts/maximum": "integer",
    "/$defs/body_audit/oneOf/36/properties/detail/properties/bytes/maximum": "size",
@@ -4031,11 +4032,13 @@
   "contracts/api/public-vm-offers.response.json": {
    "/properties/estimate/properties/disk_gib/maximum": "integer",
    "/properties/estimate/properties/memory_gib/anyOf/0/maximum": "integer",
+   "/properties/estimate/properties/memory_gib/maximum": "integer",
    "/properties/estimate/properties/packages_total/maximum": "integer",
    "/properties/estimate/properties/requested_packages/maximum": "integer",
    "/properties/mac_minimum_hours/maximum": "integer",
    "/properties/offers/items/properties/disk_gib/maximum": "integer",
    "/properties/offers/items/properties/memory_gib/anyOf/0/maximum": "integer",
+   "/properties/offers/items/properties/memory_gib/maximum": "integer",
    "/properties/offers/maxItems": "answer"
   },
   "contracts/audit/wg.placement.json": {
