@@ -13,8 +13,9 @@ Every invalid or missing size is the one error `vm_size_invalid` (`VmSizeInvalid
 
 **Device classes** (owner decision of 2026-12-14, `classes` of the catalogue): the RAM and disk of a core depend on the
 class of the device the VM runs on - `M6`, sold to every organization, 2 GiB RAM and 15 GiB disk per core; `M5`, an
-operator's own workspace device, never sold and never charged, 6 GiB RAM and 24 GiB disk per core. The class is a
-property of the device that the hub keeps and delivers (`vm_class` of the device state); the runner never chooses it.
+operator's own workspace device, never sold and never charged, for the time being with the ratio of `M6` (`interim`:
+the owner decides its own ratio later; the runner uses the ratio like any other). The class is a property of the
+device that the hub keeps and delivers (`vm_class` of the device state); the runner never chooses it.
 A request still names only cores, and the declarations of ADR-390 keep the package's figures (`memory_of`, `disk_of`:
 twice the cores in GiB, 15 GiB per core - the public rule); the VM gets the RAM and disk of its device's class
 (`memory_mib(cpus, vm_class)`, `disk_gib(cpus, vm_class)`, `catalogue(vm_class)`). Without a class - an older hub, or
@@ -45,6 +46,8 @@ class VmClass:
     memory_mib_per_core: int
     disk_gib_per_core: int
     sold: bool
+    interim: bool = False
+    """The ratio is set for the time being (`interim` of the catalogue)."""
 
 
 M6 = "M6"
@@ -52,9 +55,10 @@ M5 = "M5"
 CLASSES: Mapping[str, VmClass] = MappingProxyType(
     {
         M6: VmClass(M6, MIB_PER_CPU, GIB_PER_CPU, sold=True),
-        # 6 GiB: the largest whole number with 18 x 6 <= 124 GiB and 36 x 6 <= 232 GiB for VMs; 24 GiB: the largest
-        # that fits the smallest M5 Ultra SSD (1 TB, 931 GiB) with the host reserve (owner decision of 2026-12-14)
-        M5: VmClass(M5, 6144, 24, sold=False),
+        # for the time being the ratio of M6 (owner decision of 2026-12-14); verified for the operator's M5 devices:
+        # 6 GiB and 24 GiB per core would be the largest that fit (18 x 6 <= 124 GiB, 36 x 6 <= 232 GiB for VMs; 36 x 24
+        # GiB on a 1 TB M5 Ultra SSD with the host reserve)
+        M5: VmClass(M5, MIB_PER_CPU, GIB_PER_CPU, sold=False, interim=True),
     }
 )
 DEFAULT_CLASS = M6

@@ -36,7 +36,7 @@ from ..sessions.kit import ORG, TASK, WG
 from .kit import CKit, ckit, transport_error
 
 TARGET = "01930015-0000-7000-8000-000000000015"
-SPEC = {"name": "unit", "command": "pytest -q", "cwd": ".", "size": "standard", "timeout_seconds": 600}
+SPEC = {"name": "unit", "command": "pytest -q", "cwd": ".", "cpus": 4, "timeout_seconds": 600}
 MOVE = {"capacity_move": {"api": 1}, "contexts": {"exclude": dict(EXCLUDE)}}
 """A hub that hands runs over (ADR-631 §8) and sends its rule of what leaves into its storage (ADR-072 addendum)."""
 TRANSFER_FAILED = {**ci.WAITING, "state": "error", "reason": "transfer_failed"}
@@ -56,7 +56,7 @@ class Runs:
         self.rules: list[Any] = []
         """The hub's rule each export named (`exclude`, ADR-072 addendum 2026-12-12)."""
 
-    async def can_start(self, _size: str) -> bool:
+    async def can_start(self, _cpus: int) -> bool:
         return self.starts
 
     async def export(self, _env: Any, _session: Any, exported: Path, *, exclude: Any = None) -> None:
@@ -87,12 +87,12 @@ class Runs:
                 info.size, info.mode = len(data), mode
                 out.addfile(info, io.BytesIO(data))
 
-    async def choose(self, _exported: Path, _params: Any, size: str) -> Any:
-        return SimpleNamespace(size=size)
+    async def choose(self, _exported: Path, params: Any) -> Any:
+        return SimpleNamespace(cpus=params.get("cpus", 4))
 
     @staticmethod
-    def memory_mib(_size: str) -> int:
-        return 8192
+    def memory_mib(cpus: int) -> int:
+        return 2048 * cpus
 
 
 def files(path: Path) -> list[tuple[str, int, bytes]]:
@@ -111,7 +111,7 @@ def test_a_test_run_copy_keeps_files_and_modes_and_needs_the_workgroup_key(rig: 
         scratch = tmp_path / "scratch"
         scratch.mkdir()
         session = owner.bearer(ck.contexts.now())
-        params = {"kind": "unit", "command": "pytest -q", "size": "standard"}
+        params = {"kind": "unit", "command": "pytest -q", "cpus": 4}
 
         async def copy(runs: Runs, desired: Any = MOVE) -> Any:
             return await handed_runs.copy_for(runs, ck.contexts, desired, env=None, session=session, params=params)
@@ -180,7 +180,7 @@ def test_any_failure_of_the_copy_keeps_the_run_here(rig: Rig, tmp_path: Path, mo
         assert await copy(Runs(tmp_path / "missing")) is None  # the scratch directory
         broken = Runs(scratch)
 
-        async def admission(_size: str) -> bool:
+        async def admission(_cpus: int) -> bool:
             raise RuntimeError("admission")
 
         broken.workvms.can_start = admission
@@ -557,10 +557,10 @@ def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_on
         other = "o/r#7@0123456789abcdef0123456789abcdef01234567/lint"
         lossy.outcomes.extend([transport_error()] * 3)
         assert await lossy.hand() is None
-        assert await handover.hand(owner, {**SPEC, "size": "large"}, archive, 16384, key=other) is None
-        assert handover.waiting("standard")
-        assert handover.waiting("large")
-        assert not handover.waiting("small")
+        assert await handover.hand(owner, {**SPEC, "cpus": 8}, archive, 16384, key=other) is None
+        assert handover.waiting(4)
+        assert handover.waiting(8)
+        assert not handover.waiting(2)
         kept, delisted = str(sent[0]["handover_id"]), str(sent[1]["handover_id"])
         listed = {"handover_id": kept, "target_id": TARGET, "state": "running", "result": None}
         await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # not listed: kept as it was
@@ -573,10 +573,10 @@ def test_a_kept_handover_the_hub_lists_is_joined_in_any_state_and_an_unlisted_on
         assert await lossy.hand() == kept  # joined: nothing sent, the hub's listing answers
         assert len(sent) == 2
         assert state(handover, kept) == "running"
-        assert not handover.waiting("standard")
+        assert not handover.waiting(4)
         await handover.reconcile({**MOVE, "ci_handovers_out": [listed]}, Area())  # the hub no longer lists the gone one
         assert not handover.unanswered(other)
-        assert not handover.waiting("large")
+        assert not handover.waiting(8)
         assert await lossy.hand() is None  # a new handover of the key: lost again, kept
         again = str(sent[-1]["handover_id"])
         result = {**ci.WAITING, "state": "passed", "exit_code": 0}
@@ -610,12 +610,12 @@ def test_a_kept_handover_the_hub_never_lists_goes_with_a_device_state_an_hour_af
         unlisted = lossy.sent[-1]["handover_id"]
         now[0] += ci.KEPT_S - 1
         await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())
-        assert handover.waiting("standard")
+        assert handover.waiting(4)
         now[0] += 1  # the hub's hour passed, but no device state since: still kept
-        assert handover.waiting("standard")
+        assert handover.waiting(4)
         assert handover.unanswered(KEY)
         await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # a state an hour after: never booked
-        assert not handover.waiting("standard")
+        assert not handover.waiting(4)
         assert not handover.unanswered(KEY)
         assert any(line.endswith(f"kept_dropped handover_id={unlisted} reason=unlisted") for line in ck.lines)
 
@@ -645,7 +645,7 @@ def test_a_repeat_lost_just_before_the_hour_keeps_the_handover_until_a_later_dev
         now[0] = 2 * ci.KEPT_S - 6
         await handover.reconcile({**MOVE, "ci_handovers_out": []}, Area())  # still before the repeat's hour
         assert handover.unanswered(KEY)
-        assert handover.waiting("standard")
+        assert handover.waiting(4)
         booked = str(sent[-1]["handover_id"])
         listed = {"handover_id": booked, "target_id": TARGET, "state": "booked", "result": None}
         await handover.reconcile({**MOVE, "ci_handovers_out": [listed]}, Area())

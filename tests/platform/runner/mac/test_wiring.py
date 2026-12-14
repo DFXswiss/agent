@@ -331,6 +331,8 @@ def test_assigned_macs_are_metered_as_vm_kind_mac(world: MacWorld) -> None:
     assert by_kind[0].triggered_by == (None,)
     assert set(by_kind[1].sessions) == {SESSION, other}
     assert by_kind[1].triggered_by == (ACTOR, ACTOR)
+    # the box's real hardware as the operator entered it: the hub computes the Mac's cost from it (owner, 2026-12-14)
+    assert {vm.capacity for vm in found} == {(10, 32 * 1024, 1024)}
     assert billing_vms.VMS in list(meter.sources())
 
 

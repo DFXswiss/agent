@@ -1015,6 +1015,7 @@ def test_every_one_of_the_twelve_sizes_is_taken_by_the_area(cpus: int) -> None:
     assert cpus_in({"cpus": cpus}) == cpus
     assert spec_of(check(cpus=cpus)).cpus == cpus
     assert memory_mib(cpus) == vm_size.catalogue()[cpus][1]  # the catalogue's RAM, never a number of the CI
+    assert memory_mib(cpus, vm_size.M5) == vm_size.catalogue(vm_size.M5)[cpus][1]  # on an M5 device: its class's RAM
 
 
 @pytest.mark.parametrize(("name", "cpus"), [("standard", 4), ("large", 8), ("xlarge", 12)])

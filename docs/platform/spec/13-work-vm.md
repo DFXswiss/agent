@@ -65,7 +65,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
 
 - Sizes (rule E-83, ADR-1085, `agent_runner.vm_size`, the catalogue `contracts/vm/packages.json`): a VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 <= N <= 12, so exactly 12 sizes, 1 CPU / 2048 MiB / 15 GiB up to 12 CPU / 24576 MiB / 180 GiB.
   The number of cores N is the only size input; RAM is `2048 * N` MiB and the disk `15 * N` GiB, never chosen on its own.
-  These are the figures of the device class `M6`, sold to every organization; on a device of the class `M5` (an operator's own workspace device, never sold and never charged) every VM gets `6144 * N` MiB RAM and `24 * N` GiB disk for the same N (`classes` of the catalogue, owner decision of 2026-12-14).
+  These are the figures of the device class `M6`, sold to every organization; a device of the class `M5` (an operator's own workspace device, never sold and never charged) gives every VM the RAM and disk per core of its class for the same N - for the time being the ratio of `M6` (`interim` in the `classes` of the catalogue, owner decision of 2026-12-14).
   The class is the device's, as the hub names it (05-runner.md §1.3, `VM_POOL_CPUS`); a request names only cores, and a declaration (§2.1) keeps the package's figures on every device.
   The size names `standard`, `large` and `xlarge` are no input any more; stored rows and events keep them, readers still show them.
   Every invalid or missing size is `vm_size_invalid`, whose message starts with the fixed sentence of `vm_size.SENTENCE` and ends with one reason (`cores missing`, `cores out of range: <v>`, `RAM <v> is not twice the cores`, `size names are gone: <name>`).

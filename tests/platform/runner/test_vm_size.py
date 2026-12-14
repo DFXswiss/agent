@@ -27,13 +27,47 @@ def test_the_catalogue_has_the_twelve_sizes() -> None:
 
 
 def test_the_copy_is_the_one_catalogue_of_the_contracts() -> None:
-    """ADR-1085 D14: `contracts/vm/packages.json` is the one catalogue; the runner keeps a copy this test compares."""
+    """ADR-1085 D14: `contracts/vm/packages.json` is the one catalogue, per device class; the runner keeps a copy this
+    test compares (the runner reads no contract at run time)."""
     found = json.loads((ROOT / "contracts" / "vm" / "packages.json").read_text(encoding="utf-8"))
     assert (found["cores_min"], found["cores_max"]) == (vm_size.MIN_CPUS, vm_size.MAX_CPUS)
-    assert (found["memory_mib_per_core"], found["disk_gib_per_core"]) == (vm_size.MIB_PER_CPU, vm_size.GIB_PER_CPU)
     assert (found["error_code"], found["message"]) == (vm_size.CODE, vm_size.SENTENCE)
-    packages = {entry["cpus"]: (entry["cpus"], entry["memory_mib"], entry["disk_gib"]) for entry in found["packages"]}
-    assert packages == dict(vm_size.CATALOGUE)
+    classes = {
+        name: (entry["memory_mib_per_core"], entry["disk_gib_per_core"], entry["sold"], entry.get("interim", False))
+        for name, entry in found["classes"].items()
+    }
+    copy = {
+        name: (c.memory_mib_per_core, c.disk_gib_per_core, c.sold, c.interim) for name, c in vm_size.CLASSES.items()
+    }
+    assert classes == copy
+
+
+def test_the_classes_of_the_devices() -> None:
+    """M6 is sold, 2 GiB and 15 GiB per core; M5 is an operator's own device, never sold, for the time being with the
+    ratio of M6 (`interim`). Without a class every value is the one of M6; an unknown class is refused."""
+    assert vm_size.catalogue(vm_size.M6) == vm_size.CATALOGUE
+    assert dict(vm_size.catalogue(vm_size.M5)) == dict(vm_size.CATALOGUE)  # the interim ratio of M6
+    assert (vm_size.CLASSES[vm_size.M6].sold, vm_size.CLASSES[vm_size.M5].sold) == (True, False)
+    assert (vm_size.CLASSES[vm_size.M6].interim, vm_size.CLASSES[vm_size.M5].interim) == (False, True)
+    assert [vm_size.vm_class(value) for value in (None, "M6", "M5")] == ["M6", "M6", "M5"]
+    for value in ("M4", "m5", "", 5, True):
+        with pytest.raises(ValueError, match="vm_class"):
+            vm_size.vm_class(value)
+    # a declaration keeps the package's figures on every device (the public rule): RAM twice the cores
+    assert vm_size.memory_of(4, 8192) == 8192
+    with pytest.raises(VmSizeInvalid):
+        vm_size.memory_of(4, 24576)
+
+
+def test_a_class_of_its_own_ratio_sizes_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once a class has a ratio of its own (here the 6 GiB and 24 GiB verified for the operator's M5 devices), every
+    size of it follows that ratio; the declarations keep the package's figures."""
+    monkeypatch.setattr(vm_size, "CLASSES", {**vm_size.CLASSES, "M5": vm_size.VmClass("M5", 6144, 24, sold=False)})
+    assert dict(vm_size.catalogue(vm_size.M5)) == {n: (n, 6144 * n, 24 * n) for n in range(1, 13)}
+    assert [vm_size.memory_mib(4, c) for c in (vm_size.M6, vm_size.M5)] == [8192, 24576]
+    assert [vm_size.disk_gib(4, c) for c in (vm_size.M6, vm_size.M5)] == [60, 96]
+    with pytest.raises(VmSizeInvalid):
+        vm_size.memory_of(4, vm_size.memory_mib(4, vm_size.M5))
 
 
 @pytest.mark.parametrize("cpus", range(1, 13))
@@ -89,6 +123,15 @@ def test_ram_must_be_twice_the_cores() -> None:
         assert caught.value.reason == f"RAM {mib}MiB is not twice the cores"
     with pytest.raises(VmSizeInvalid, match=r"RAM 8GiB is not twice the cores\.$"):
         vm_size.memory_of(8, 8192, "8GiB")
+
+
+def test_the_disk_must_be_15_gib_per_core() -> None:
+    assert [vm_size.disk_of(n, 15 * n) for n in range(1, 13)] == [15 * n for n in range(1, 13)]
+    for cores, gib in ((1, 20), (4, 50), (8, 100), (12, 200), (4, 0)):
+        with pytest.raises(VmSizeInvalid) as caught:
+            vm_size.disk_of(cores, gib)
+        assert caught.value.code == "vm_size_invalid"
+        assert caught.value.reason == f"disk {gib}GiB is not 15 GiB per core"
 
 
 def test_derived_values() -> None:

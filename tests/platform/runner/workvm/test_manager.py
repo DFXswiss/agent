@@ -2739,6 +2739,26 @@ def test_whether_a_vm_would_start_looks_at_the_offer_and_the_free_slots(world: W
     assert world.run(body) == [True, False, False]
 
 
+def test_a_work_vm_whose_disk_the_device_cannot_promise_does_not_start(world: World) -> None:
+    """ADR-1085 D3: the disks of every VM of the device stay within its volume less the host reserve
+    (`Deps.disk_room_gib`): a work VM of 4 cores needs 60 GiB of that room, with or without a quota of its own."""
+    room: list[int | None] = [59]
+
+    async def disk_room() -> int | None:
+        return room[0]
+
+    async def body(vms: WorkVms) -> list[bool]:
+        vms.deps.disk_room_gib = disk_room
+        found = [await vms.can_start(4)]
+        room[0] = vm_size.disk_gib(4)
+        found.append(await vms.can_start(4))
+        room[0] = None  # the volume's size is unknown: no bound
+        found.append(await vms.can_start(4))
+        return found
+
+    assert world.run(body) == [False, True, True]
+
+
 def test_a_work_vm_whose_slot_home_is_gone_counts_as_deleted(world: World) -> None:
     """The volume hung elsewhere after the restart: the real slot command finds no home and no instance, so the
     reconciliation deletes the VMs left over without an error and the sweep has nothing to do again."""
@@ -2775,10 +2795,13 @@ def test_no_work_vm_is_offered_while_the_volume_is_missing(world: World) -> None
 # -- login VMs (KOR-73, ADR-100 section 3) ------------------------------------------------------------------------
 
 
-def test_login_vms_need_no_session_count_for_no_limit_are_not_billed_and_go_with_the_login(world: World) -> None:
+def test_login_vms_need_no_session_count_for_no_limit_are_borne_by_the_device_and_go_with_the_login(
+    world: World,
+) -> None:
     from agent_runner.workvm import billing_vms  # noqa: PLC0415
 
-    # no number of VMs per organization or owner any more (ADR-075 addendum 2): the login VMs are only not billed
+    # no number of VMs per organization or owner any more (ADR-075 addendum 2): no session bears a login VM, the
+    # device does (`bearer_kind` `device`, recorded towards a hub that takes such items; owner rule of 2026-12-14)
     world.settings = manager_module.Settings(**{**world.settings.__dict__, "slots": 3})
 
     async def body(vms: WorkVms) -> tuple[Any, Any, list[Any], Any]:
@@ -2798,7 +2821,9 @@ def test_login_vms_need_no_session_count_for_no_limit_are_not_billed_and_go_with
         None,
     )
     assert second.slot != first.slot
-    assert [vm.vm_id for vm in billed] == [task_vm["workvm_id"]]
+    assert [vm.vm_id for vm in billed if vm.sessions] == [task_vm["workvm_id"]]
+    logins = sorted((vm.vm_id, vm.sessions, vm.bearer_kind) for vm in billed if not vm.sessions)
+    assert logins == sorted([(first.id, (), "device"), (second.id, (), "device")])
     states = {row["id"]: row["state"] for row in rows(world)}
     assert (states[first.id], states[second.id]) == ("deleted", "running")
 

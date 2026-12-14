@@ -172,6 +172,56 @@ def test_towards_a_hub_of_reservations_every_device_meters_with_the_capacity(rig
     run(rig, body)
 
 
+def test_towards_a_hub_of_bearers_every_consumed_capacity_is_recorded_with_its_bearer_and_class(rig: Rig) -> None:
+    """Owner rule of 2026-12-14: whenever capacity is consumed it is recorded - towards a hub of `billing.api >= 4`
+    every item names its bearer and the device's class, a workgroup VM no session holds is borne by its workgroup, and
+    a VM of the device's own work (a login VM) by the device; a Mac names no class. An older hub gets neither."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        first = await pk.add_session(1, state="working")
+        vm = (await pk.vm()).id
+        ((wg_id, org_id),) = await env.rows("SELECT wg_id::text, org_id::text FROM runner.vm WHERE id = %s", vm)
+        session_env = pk.kit.session_env
+        service = SimpleNamespace(env=session_env)
+        times = iter([1_700_000_000.0, 1_700_000_004.0, 1_700_000_010.0, 1_700_000_012.0])
+        session_env.wall = lambda: next(times)
+        session_env.device_kind = "org"
+        session_env.desired = {"billing": {"api": 4, "active": False, "orgs": {}}}
+        context = SimpleNamespace(config=SimpleNamespace(vm_class="M5"))
+        assert await meter.tick(context, service) == 0  # first sight
+        assert await meter.tick(context, service) == 1
+        await pk.set_state(first, "suspended")  # nobody holds the VM now: its workgroup bears it
+        assert await meter.tick(context, service) == 1
+        session_env.desired = {"billing": {"api": 3, "active": False, "orgs": {}}}
+        assert await meter.tick(context, service) == 0  # an older hub: a VM no session holds is not recorded
+        held, idle = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-2:]
+        assert (held["session_id"], held["bearer_kind"], held["vm_class"]) == (first, "session", "M5")
+        assert "session_id" not in idle
+        assert (idle["bearer_kind"], idle["wg_id"], idle["org_id"], idle["vm_class"]) == (
+            "workgroup",
+            wg_id,
+            org_id,
+            "M5",
+        )
+        assert (idle["vm_id"], idle["runtime_ms"]) == (vm, 6000)
+
+    run(rig, body)
+
+
+def test_the_items_of_a_vm_no_session_bears() -> None:
+    fields = meter._Fields(triggered=False, capacity=True, vm_class="M6")
+    login = meter.MeteredVm("wvm-1", "work", None, (), capacity=(4, 8192, 60), bearer_kind="device")
+    [item] = meter._items(login, T0, T0 + timedelta(seconds=2), fields)
+    assert (item["bearer_kind"], item["vm_class"], item["runtime_ms"], item["cpus"]) == ("device", "M6", 2000, 4)
+    assert "session_id" not in item
+    assert meter._items(login, T0, T0 + timedelta(seconds=2), meter._Fields(False, True, None)) == []  # older hub
+    mac = meter.MeteredVm("mac-1", "mac", "mac", ("s",), capacity=(10, 32768, 1024))
+    [item] = meter._items(mac, T0, T0 + timedelta(seconds=1), fields)
+    assert "vm_class" not in item  # a Mac is no VM of the device
+    assert (item["bearer_kind"], item["size"], item["cpus"], item["memory_mib"]) == ("session", "mac", 10, 32768)
+
+
 def test_a_vm_without_capacity_names_none() -> None:
     assert meter._capacity(meter.MeteredVm("mac-1", "mac", "mac", ("s",))) == {}
     with_disk = meter.MeteredVm("wvm-1", "work", "large", ("s",), capacity=(8, 16384, 100))

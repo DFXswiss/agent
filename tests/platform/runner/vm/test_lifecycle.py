@@ -15,9 +15,10 @@ from typing import Any
 import pytest
 
 from agent_runner import admission as admission_module
+from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
-from agent_runner.vm import lifecycle, records
+from agent_runner.vm import capacity, lifecycle, records
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
@@ -392,6 +393,57 @@ def test_a_lasting_refusal_refuses_the_start_once_with_its_reason(harness: Harne
     placement = [fields for name, fields in harness.logs if name == "vm.placement"][-1]
     assert (placement["reason"], placement["code"], placement["detail"]) == ("refused", "capacity_exhausted", "disk")
     assert {r["id"]: r["golden_version"] for r in harness.vms() if r["state"] == "stopped"}[first.id] == GOLDEN
+
+
+def test_a_new_vm_whose_disk_the_device_cannot_promise_is_refused(harness: Harness) -> None:
+    """ADR-1085 D3: the disks of every VM that is not deleted - a stopped one keeps its disk - never add up to more than
+    the VM volume less `HOST_DISK_RESERVE_GIB`. A clone that would pass it is refused `disk` with its numbers; with the
+    room for it the same start goes through."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    stop_vm_of(harness)  # a stopped VM of another workgroup: no RAM, but its disk
+    disk = vm_size.disk_gib(SETTINGS.cpus)
+
+    async def body(manager: VmManager) -> Any:
+        short_disk(manager, 0)  # the free host disk is no matter here: `sleep` records the waits
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 2 * disk - 1
+        with pytest.raises(RunnerError) as caught:
+            await manager.ensure_vm(ORG, WG_B)
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + 2 * disk
+        row = await manager.ensure_vm(ORG, WG_B)
+        return caught.value, row, await records.disk_promised(manager.env.db), manager.pool.disk_reserved
+
+    error, row, promised, reserved = harness.run(body)
+    assert (error.code, error.name) == ("capacity_exhausted", "disk")
+    refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
+    assert {"wg_id": WG_B, "reason": "disk", "disk_room_gib": disk - 1, "need_gib": disk} in refused
+    assert row.state == "running"
+    assert (promised, reserved) == (2 * disk, 0)  # the rows hold the disks; nothing stays reserved
+
+
+def test_a_workgroup_vm_from_before_the_packages_counts_with_its_former_disk(harness: Harness) -> None:
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    stop_vm_of(harness)
+    harness.sql("UPDATE runner.vm SET disk_gib = NULL")  # a row written before the column
+
+    async def body(manager: VmManager) -> int:
+        return await records.disk_promised(manager.env.db)
+
+    assert harness.run(body) == capacity.LEGACY_VM_DISK_GIB
+
+
+def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
+    """A warm VM's disk is promised like any other: the refill starts no clone the disk room cannot hold."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=2)
+
+    async def body(manager: VmManager) -> tuple[int, int]:
+        manager.env.disk_total_gib = lambda: capacity.HOST_DISK_RESERVE_GIB + manager.env.settings.disk_gib
+        added = await manager.refill()
+        return added, len(await records.live(manager.env.db, "pool"))
+
+    assert harness.run(body) == (1, 1)
 
 
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:

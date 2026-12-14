@@ -44,6 +44,7 @@ def test_format_time_and_settings_from_config() -> None:
         vm_pool_cpus, vm_pool_memory_mib, vm_disk_gib, memory_reserve_mib, vm_idle_seconds = 2, 4096, 30, 1024, 60
         pool_size = POOL_SIZE  # `Config.pool_size`: fixed, no setting (ADR-009 addendum)
         guest_operator_root = True  # ADR-465 addendum
+        vm_class = "M6"  # the device's class (`vm.device_class`)
 
     settings = VmSettings.from_config(Config())  # type: ignore[arg-type]
     assert settings == VmSettings(

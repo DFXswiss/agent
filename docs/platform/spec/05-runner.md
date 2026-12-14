@@ -233,7 +233,7 @@ CPU and disk.
 - Name: `VM_POOL_CPUS`
   - Default: 4
   - Notes: the cores of the session-VM warm pool and of the golden image, 1-12, with the RAM and disk per core of the device's class (the sizes in cores, `agent_runner.vm_size`).
-    The class is no setting: the hub keeps it per device and names it in the device state (`vm_class`: `M6` 2 GiB RAM and 15 GiB disk per core, `M5` 6 GiB and 24 GiB; absent from an older hub, which means `M6`).
+    The class is no setting: the hub keeps it per device and names it in the device state (`vm_class`: `M6` 2 GiB RAM and 15 GiB disk per core, `M5` for the time being the ratio of `M6`, `interim` in the catalogue; absent from an older hub, which means `M6`).
     The runner keeps the named class in the file `vm_class` of its home, reads it at the start (`Config.vm_class`, `vm.device_class`) and sizes every VM it creates with it; when the hub names another class, the task `vm-class` writes it and the daemon restarts itself (`runner.vm_class changed`, self-restart reason `vm_class`, bounded like every self-restart).
     VMs that exist keep their size; the warm pools replace their VMs of the other class.
     The size of a new workgroup VM is the hub's `vm_cpus` of its placement (the workgroup's `session_vm_cpus`, §3.3.2); a placement of another size than the pool's clones a fresh VM.
@@ -1160,7 +1160,7 @@ Every VM counts: workgroup VMs in the pool, assigning, running, stopping or stop
 Clones and pool VMs in flight count until their row exists.
 The VM volume is the one of `$LIMA_HOME`, measured as its APFS container, which the volume of the work VM slot homes shares.
 The reserve covers what the host keeps on that volume: macOS (about 20 GB), the golden and work VM images (about 4 GiB each really used), the store, logs, context checkpoints and a macOS update.
-With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB for 36 cores of 24 GiB (864 GiB).
+With it the smallest sold device, a Mac mini M6 with a 256 GB SSD (228 GiB), keeps 188 GiB, so its 12 packages of 15 GiB (180 GiB) always fit; an M5 Mac Studio with 1 TB (931 GiB) keeps 891 GiB, enough for 36 cores even at the 24 GiB per core verified for that class (864 GiB; for the time being M5 has the ratio of M6).
 A clone that does not fit is refused `capacity_exhausted` with the reason `disk` (`vm.slot_refused ... disk_room_gib= need_gib=`), the warm pool fills only what the room holds, and a work VM waits (`disk`, §3.8).
 A session needing a
 new VM goes through the device admission (§3.8), which checks no CPU for it: the disk first, then the room - when only idle work VMs hold
