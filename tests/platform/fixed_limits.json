@@ -2087,15 +2087,6 @@
    "LIST_MAX": "page",
    "LIVE_MAX": "open",
    "LOG_MAX": "time"
-  },
-  "src/agent_hub/pulls/core_repos.py": {
-   "MAX_FILE_BYTES": "size",
-   "MAX_SUITE_CHARS": "size"
-  },
-  "src/agent_hub/pulls/github_app.py": {
-   "MAX_BODY_BYTES": "size",
-   "MAX_TOKEN_CHARS": "size",
-   "MAX_WAIT_SECONDS": "time"
   }
  },
  "slices": {
