@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 import shutil
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -28,7 +29,7 @@ from psycopg import sql
 from agent_hub.capacity import marks
 from agent_hub.db import migrate
 from agent_hub.db.migrate import load_migrations, run_migrate
-from agent_hub.sessions import failover, prompts
+from agent_hub.sessions import controls, failover, prompts
 from agent_hub.tasks import completion
 from tests.platform.hub.conftest import HubDatabase
 
@@ -337,6 +338,156 @@ def test_the_checks_around_the_routing_read_through_the_index(volume: HubDatabas
         "queue_flag": (False,),
     }
     assert answer == expected[name]
+
+
+ASKED = 30
+"""The sessions `GET /v1/device/state` asks `pending_interrupts` for: the last main session of the first `ASKED` tasks,
+in a new turn (`working`)."""
+CONTROLS = 4_000
+"""`session.control` rows of the other main sessions (interrupts and stops), which a read of one session never needs."""
+RUN = 7 + 2 * TURNS
+"""The `seq` of the asked sessions' new `working` transition: their run begins there."""
+
+
+CASES: dict[int, list[tuple[str, int]]] = {
+    0: [],
+    1: [("interrupt", -1)],
+    2: [("interrupt", 2), ("interrupt", 7), ("interrupt", 4)],
+    3: [("stop", 1), ("interrupt", 3)],
+    4: [("interrupt", 0)],
+}
+"""The control rows of an asked session by its task number modulo 5, as (action, minutes after its run began): none,
+an interrupt of an earlier turn only, three interrupts of this turn written out of time order (the newest counts), a
+stop and an interrupt of this turn, an interrupt at the very start of the turn."""
+
+
+@pytest.fixture
+def interrupted(volume: HubDatabase) -> tuple[list[str], dict[str, datetime]]:
+    """The asked sessions in a new turn with the control rows of `CASES`, one more asked session that waits for input
+    (`idle`) with an interrupt of its last turn, and `CONTROLS` rows of the other sessions. The asked IDs and what
+    `pending_interrupts` answers."""
+    asked = [session_id(task, MAINS) for task in range(1, ASKED + 1)]
+    waiting = session_id(ASKED + 1, MAINS)
+    rows: list[tuple[str, str, str, int]] = []  # session, task, action of the detail, minutes after the run began
+    for task in range(1, ASKED + 1):
+        rows.extend((session_id(task, MAINS), task_id(task), action, at) for action, at in CASES[task % 5])
+    rows.append((waiting, task_id(ASKED + 1), "interrupt", -1))
+    with volume.admin() as admin:
+        admin.execute("SET session_replication_role = replica")
+        admin.execute(
+            "UPDATE hub.session SET state = 'working' WHERE id = ANY(%s::uuid[])", ([UUID(item) for item in asked],)
+        )
+        admin.execute(
+            "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+            f" SELECT s.id, {RUN}, 'working', s.created_at + {RUN} * interval '5 minutes',"
+            f" s.created_at + {RUN} * interval '5 minutes' FROM hub.session s WHERE s.id = ANY(%s::uuid[])",
+            ([UUID(item) for item in asked],),
+        )
+        last = admin.execute("SELECT max(seq) FROM hub.audit").fetchone()
+        assert last is not None
+        admin.execute(
+            "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, detail,"
+            " prev_hash, hash)"
+            " SELECT %s::bigint + g, date_trunc('milliseconds', now() - interval '1 day' + g * interval '1 second'),"
+            " 'user', 'session.control', 'ok', %s, p.task_id, p.id,"
+            " jsonb_build_object('action', CASE WHEN g %% 2 = 0 THEN 'interrupt' ELSE 'stop' END),"
+            " md5((%s::bigint + g - 1)::text) || md5((-(%s::bigint + g - 1))::text),"
+            " md5((%s::bigint + g)::text) || md5((-(%s::bigint + g))::text)"
+            " FROM generate_series(1, %s) g JOIN hub.session p ON p.id = ('0194b000-0000-7000-8000-'"
+            " || lpad(to_hex((g %% %s + 1) * 100 + g %% %s + 1), 12, '0'))::uuid",
+            (last[0], ORG, *[last[0]] * 4, CONTROLS, TASKS, MAINS - 1),
+        )
+        base = last[0] + CONTROLS
+        starts: dict[str, datetime] = {
+            str(row[0]): row[1]
+            for row in admin.execute(
+                "SELECT s.id, s.created_at + %s * interval '5 minutes' FROM hub.session s WHERE s.id = ANY(%s::uuid[])",
+                (RUN, [UUID(item) for item in [*asked, waiting]]),
+            ).fetchall()
+        }
+        for number, (session, owner_task, action, minutes) in enumerate(rows, start=1):
+            seq = base + number
+            admin.execute(
+                "INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, task_id, session_id, detail,"
+                " prev_hash, hash) VALUES (%s, %s, 'user', 'session.control', 'ok', %s, %s, %s,"
+                " jsonb_build_object('action', %s::text),"
+                " md5((%s - 1)::text) || md5((-(%s - 1))::text), md5(%s::text) || md5((-%s)::text))",
+                (seq, starts[session] + timedelta(minutes=minutes), ORG, owner_task, session, action, *[seq] * 4),
+            )
+        for table in ("hub.audit", "hub.session", "hub.session_transition"):
+            admin.execute(f"VACUUM ANALYZE {table}")
+    answers: dict[str, datetime] = {}
+    for session, _task, action, minutes in rows:
+        if session != waiting and action == "interrupt" and minutes >= 0:
+            at = starts[session] + timedelta(minutes=minutes)
+            answers[session] = max(at, answers.get(session, at))
+    return [*asked, waiting], answers
+
+
+BEFORE_INTERRUPTS = (
+    "SELECT s.id, max(a.at) FROM hub.session s JOIN hub.audit a ON a.session_id = s.id"
+    " AND a.action = 'session.control' AND a.detail->>'action' = 'interrupt'"
+    " WHERE s.id = ANY(%s::uuid[]) AND s.state = ANY(%s)"
+    " AND a.at >= (SELECT t.received_at FROM hub.session_transition t"
+    " WHERE t.session_id = s.id AND t.seq > COALESCE((SELECT max(o.seq) FROM hub.session_transition o"
+    " WHERE o.session_id = s.id AND o.state <> ALL(%s)), 0) ORDER BY t.seq LIMIT 1)"
+    " GROUP BY s.id"
+)
+"""The statement of `pending_interrupts` before this repair: a join of the sessions with hub.audit."""
+JOINS = ["chosen", "no nested loop"]
+"""The join the planner takes: the one it chooses at this volume, or any other (nested loops disabled), which it
+chooses with other statistics - at the reviewer's volume (2 million audit rows, 400 control rows) the generic plan of
+`BEFORE_INTERRUPTS` read every `session.control` row and joined them."""
+
+
+def _audit_buffers(plan: dict[str, Any]) -> int:
+    """The buffers of a plan's reads of hub.audit alone: all of the plan's buffers less those of its scans of
+    hub.session and hub.session_transition (a sub-plan's buffers are counted again in the node that evaluates it)."""
+    total = int(plan["Shared Hit Blocks"]) + int(plan["Shared Read Blocks"])
+    return total - _reads(plan, "session")[2] - _reads(plan, "session_transition")[2]
+
+
+@pytest.mark.parametrize("join", JOINS)
+@pytest.mark.parametrize("mode", MODES)
+def test_the_interrupts_are_read_per_session_through_the_index(
+    interrupted: tuple[list[str], dict[str, datetime]], volume: HubDatabase, mode: str, join: str
+) -> None:
+    """`controls.INTERRUPTS_SQL` (`GET /v1/device/state`, `session show`): for each asked `working` session one probe
+    of `audit_session_action` that reads only that session's control rows, whatever plan and join the planner takes -
+    the sub-select per session can only run once per session -, and the probes of its transitions for the start of its
+    run; the answer is that of the join before, the newest interrupt of the current run of each `working` session."""
+    asked, answers = interrupted
+    interruptible = list(controls.INTERRUPTIBLE)
+    ids = sorted(asked)
+    with volume.connect(volume.writer_role) as writer:
+        writer.execute(f"SET enable_nestloop = {'off' if join == JOINS[1] else 'on'}")
+        plan = _plan(writer, controls.INTERRUPTS_SQL, (interruptible, ids, interruptible), mode)
+        audit, removed, _buffers = _reads(plan, "audit")
+        assert {index for _kind, index in audit} == {"audit_session_action"}, plan
+        scans = [node for node in _nodes(plan) if node.get("Relation Name") == "audit"]
+        assert [int(node["Actual Loops"]) for node in scans] == [ASKED], plan  # one probe per `working` session
+        assert removed <= ASKED, plan  # a stop of the session, nothing of other sessions
+        assert _audit_buffers(plan) <= BUFFERS_PER_SESSION * ASKED, plan
+        assert _reads(plan, "session_transition")[2] <= 2 * BUFFERS_PER_SESSION * ASKED, plan
+        found = controls.pending_interrupts(writer, asked)
+        before = writer.execute(BEFORE_INTERRUPTS, (ids, interruptible, interruptible)).fetchall()
+    assert found == answers
+    assert len(found) == ASKED * 3 // 5
+    assert found == {str(row[0]): row[1] for row in before}
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_join_before_read_every_control_row(
+    interrupted: tuple[list[str], dict[str, datetime]], volume: HubDatabase, mode: str
+) -> None:
+    """The measure of the test above: the statement before this repair, joined otherwise than by a nested loop, read
+    the `session.control` rows of every session of the hub to keep those of the asked sessions."""
+    asked, _answers = interrupted
+    interruptible = list(controls.INTERRUPTIBLE)
+    with volume.connect(volume.writer_role) as writer:
+        writer.execute("SET enable_nestloop = off")
+        plan = _plan(writer, BEFORE_INTERRUPTS, (sorted(asked), interruptible, interruptible), mode)
+    assert _audit_buffers(plan) > CONTROLS // 2, plan
 
 
 def test_the_outcomes_of_pull_requests_are_read_through_their_index(volume: HubDatabase) -> None:
