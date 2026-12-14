@@ -1946,10 +1946,7 @@
    "TASKS_MAX": "page"
   },
   "src/agent_hub/costs/value.py": {
-   "MODELS_MAX": "page",
-   "PEOPLE_MAX": "page",
-   "SUBSCRIPTIONS_MAX": "page",
-   "TASKS_MAX": "page"
+   "SUBSCRIPTIONS_MAX": "page"
   },
   "src/agent_hub/costs/routes.py": {
    "ASSIGNMENTS_MAX": "answer",
