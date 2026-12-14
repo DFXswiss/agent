@@ -778,9 +778,10 @@ The trigger `task_rank_assign` (BEFORE INSERT) gives every task inserted without
 value of the sequence, whoever inserts it and whatever the feature switch says; it takes no lock and reads no other
 task.
 A move never takes a rank of that form and stays below the next one (`agent_hub.boards.rank`).
-The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction, the
-UPDATE rewrites every task row once (about 9 s for 100 000 tasks), SET NOT NULL and the unique constraint read them
-again.
+The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction (no
+read or write of a task until its commit), the one UPDATE writes a new version of every task row, then SET NOT NULL
+scans the table and the unique constraint and the two indexes are built - measured 23.2 s for 200 000 tasks on 4
+CPUs, linear in the number of tasks.
 The history triggers `board_history`, `board_column_history`,
 `board_column_status_history` and `task_history_rank` (watching `rank` of `task`, created after the migration filled
 the column, so the migration writes no history row) keep every overwritten value (§2.10).

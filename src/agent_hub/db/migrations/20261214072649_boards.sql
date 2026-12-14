@@ -19,8 +19,10 @@
 -- deferrable and checked at the end of every statement, so a move that spreads the ranks of neighbours
 -- (`agent_hub.boards.ranks`) defers it to its commit.
 --
--- Cost: the ADD COLUMN takes the ACCESS EXCLUSIVE lock of `hub.task` for the rest of this migration's transaction, the
--- UPDATE rewrites every task row once (about 9 s for 100 000 tasks), SET NOT NULL and the unique constraint scan it.
+-- Cost: the ADD COLUMN takes the ACCESS EXCLUSIVE lock of `hub.task` for the rest of this migration's transaction (no
+-- read or write of a task until its commit), the one UPDATE writes a new version of every task row, then SET NOT NULL
+-- scans the table and the unique constraint and the two indexes are built - measured 23.2 s for 200 000 tasks on 4
+-- CPUs, linear in the number of tasks.
 --
 -- `board` is a configured board of a topic: its mode (`scrum` or `kanban`), its swimlane (`none`, `assignee`, `epic`,
 -- `urgency`), its place among the boards of the topic and its version. `board_column` is a column of a board with its
