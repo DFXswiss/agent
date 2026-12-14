@@ -5,7 +5,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
 
 - [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-73](../KONZEPT.md#e-73), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no
-- Summary: while the net free figure of the subscriptions an organization's sessions may use is below the threshold of a task's urgency (`low` 10 %, `normal` 6 %, `high` 3 %, `urgent` never), the hub holds that task's main session on the organization's subscriptions with a wait of its access order, and releases it by itself once the figure is back at the threshold.
+- Summary: while the net free figure of the subscriptions an organization's sessions may use is below the threshold of a task's urgency (`low` 10 %, `normal` 6 %, `high` 3 %, `urgent` never), the hub holds that task's main session on the organization's subscriptions with a wait of its access order, and releases it by itself once the figure is back at the threshold, after 15 minutes at least.
   The figure is the one of "My subscriptions", computed for the organization in the same module; the device carries out an ordinary wait and decides nothing.
   The rule is behind the feature switch `urgency_quota_pause`.
 
@@ -130,7 +130,7 @@ Amends [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) §
    By the owner's decision that existing notification of the attention record stays, and the rule has no notification of its own.
 2. **Task page**: `GET /v1/tasks/{task}` names the open hold of a live session of the task (`urgency_hold`: the session, the task's current urgency and its threshold, the variant, since when, and the organization's figure now in that variant `{free_percent, measured_at}`, null without one).
    The urgency and the threshold are those that decide the release (§3 points 2 and 4), also after the urgency was lowered or raised during the hold; the ones the session was held at stay in the row and the audit only, and a task that is `urgent` now names no hold (the next decision ends it).
-   The page shows one line beside the line of a model switch: paused by its urgency, the figure now, the threshold of the current urgency, and that it continues by itself once the figure is at that threshold or above, at once with a higher urgency whose threshold the figure reaches, and always with `urgent`.
+   The page shows one line beside the line of a model switch: paused by its urgency, the figure now, the threshold of the current urgency, and that it continues by itself once the figure is at that threshold or above and the pause has lasted at least 15 minutes, at once with a higher urgency whose threshold the figure reaches, and always with `urgent`.
    The page reads the task again when the task or its main session changes state, when the task's urgency changes (the live `task` frame of `PUT /v1/tasks/{task}/fields`) and when its attention record changes.
    The record changes with the derivation that every hold that begins or ends runs (§6 point 4, also when the session's wait stays as it is), so the line follows a raise that leaves the hold standing and a release of a session held while idle.
    The line never says that the figure is below the threshold: a hold stands for its minimum time also at the threshold or above.

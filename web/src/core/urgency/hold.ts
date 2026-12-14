@@ -1,7 +1,7 @@
 // The pause of a task by its urgency (ADR-1148): while the net free figure of the subscriptions an organization's
 // sessions may use is below the threshold of a task's urgency (`low`, `normal`, `high`; `urgent` never), the hub holds
-// the task's main session and releases it by itself once the figure is back at the threshold. The hub names it, only
-// while the feature `urgency_quota_pause` is on (`core/work/features.ts`):
+// the task's main session and releases it by itself once the figure is back at the threshold and the hold has lasted
+// at least 15 minutes. The hub names it, only while the feature `urgency_quota_pause` is on (`core/work/features.ts`):
 //
 // - with the task (`urgency_hold` of `GET /v1/tasks/{task}`, kept as received by `loadTask`, slice `tasks`): the
 //   session, the urgency, the threshold, the variant of the figure, since when, and the figure now with the time of its
