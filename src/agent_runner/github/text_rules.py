@@ -818,8 +818,19 @@ def _section_missing(name: str, rule: Rule, *, empty: bool) -> Broken:
     )
 
 
-def _docs_only(rule: Rule, *, markdown_only: bool) -> Broken:
-    if markdown_only:
+MANY_FILES = 500
+"""The guard's ceiling of a file list it trusts (`agent_cli.readme_only.MAX_FILES`): a pull request with this many
+changed files or more is not Markdown-only (CONTRIBUTING.md "Pull request text")."""
+
+
+def _docs_only(rule: Rule, *, markdown_only: bool, many: bool = False) -> Broken:
+    if many:
+        text = (
+            f"The production impact says `none - docs only`, but this pull request changes {MANY_FILES} or more files,"
+            f" and {rule.source} counts such a pull request as not Markdown-only whatever its files are: it shows both"
+            " sections; state its real production impact."
+        )
+    elif markdown_only:
         text = (
             f"This pull request changes only Markdown files, and {rule.source} asks it to show the line"
             " `Production impact: none - docs only`; write that line after the summary."
@@ -832,10 +843,12 @@ def _docs_only(rule: Rule, *, markdown_only: bool) -> Broken:
     return Broken("docs_only_impact", text)
 
 
-def required(body: str, rule: Rule, *, markdown_only: bool) -> list[Broken]:
+def required(body: str, rule: Rule, *, markdown_only: bool, many: bool = False) -> list[Broken]:
     """The broken required parts of a pull request text's sections (module docstring, "Required parts"): a pull
     request that changes more than Markdown files shows both sections, each with text, and no `none - docs only`
-    impact; a Markdown-only one shows `Production impact: none - docs only` (and may show `Depends on`)."""
+    impact; a Markdown-only one shows `Production impact: none - docs only` (and may show `Depends on`). `many`: the
+    pull request changes `MANY_FILES` or more files, so it is not Markdown-only (its own refusal of the docs-only
+    impact)."""
     if not rule.sections:
         return []
     shown = visible(body, hidden=_HIDDEN)
@@ -851,11 +864,13 @@ def required(body: str, rule: Rule, *, markdown_only: bool) -> list[Broken]:
         if name not in texts or not texts[name]:
             found.append(_section_missing(name, rule, empty=name in texts))
     if docs:
-        found.append(_docs_only(rule, markdown_only=False))
+        found.append(_docs_only(rule, markdown_only=False, many=many))
     return found
 
 
-def pull_request(title: str, body: str, rule: Rule, *, markdown_only: bool, release: bool) -> list[Broken]:
+def pull_request(
+    title: str, body: str, rule: Rule, *, markdown_only: bool, release: bool, many: bool = False
+) -> list[Broken]:
     """Every broken rule of a pull request's title and text as a whole (CONTRIBUTING.md "Pull request text"): what the
     gate judges part by part on a create or update, the merge, auto-merge and the watch judge at once. A release pull
     request of the release automation is exempt (`pull_text.release_of`)."""
@@ -867,7 +882,9 @@ def pull_request(title: str, body: str, rule: Rule, *, markdown_only: bool, rele
     found = title_of(title, rule)
     if not body.strip():
         return _once([*found, MISSING])
-    return _once([*found, *summary(body, rule, pull=True), *required(body, rule, markdown_only=markdown_only)])
+    return _once(
+        [*found, *summary(body, rule, pull=True), *required(body, rule, markdown_only=markdown_only, many=many)]
+    )
 
 
 def message(broken: list[Broken], *, lead: str = "") -> str:

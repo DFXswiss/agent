@@ -167,3 +167,14 @@ def test_the_merge_message_names_the_codes_and_the_fix() -> None:
     assert text.startswith("comment_rules=section_missing,title_prefix: The title or text of the pull request breaks")
     assert "github.update_pull_request" in text
     assert text.isascii()
+
+
+def test_a_pull_request_with_500_or_more_files_has_its_own_docs_only_wording() -> None:
+    """Review 2 of #1142: such a pull request is not Markdown-only by its count (CONTRIBUTING.md), and the refusal of a
+    docs-only impact says so instead of claiming files other than Markdown."""
+    docs = SUMMARY + "Production impact: none - docs only\n\n" + DEPENDS + DETAILS
+    found = text_rules.pull_request(TITLE, docs, RULE or text_rules.TEAM, markdown_only=False, release=False, many=True)
+    assert [item.code for item in found] == ["docs_only_impact"]
+    assert "changes 500 or more files" in found[0].text
+    assert "changes files other than Markdown" not in found[0].text
+    assert text_rules.MANY_FILES == pull_text.CEILING

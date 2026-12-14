@@ -14,7 +14,9 @@ marks a pull request whose text changed outside the platform).
   path - and the old path of a rename or copy - ends with `.md`, and at least one path changed; a pull request without
   a changed file (a draft opened before any code) is not Markdown-only. An existing pull request: its changed files
   (`GET /pulls/{n}/files`, every page, compared with its `changed_files`); a new one: GitHub's compare of the base with
-  the head branch (`GET /compare/{base}...{head}`, at most 300 files). A list GitHub may have cut is not Markdown-only.
+  the head branch (`GET /compare/{base}...{head}`, at most 300 files). A list GitHub may have cut is not Markdown-only,
+  and neither is a pull request with 500 or more changed files (`readme_only.MAX_FILES`, the guard's ceiling;
+  CONTRIBUTING.md says so too): it shows both sections, and its file list is not read (`markdown_only`, `CEILING`).
 - **Existing pull requests** (`judged`, `broken_of`): judged only in a repository whose `CONTRIBUTING.md` states its
   rule (`written`); a repository under the team rule keeps it for what the platform writes, and nothing else changes
   there.
@@ -43,6 +45,13 @@ RELEASE_PAIRS = frozenset({("develop", "staging"), ("staging", "main")})
 COMPARE_FILES = 300
 """GitHub's compare lists at most this many files: a list that long may be cut (not Markdown-only)."""
 FILE_PAGES = readme_only.MAX_FILES // 100
+CEILING = readme_only.MAX_FILES
+"""The guard's ceiling of a file list it trusts: 500 or more changed files are not Markdown-only (CONTRIBUTING.md)."""
+
+
+def over_ceiling(changed: object) -> bool:
+    """Whether GitHub's `changed_files` reaches the ceiling (`CEILING`)."""
+    return isinstance(changed, int) and not isinstance(changed, bool) and changed >= CEILING
 
 
 @dataclass(frozen=True)
@@ -52,6 +61,8 @@ class Facts:
     rule: text_rules.Rule
     markdown_only: bool
     release: bool
+    many: bool = False
+    """The pull request changes `CEILING` or more files: not Markdown-only (`text_rules.MANY_FILES`)."""
 
 
 async def contributing(client: GitHubClient, repo: str, ref: str | None) -> tuple[str, str] | None:
@@ -109,7 +120,7 @@ async def markdown_only(client: GitHubClient, repo: str, number: int, changed: o
     without a read (its list would be cut), and a list that reaches the page cap (`FILE_PAGES`; the client raises
     `invalid_response` without a status for it) is cut, not a read failure: neither holds back a merge or an update
     of such a pull request (Review 2 of #1142)."""
-    if not isinstance(changed, int) or isinstance(changed, bool) or changed >= readme_only.MAX_FILES:
+    if not isinstance(changed, int) or isinstance(changed, bool) or over_ceiling(changed):
         return False
     try:
         files = await client.items(f"/repos/{repo}/pulls/{number}/files", max_pages=FILE_PAGES)
@@ -142,7 +153,7 @@ async def facts_of(client: GitHubClient, repo: str, number: int, pull: Mapping[s
     docs = False
     if rule.sections and not release:
         docs = await markdown_only(client, repo, number, pull.get("changed_files"))
-    return Facts(rule, docs, release)
+    return Facts(rule, docs, release, over_ceiling(pull.get("changed_files")))
 
 
 def written(facts: Facts) -> bool:
@@ -164,6 +175,7 @@ def judged(pull: Mapping[str, Any], facts: Facts) -> list[text_rules.Broken]:
         facts.rule,
         markdown_only=facts.markdown_only,
         release=facts.release,
+        many=facts.many,
     )
 
 

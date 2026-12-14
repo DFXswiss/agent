@@ -18,7 +18,7 @@ from agent_runner.github import identity, text_gate
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
-from agent_runner.operations.extensions import CheckFailed
+from agent_runner.operations.extensions import CheckFailed, PrecheckResult
 from agent_runner.queries import device_api
 
 from ..credentials.identity_kit import TASK
@@ -470,7 +470,7 @@ def test_create_of_a_markdown_only_pull_request_needs_the_docs_only_impact(store
 
         async def routed(checked: Any) -> Any:
             await text_gate.judge(checked, {"fork": {"head": "octo-fork:feature", "repo": "octo-fork/hello"}})
-            return text_gate.PrecheckResult()
+            return PrecheckResult()
 
         await identity.resolved(routed)(request)
         assert github.seen[-1] == f"/repos/{REPO}/compare/main...octo-fork:feature"
@@ -539,6 +539,10 @@ def test_a_pull_request_with_more_files_than_the_ceiling_is_no_markdown_only_and
         assert FILES not in github.seen  # the count alone decides
         claimed = await refusal(env, "github.update_pull_request", comment(EN_DE_SUMMARY + "\n" + DOCS_ONLY))
         assert "docs_only_impact" in str(claimed.message)
+        # its own wording: the count, not the kind of its files, makes it no Markdown-only pull request
+        assert "this pull request changes 500 or more files" in str(claimed.message)
+        assert "not Markdown-only whatever its files are" in str(claimed.message)
+        assert "changes files other than Markdown" not in str(claimed.message)
         # GitHub's count says 400, but the list goes on past the page cap: it is cut
         github.pull = httpx.Response(200, json={"number": 1, "base": {"ref": "develop"}, "changed_files": 400})
         more = '<https://api.mock/repos/octo-org/hello/pulls/1/files?page=2>; rel="next"'

@@ -133,8 +133,8 @@ differently on the same tip was never told.
 9. **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended;
    `_text_round`): the round judges the title and text of every open pull request it read under the binding rule of
    its repository (`pull_text`, exactly as `github.merge` judges them) - again only when the head, the base, the title
-   or the text changed (`Memory.texts`), so a text edited on GitHub outside the platform is judged in the next round,
-   and at the latest after `TEXT_AGE_S`, so a rule changed on the base is applied within that bound -
+   or the text changed or the base moved (`Memory.texts`, `_text_key`), so a text edited on GitHub outside the platform
+   and a rule changed on the base are judged in the next round -
    and reports the codes with the link (`text`, empty when the text keeps the rule; absent when the rule or the
    changed files did not read). The hub keeps them in its pull request state. A text that breaks the rule is handed to
    the link's live session as a notice of the platform (`TEXT_NOTICE`, `_hand`), once per text and session
@@ -1171,20 +1171,18 @@ TEXT_NOTICE = (
     " then github.merge and auto-merge refuse the pull request."
 )
 """The notice of a pull request text that breaks the rule (step 9)."""
-TEXT_AGE_S = 900
-"""A kept judgement of a pull request text is judged again at the latest after this long, also when the pull request did
-not change (step 9): the rule on the base (`CONTRIBUTING.md`) may have changed, and reading it every round would cost
-every link a read per tick. The merge and auto-merge read it themselves at every check."""
 
 
 def _text_key(pull: dict[str, Any]) -> str | None:
-    """What a judgement of the pull request's title and text depends on (step 9): the head, the base branch, the title,
-    the text and the author's kind; None when the read carries no title or text (a batch answer without them)."""
+    """What a judgement of the pull request's title and text depends on (step 9): the head, the base branch and its
+    tip (the rule is read there: a `CONTRIBUTING.md` changed on the base moves the tip), the title, the text and the
+    author's kind; None when the read carries no title or text (a batch answer without them)."""
     if not isinstance(pull.get("title"), str) or "body" not in pull:
         return None
     seen = {
         "head": pulls.ref_of(pull.get("head")).get("sha"),
         "base": pull["base"].get("ref") if isinstance(pull.get("base"), dict) else None,
+        "base_sha": pull["base"].get("sha") if isinstance(pull.get("base"), dict) else None,
         "title": pull.get("title"),
         "body": pull.get("body"),
         "user": ops.obj(pull.get("user")).get("type") if isinstance(pull.get("user"), dict) else None,
@@ -1206,7 +1204,7 @@ async def _text_round(
         return
     judged = kept.texts.get(link.candidate_key)
     now = datetime.now(UTC)
-    if judged is None or judged[0] != key or (now - judged[2]).total_seconds() >= TEXT_AGE_S:
+    if judged is None or judged[0] != key:
         try:
             facts = await pull_text.facts_of(client, link.repo, link.number, pull)
         except GitHubError:

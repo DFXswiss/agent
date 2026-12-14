@@ -215,9 +215,9 @@ async def read_facts(
                 return pull_text.Facts(rule, False, release)
             reading = FILES_UNREADABLE
             number = int(str(request.params["number"]))
-            return pull_text.Facts(
-                rule, await pull_text.markdown_only(client, repo, number, pull.get("changed_files")), False
-            )
+            changed = pull.get("changed_files")
+            docs = await pull_text.markdown_only(client, repo, number, changed)
+            return pull_text.Facts(rule, docs, False, pull_text.over_ceiling(changed))
     except ops.NotConnected:
         raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
     except GitHubError:
@@ -269,7 +269,7 @@ async def _judge_pull(
     written: list[text_rules.Broken] = []
     if body is not None:
         found = text_rules.summary(body, facts.rule, pull=True)
-        written = found + text_rules.required(body, facts.rule, markdown_only=facts.markdown_only)
+        written = found + text_rules.required(body, facts.rule, markdown_only=facts.markdown_only, many=facts.many)
     if titled or written:
         pointers = (["/params/title"] if titled else []) + ([POINTER] if written else [])
         broken = list(dict.fromkeys([*titled, *written]))

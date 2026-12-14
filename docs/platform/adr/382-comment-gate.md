@@ -1,6 +1,9 @@
 # ADR-382: The platform refuses comments and pull request texts that break the comment rules
 
-Status: Accepted (2026-12-01); amended by [ADR-702](702-pull-request-text-sections.md) (2026-12-03): after its summary a pull request text may show the sections `Production impact` and `Depends on`, each at most six sentences or lines (refusals `section_unknown`, `section_repeated`, `section_too_long`); amended by ADR-702's amendment of 2026-12-14: where the repository's `CONTRIBUTING.md` requires them, the sections and the title prefix are required (refusals `section_missing`, `docs_only_impact`, `title_prefix`) and enforced on create, update, merge and auto-merge;
+Status: Accepted (2026-12-01); amended by [ADR-702](702-pull-request-text-sections.md) (2026-12-03): after its summary a pull request text may show the sections `Production impact` and `Depends on`, each at most six sentences or lines (refusals `section_unknown`, `section_repeated`, `section_too_long`);
+amended by ADR-702's amendment of 2026-12-14: where the repository's `CONTRIBUTING.md` requires them, the sections and
+the title prefix are required (refusals `section_missing`, `docs_only_impact`, `title_prefix`) and enforced on create,
+update, merge and auto-merge;
 amended by [ADR-657](657-no-vendor-or-model-names-in-github-texts.md) (2026-12-04): a review title names the review
 session and never a model, and before these rules every text that names a vendor or model of AI is refused.
 

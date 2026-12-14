@@ -131,51 +131,45 @@ shape).
 
 ## Amendment of 2026-12-14: the rule is required and enforced
 
-Context: pull request 1135 changed runner code and showed neither `Production impact` nor `Depends on`; 21 of 31 open
-pull requests lacked them. The owner: the hub must have blocked it, because the text did not meet the requirements.
-The gate only allowed the sections (point 5 above), nothing checked a text edited on GitHub, and the merge and
-auto-merge never read the text.
+Context: pull request 1135 changed runner code and showed neither `Production impact` nor `Depends on`; 21 of 31 open pull requests lacked them.
+The owner: the hub must have blocked it, because the text did not meet the requirements.
+The gate only allowed the sections (point 5 above), nothing checked a text edited on GitHub, and the merge and auto-merge never read the text.
 
 1. **One written rule.**
-   `CONTRIBUTING.md`, section "Pull request text", is the single binding definition. The gate reads it at the base
-   branch (`pull_text.rule_at`, `text_rules.repo_rule`): besides the `Visible summary:` line, the line `Title: the
-   first eight characters of the session id, then ` - `, then the title.` requires the title prefix
-   (`text_rules.TITLE`: eight lower-case hexadecimal characters, ` - `, the title; which session's id is not checked),
-   and a line starting `Required sections: `Production impact` and `Depends on`` requires the sections. A repository
-   without these lines keeps the rules above unchanged.
-2. **Required parts** (`text_rules.required`, `title_of`). A pull request that is not Markdown-only shows both
-   sections, each with text (`section_missing`, also for a heading without text) and not the docs-only impact
-   (`docs_only_impact`). A Markdown-only pull request shows `Production impact: none - docs only` (an en or em dash is
-   accepted, `DOCS_ONLY`; `docs_only_impact` otherwise) and may show `Depends on`. A title without the prefix is
-   `title_prefix`. The new codes follow `section_too_long` in the codes of ADR-382 (`text_rules.CODES`).
-3. **Markdown-only** is the guard's definition (`agent_cli.readme_only`): every changed path, and the old path of a
-   rename or copy, ends with `.md`, and at least one path changed. The platform reads the changed files at GitHub
-   (`pull_text`): for a new pull request GitHub's compare of the base with the head branch (the identity's fork's branch
-   when the repository check routed it there; at most 300 files, a longer list is not Markdown-only), for an existing
-   one its file list (compared with `changed_files`). A draft without a changed file is not Markdown-only: it is opened
-   before the code and shows the sections it will need.
-4. **Release pull requests** of the release automation (`develop` -> `staging`, `staging` -> `main`, from the
-   repository's own branch, opened by a bot) are exempt from every rule (`pull_text.release_of`). A session's new pull
-   request is never one.
-5. **Create and update** (`text_gate`): only the parts the operation sets are judged. An update of the title alone
-   is judged for the title (it may be the fix of a title while the text still breaks the rule); an update of the text
-   needs a text that keeps the whole rule; an update of labels or the draft state alone is not judged. The pointers are
-   `/params/title` and `/params/body`, the error `params_invalid`, the message `comment_rules=<codes>: ...` as before.
-6. **Fail closed.** A rule or a file list that does not read is `upstream_error`; an update of a pull request GitHub
-   does not know whose text needs the sections is `not_found`. Nothing passes on a read that failed.
-7. **Merge** (`merge.text_refusal`): `github.merge` judges the current title and text in its pre-check and again right
-   before the merge call, also a text edited on GitHub outside the platform, and refuses with `rights_denied` and
-   `comment_rules=<codes>: ...`. **Auto-merge** reports such a pull request as `criteria` false (the nearest fact,
-   as for a protected base, ADR-695; no change of the contract) and its attempt runs the same check right before the
-   call (`refused` `rights_denied`).
-8. **Existing and outside pull requests.** The central watch (ADR-608) judges the title and text of every linked open
-   pull request whenever the head, the base, the title or the text changed, reports the codes with the link (`text`,
-   empty when it keeps the rule), and hands a text that breaks the rule to the task's live main session as a notice of
-   the platform, once per text. The hub keeps the codes on the link's watch row (`hub.pr_link_watch.text_codes`,
-   `text_at`; hub migration `20261214113029_pr_watch_text`) and shows them as `watch.text`; the hub's central pull
-   request state (ADR-1137, in progress) reads them with `agent_hub.contexts.watch.nonconforming`.
-9. **Reviews.** Review 1 and Review 2 count a title or text that breaks the rule as a defect (`REVIEW.md`, "The pull
-   request text"; `docs/a38.md` rule 4; the skill `pr-review`).
+   `CONTRIBUTING.md`, section "Pull request text", is the single binding definition.
+   The gate reads it at the base branch (`pull_text.rule_at`, `text_rules.repo_rule`).
+   Besides the `Visible summary:` line, the line `Title: the first eight characters of the session id, then ` - `, then the title.` requires the title prefix (`text_rules.TITLE`: eight lower-case hexadecimal characters, ` - `, the title; which session's id is not checked).
+   A line starting `Required sections: `Production impact` and `Depends on`` requires the sections.
+   A repository without these lines keeps the rules above unchanged.
+2. **Required parts** (`text_rules.required`, `title_of`).
+   A pull request that is not Markdown-only shows both sections, each with text (`section_missing`, also for a heading without text) and not the docs-only impact (`docs_only_impact`).
+   A Markdown-only pull request shows `Production impact: none - docs only` (an en or em dash is accepted, `DOCS_ONLY`; `docs_only_impact` otherwise) and may show `Depends on`.
+   A title without the prefix is `title_prefix`.
+   The new codes follow `section_too_long` in the codes of ADR-382 (`text_rules.CODES`).
+3. **Markdown-only** is the guard's definition (`agent_cli.readme_only`): every changed path, and the old path of a rename or copy, ends with `.md`, and at least one path changed.
+   The platform reads the changed files at GitHub (`pull_text`).
+   For a new pull request it reads GitHub's compare of the base with the head branch (the identity's fork's branch when the repository check routed it there); a list of 300 files or more may be cut and is not Markdown-only.
+   For an existing one it reads its file list, compared with `changed_files`.
+   A pull request with 500 or more changed files (`readme_only.MAX_FILES`, the guard's ceiling) is not Markdown-only without a read, and shows both sections; a list that runs past the page cap is cut, not a read failure.
+   A draft without a changed file is not Markdown-only: it is opened before the code and shows the sections it will need.
+4. **Release pull requests** of the release automation (`develop` -> `staging`, `staging` -> `main`, from the repository's own branch, opened by a bot) are exempt from every rule (`pull_text.release_of`).
+   A session's new pull request is never one.
+5. **Create and update** (`text_gate`): only the parts the operation sets are judged.
+   An update of the title alone is judged for the title (it may be the fix of a title while the text still breaks the rule).
+   An update of the text needs a text that keeps the whole rule; an update of labels or the draft state alone is not judged.
+   The pointers are `/params/title` and `/params/body`, the error `params_invalid`, the message `comment_rules=<codes>: ...` as before.
+6. **Fail closed.**
+   A rule or a file list that does not read is `upstream_error`; an update of a pull request GitHub does not know whose text needs the sections is `not_found`.
+   Nothing passes on a read that failed.
+7. **Merge** (`merge.text_refusal`): `github.merge` judges the current title and text in its pre-check and again right before the merge call, also a text edited on GitHub outside the platform, and refuses with `rights_denied` and `comment_rules=<codes>: ...`.
+   **Auto-merge** reports such a pull request as `criteria` false (the nearest fact, as for a protected base, ADR-695; no change of the contract), and its attempt runs the same check right before the call (`refused` `rights_denied`).
+8. **Existing and outside pull requests.**
+   The central watch (ADR-608) judges the title and text of every linked open pull request whenever the head, the base branch or its tip, the title or the text changed, so a rule changed on the base is applied in the next round too.
+   It reports the codes with the link (`text`, empty when it keeps the rule) and hands a text that breaks the rule to the task's live main session as a notice of the platform, once per text and verdict.
+   The hub keeps the codes on the link's watch row (`hub.pr_link_watch.text_codes`, `text_at`; hub migration `20261214113029_pr_watch_text`) and shows them as `watch.text`.
+   The hub's central pull request state (ADR-1137, in progress) reads them with `agent_hub.contexts.watch.nonconforming`.
+9. **Reviews.**
+   Review 1 and Review 2 count a title or text that breaks the rule as a defect (`REVIEW.md`, "The pull request text"; `docs/a38.md` rule 4; the skill `pr-review`).
 
 *Rejected:* a switch to turn the requirement off (it is a fix, not a feature); a dedicated auto-merge reason
 (`pull_text`) - it needs a change of the contract, the hub's reasons and the web; the nearest fact keeps the hub from
