@@ -1695,7 +1695,7 @@ def test_a_build_runs_the_platforms_command_and_hands_its_archive_to_the_control
         check_id = (await area.handle("build", build_request()))["check_id"]
         assert (await area.handle("result", {"check_id": check_id}))["image"] is None  # not final yet
         again = await area.handle("build", build_request())  # a restarted controller joins it
-        assert again == {"check_id": check_id}
+        assert again == {"check_id": check_id, "cpus": 8}  # the answer names the cores the build's VM gets
         answer = await _ended(area, check_id)
         assert await records.delete_reason(area.db, answer["workvm_id"]) == "ci_ended"
         return answer

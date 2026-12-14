@@ -103,6 +103,14 @@
 # (agent_hub_github_hook_silent_seconds above 1800; ADR-1051). On 2026-12-10
 # the DFX App's webhook lost its events and nothing noticed for two days.
 #
+# agent-hub-github-handoff-failed (warning, 0m). The hand-off of a stored
+# webhook delivery to the pull reader failed within 15 minutes (increase of
+# agent_hub_github_handoff_failures_total of agent_hub.prom, by event;
+# ADR-1137 section 3). The delivery is stored and the reconciliation corrects
+# the core pull requests within 60 seconds, but a repeated failure is a defect
+# of the hand-off: the hub's log line pulls.handoff event= seq= failed names
+# the delivery and the type of the error.
+#
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
@@ -2517,6 +2525,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [1800] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+      - uid: agent-hub-github-handoff-failed
+        title: The hand-off of a GitHub webhook delivery to the pull reader failed
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A stored webhook delivery was not handed to the pull reader
+          description: >-
+            agent_hub_github_handoff_failures_total of an event increased
+            within 15 minutes: the hand-off of a stored webhook delivery to the
+            pull reader failed and was rolled back alone (ADR-1137 section 3).
+            The reconciliation corrects the core pull requests within 60
+            seconds. The hub's log line pulls.handoff event= seq= failed names
+            the delivery and the type of the error.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                sum by (server, event) (increase(agent_hub_github_handoff_failures_total[15m]))
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 900, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }
