@@ -1,6 +1,9 @@
 # ADR-1035: The central repository overview
 
-Status: Accepted (2026-12-12)
+Status: Accepted (2026-12-12); amended by [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (2026-12-14)
+
+Amended 2026-12-14 (owner decision of that day, pull request #1137): the hub itself reads the pull requests of the core repositories of `docs/a38.md` with a read-only GitHub App and keeps their state in the clear.
+Sections 1 to 5 and 9 of this ADR are retired by ADR-1137; the counting rule, the classes of section 6 and the page and CLI of sections 7 and 8 stay, on the routes of ADR-1137 section 7.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
