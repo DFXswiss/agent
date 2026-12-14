@@ -127,7 +127,19 @@
       "/o/:org/repos",
       "/o/:org/repos/all",
       "/o/:org/repos/manage",
-      "/o/:org/repos/:watch"
+      "/o/:org/repos/:watch",
+      "/o/:org/messages",
+      "/o/:org/messages/all",
+      "/o/:org/messages/:member",
+      "/o/:org/messages/:member/all",
+      "/o/:org/milestones",
+      "/o/:org/milestones/all",
+      "/o/:org/milestones/new",
+      "/o/:org/milestones/:milestone",
+      "/o/:org/milestones/:milestone/edit",
+      "/o/:org/milestones/:milestone/prs",
+      "/o/:org/milestones/:milestone/tasks",
+      "/o/:org/milestones/:milestone/items"
     ]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],
