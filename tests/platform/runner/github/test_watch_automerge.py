@@ -147,7 +147,13 @@ class World:
 
 
 def attempt_of(found: automerge.Read, **changes: Any) -> dict[str, Any]:
-    return {"id": str(uuid7()), "head_key": found.facts["head_key"], "facts_key": found.facts["facts_key"], **changes}
+    return {
+        "id": str(uuid7()),
+        "head_key": found.facts["head_key"],
+        "facts_key": found.facts["facts_key"],
+        "merge_method": "merge",
+        **changes,
+    }
 
 
 async def candidate(r: R10, hub: Hub, sid: str, raw: Any = None) -> str:
@@ -218,7 +224,12 @@ def test_a_candidate_reports_its_facts_and_the_merge_the_hub_orders_is_carried_o
         assert automerge.KEY_RE.fullmatch(facts["head_key"])
         assert automerge.KEY_RE.fullmatch(facts["facts_key"])
         assert state.reads == [(REPO, 1, IDENTITY)]
-        ordered = {"id": str(uuid7()), "head_key": facts["head_key"], "facts_key": facts["facts_key"]}
+        ordered = {
+            "id": str(uuid7()),
+            "head_key": facts["head_key"],
+            "facts_key": facts["facts_key"],
+            "merge_method": "merge",
+        }
         hub.orders[tag] = ordered
         await watch.run_once(deliverer)  # the answer orders the merge: carried out after the report
         assert state.merges == [("PUT", f"/repos/{REPO}/pulls/1/merge", {"sha": HEAD, "merge_method": "merge"})]
@@ -257,7 +268,12 @@ def test_an_order_on_a_stale_head_or_changed_facts_is_outdated_without_a_merge(
         tag = await candidate(r, hub, sid)
         await watch.run_once(deliverer)
         facts = merged_part(hub)["facts"]
-        ordered = {"id": str(uuid7()), "head_key": facts["head_key"], "facts_key": facts["facts_key"]}
+        ordered = {
+            "id": str(uuid7()),
+            "head_key": facts["head_key"],
+            "facts_key": facts["facts_key"],
+            "merge_method": "merge",
+        }
         if change == "head":
             state.head = OTHER  # a push after the hub decided
         elif change == "facts":
@@ -295,7 +311,7 @@ def test_an_order_that_misses_a_field_reports_no_facts_and_merges_nothing(
         assert merged_part(hub) == {"facts": None, "attempt": None}
         assert hub.reports[-1]["state"] == "clean"
         key = "A" * 43
-        hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key}
+        hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
         await watch.run_once(deliverer)
         assert (state.reads, state.merges, await attempts(r)) == ([], [], [])
         hub.items[0]["auto_merge"] = None  # present but no object: no order either
@@ -328,14 +344,19 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
         assert len(state.reads) == (1 if identity else 0)
         if identity is None:  # no merge account: an attempt of an answer is not carried out either
             key = "A" * 43
-            hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key}
+            hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
             await watch.run_once(deliverer)
         assert (state.merges, state.opened, await attempts(r)) == ([], [], [])
         # a device that carried out the attempt the hub ordered while the link was a candidate
         hub.items[0]["auto_merge"] = order()
         await watch.run_once(deliverer)
         facts = merged_part(hub)["facts"]
-        ordered = {"id": str(uuid7()), "head_key": facts["head_key"], "facts_key": facts["facts_key"]}
+        ordered = {
+            "id": str(uuid7()),
+            "head_key": facts["head_key"],
+            "facts_key": facts["facts_key"],
+            "merge_method": "merge",
+        }
         hub.orders[tag] = ordered
         await watch.run_once(deliverer)
         assert len(state.merges) == 1
@@ -374,7 +395,7 @@ def test_a_pending_attempt_the_device_never_began_is_reported_outdated_and_never
         assert merged_part(hub) == {"facts": None, "attempt": None}
         assert await attempts(r) == [(ident, "outdated", None, True)]
         key = "A" * 43
-        full = {"id": ident, "head_key": key, "facts_key": key}
+        full = {"id": ident, "head_key": key, "facts_key": key, "merge_method": "merge"}
         hub.items[0]["auto_merge"] = order(attempt=full)
         hub.orders[tag] = full
         await watch.run_once(deliverer)
@@ -412,7 +433,7 @@ def test_a_failure_of_auto_merge_ends_only_its_part_of_the_link(
         monkeypatch.setattr(automerge, "item", broken)
         monkeypatch.setattr(automerge, "carry_out", broken)
         key = "A" * 43
-        hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key}
+        hub.orders[tag] = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
         assert await watch.run_once(deliverer) == 1
         assert merged_part(hub) == {"facts": None, "attempt": None}
         assert hub.reports[-1]["state"] == "clean"
@@ -450,7 +471,12 @@ def test_an_outcome_whose_answer_was_lost_is_settled_once_the_hub_no_longer_awai
         await watch.run_once(deliverer)
         assert hub.asked == []  # no row: nothing to ask
         facts = merged_part(hub)["facts"]
-        ordered = {"id": str(uuid7()), "head_key": facts["head_key"], "facts_key": facts["facts_key"]}
+        ordered = {
+            "id": str(uuid7()),
+            "head_key": facts["head_key"],
+            "facts_key": facts["facts_key"],
+            "merge_method": "merge",
+        }
         hub.orders[tag] = ordered
         await watch.run_once(deliverer)  # carried out after the report; still awaited: kept
         assert len(state.merges) == 1
@@ -576,7 +602,7 @@ def test_a_link_the_device_cannot_open_reports_the_outcome_of_its_attempt_and_me
             await stored(r, ident, tag, None, task)
         raw: Any = order(identity_id=None, pending_attempt={"id": ident})
         if named == "ordered":
-            raw = order(attempt={"id": ident, "head_key": key, "facts_key": key})
+            raw = order(attempt={"id": ident, "head_key": key, "facts_key": key, "merge_method": "merge"})
         elif named == "candidate":
             raw = order()  # a candidate without an attempt: nothing to record, nothing stored
         elif named == "none":
@@ -669,7 +695,7 @@ def test_the_answers_acknowledge_only_what_was_reported_and_order_only_candidate
         [link] = links
         plain = replace(link, tag="p" * 43, merging=False, auto_merge=None)
         key = "A" * 43
-        ordered = {"id": str(uuid7()), "head_key": key, "facts_key": key}
+        ordered = {"id": str(uuid7()), "head_key": key, "facts_key": key, "merge_method": "merge"}
         reported = {"id": str(uuid7()), "outcome": "merged", "code": None}
         items = [
             {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"facts": None, "attempt": reported}},
@@ -699,5 +725,78 @@ def test_the_answers_acknowledge_only_what_was_reported_and_order_only_candidate
             await watch.answered(deliverer.env, [link], items, [answer])
             assert taken[-1] == [], answer
         assert len(carried) == 1
+
+    run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
+
+
+def test_the_answer_starts_the_light_checks_and_tells_the_session(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner decision of 2026-12-14: the answer's `dispatch` is carried out with the link's order
+    (`automerge.dispatch`), and its `tell` is handed to the link's session as a notice of the platform when it names the
+    head this round read (`_told`, `_hand`); a session that cannot take it gets it again after the next report with the
+    same prompt ID, a `tell` of another head is no notice, and a link no longer assigned drops it."""
+    github = start_github(world=world())
+    hub = MergeHub()
+    with_hub(monkeypatch, hub)
+    state = World()
+    state.install(monkeypatch)
+    started: list[tuple[str, Any]] = []
+    handed: list[tuple[str, str, str]] = []
+    takes = [False]
+
+    async def dispatch(env: Any, target: Any, ordered: Any, wanted: Any) -> bool:
+        started.append((target.tag, wanted))
+        return True
+
+    async def hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: Any) -> bool:
+        handed.append((session_id, prompt_id, text))
+        return takes[0]
+
+    monkeypatch.setattr(automerge, "dispatch", dispatch)
+    monkeypatch.setattr(watch, "_hand", hand)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        tag = await candidate(r, hub, sid)
+        assert await watch.run_once(deliverer) == 1  # the facts of the head: the round knows its head
+        facts = merged_part(hub)["facts"]
+        [link] = (await watch.assignment(deliverer) or ([], [], []))[0]
+        items = [{"wg_id": link.wg_id, "epoch": 1, "tag": tag, "auto_merge": {"facts": facts, "attempt": None}}]
+        names = {"wg_id": link.wg_id, "epoch": 1, "tag": tag, "found": True}
+        start = {"head_key": facts["head_key"], "workflow": "ci-after-review-1.yml"}
+        tell = {"event": "merged", "reason": None, "code": None, "head_key": facts["head_key"]}
+
+        def answer(**orders: Any) -> list[dict[str, Any]]:
+            return [{**names, "auto_merge": {"state": "merged", "reason": None, "attempt": None, **orders}}]
+
+        await watch.answered(deliverer.env, [link], items, answer(dispatch=start, tell=tell), deliverer)
+        assert started == [(tag, start)]
+        [(session, prompt, text)] = handed
+        assert session == sid
+        assert f"The hub merged pull request {REPO}#1 at head {HEAD}" in text
+        # not taken: handed again after the next report with the same prompt ID, and nothing more once taken
+        takes[0] = True
+        await watch.answered(deliverer.env, [link], items, answer(), deliverer)
+        assert [entry[:2] for entry in handed] == [(session, prompt)] * 2
+        await watch.answered(deliverer.env, [link], items, answer(), deliverer)
+        assert len(handed) == 2
+        # a `tell` of another head is no notice
+        await watch.answered(deliverer.env, [link], items, answer(tell={**tell, "head_key": "A" * 43}), deliverer)
+        assert len(handed) == 2
+        # a link no longer assigned drops a notice its session did not take
+        takes[0] = False
+        await watch.answered(deliverer.env, [link], items, answer(tell=tell), deliverer)
+        assert len(handed) == 3
+        await watch.answered(deliverer.env, [], items, [], deliverer)
+        await watch.answered(deliverer.env, [link], items, [], deliverer)
+        assert len(handed) == 3
+        # without the round's deliverer nothing is told (an older caller), the start is still carried out
+        await watch.answered(deliverer.env, [link], items, answer(dispatch=start, tell=tell))
+        assert (len(started), len(handed)) == (2, 3)
+        # a link whose order is out of form starts nothing
+        broken = replace(link, auto_merge={"identity_id": IDENTITY})
+        await watch.answered(deliverer.env, [broken], items, answer(dispatch=start))
+        assert len(started) == 2
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)

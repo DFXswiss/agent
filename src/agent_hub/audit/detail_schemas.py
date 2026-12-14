@@ -2385,7 +2385,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "pr.auto_merge": {
         "properties": {
             "epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "event": [{"type": "string", "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting"]}],
+            "event": [
+                {
+                    "type": "string",
+                    "enum": ["ordered", "merged", "refused", "outdated", "stopped", "waiting", "dispatched"],
+                }
+            ],
             "attempt": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
@@ -2404,13 +2409,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "base_not_allowed",
                         "draft_hold",
                         "guard",
+                        "review1",
                         "review2",
                         "checks",
                         "migrations",
                         "not_mergeable",
                         "changes_requested",
+                        "pr_text",
                         "merge_criteria",
                         "protected_path",
+                        "merge_method",
                         "approvals",
                         "named_checks",
                         "quiet_time",
@@ -2448,6 +2456,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "approvals": [{"type": "integer", "minimum": 0, "maximum": 100}],
             "named_checks": [{"type": "string", "enum": ["success", "failure", "pending", "missing", "none"]}],
             "change_class": [{"type": "string", "enum": ["markdown", "tests", "none"]}],
+            "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
+            "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
+            "migration_files": [{"type": "boolean"}],
+            "wording": [{"type": "boolean"}],
+            "light_missing": [{"type": "boolean"}],
+            "merge_method": [{"type": "string", "enum": ["merge", "squash"]}, {"type": "null"}],
         },
         "required": ["epoch", "event", "attempt", "reason", "code"],
     },

@@ -7094,13 +7094,16 @@
         "base_not_allowed",
         "draft_hold",
         "guard",
+        "review1",
         "review2",
         "checks",
         "migrations",
         "not_mergeable",
         "changes_requested",
+        "pr_text",
         "merge_criteria",
         "protected_path",
+        "merge_method",
         "approvals",
         "named_checks",
         "quiet_time",
@@ -7227,12 +7230,21 @@
         },
         "facts_key": {
           "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "merge_method": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the merge method of the call, chosen by the hub from the methods GitHub allows on the base (merge before squash, never rebase); an attempt without it is out of form and never carried out",
+          "type": "string",
+          "enum": [
+            "merge",
+            "squash"
+          ]
         }
       },
       "required": [
         "id",
         "head_key",
-        "facts_key"
+        "facts_key",
+        "merge_method"
       ],
       "additionalProperties": false
     },
@@ -7299,7 +7311,11 @@
           "additionalProperties": false
         },
         "by_class": {
-          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants (setting inherit, mode off): the device reports change_class with the facts; since the owner decision of 2026-12-14 the class is reported for the audit only and the hub decides such a link on every head",
+          "const": true
+        },
+        "finished": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (merge by default): present (true) from a hub that decides the owner's rule; the device then reports review1, guard_source, migration_files, wording, merge_methods and light_missing with the facts",
           "const": true
         }
       },
@@ -7430,6 +7446,49 @@
             "tests",
             "none"
           ]
+        },
+        "review1": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: only for an item whose assignment carried finished, like every fact below: the Review 1 comment the guard counts on the head - clean (it names this head, or an older one with only Markdown changes after it, and reports defects 0), defects, or missing (none, a stale one, or one that does not read)",
+          "type": "string",
+          "enum": [
+            "clean",
+            "defects",
+            "missing"
+          ]
+        },
+        "guard_source": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: where guard comes from - status (the commit status of the repository's guard workflow) or approval (the check run agent/approval of the gate, in a repository whose guard is removed)",
+          "type": "string",
+          "enum": [
+            "status",
+            "approval"
+          ]
+        },
+        "migration_files": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the head changes a .sql file directly in a migration series directory the base declares (both paths of a rename); true when the declaration or the file list does not read",
+          "type": "boolean"
+        },
+        "wording": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the title and text keep the binding rule of the repository (CONTRIBUTING.md, Pull request text); false when the rule or the file list does not read",
+          "type": "boolean"
+        },
+        "merge_methods": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the merge methods GitHub allows on the base - those the repository's settings allow (allow_merge_commit, allow_squash_merge, allow_rebase_merge) and every pull_request rule of the rulesets active on the base allows (allowed_merge_methods); empty when they do not read",
+          "type": "array",
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "merge",
+              "squash",
+              "rebase"
+            ]
+          }
+        },
+        "light_missing": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: a workflow the trusted lifecycle requires has no run at all on the head or GitHub's merge commit (the light checks of ADR-902 never started); false when it requires none or the runs do not read",
+          "type": "boolean"
         }
       },
       "required": [
@@ -7556,6 +7615,90 @@
           "anyOf": [
             {
               "$ref": "#/$defs/auto_merge_order"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "dispatch": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14: the start of the light checks the hub orders now, at most once per head (null otherwise): the device starts the named CI gate workflow (workflow_dispatch with the input pr) with the merge account, only while the pull request's head is the one of head_key",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                },
+                "workflow": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]{1,100}\\.ya?ml$"
+                }
+              },
+              "required": [
+                "head_key",
+                "workflow"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tell": {
+          "description": "contracts/changes/ADR-695.md, owner decision of 2026-12-14 (ADR-695 section 10 point 8): what the device tells the link's live session now (null otherwise): merged (the hub merged the head of head_key), refused or stopped with the refusal's code, or waiting with the reason that holds a head whose reviews are clean; the device writes the notice, the hub never sees its text",
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "enum": [
+                    "merged",
+                    "stopped",
+                    "refused",
+                    "waiting"
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/auto_merge_reason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "code": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "rights_denied",
+                        "merge_outdated",
+                        "github_not_connected",
+                        "upstream_error",
+                        "timeout"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "head_key": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                }
+              },
+              "required": [
+                "event",
+                "reason",
+                "code",
+                "head_key"
+              ],
+              "additionalProperties": false
             },
             {
               "type": "null"

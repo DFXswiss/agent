@@ -290,7 +290,7 @@ def order_json(**changes: Any) -> dict[str, Any]:
 
 def test_an_order_in_its_form_is_read_with_its_attempt() -> None:
     assert automerge.order_of(order_json()) == ORDER
-    attempt = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)}
+    attempt = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"}
     found = automerge.order_of(order_json(checks=["e2e"], attempt=attempt))
     assert found is not None
     assert found.checks == ("e2e",)
@@ -318,10 +318,13 @@ def test_an_order_in_its_form_is_read_with_its_attempt() -> None:
         {"attempt": {"id": ATTEMPT_ID}},
         {"attempt": "x"},
         # an attempt without a merge account, or together with a pending attempt
-        {"identity_id": None, "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)}},
+        {
+            "identity_id": None,
+            "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
+        },
         {
             "pending_attempt": {"id": ATTEMPT_ID},
-            "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)},
+            "attempt": {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
         },
         {"pending_attempt": None},
         {"pending_attempt": {}},
@@ -355,12 +358,12 @@ def test_no_mapping_is_no_order() -> None:
     [
         None,
         "x",
-        {"id": "x", "head_key": key_of(1), "facts_key": key_of(2)},
-        {"id": ATTEMPT_ID, "head_key": "short", "facts_key": key_of(2)},
-        {"id": ATTEMPT_ID, "head_key": 5, "facts_key": key_of(2)},
+        {"id": "x", "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
+        {"id": ATTEMPT_ID, "head_key": "short", "facts_key": key_of(2), "merge_method": "merge"},
+        {"id": ATTEMPT_ID, "head_key": 5, "facts_key": key_of(2), "merge_method": "merge"},
         {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": 5},
         {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": "short"},
-        {"id": 7, "head_key": key_of(1), "facts_key": key_of(2)},
+        {"id": 7, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"},
     ],
 )
 def test_an_attempt_out_of_form_is_none(value: Any) -> None:
@@ -1688,7 +1691,7 @@ def test_the_guards_readers_give_the_hold_and_review_2(monkeypatch: pytest.Monke
     seen = guard_world(monkeypatch)
     api: Any = StubApi()
     # the first run released the hold; the merge account and the people of the head (author, Review 1 and 2 posters)
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE, "merger")
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("none", "clean", 11, PEOPLE, "merger", "clean")
     covering = next(kwargs for name, kwargs in seen if name == "covering")
     assert covering == {"base_sha": OTHER, "author_id": 3, "guard_user_id": 11}
     second = next(kwargs for name, kwargs in seen if name == "second")
@@ -1708,17 +1711,18 @@ def test_the_one_review_opener_is_read_from_the_trusted_file(monkeypatch: pytest
 @pytest.mark.parametrize(
     ("answers", "expected"),
     [
-        ({"fetch_pull": GuardError("gone")}, ("unavailable", "missing", None, None)),
-        ({"rules_bound": None}, ("held", "missing", 11, None)),
-        ({"committed_at": None}, ("held", "missing", 11, None)),
-        ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None)),
-        ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None)),
-        ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE)),
-        ({"second": ("absent", None)}, ("none", "waived", 11, frozenset({3}))),
-        ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None)),  # a counted poster unknown
-        ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE)),
-        ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE)),
-        ({"hold": ("ok", None)}, ("none", "clean", 11, PEOPLE)),
+        # the last word is `review1`: the guard's first run on the head, `missing` when the review read failed
+        ({"fetch_pull": GuardError("gone")}, ("unavailable", "missing", None, None, "missing")),
+        ({"rules_bound": None}, ("held", "missing", 11, None, "missing")),
+        ({"committed_at": None}, ("held", "missing", 11, None, "missing")),
+        ({"fetch_pull": replace(SNAP, head_sha=OTHER)}, ("held", "missing", 11, None, "missing")),
+        ({"collect_comments": GuardError("gone")}, ("held", "missing", 11, None, "missing")),
+        ({"select": (None, ["review completion comment missing"])}, ("held", "clean", 11, PEOPLE, "missing")),
+        ({"second": ("absent", None)}, ("none", "waived", 11, frozenset({3}), "clean")),
+        ({"second": ("clear", {"body": "zero"})}, ("none", "clean", 11, None, "clean")),  # a counted poster unknown
+        ({"hold": GuardError("timeline")}, ("unavailable", "clean", 11, PEOPLE, "clean")),
+        ({"hold": ("unavailable", None)}, ("unavailable", "clean", 11, PEOPLE, "clean")),
+        ({"hold": ("ok", None)}, ("none", "clean", 11, PEOPLE, "clean")),
     ],
 )
 def test_the_guards_readers_fail_closed(
@@ -1726,8 +1730,10 @@ def test_the_guards_readers_fail_closed(
 ) -> None:
     guard_world(monkeypatch, **answers)
     api: Any = StubApi()
+    *guarded, review1 = expected
     login = None if expected[2] is None else "merger"  # the merge account's own login with its user
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == replace(automerge.Guarded(*expected), merger_login=login)
+    found = replace(automerge.Guarded(*guarded), merger_login=login, review1=review1)
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == found
 
 
 def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1739,7 +1745,7 @@ def test_a_failure_after_the_selection_leaves_the_people_unknown(monkeypatch: py
 
     monkeypatch.setattr(a38_review, "_record_review_comment", broken)
     api: Any = StubApi()
-    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None, "merger")
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG) == automerge.Guarded("held", "missing", 11, None, "merger", "missing")
 
 
 def test_the_guards_readers_fail_closed_without_their_own_user(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2295,7 +2301,14 @@ def test_the_report_item_carries_out_the_ordered_attempt_then_reads_the_facts(
         return read_as()
 
     monkeypatch.setattr(automerge, "facts_of", facts_of)
-    raw = order_json(attempt={"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key})
+    raw = order_json(
+        attempt={
+            "id": ATTEMPT_ID,
+            "head_key": ATTEMPT.head_key,
+            "facts_key": ATTEMPT.facts_key,
+            "merge_method": "merge",
+        }
+    )
 
     async def body(env: Any) -> None:
         found = await automerge.item(env, TARGET, raw)
@@ -2364,7 +2377,7 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> tuple[Merger, list[Any]]:
     return merger, reads
 
 
-FULL = {"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key}
+FULL = {"id": ATTEMPT_ID, "head_key": ATTEMPT.head_key, "facts_key": ATTEMPT.facts_key, "merge_method": "merge"}
 
 
 @pytest.mark.parametrize("identity", [IDENTITY, None])
@@ -2856,27 +2869,25 @@ def test_a_class_lifts_no_protected_path() -> None:
         ([], CLASSES_FILE),  # an empty list
     ],
 )
-def test_a_head_in_no_class_reads_nothing_else(files: list[dict[str, Any]], classes: Any) -> None:
+def test_a_head_in_no_class_has_every_fact(files: list[dict[str, Any]], classes: Any) -> None:
+    """Owner decision of 2026-12-14: a link nobody set is a candidate on every head, so a head in no class is read like
+    any other - every fact, and the class `none` for the audit. Red on the old state: such a head was reported with
+    every fact at its failing value and never merged."""
     client = FakeClient(class_routes(files, classes))
     found = facts_read(client, BY_CLASS)
     facts = {name: value for name, value in found.facts.items() if name not in ("head_key", "facts_key")}
-    assert found.facts["head_key"] == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
     assert found.facts["facts_key"] == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
-    assert now_between(facts.pop("head_at"), datetime(2026, 1, 1, tzinfo=UTC))
-    assert facts == {**automerge.UNCLASSED, "named_checks": "none", "change_class": "none"}
-    # neither the trusted guard file nor any check, review or guard reader: only the class
+    assert facts["change_class"] == "none"
+    assert (facts["open"], facts["guard"], facts["review2"], facts["checks"]) == (True, "success", "clean", "success")
     read = client.paths("GET") + client.paths("ITEMS")
-    assert f"/repos/{REPO}/contents/.github/pr-guard.json" not in read
-    assert not any("/check-runs" in path or "/reviews" in path or "/status" in path for path in read)
-    assert client.paths("PUT") == []
-    if classes is None:  # without a file the list of changed paths is not read either
-        assert f"/repos/{REPO}/pulls/5/files" not in read
+    assert f"/repos/{REPO}/contents/.github/pr-guard.json" in read
+    assert client.paths("ITEMS").count(f"/repos/{REPO}/pulls/5/files") == 1
 
 
-def test_named_checks_of_a_head_in_no_class_fail() -> None:
-    order = replace(BY_CLASS, checks=("e2e",))
+def test_named_checks_of_a_head_in_no_class_are_read() -> None:
+    order = replace(BY_CLASS, checks=("lint",))
     found = facts_read(FakeClient(class_routes([file("src/app.ts")])), order).facts
-    assert (found["change_class"], found["named_checks"]) == ("none", "failure")
+    assert (found["change_class"], found["named_checks"]) == ("none", "success")
 
 
 def test_a_merge_without_a_class_in_its_facts_posts_no_comment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2960,3 +2971,353 @@ def test_a_comment_that_fails_leaves_the_merge_as_it_is(store_dsn: str, monkeypa
         assert any("comment_failed" in line for line in env.lines)
 
     with_env(store_dsn, body)
+
+
+# --- the owner's rule of 2026-12-14: the facts of a finished pull request, the method, the start and the notice -------
+
+FINISHED = replace(ORDER, finished=True)
+RULES_ROUTE = ("GET", f"/repos/{REPO}/rules/branches/develop")
+REPO_ROUTE = ("GET", f"/repos/{REPO}")
+SQUASH_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["squash"]}}]
+MERGE_ONLY = [{"type": "pull_request", "parameters": {"allowed_merge_methods": ["merge"]}}]
+EVERY_SETTING = {"allow_merge_commit": True, "allow_squash_merge": True, "allow_rebase_merge": True}
+HUB_SERIES = (migration_numbers.Series("hub", "src/agent_hub/db/migrations", True),)
+A_MIGRATION = "src/agent_hub/db/migrations/20261214182732_auto_merge_finished.sql"
+
+
+def finished_client(**changes: Any) -> FakeClient:
+    """`requiring` of a head whose light workflows never ran, with the reads of the owner's rule: DFXswiss/agent's
+    ruleset that allows only a squash."""
+    client = requiring(**changes)
+    client.routes[REPO_ROUTE] = {"default_branch": "main", **EVERY_SETTING}
+    client.routes[RULES_ROUTE] = SQUASH_ONLY
+    return client
+
+
+def test_an_order_of_the_owners_rule_is_read_and_only_true_is_its_form() -> None:
+    assert automerge.order_of(order_json(finished=True)) == FINISHED
+    for value in (False, None, 1, "true"):
+        assert automerge.order_of(order_json(finished=value)) is None, value
+
+
+@pytest.mark.parametrize("method", ["merge", "squash"])
+def test_an_attempt_names_the_method_the_hub_chose(method: str) -> None:
+    raw = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": method}
+    assert automerge.attempt_of(raw) == automerge.Attempt(ATTEMPT_ID, key_of(1), key_of(2), method)
+
+
+@pytest.mark.parametrize("method", [..., None, "rebase", "MERGE", 1])
+def test_an_attempt_without_a_method_of_the_hub_is_out_of_form(method: Any) -> None:
+    """ADR-820: the device chooses no method of its own; an attempt without one is never carried out."""
+    raw: dict[str, Any] = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2)}
+    if method is not ...:
+        raw["merge_method"] = method
+    assert automerge.attempt_of(raw) is None
+    assert automerge.order_of(order_json(attempt=raw)) is None
+
+
+def test_the_facts_of_a_finished_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The case of #1196 in DFXswiss/agent: a clean Review 1 on the head, the gate's check run absent where the guard is
+    removed (`approval`), no migration file in the head, a valid text, a ruleset that allows only a squash and light
+    workflows that never ran. Red on the old state: none of these facts was reported."""
+    monkeypatch.setattr(
+        automerge, "guard_sync", lambda api, repo, number, head, config: replace(GUARDED, review1="clean")
+    )
+
+    async def removed(client: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
+        return "missing", "approval"
+
+    async def series(client: Any, repo: str, ref: str) -> Any:
+        return HUB_SERIES
+
+    monkeypatch.setattr(automerge, "guard_of", removed)
+    monkeypatch.setattr(migration_numbers, "read_series", series)
+    client = finished_client(workflows=[])
+    facts = dict(facts_read(client, FINISHED).facts)
+    assert (facts["guard"], facts["guard_source"], facts["review1"]) == ("missing", "approval", "clean")
+    assert (facts["migration_files"], facts["wording"]) == (False, True)
+    assert (facts["merge_methods"], facts["light_missing"], facts["checks"]) == (["squash"], True, "pending")
+    # the key of the facts covers the new ones: another method is other facts
+    head_key, facts_key = facts.pop("head_key"), facts.pop("facts_key")
+    assert facts_key == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
+    other = {**facts, "merge_methods": ["merge", "squash"]}
+    assert prnotice.facts_key(KEYS.facts, facts=other, head_sha=HEAD, tag=TAG) != facts_key
+    assert head_key == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
+    # an order of an older hub (without `finished`) reads and reports none of them
+    plain = finished_client(workflows=[])
+    found = facts_read(plain).facts
+    assert not {"review1", "guard_source", "migration_files", "wording", "merge_methods", "light_missing"} & set(found)
+    assert RULES_ROUTE[1] not in plain.paths("GET")
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ([], ("pending", True)),
+        ([wf(conclusion=None, status_word="in_progress")], ("pending", False)),
+        ([wf()], ("success", False)),
+        ([wf(conclusion="failure")], ("failure", False)),
+    ],
+)
+def test_light_checks_that_never_ran_are_missing(runs: list[dict[str, Any]], expected: tuple[str, bool]) -> None:
+    """`light_missing`: a workflow the lifecycle requires has no run at all on the head or the merge commit; a running
+    or finished one is no missing check."""
+    client: Any = FakeClient({("ITEMS", f"/repos/{REPO}/actions/runs?head_sha={HEAD}"): runs})
+    config = {"lifecycle": {**LIFECYCLE, "conditional_workflows": [], "required_checks": {}}}
+
+    async def body() -> tuple[str, bool]:
+        return await automerge.lifecycle_of(
+            client, REPO, 5, pull_data(), config, shas=(HEAD,), base_ref="develop", lists=([], [])
+        )
+
+    assert asyncio.run(body()) == expected
+
+
+@pytest.mark.parametrize(("config", "expected"), [({}, ("success", False)), (REQUIRING, ("failure", False))])
+def test_light_checks_are_not_missing_without_a_lifecycle_or_when_the_runs_do_not_read(
+    config: dict[str, Any], expected: tuple[str, bool]
+) -> None:
+    client: Any = FakeClient()
+
+    async def body() -> tuple[str, bool]:
+        return await automerge.lifecycle_of(
+            client, REPO, 5, pull_data(), config, shas=(HEAD,), base_ref="develop", lists=([], [])
+        )
+
+    assert asyncio.run(body()) == expected
+
+
+@pytest.mark.parametrize(
+    ("settings", "rules", "expected"),
+    [
+        (EVERY_SETTING, SQUASH_ONLY, ["squash"]),  # DFXswiss/agent: its ruleset allows only a squash
+        (EVERY_SETTING, [], ["merge", "squash", "rebase"]),
+        ({**EVERY_SETTING, "allow_merge_commit": False}, [], ["squash", "rebase"]),
+        ({}, SQUASH_ONLY, ["squash"]),  # settings the account cannot see restrict nothing
+        ({}, [], []),  # nothing names the methods: none (fail closed)
+        ({}, [{"type": "pull_request", "parameters": {}}], []),
+        ({}, [{"type": "deletion", "parameters": None}], []),
+        (EVERY_SETTING, [*SQUASH_ONLY, *MERGE_ONLY], []),  # two rulesets that allow no common method
+        (EVERY_SETTING, [{"type": "pull_request", "parameters": {"allowed_merge_methods": "squash"}}], []),
+        (EVERY_SETTING, ["not a rule"], []),
+        (EVERY_SETTING, {"rules": []}, []),
+        ([], SQUASH_ONLY, []),
+        (GitHubError("server_error", status=500), SQUASH_ONLY, []),
+        (EVERY_SETTING, GitHubError("forbidden", status=403), []),
+    ],
+)
+def test_the_merge_methods_github_allows_on_the_base(settings: Any, rules: Any, expected: list[str]) -> None:
+    client: Any = FakeClient({REPO_ROUTE: settings, RULES_ROUTE: rules})
+    assert asyncio.run(automerge.merge_methods(client, REPO, "develop")) == expected
+
+
+@pytest.mark.parametrize(
+    ("series", "paths", "expected"),
+    [
+        (HUB_SERIES, ["src/app.py"], False),
+        (HUB_SERIES, [A_MIGRATION], True),
+        (HUB_SERIES, ["src/app.py", A_MIGRATION], True),
+        ((), [A_MIGRATION], False),  # the base declares no series
+        (HUB_SERIES, None, True),  # a list that may be cut
+        (migration_numbers.SeriesError("/series"), ["src/app.py"], True),
+        (GitHubError("server_error", status=500), ["src/app.py"], True),
+    ],
+)
+def test_a_head_that_changes_a_migration_file(
+    monkeypatch: pytest.MonkeyPatch, series: Any, paths: list[str] | None, expected: bool
+) -> None:
+    async def read_series(client: Any, repo: str, ref: str) -> Any:
+        if isinstance(series, BaseException):
+            raise series
+        return series
+
+    monkeypatch.setattr(migration_numbers, "read_series", read_series)
+    client: Any = FakeClient()
+    assert asyncio.run(automerge.migration_files(client, REPO, "develop", paths)) is expected
+
+
+@pytest.mark.parametrize(
+    ("first", "expected"),
+    [(None, "missing"), ({"body": "broken"}, "missing"), ({"body": "zero"}, "clean"), ({"body": "two"}, "defects")],
+)
+def test_review_1_is_the_guards_first_run_judged_by_its_defects(
+    monkeypatch: pytest.MonkeyPatch, first: Any, expected: str
+) -> None:
+    parsed = {"zero": {"defects": 0}, "two": {"defects": 2}}
+
+    def parse(body: str) -> dict[str, Any]:
+        if body == "broken":
+            raise a38_review.ReviewError("no block")
+        return parsed[body]
+
+    monkeypatch.setattr(a38_review, "parse_review_block", parse)
+    assert automerge.review1_of(first) == expected
+
+
+def test_the_guard_reader_reports_review_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`guard_sync` reports the first run it chose (`review1`), `missing` when the review's facts fail."""
+    guard_world(monkeypatch)
+    api: Any = StubApi()
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "clean"
+    guard_world(monkeypatch, collect_comments=RuntimeError("boom"))
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "missing"
+    guard_world(monkeypatch, hold=RuntimeError("boom"))
+    assert GUARD_SYNC(api, REPO, 5, HEAD, CONFIG).review1 == "clean"  # a hold that does not read keeps the review
+
+
+@pytest.mark.parametrize(
+    ("removed", "answer", "expected"),
+    [
+        (False, {automerge.approval_policy.GUARD_CHECK.replace("{base}", "develop"): "success"}, ("success", "status")),
+        (False, {}, ("missing", "status")),
+        (False, GitHubError("server_error", status=500), ("failure", "status")),
+        (True, "missing", ("missing", "approval")),
+        (True, "failure", ("failure", "approval")),
+        (True, GitHubError("server_error", status=500), ("failure", "approval")),
+    ],
+)
+def test_the_guard_and_where_it_comes_from(
+    monkeypatch: pytest.MonkeyPatch, removed: bool, answer: Any, expected: tuple[str, str]
+) -> None:
+    """`guard_of`: the gate's check run where the shipped policy removed the guard (`approval`), else the guard's
+    status (`status`); a read that fails is `failure` of its source."""
+    policy = replace(approval_policy.load(), a38_guard_removed=(REPO,) if removed else ())
+    monkeypatch.setattr(approval_policy, "load", lambda: policy)
+
+    async def found(*_args: Any) -> Any:
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(automerge, "approval_state", found)
+    monkeypatch.setattr(automerge.approval_gate, "trusted_states", found)
+    client: Any = FakeClient()
+    assert asyncio.run(automerge.guard_of(client, REPO, HEAD, "develop")) == expected
+
+
+def test_a_policy_that_does_not_load_is_a_failed_guard_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken() -> Any:
+        raise approval_policy.PolicyInvalid("x")
+
+    monkeypatch.setattr(approval_policy, "load", broken)
+    client: Any = FakeClient()
+    assert asyncio.run(automerge.guard_of(client, REPO, HEAD, "develop")) == ("failure", "status")
+
+
+def test_a_squash_the_hub_ordered_is_called_as_a_squash(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The merge call takes the hub's method: DFXswiss/agent's ruleset allows only a squash, and a merge commit was
+    refused with 405 (#1181, #1196)."""
+    merger = Merger()
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as(), replace(ATTEMPT, merge_method="squash")) == automerge.MERGED
+        assert merger.puts() == [{"sha": HEAD, "merge_method": "squash"}]
+
+    with_env(store_dsn, body)
+
+
+# --- the start of the light checks ------------------------------------------------------------------------------------
+
+DISPATCHES = f"/repos/{REPO}/actions/workflows/ci-after-review-1.yml/dispatches"
+HEAD_KEY = prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
+START = {"head_key": HEAD_KEY, "workflow": "ci-after-review-1.yml"}
+
+
+def dispatcher(monkeypatch: pytest.MonkeyPatch, answer: Any = None) -> Merger:
+    merger = Merger()
+    merger.client.routes[("POST", DISPATCHES)] = answer
+    merger.install(monkeypatch)
+    return merger
+
+
+def test_the_ci_gate_is_started_for_the_ordered_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the merge account, on the default branch, for the pull request: the gate checks Review 1 of the head and
+    dispatches the light workflows for exactly that head (ADR-902)."""
+    merger = dispatcher(monkeypatch)
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START)) is True
+    assert merger.opened == [(automerge.DISPATCH_TYPE, ())]
+    posts = [(path, body) for method, path, body in merger.client.calls if method == "POST"]
+    assert posts == [(DISPATCHES, {"ref": "main", "inputs": {"pr": "5"}})]
+    assert app.WANTED[automerge.DISPATCH_TYPE] == {**app.META, "actions": "write", "pull_requests": "read"}
+    assert any("dispatched" in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("order", "wanted"),
+    [
+        (replace(ORDER, identity_id=None), START),
+        (ORDER, {**START, "head_key": "short"}),
+        (ORDER, {**START, "workflow": "../evil.yml"}),
+        (ORDER, {**START, "workflow": 5}),
+        (ORDER, {"head_key": HEAD_KEY}),
+        (ORDER, None),
+    ],
+)
+def test_an_order_to_start_out_of_form_starts_nothing(monkeypatch: pytest.MonkeyPatch, order: Any, wanted: Any) -> None:
+    merger = dispatcher(monkeypatch)
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    assert asyncio.run(automerge.dispatch(env, TARGET, order, wanted)) is False
+    assert merger.opened == []
+
+
+def test_a_moved_head_or_a_failed_call_starts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    lines: list[str] = []
+    env: Any = SimpleNamespace(log=lines.append)
+    moved = {**START, "head_key": prnotice.head_key(KEYS.head, head_sha=OTHER, tag=TAG)}
+    merger = dispatcher(monkeypatch)
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, moved)) is False
+    assert [call for call in merger.client.calls if call[0] == "POST"] == []
+    assert any("dispatch_moved" in line for line in lines)
+    refusing = dispatcher(monkeypatch, GitHubError("forbidden", status=403))  # e.g. no `actions: write`
+    assert asyncio.run(automerge.dispatch(env, TARGET, ORDER, START)) is False
+    assert [path for method, path, _body in refusing.client.calls if method == "POST"] == [DISPATCHES]
+    assert any("dispatch_failed" in line and "GitHubError" in line for line in lines)
+
+
+# --- the notice to the task ------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tell", "words"),
+    [
+        ({"event": "merged", "reason": None, "code": None}, f"The hub merged pull request {REPO}#5 at head {HEAD}"),
+        ({"event": "refused", "reason": "refused", "code": "rights_denied"}, "(rights_denied)"),
+        ({"event": "stopped", "reason": "stopped", "code": None}, "after three refused merges (no code)"),
+        ({"event": "waiting", "reason": "checks", "code": None}, "a check of the head is red"),
+        ({"event": "waiting", "reason": "merge_method", "code": None}, "neither a merge commit nor a squash"),
+    ],
+)
+def test_the_notice_names_the_pull_request_the_head_and_why(tell: dict[str, Any], words: str) -> None:
+    text = automerge.tell_text({**tell, "head_key": HEAD_KEY}, REPO, 5, HEAD)
+    assert text is not None
+    assert words in text
+    assert HEAD in text
+
+
+@pytest.mark.parametrize(
+    "tell",
+    [None, {"event": "ordered"}, {"event": "waiting", "reason": "draft"}, {"event": "waiting", "reason": None}],
+)
+def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
+    assert automerge.tell_text(tell, REPO, 5, HEAD) is None
+
+
+def test_every_reason_the_hub_tells_has_a_text() -> None:
+    """The texts cover the reasons of the hub's `agent_hub.automerge.store.TOLD`, pinned here (the device does not
+    import the hub)."""
+    told = {
+        "guard",
+        "checks",
+        "migrations",
+        "not_mergeable",
+        "changes_requested",
+        "pr_text",
+        "merge_criteria",
+        "protected_path",
+        "merge_method",
+    }
+    assert set(automerge.REASON_TEXTS) == told
+    assert set(automerge.TELL_TEXTS) == {"merged", "refused", "stopped", "waiting"}

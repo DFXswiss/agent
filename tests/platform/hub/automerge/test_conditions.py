@@ -15,13 +15,15 @@ import pytest
 
 from agent_hub.automerge.conditions import (
     CHECKS,
-    CLASSES,
+    DISPATCH_AFTER,
+    METHODS,
     OUTCOMES,
     REASONS,
     Conditions,
     Facts,
-    classed,
+    dispatch_wanted,
     first_missing,
+    method_of,
 )
 
 NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
@@ -48,6 +50,12 @@ PASSING = Facts(
     approvals=0,
     named_checks="none",
     head_at=NOW - timedelta(hours=1),
+    review1="clean",
+    guard_source="status",
+    migration_files=False,
+    wording=True,
+    merge_methods=("merge", "squash", "rebase"),
+    light_missing=False,
 )
 NONE = Conditions()
 
@@ -71,6 +79,11 @@ def test_every_condition_met_orders_the_merge() -> None:
     assert missing(broken(base_default=True)) is None
     assert missing(broken(approvals=3), Conditions(github_approvals=2)) is None
     assert missing(broken(approvals=2), Conditions(github_approvals=2)) is None
+    # owner decision of 2026-12-14: no gate verdict where the guard is removed (the hub checks both reviews itself),
+    # no migration status on a head that changes no migration file, a base that allows only a squash
+    assert missing(broken(guard="missing", guard_source="approval")) is None
+    assert missing(broken(migrations="missing", migration_files=False)) is None
+    assert missing(broken(merge_methods=("squash",))) is None
 
 
 def test_the_workgroup_and_the_merge_account_come_first() -> None:
@@ -100,7 +113,17 @@ CASES = [
     ("guard", {"guard": "failure"}),
     ("guard", {"guard": "pending"}),
     ("guard", {"guard": "missing"}),
-    # stricter than the guard: a second run with defects, or none at all
+    # owner decision of 2026-12-14: a present verdict of the gate that is not success blocks also where the guard is
+    # removed; a missing guard status of a guard workflow, or one of an unnamed source, still blocks
+    ("guard", {"guard": "failure", "guard_source": "approval"}),
+    ("guard", {"guard": "pending", "guard_source": "approval"}),
+    ("guard", {"guard": "missing", "guard_source": None}),
+    # Review 1 of exactly this head without a defect (the device reports the guard's choice of the first run)
+    ("review1", {"review1": "defects"}),
+    ("review1", {"review1": "missing"}),
+    ("review1", {"review1": None}),
+    ("review1", {"guard": "missing", "guard_source": "approval", "review1": "missing"}),
+    # stricter than the guard: a second run with defects, or none at all (also of an older head: `missing`)
     ("review2", {"review2": "defects"}),
     ("review2", {"review2": "missing"}),
     # red, cancelled (failure as Ready reads it), running and absent checks
@@ -109,12 +132,21 @@ CASES = [
     ("checks", {"checks": "none"}),
     ("migrations", {"migrations": "failure"}),
     ("migrations", {"migrations": "pending"}),
-    ("migrations", {"migrations": "missing"}),
+    # a missing status passes only on a head that changes no migration file
+    ("migrations", {"migrations": "missing", "migration_files": True}),
+    ("migrations", {"migrations": "missing", "migration_files": None}),
+    ("migrations", {"migrations": "failure", "migration_files": False}),
     ("not_mergeable", {"mergeable": False}),
     ("changes_requested", {"changes_requested": True}),
+    ("pr_text", {"wording": False}),
+    ("pr_text", {"wording": None}),
     ("merge_criteria", {"criteria": False}),
     # ADR-695 section 4: the gate itself stays with a person
     ("protected_path", {"protected": True}),
+    # a base whose rules allow only a rebase, none at all, or methods the device did not measure
+    ("merge_method", {"merge_methods": ("rebase",)}),
+    ("merge_method", {"merge_methods": ()}),
+    ("merge_method", {"merge_methods": None}),
 ]
 
 
@@ -152,13 +184,16 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
         ("base_not_allowed", {"base_listed": False}),
         ("draft_hold", {"draft_hold": "held"}),
         ("guard", {"guard": "failure"}),
+        ("review1", {"review1": "missing"}),
         ("review2", {"review2": "missing"}),
         ("checks", {"checks": "pending"}),
         ("migrations", {"migrations": "failure"}),
         ("not_mergeable", {"mergeable": False}),
         ("changes_requested", {"changes_requested": True}),
+        ("pr_text", {"wording": False}),
         ("merge_criteria", {"criteria": False}),
         ("protected_path", {"protected": True}),
+        ("merge_method", {"merge_methods": ()}),
         ("approvals", {"approvals": 0}),
         ("named_checks", {"named_checks": "failure"}),
         ("quiet_time", {"head_at": NOW}),
@@ -204,18 +239,43 @@ def test_an_unknown_value_never_passes() -> None:
     assert missing(account=1) == "no_merge_account"  # type: ignore[arg-type]
 
 
-def test_only_a_class_of_the_list_is_a_class() -> None:
-    """ADR-695 addendum of 2026-12-14: `markdown` and `tests` are classes; `none`, a class the device did not report
-    and any other value fail closed. A class decides no condition: every condition is still checked."""
-    assert CLASSES == ("markdown", "tests")
-    for change in CLASSES:
-        assert classed(broken(change_class=change)) is True
+def test_a_class_decides_nothing() -> None:
+    """Owner decision of 2026-12-14: the class of a head is reported for the audit only - a head in no class merges
+    like one in a class, and a class lifts no condition."""
+    for change in (None, "none", "markdown", "tests"):
         assert missing(broken(change_class=change)) is None
         assert missing(broken(change_class=change, guard="pending")) == "guard"
-    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True)
-    for change in unknown:
-        assert classed(broken(change_class=change)) is False, change
-    assert PASSING.change_class is None  # a report without the field (an older runner) is in no class
+
+
+def test_the_hub_chooses_a_merge_commit_before_a_squash_and_never_a_rebase() -> None:
+    """The method the hub orders (`method_of`): DFXswiss/agent's rulesets allow only a squash, so the hub orders one;
+    a base that allows a merge commit gets one; a rebase is never ordered; unknown values count for nothing."""
+    assert METHODS == ("merge", "squash")
+    assert method_of(PASSING) == "merge"
+    assert method_of(broken(merge_methods=("squash", "rebase"))) == "squash"
+    assert method_of(broken(merge_methods=("rebase",))) is None
+    assert method_of(broken(merge_methods=None)) is None
+    assert method_of(broken(merge_methods=["squash"])) is None  # type: ignore[arg-type] - only a tuple is read
+
+
+@pytest.mark.parametrize("missing_reason", DISPATCH_AFTER)
+def test_the_light_checks_are_started_for_a_head_with_a_clean_review_1_and_no_run(missing_reason: str) -> None:
+    """The hub starts the CI gate of a head (`dispatch_wanted`) when every condition before `guard` holds, Review 1 of
+    the head is clean, no check is red and a required light workflow has no run; never for a red check."""
+    waiting = broken(light_missing=True, checks="none")
+    assert dispatch_wanted(waiting, missing_reason) is True
+    assert dispatch_wanted(broken(light_missing=True, checks="pending"), missing_reason) is True
+    assert dispatch_wanted(broken(light_missing=True, checks="failure"), missing_reason) is False
+    assert dispatch_wanted(broken(light_missing=False, checks="none"), missing_reason) is False
+    assert dispatch_wanted(broken(light_missing=None, checks="none"), missing_reason) is False
+    assert dispatch_wanted(broken(light_missing=True, checks="none", review1="missing"), missing_reason) is False
+
+
+@pytest.mark.parametrize(
+    "missing_reason", [None, "draft", "fork", "release_base", "draft_hold", "review1", "migrations"]
+)
+def test_no_start_before_every_earlier_condition_holds(missing_reason: str | None) -> None:
+    assert dispatch_wanted(broken(light_missing=True, checks="none"), missing_reason) is False
 
 
 def test_the_reasons_are_the_closed_list_of_the_contract(repo_root: Path) -> None:

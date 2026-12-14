@@ -1,0 +1,24 @@
+-- 20261214182732_auto_merge_finished: the hub's decision of a link records the head it had the light checks started for and the merge method of its attempt (ADR-695, owner decision of 2026-12-14: merge by default)
+-- requires: 20261214104512_auto_merge_classed
+--
+-- `dispatched` is the opaque head key (`head_key` of the device's facts) of the head the hub ordered the device to
+-- start the light checks of ADR-902 for (the CI gate `ci-after-review-1.yml`): at most once per head, so a lost order
+-- is never repeated for the same head. `method` is the merge method of the attempt the hub ordered (`merge` or
+-- `squash`, chosen from the methods GitHub allows on the base); it is kept with the attempt so the assignment hands the
+-- same method to the device until the outcome is taken. Additive: both default to null, and the previous hub code starts
+-- on this schema and ignores the columns.
+--
+-- The reasons gain the conditions of the owner's rule (`review1`, `pr_text`, `merge_method`,
+-- contracts/enums/auto-merge-reasons.json): the check of `reason` is replaced by the wider list; no row changes.
+
+ALTER TABLE hub.auto_merge_state ADD COLUMN dispatched text
+  CHECK (length(dispatched) = 43 AND dispatched ~ '^[A-Za-z0-9_-]*[AEIMQUYcgkosw048]$');
+ALTER TABLE hub.auto_merge_state ADD COLUMN method text;
+ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_method
+  CHECK (method IS NULL OR (method IN ('merge', 'squash') AND state = 'merging'));
+ALTER TABLE hub.auto_merge_state DROP CONSTRAINT auto_merge_state_reason_check;
+ALTER TABLE hub.auto_merge_state ADD CONSTRAINT auto_merge_state_reason_check
+  CHECK (reason IN ('workgroup_off', 'no_merge_account', 'unread', 'closed', 'draft', 'fork', 'release_base',
+    'base_not_allowed', 'draft_hold', 'guard', 'review1', 'review2', 'checks', 'migrations', 'not_mergeable',
+    'changes_requested', 'pr_text', 'merge_criteria', 'protected_path', 'merge_method', 'approvals', 'named_checks',
+    'quiet_time', 'refused', 'outdated', 'stopped'));

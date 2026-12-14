@@ -773,9 +773,9 @@ def test_enum_files_are_described() -> None:
 
 
 SPEC_AUTO_MERGE_REASONS = (
-    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review2"
-    " checks migrations not_mergeable changes_requested merge_criteria protected_path approvals named_checks quiet_time"
-    " refused outdated stopped"
+    "workgroup_off no_merge_account unread closed draft fork release_base base_not_allowed draft_hold guard review1"
+    " review2 checks migrations not_mergeable changes_requested pr_text merge_criteria protected_path merge_method"
+    " approvals named_checks quiet_time refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons": the conditions in the order the hub checks them, then the outcomes."""
 
