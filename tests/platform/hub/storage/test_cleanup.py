@@ -227,6 +227,21 @@ def test_reclaim_skips_a_busy_table(migrated_db: HubDatabase) -> None:
         thread.join(20)
 
 
+def test_reclaim_reports_a_missing_table(migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:
+    """A cleaned table this hub does not have (an archive dropped by `20261214104832_drop_unneeded_archives`) is
+    reported as missing and the run goes on: no skip, exit 0."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        owner.execute("DROP TABLE IF EXISTS hub.request_nonce_removed CASCADE")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "environ", {"AGENT_HUB_OWNER_DATABASE": migrated_db.owner_url})
+        argv = ["storage-reclaim", "--plain", "--table", "request_nonce_removed", "--table", "context_object"]
+        assert main(argv) == 0
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines[0] == {"table": "request_nonce_removed", "skipped": "missing"}
+    assert lines[1]["table"] == "context_object"
+    assert "after" in lines[1]
+
+
 def test_the_reclaim_command(migrated_db: HubDatabase, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(os, "environ", {})

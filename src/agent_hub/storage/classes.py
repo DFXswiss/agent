@@ -68,6 +68,7 @@ same kept successor again).
 from __future__ import annotations
 
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -221,8 +222,9 @@ def delete_batch(
 
 
 @dataclass(frozen=True)
-class Class:
-    """One class of rows that are no real data (module docstring)."""
+class Class(ABC):
+    """One class of rows that are no real data (module docstring); each kind of class says how it finds and
+    removes."""
 
     name: str
     table: str
@@ -232,13 +234,13 @@ class Class:
         """Why the class cannot run on this schema (it then finds and removes nothing), None when it can."""
         return None
 
+    @abstractmethod
     def found(self, connection: Connection, now: datetime) -> Pruned:
         """What the class would remove now: rows and bytes (the dry run, read only)."""
-        raise NotImplementedError
 
+    @abstractmethod
     def remove(self, pool: Pool, now: datetime, batches: Batches) -> Pruned:
         """Remove what the class names, batch by batch (owner role); rows and bytes removed."""
-        raise NotImplementedError
 
 
 @dataclass(frozen=True)

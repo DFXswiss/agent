@@ -253,6 +253,19 @@ def checkpoints(scene: Scene) -> None:
     store.checkpoint(s6)
     scene.archived_object(again, s6)
     scene.archived_chunk(again)
+    # kept: the newest context checkpoint of a session followed by a newer complete log of that session, archived (S8)
+    # or live (S9) - a log supersedes no checkpoint (the log's own chunks are no checkpoint's either)
+    s8 = UUID(int=8)
+    m, n = uuid7(now - timedelta(seconds=60)), uuid7(now - timedelta(seconds=55))
+    scene.archived_object(m, s8)
+    scene.archived_object(n, s8, kind="log")
+    scene.archived_chunk(m)
+    scene.archived_chunk(n)
+    s9 = store.session()
+    w = uuid7(now - timedelta(seconds=65))
+    scene.archived_object(w, s9)
+    scene.archived_chunk(w)
+    store.checkpoint(s9, kind="log")
 
 
 def receipts_and_nonces(scene: Scene) -> None:
@@ -496,6 +509,38 @@ def test_the_classes_follow_the_owners_decision_of_2026_12_14() -> None:
     tables = {item.table for item in classes.CLASSES}
     assert not {table for table in tables if "attachment" in table or "rollup" in table}
     assert timedelta(days=90) == classes.UNROLLED_KEEP
+    # every class says how it finds and removes: the base class alone is no class
+    with pytest.raises(TypeError, match="abstract"):
+        classes.Class("x", "event", "y")  # type: ignore[abstract]
+
+
+@pytest.mark.parametrize(
+    ("newer", "older"),
+    [
+        (None, entries(("t", "2026-11-21T10:00:00.000Z"))),
+        (entries(("t", "2026-11-21T10:00:00.000Z")), {"entries": []}),
+        (entries(("t", "2026-11-21T10:00:00.000Z")), []),
+        (["t"], entries(("t", "2026-11-21T10:00:00.000Z"))),
+        (entries(("t", "2026-11-21T10:00:00.000Z")), [None]),
+    ],
+)
+def test_queue_values_of_another_shape_are_a_change(newer: Any, older: Any) -> None:
+    """A kept `entries` value that is no list of the same length, or an entry that is no object, never counts as the
+    same queue (it is kept)."""
+    assert classes._same_queue(newer, older) is False
+
+
+@pytest.mark.parametrize(
+    ("newer", "older", "same"),
+    [
+        (capacity(8, 100, 3), capacity(8, 200, 2), True),
+        (capacity(8, 100, 3), capacity(10, 100, 3), False),
+        (None, capacity(8, 100, 3), False),
+        (capacity(8, 100, 3), [capacity(8, 100, 3)], False),
+    ],
+)
+def test_capacity_values_of_another_shape_are_a_change(newer: Any, older: Any, same: bool) -> None:
+    assert classes._same_capacity(newer, older) is same
 
 
 @pytest.mark.parametrize("name", classes.NAMES)
@@ -690,6 +735,43 @@ def test_a_failing_batch_restores_the_trigger_and_keeps_the_rows(
             cleanup.apply(run, (name,))
         assert snapshot(owner) == before
         assert triggers_always(owner) == always(owner)
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_a_failing_batch_inside_an_open_transaction_rolls_it_back(
+    refused: bool, store: Store, migrated_db: HubDatabase, owner_pool: Pool
+) -> None:
+    """A batch on a connection that is inside a transaction runs in a savepoint; when it fails, the open transaction
+    is rolled back too (nothing of it is committed with the trigger check) and the connection is left idle - with the
+    refuse-change trigger and on an archive without it."""
+    with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+        build(store, owner, migrated_db.writer_role)
+        if not refused:
+            owner.execute("DROP TRIGGER request_nonce_removed_no_change ON hub.request_nonce_removed")
+        before = snapshot(owner)
+
+        def fail(_name: str) -> None:
+            raise RuntimeError("batch failed")
+
+        with owner_pool.connection() as connection:
+            connection.execute(
+                "INSERT INTO hub.request_nonce (key_id, nonce, seen_at) VALUES ('platform-root', 'open', now())"
+            )
+            assert connection.info.transaction_status.name == "INTRANS"
+            with pytest.raises(RuntimeError, match="batch failed"):
+                classes.delete_batch(
+                    connection,
+                    "request_nonce_removed",
+                    sql.SQL("DELETE FROM hub.request_nonce_removed t RETURNING t.removed_seq"),
+                    {},
+                    batches=classes.Batches(batch=10, fault=fail),
+                    name="nonce-archive",
+                    refused=refused,
+                )
+            assert connection.info.transaction_status.name == "IDLE"
+        assert snapshot(owner) == before
+        if refused:
+            assert triggers_always(owner) == always(owner)
 
 
 def test_an_archive_without_its_trigger_is_deleted_from_directly(
