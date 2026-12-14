@@ -803,18 +803,26 @@ def test_a_busy_table_ends_the_export_after_its_lock_timeout(
 ) -> None:
     """The export waits for a table another session holds exclusively at most `LOCK_TIMEOUT_MS` (here 300 ms; the
     holder lets go after 30 s, so an export without the timeout would complete instead): `failed lock` for both forms,
-    nothing left behind. The export's transaction sets it, 60 s by default."""
+    nothing left behind. The export's transaction sets it, 60 s by default, and only the transaction: the connection
+    has its former timeout afterwards."""
     assert export_module.LOCK_TIMEOUT_MS == 60_000
     seen: list[str] = []
     real = export_module.select
 
+    def timeout(connection: Any) -> str:
+        return str(cast(tuple[str], connection.execute("SHOW lock_timeout").fetchone())[0])
+
     def timeout_seen(connection: Any, *args: Any, **named: Any) -> Any:
-        seen.append(str(cast(tuple[str], connection.execute("SHOW lock_timeout").fetchone())[0]))
+        seen.append(timeout(connection))
         return real(connection, *args, **named)
 
     monkeypatch.setattr(export_module, "select", timeout_seen)
-    estate.export()
-    assert seen == ["1min"]
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as connection:
+        before = timeout(connection)
+        signer, now = estate.hub.config.signer(), estate.hub.clock()
+        export_module.write_export(connection, UUID(estate.org), signer, io.BytesIO(), now)
+        assert (seen, timeout(connection)) == (["1min"], before)
+    assert before != "1min"
     monkeypatch.setattr(export_module, "LOCK_TIMEOUT_MS", 300)
     holder, timer = hold_exclusively(migrated_db, "work_log", 30)
     try:
