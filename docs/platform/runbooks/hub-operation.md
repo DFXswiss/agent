@@ -251,7 +251,8 @@ The figures are those of the one hub process (§1) since its start.
 - Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (`agent-hub export`, `restore` and their digests, `agent-hub storage cleanup`; its `FETCH`es, which return the rows, are timed), the data of a `COPY` (`agent-hub restore`), `migrate`, which connects as the owner outside the pool, and the listening connection of the live bus.
 - A command of the command line that opens a pool (`export`, `restore`, `audit verify`, `storage cleanup` and others) times its statements in its own process: its figures end with it, and a statement over 100 ms writes its WARNING line there (without a log configuration of the command, Python prints it on standard error).
 - `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
-- A statement whose text holds a constant the hub does not recognise shows only `(statement <hash>)`, and the empty statement psycopg_pool sends to check a lent connection is `(empty statement)`.
+- A statement whose text holds a constant the hub does not recognise shows only `(statement <hash>)`, and the empty statement psycopg_pool 3.3 and later sends to check a lent connection is `(empty statement)`.
+- psycopg_pool 3.2 checks a lent connection with `SELECT 1`, which counts as `SELECT ?`.
 - No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
 
 **List the routes over 100 ms.**

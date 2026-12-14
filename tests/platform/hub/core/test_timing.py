@@ -15,7 +15,7 @@ import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import psycopg
 import pytest
@@ -221,6 +221,19 @@ def commits(migrated_db: HubDatabase) -> HubDatabase:
 def counted(figures: timing.Timings, owner: str) -> dict[str, int]:
     """The statements of `owner` by the text of their shape."""
     return {item.shape.text: item.count for item in figures.snapshot().statements if item.owner == owner}
+
+
+def without_the_pool_check(counts: dict[str, int]) -> dict[str, int]:
+    """`counts` without the one check psycopg_pool runs on the connection it lends: its shape is that of the text its
+    `check_connection` sends, `(empty statement)` from psycopg_pool 3.3 on (`execute("")`), `SELECT ?` in 3.2
+    (`SELECT 1`). A KeyError when the check was not counted."""
+    sent: list[str] = []
+    probe = cast(psycopg.Connection[Any], SimpleNamespace(autocommit=True, execute=sent.append))
+    ConnectionPool.check_connection(probe)
+    [check] = sent
+    left = dict(counts)
+    left[timing.shape_of(check).text] -= 1
+    return {text: count for text, count in left.items() if count}
 
 
 def request_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -536,9 +549,8 @@ def test_every_transaction_command_passes_the_hook(hub_pool: ConnectionPool[Any]
         connection.commit()
         connection.execute("SELECT 4")
         connection.rollback()
-    counts = counted(figures, "task tx")
+    counts = without_the_pool_check(counted(figures, "task tx"))
     assert counts.pop("SELECT ?") == 4  # the four statements
-    assert counts.pop(timing.EMPTY_STATEMENT) == 1  # psycopg_pool's check of the lent connection
     assert counts == {"BEGIN": 1, "SAVEPOINT": 2, "RELEASE": 2, "ROLLBACK TO SAVEPOINT": 1, "ROLLBACK": 1, "COMMIT": 2}
 
 
@@ -553,8 +565,7 @@ def test_a_server_side_cursor_is_timed_by_fixed_names(hub_pool: ConnectionPool[A
             cursor.scroll(2)
             assert len(cursor.fetchall()) == 5
         connection.cursor(name="timing_never_declared").close()  # inside the transaction: psycopg checks pg_cursors
-    counts = counted(figures, "task cursor")
-    assert counts.pop(timing.EMPTY_STATEMENT) == 1  # psycopg_pool's check of the lent connection
+    counts = without_the_pool_check(counted(figures, "task cursor"))
     assert counts == {"BEGIN": 1, "FETCH": 2, "MOVE": 1, "CLOSE": 1, "SELECT PG_CURSORS": 1, "COMMIT": 1}
     assert all(name in {name for _, name in timing.COMMANDS} for name in counts)
 
@@ -872,6 +883,7 @@ def test_a_failing_owner_never_stops_the_work(figures: timing.Timings, monkeypat
 def test_shapes_carry_no_values() -> None:
     assert timing.shape_of("SELECT 'it''s'  ,\n 12.5, x1, %(name)s").text == "SELECT ? , ?, x1, %(name)s"
     assert timing.shape_of(b"SELECT 7").text == "SELECT ?"
+    assert timing.shape_of(" \n").text == timing.EMPTY_STATEMENT
     composed = sql.SQL("SELECT {} FROM {} WHERE id = {} AND b = {}").format(
         sql.Literal(SECRET), sql.Identifier("hub", "task"), sql.Placeholder(), sql.Literal(3)
     )

@@ -433,7 +433,8 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 
   `(unattributed)` is a statement none of these claims; the running hub has none.
   Its shape is its SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex, national and Unicode strings, decimal, hex, octal, binary, exponent and underscore numbers - named by a 12-digit hash; a composed query keeps its SQL and identifiers, its literals become `?`.
-  A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (psycopg_pool's check of a lent connection) is `(empty statement)`.
+  A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (the check of a lent connection by psycopg_pool 3.3 and later) is `(empty statement)`.
+  psycopg_pool 3.2 checks a lent connection with `SELECT 1`, which counts as `SELECT ?`.
 - **Log.**
   One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
   `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<owner>" ms= statement=<hash> sql="<first 80 characters of the shape, or the command's fixed name>"`.

@@ -109,7 +109,8 @@ _LEFTOVER = re.compile(r"'|\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
 """A quote or dollar quote left after `_LITERALS` (an unterminated or unusual constant): the shape shows no text."""
 _SPACE = re.compile(r"\s+")
 EMPTY_STATEMENT = "(empty statement)"
-"""The shape of an empty statement: the check psycopg_pool runs on every connection it lends (`execute("")`)."""
+"""The shape of an empty statement: the check psycopg_pool runs on every connection it lends (`execute("")` from
+psycopg_pool 3.3 on; 3.2 sends `SELECT 1`, shape `SELECT ?`)."""
 
 
 @dataclass(frozen=True)
