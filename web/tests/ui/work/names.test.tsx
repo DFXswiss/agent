@@ -7,6 +7,7 @@ import Markdown from '../../../src/ui/task-tabs/chat/Markdown';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { TaskRow } from '../../../src/core/store/slices/tasks';
+import { keyPieces } from '../../../src/core/work/keys';
 import { LinkedText } from '../../../src/ui/task-tabs/chat/LinkedText';
 import { KEY_HREF, KeyedText, keyOfHref, remarkKeys, useKeyScope } from '../../../src/ui/work/KeyText';
 import { keyedWords, TaskKey, useKeyedText, useLabeler, useStoredLabel } from '../../../src/ui/work/TaskName';
@@ -164,16 +165,50 @@ describe('the key link in sealed text', () => {
           release = () => reject(new HubError('not_found', 404));
         }),
     );
-    mountWork(t, <LinkedText text="SEC-1 DEV-5" />);
+    mountWork(
+      t,
+      <p data-testid="sentence">
+        <LinkedText text="See SEC-1. Then DEV-5." />
+      </p>,
+    );
     const [sec, dev] = screen.getAllByTestId('work.keyref');
+    sec!.focus();
     fireEvent.click(sec!);
     await waitFor(() => expect(screen.getByTestId('work.keyref.state')).toHaveAttribute('data-state', 'resolving'));
-    expect(sec).toBeDisabled();
+    // while it resolves the link keeps the focus: marked unavailable, not disabled, and a second press asks nothing
+    expect(sec).not.toBeDisabled();
+    expect(sec).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement).toBe(sec);
+    fireEvent.click(sec!);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/keys/1`)).toHaveLength(1);
     await act(async () => release());
-    await waitFor(() => expect(screen.getByText('SEC-1 names no task you can read.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('(SEC-1 names no task you can read)')).toBeInTheDocument());
+    expect(sec).not.toHaveAttribute('aria-disabled');
+    expect(document.activeElement).toBe(sec);
+    // the message stands inside the reader's sentence: one period after it, not two
+    expect(screen.getByTestId('sentence').textContent).toBe('See SEC-1(SEC-1 names no task you can read). Then DEV-5.');
+    dev!.focus();
     fireEvent.click(dev!);
-    await waitFor(() => expect(screen.getByText('DEV-5 could not be opened. Try again.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('(DEV-5 could not be opened. Try again)')).toBeInTheDocument());
+    expect(document.activeElement).toBe(dev);
+    // "Try again" works: the link takes the next press
+    fireEvent.click(dev!);
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/topics/${OTHER_TOPIC}/keys/5`)).toHaveLength(2));
     expect(pathname()).toBe(`/o/${t.org}/page`);
+  });
+
+  it('links no key inside an address: path, query or fragment', async () => {
+    const t = await workWorld();
+    scoped(t);
+    const keysOf = (text: string) =>
+      keyPieces(text, (prefix) => prefix === 'SEC').flatMap((piece) => (piece.kind === 'key' ? [piece.text] : []));
+    expect(keysOf('see https://example.com/?id=SEC-2 and SEC-3')).toEqual(['SEC-3']);
+    expect(keysOf('https://example.com/a#SEC-4, www.example.com/x?k=SEC-5&y=1 SEC-6')).toEqual(['SEC-6']);
+    expect(keysOf('(https://example.com/p/SEC-7) SEC-8.')).toEqual(['SEC-8']);
+    mountWork(t, <LinkedText text="Look at https://example.com/?id=SEC-2 and SEC-3." />);
+    expect(screen.getAllByTestId('work.keyref').map((link) => link.textContent)).toEqual(['SEC-3']);
+    mountWork(t, <Markdown text={'Look at https://example.com/?id=SEC-12#SEC-13 and SEC-14.'} />);
+    expect(screen.getAllByTestId('work.keyref').map((link) => link.textContent)).toEqual(['SEC-3', 'SEC-14']);
   });
 
   it('links keys in Markdown but not in code or in a link, and leaves the text whole', async () => {

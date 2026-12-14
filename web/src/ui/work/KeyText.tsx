@@ -34,6 +34,12 @@ export function useKeyScope(): KeyScope | null {
   return useMemo(() => (org === null || names === null ? null : { org, names }), [org, names]);
 }
 
+/**
+ * A message beside a key inside the reader's sentence, in parentheses and without its own closing period: the sentence
+ * goes on after it ("… PAY-9 (PAY-9 names no task you can read).", not "… read..").
+ */
+const aside = (message: string): string => `(${message.replace(/\.$/, '')})`;
+
 /** One key in a text as a link that resolves it when followed (module comment). */
 export function KeyRef({
   scope,
@@ -50,7 +56,10 @@ export function KeyRef({
   const { t } = useI18n();
   const navigate = useNavigate();
   const [state, setState] = useState<'idle' | 'resolving' | KeyMiss>('idle');
+  const resolving = state === 'resolving';
   const open = async () => {
+    // while it resolves the link stays focusable (a disabled control would drop the focus) and ignores activation
+    if (resolving) return;
     setState('resolving');
     const found = await resolveKey(app.tasks, scope.org, scope.names, prefix, number);
     if (found.status === 'found') {
@@ -64,9 +73,9 @@ export function KeyRef({
     <>
       <button
         type="button"
-        className="inline font-semibold text-theme-accent-text underline decoration-1 underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:cursor-wait"
+        className="inline font-semibold text-theme-accent-text underline decoration-1 underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:cursor-wait"
         onClick={() => void open()}
-        disabled={state === 'resolving'}
+        aria-disabled={resolving || undefined}
         aria-label={t('work.key.label', { key: text })}
         data-testid="work.keyref"
         data-key={text}
@@ -77,11 +86,11 @@ export function KeyRef({
       {state !== 'idle' && (
         <span
           role="status"
-          className={`ml-1 text-xs ${state === 'resolving' ? 'text-theme-text-muted' : 'text-theme-danger-text'}`}
+          className={`ml-1 text-xs ${resolving ? 'text-theme-text-muted' : 'text-theme-danger-text'}`}
           data-testid="work.keyref.state"
           data-state={state}
         >
-          {t(state === 'resolving' ? 'work.key.resolving' : `work.key.${state}`, { key: text })}
+          {aside(t(resolving ? 'work.key.resolving' : `work.key.${state}`, { key: text }))}
         </span>
       )}
     </>

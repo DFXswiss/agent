@@ -20,6 +20,17 @@ export const KEY_NUMBER_MAX = 999_999_999;
 /** A key standing alone in a text: not after a letter, digit, `-`, `_` or `/`, not before a letter, digit or `-`. */
 const KEY_IN_TEXT = /(?<![A-Za-z0-9_/-])([A-Z][A-Z0-9]{0,9})-([0-9]{1,9})(?![A-Za-z0-9-])/g;
 
+/**
+ * An address in a text - `scheme://…` or `www.…`, up to the next white space or bracket: a key inside it (its path,
+ * query or fragment) is part of the address and stays text.
+ */
+const URL_IN_TEXT = /(?:\b[A-Za-z][A-Za-z0-9+.-]*:\/\/|\bwww\.)[^\s<>"'`()[\]{}]+/g;
+
+/** The spans `[start, end)` of the addresses in `text`. */
+function urlSpans(text: string): (readonly [number, number])[] {
+  return [...text.matchAll(URL_IN_TEXT)].map((match) => [match.index!, match.index! + match[0].length] as const);
+}
+
 /** One piece of a text: plain text or a key. */
 export type KeyPiece =
   | { readonly kind: 'text'; readonly text: string }
@@ -27,15 +38,17 @@ export type KeyPiece =
 
 /**
  * `text` in pieces, each key of a known prefix (`known`) a piece of its own; the pieces joined are `text`. A number of
- * zero names no key and stays text.
+ * zero names no key and stays text, and so does a key inside an address (`URL_IN_TEXT`).
  */
 export function keyPieces(text: string, known: (prefix: string) => boolean): KeyPiece[] {
   const pieces: KeyPiece[] = [];
+  const urls = urlSpans(text);
   let at = 0;
   for (const match of text.matchAll(KEY_IN_TEXT)) {
     const [whole, prefix, digits] = match as unknown as [string, string, string];
     const number = Number(digits);
-    if (number === 0 || !known(prefix)) continue;
+    const inUrl = urls.some(([start, end]) => match.index! >= start && match.index! < end);
+    if (number === 0 || inUrl || !known(prefix)) continue;
     if (match.index! > at) pieces.push({ kind: 'text', text: text.slice(at, match.index) });
     pieces.push({ kind: 'key', text: whole, prefix, number });
     at = match.index! + whole.length;

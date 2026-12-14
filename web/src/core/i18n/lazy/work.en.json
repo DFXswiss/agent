@@ -9,7 +9,7 @@
   "status.spoken": "Status:",
   "key.label": "Task {key}",
   "key.resolving": "Opening {key} …",
-  "key.ambiguous": "{key} names a task in two projects; open it from its project.",
+  "key.ambiguous": "{key} names a task in two topics; open it from its topic.",
   "key.not_found": "{key} names no task you can read.",
   "key.unavailable": "{key} could not be opened. Try again.",
   "progress.label": "{completed} of {total} children completed",

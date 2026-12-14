@@ -1,6 +1,6 @@
 // ADR-455 section 1 in jsdom: the task tab "History" (HistoryTab.tsx, its registration in index.tsx) – the join of the
 // task's audit rows and its sealed events, the actors, every kind of value, a failed and a partial reading.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { signCert } from '../../src/core/crypto/agent';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -12,7 +12,7 @@ import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { tab } from '../../src/ui/task-tabs/history';
 import { HistoryTab } from '../../src/ui/task-tabs/history/HistoryTab';
 import { actor } from '../core/log/world';
-import { names, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
+import { names, putSealed, setSwitch, STATUS as WORK_STATUS, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { defs, entry, label, mount, OTHER, STRANGER, TASK, THIRD, ticketWorld, TOPIC } from './ticketing-kit';
 
@@ -496,5 +496,50 @@ describe('the history tab names a linked task by its key', () => {
 
   it('by its number as before on a hub without the switch', async () => {
     expect(await linked(null)).toEqual(['Added the link: is blocked by #12', 'Removed the link: relates to #13']);
+  });
+});
+
+// WM-06 (ADR-906 sections 3 and 12): a move into an own status reads as that status's name - through the shared naming
+// (`statusLabel`), so a reader who cannot open the organization's names, and a status without a name, read the
+// category as before; a move between two own statuses of one category (the hub records the status ID alone) is a change.
+describe('the history tab names an own status by its name', () => {
+  const NAMELESS = '0190f000-0000-7000-8000-00000000f1ff';
+
+  async function moved(on: boolean | null, opened: boolean) {
+    cleanup();
+    const t = await world();
+    setSwitch(t.store, on);
+    if (opened) putSealed(t.store, t.org, names(t.org));
+    const rows = [
+      row(t, 1, 'task.create', { captured: true }),
+      row(t, 2, 'task.fields', { status: 'inProgress', status_id: WORK_STATUS }),
+      row(t, 3, 'task.fields', { status_id: NAMELESS }),
+      row(t, 4, 'task.fields', { status: 'completed', status_id: null }),
+    ].reverse(); // the hub answers the newest first
+    t.client.on(`GET /v1/orgs/${t.org}/audit`, () => ({ rows, next_before: null, actors: {} }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    await waitFor(() => expect(screen.getByTestId('task.history.list')).toBeInTheDocument());
+    return what().filter((text) => text?.startsWith('Ticket status'));
+  }
+
+  it('by its name while the switch is on and the reader opened the names', async () => {
+    expect(await moved(true, true)).toEqual([
+      'Ticket status: – → To do',
+      'Ticket status: To do → In review',
+      'Ticket status: In review → Begun',
+      'Ticket status: Begun → Completed',
+    ]);
+  });
+
+  it('by its category for a reader without the names, while the switch is off and on an older hub', async () => {
+    const categories = [
+      'Ticket status: – → To do',
+      'Ticket status: To do → Begun',
+      'Ticket status: Begun → Begun',
+      'Ticket status: Begun → Completed',
+    ];
+    expect(await moved(true, false)).toEqual(categories);
+    expect(await moved(false, true)).toEqual(categories);
+    expect(await moved(null, true)).toEqual(categories);
   });
 });

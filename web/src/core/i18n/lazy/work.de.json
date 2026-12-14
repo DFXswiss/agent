@@ -9,7 +9,7 @@
   "status.spoken": "Status:",
   "key.label": "Task {key}",
   "key.resolving": "{key} wird geöffnet …",
-  "key.ambiguous": "{key} bezeichnet einen Task in zwei Projekten; öffne ihn über sein Projekt.",
+  "key.ambiguous": "{key} bezeichnet einen Task in zwei Themen; öffne ihn über sein Thema.",
   "key.not_found": "{key} bezeichnet keinen Task, den du lesen kannst.",
   "key.unavailable": "{key} konnte nicht geöffnet werden. Versuche es noch einmal.",
   "progress.label": "{completed} von {total} Unter-Tasks erledigt",
