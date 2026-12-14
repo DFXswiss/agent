@@ -417,9 +417,10 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   The route is the template the router matched, never the concrete path or a query string; a request no route serves is `(unmatched)`, a method no route has `OTHER`.
 - **Statement.**
   Timed is every `execute` and `executemany` of a client-side cursor of a pooled connection (`agent_hub.db.pool.open_pool` installs the cursor class `TimedCursor`), from the call until the results are transferred.
-  Timed as well is every command psycopg sends on a pooled connection itself (its class `TimedConnection`): `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK`, named by the keyword alone.
+  Timed as well is every command psycopg sends on a pooled connection itself (its class `TimedConnection`), each under a fixed name (`agent_hub.http.timing.COMMANDS`, any other `OTHER COMMAND`):
+  `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT`, the `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` of a server-side cursor, `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
   The `BEGIN` psycopg sends before a cursor's statement outside a transaction is part of that statement's time.
-  Not timed are the fetches of a server-side cursor and the data of a `COPY` (the reads and writes of `agent-hub export` and `restore`), `migrate`, which connects outside the pool, and the listening connection of the live bus.
+  Not timed are the `DECLARE` of a server-side cursor, which runs its query on the server (its `FETCH`es are timed), the data of a `COPY` (`agent-hub restore`), `migrate`, which connects outside the pool, and the listening connection of the live bus.
   A statement belongs to the request whose clock runs in its context; once the request's line is written, it is named `(open)` or `(late)`.
   Other statements belong to their owner where the work leaves a request's context:
   - the periodic job (`job <name>`);
@@ -429,12 +430,14 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - a task of the process (`task lifespan`, `task read_log`, `task live.leases`).
 
   `(unattributed)` is a statement none of these claims; the running hub has none.
-  Its shape is its SQL text with every quoted string and number replaced by `?` (a composed query keeps its SQL and identifiers, its literals become `?`), named by a 12-digit hash.
+  Its shape is its SQL text with every constant replaced by `?` - quoted, escape, dollar-quoted, bit, hex and Unicode strings, decimal, hex, octal, binary and exponent numbers - named by a 12-digit hash; a composed query keeps its SQL and identifiers, its literals become `?`.
+  A statement holding a constant the pattern does not know shows its hash alone (`(statement <hash>)`), and an empty one (psycopg_pool's check of a lent connection) is `(empty statement)`.
 - **Log.**
   One INFO line per request and one WARNING line per statement over 100 ms on the logger `agent_hub.timing`, which the hub's log configuration enables (`agent_hub.cli.log_config`):
-  `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<owner>" ms= statement=<hash> sql="<first 80 characters of the shape, or the command's keyword>"`.
+  `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=` and `hub.statement owner="<owner>" ms= statement=<hash> sql="<first 80 characters of the shape, or the command's fixed name>"`.
   `status` is `101` for an accepted WebSocket, `403` for one closed before, and `499` when the client left before an answer.
-- **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start; `_max` is the longest since the file was last written, kept through a failed write.
+- **Metrics** in the hub textfile `agent_hub.prom`, the figures of the process since its start.
+  `_max` is the longest since the copy behind the file written before, so no request or statement falls between two files, also not one that ends while a file is written; a failed write keeps it for the next file.
   The histogram's bounds are 5, 10, 25, 50, 75, 100, 250 and 500 ms and 1, 2.5, 5 and 10 s.
 - **Not on the request path.**
   The measurement writes nothing to the database, holds no lock during I/O and never fails a request or a statement: a failure of its own is counted in `agent_hub_timing_failures_total` and logged once per process.

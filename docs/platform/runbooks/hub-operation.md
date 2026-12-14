@@ -245,11 +245,13 @@ The figures are those of the one hub process (§1) since its start.
   - a task of the process (`task lifespan` for the start and the shutdown, `task read_log` for the read-log writer, `task live.leases` for the watch leases of the live service);
   - `(unattributed)`: a statement none of these claims; the running hub has none (a test pins it), so a statement there names a new way work left its owner.
 - Timed on every pooled connection (`agent_hub.db.pool.open_pool`): every `execute` and `executemany` of a client-side cursor, and every command psycopg sends on the connection itself.
-- Those commands are `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT` and `ROLLBACK`, of a `transaction()` block, of `commit()` and `rollback()` and at the end of a `with connection` block; their `statement` is the keyword alone, never a savepoint name.
+- Those commands are `BEGIN`, `SAVEPOINT`, `RELEASE`, `COMMIT`, `ROLLBACK` and `ROLLBACK TO SAVEPOINT` (a `transaction()` block, `commit()`, `rollback()`, the end of a `with connection` block), `FETCH`, `MOVE`, `CLOSE` and `SELECT PG_CURSORS` (a server-side cursor), `PREPARE TRANSACTION`, `COMMIT PREPARED`, `ROLLBACK PREPARED` and `DEALLOCATE`.
+- Their `statement` is that fixed name (`agent_hub.http.timing.COMMANDS`), never a savepoint, cursor or transaction name; any other command psycopg might send counts as `OTHER COMMAND`.
 - A `COMMIT` waits for the WAL flush and runs the deferred constraints, so a slow commit shows as a statement `COMMIT` of its owner and in its `db_ms`.
-- Not timed: the fetches of a server-side cursor and the data of a `COPY` (the reads and writes of `agent-hub export` and `restore`, whose `BEGIN` and `COMMIT` are timed), `migrate`, which connects as the owner outside the pool, and the listening connection of the live bus.
+- Not timed: the `DECLARE` of a server-side cursor, which runs its query on the server (`agent-hub export`, `restore` and their digests; its `FETCH`es, which return the rows, are timed), the data of a `COPY` (`agent-hub restore`), `migrate`, which connects as the owner outside the pool, and the listening connection of the live bus.
 - A command of the command line that opens a pool (`export`, `restore`, `audit verify` and others) times its statements in its own process: its figures end with it, and a statement over 100 ms writes its WARNING line there (without a log configuration of the command, Python prints it on standard error).
 - `statement` is a short hash of the statement's text with every value replaced by `?`; `agent_hub_statement_info` names the start of that text.
+- A statement whose text holds a constant the hub does not recognise shows only `(statement <hash>)`, and the empty statement psycopg_pool sends to check a lent connection is `(empty statement)`.
 - No line and no figure carries a parameter value, a body, a header, a token, a query string or a client address.
 
 **List the routes over 100 ms.**
