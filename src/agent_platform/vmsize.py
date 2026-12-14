@@ -31,6 +31,9 @@ MIN_CPUS = 1
 MAX_CPUS = 12
 MAX_STORED_CPUS = 16
 """The largest size of any class (16 cores of class M5): the bound of the cores a record of the platform names."""
+STORED_SIZES = (1, 2, 4, 8, 12, 16)
+"""Every size of any class of the catalogue (`common.json#/$defs/vm_cpus`): the cores a record of the platform may
+name; a number between them (13) is no size of any class and no record."""
 SIZES = (1, 2, 4, 8, 12)
 """The sizes on offer in cores (`sizes` of the catalogue, owner decision of 2026-12-14): only these are taken."""
 ALLOWED = SIZES
