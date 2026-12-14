@@ -281,8 +281,13 @@ def subagent(hub: HubFake, task: str) -> str:
     return child
 
 
+ACCEPTED = {"event": "UserPromptSubmit", "decision": "allow"}
+"""The hook the guest journals with every accepted prompt, in the transaction of its `prompt_accepted`."""
+
+
 def last_turn(hub: HubFake, task: str, started: str, ended: str) -> None:
-    """The main session's transitions: its last turn from `started` (`working`) to `ended` (`idle`)."""
+    """The main session's transitions, at the device's clock: its last turn from `started` (`working`) to `ended`
+    (`idle`). The wait no longer reads them; they stay so that a turn boundary taken from a clock would show."""
     steps = [("ready", "2026-12-14T14:59:00.000Z"), ("working", started), ("idle", ended)]
     hub.tasks[task]["sessions"][0]["transitions"] = [
         {"seq": seq, "state": state, "reason": None, "at": at, "received_at": at}
@@ -306,6 +311,8 @@ def test_the_answer_is_the_main_sessions_output_never_a_subagents(
     task, write = working_task(tool, hub, account)
     child = subagent(hub, task)
     last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:10:00.000Z"
+    write("session.hook", ACCEPTED)
     stamp[0] = "2026-12-14T15:16:00.000Z"
     write("session.output", output(QUESTION, 2))
     stamp[0] = "2026-12-14T15:16:01.000Z"
@@ -331,6 +338,8 @@ def test_an_ended_turn_is_waited_for_until_its_main_output_reached_the_hub(
     child = subagent(hub, task)
     write("session.output", output("Earlier answer", 1))
     last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:10:00.000Z"
+    write("session.hook", ACCEPTED)
     stamp[0] = "2026-12-14T15:15:00.000Z"
     write("session.output", output(REVIEW, 1), session=child)
     hub.tasks[task]["task"]["state"] = "idle"
@@ -358,6 +367,7 @@ def test_the_wait_for_the_output_of_an_ended_turn_is_bounded(
     task, write = working_task(tool, hub, account)
     child = subagent(hub, task)
     last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    write("session.hook", ACCEPTED)
     stamp[0] = "2026-12-14T15:15:00.000Z"
     write("session.output", output(REVIEW, 1), session=child)
     hub.tasks[task]["task"]["state"] = "idle"
@@ -385,10 +395,12 @@ def test_a_new_turn_starts_the_grace_anew(
     task, write = working_task(tool, hub, account)
     write("session.output", output("Earlier answer", 1))
     last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    write("session.hook", ACCEPTED)
     hub.tasks[task]["task"]["state"] = "idle"
 
     def works() -> None:
         last_turn(hub, task, "2026-12-14T15:20:00.000Z", "2026-12-14T15:21:01.000Z")
+        write("session.hook", ACCEPTED)
         hub.tasks[task]["task"]["state"] = "working"
 
     def answered() -> None:
@@ -406,9 +418,11 @@ def test_a_task_that_ended_is_not_waited_for_the_output_of_its_turn(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, state: str
 ) -> None:
     """Only a task that waits after a turn is held for its output; one that ended answers at once with what there is.
-    Session facts the tool cannot use (no session object, a working transition without a time) hold nothing."""
-    stamp = stamped(monkeypatch)
+    A session entry without a session object holds nothing either, and a final message after the turn's start ends
+    the wait at once."""
+    stamped(monkeypatch)
     task, write = working_task(tool, hub, account)
+    write("session.hook", ACCEPTED)
     write("session.output", output("Earlier answer", 1))
     last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
     hub.tasks[task]["task"]["state"] = state
@@ -416,9 +430,7 @@ def test_a_task_that_ended_is_not_waited_for_the_output_of_its_turn(
     waited = tool.run("task", "wait", "--task", task)[1]
     assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
     hub.tasks[task]["task"]["state"] = "idle"
-    hub.tasks[task]["sessions"][0]["transitions"].append({"seq": 4, "state": "working", "at": "yesterday"})
     hub.tasks[task]["sessions"].append({"session": None})
-    stamp[0] = "2026-12-14T15:20:00.000Z"
     waited = tool.run("task", "wait", "--task", task)[1]
     assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
 
@@ -428,13 +440,19 @@ def test_an_earlier_text_of_the_turn_does_not_end_the_wait(
 ) -> None:
     """Review 1 of #1195: the guest writes one output per assistant message, the last one last; a text of the same
     turn that hands the turn on to a tool (`stop_reason` `tool_use`) arrives first and is neither the end of the turn
-    nor its answer, and an output without text is neither."""
+    nor its answer, and an output without text is neither, nor a hook other than an accepted prompt's (read one event
+    a page here, so the walk back crosses pages)."""
+    monkeypatch.setattr(tasks, "TURN_PAGE", 1)
     stamp = stamped(monkeypatch)
     task, write = working_task(tool, hub, account)
     child = subagent(hub, task)
     last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    write("session.output", output("Earlier answer", 1, "end_turn"))
+    stamp[0] = "2026-12-14T15:10:00.000Z"
+    write("session.hook", ACCEPTED)
     stamp[0] = "2026-12-14T15:11:00.000Z"
     write("session.output", output("I ask a reviewer first.", 2, "tool_use"))
+    write("session.hook", {"event": "summary", "decision": "allow", "counts": {"PreToolUse": 1}})
     write("session.output", {"message_id": "m2-empty", "role": "assistant", "turn": 2})
     stamp[0] = "2026-12-14T15:15:00.000Z"
     write("session.output", output(REVIEW, 1, "end_turn"), session=child)
@@ -453,8 +471,8 @@ def test_a_held_poll_reads_only_the_main_sessions_newest_outputs(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #1195: while the wait is held, each poll reads the task row twice (no third read) and the main
-    session's outputs only back to the first one older than its turn - one page here, however many outputs subagents
-    wrote after it (HOT-29); the answer at the end costs one page more."""
+    session's own outputs and hooks only back to its newest accepted prompt - one request here, however many outputs
+    subagents wrote after it (HOT-29); the answer at the end costs one request more."""
     monkeypatch.setattr(tasks, "OUTPUT_PAGE", 1)
     stamp = stamped(monkeypatch)
     task, write = working_task(tool, hub, account)
@@ -462,21 +480,24 @@ def test_a_held_poll_reads_only_the_main_sessions_newest_outputs(
     for number in range(3):
         write("session.output", output(f"Earlier answer {number}", 1, "tool_use" if number < 2 else "end_turn"))
     last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    write("session.hook", ACCEPTED)
     stamp[0] = "2026-12-14T15:15:00.000Z"
     for number in range(30):
         write("session.output", output(f"Review note {number}", 1), session=child)
     hub.tasks[task]["task"]["state"] = "idle"
     wg = str(hub.tasks[task]["task"]["wg_id"])
+    main = hub.tasks[task]["task"]["main_session_id"]
     before = len(hub.requests)
     clock = clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "6")[1]
     assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer 2", True, 3)
-    made = hub.requests[before:]
-    outputs = [r for r in made if r.path == f"/v1/scopes/{wg}/events" and r.query.get("kinds") == "session.output"]
+    made = [r for r in hub.requests[before:] if r.path == f"/v1/scopes/{wg}/events"]
+    turns = [r for r in made if r.query.get("kinds") == "session.output,session.hook"]
+    answers = [r for r in made if r.query.get("kinds") == "session.output"]
     polls = clock.sleeps + 1
-    assert len(outputs) == polls + 1
-    assert all(r.query.get("session") == hub.tasks[task]["task"]["main_session_id"] for r in outputs)
-    assert len([r for r in made if r.path == f"/v1/tasks/{task}"]) == 1 + 2 * polls
+    assert (len(turns), len(answers)) == (polls, 1)
+    assert all(r.query.get("session") == main for r in turns + answers)
+    assert len([r for r in hub.requests[before:] if r.path == f"/v1/tasks/{task}"]) == 1 + 2 * polls
 
 
 def test_the_answer_of_a_continued_main_session(
@@ -498,6 +519,85 @@ def test_the_answer_of_a_continued_main_session(
     hub.tasks[task]["task"] |= {"main_session_id": uuid7(), "state": "idle"}
     waited = tool.run("task", "wait", "--task", task)[1]
     assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
+
+
+def test_a_guest_clock_behind_the_device_does_not_hold_an_answered_turn(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1195: an output's `ts` is the guest's clock, a transition's `at` the device's; with the guest five
+    minutes behind, the turn's final message carries a time before the `working` transition, and the wait still ends
+    at once with it - the turn's start is the order of the session's events."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1, "end_turn"))
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:05:00.000Z"
+    write("session.hook", ACCEPTED)
+    stamp[0] = "2026-12-14T15:06:00.000Z"
+    write("session.output", output(QUESTION, 2, "end_turn"))
+    hub.tasks[task]["task"]["state"] = "idle"
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == (QUESTION, False, 0)
+
+
+def test_a_guest_clock_ahead_of_the_device_does_not_end_the_hold_early(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1195: with the guest clock ahead (or the turn before's final message journaled late), the earlier
+    turn's final message carries a time after the new `working` transition; it was stored before the new turn's
+    accepted prompt, so the wait goes on until the new turn's final message is there."""
+    stamp = stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    stamp[0] = "2026-12-14T15:12:00.000Z"
+    write("session.output", output("Earlier answer", 1, "end_turn"))
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    stamp[0] = "2026-12-14T15:12:30.000Z"
+    write("session.hook", ACCEPTED)
+    hub.tasks[task]["task"]["state"] = "idle"
+
+    def arrives() -> None:
+        stamp[0] = "2026-12-14T15:18:00.000Z"
+        write("session.output", output(QUESTION, 2, "end_turn"))
+
+    clock = clocked(monkeypatch, [arrives])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == (QUESTION, False, 1)
+
+
+@pytest.mark.parametrize("state", ["stopped", "suspended", "failed"])
+def test_a_main_session_that_cannot_answer_any_more_does_not_hold(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """Review 2 of #1195: a main session that stopped, was suspended or failed writes no final message any more; the
+    wait answers at once with what there is instead of holding `ANSWER_GRACE_S`."""
+    stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1, "end_turn"))
+    last_turn(hub, task, "2026-12-14T15:10:00.000Z", "2026-12-14T15:16:02.000Z")
+    write("session.hook", ACCEPTED)
+    state_of(hub).rows[hub.tasks[task]["task"]["main_session_id"]]["state"] = state
+    hub.tasks[task]["task"]["state"] = "idle"
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("Earlier answer", False, 0)
+
+
+def test_no_accepted_prompt_within_reach_does_not_hold(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the accepted prompt's hook within `TURN_PAGES` pages (an agent program that writes none, or a turn
+    longer than that) the turn's start is unknown: the wait does not hold."""
+    monkeypatch.setattr(tasks, "TURN_PAGE", 1)
+    monkeypatch.setattr(tasks, "TURN_PAGES", 1)
+    stamped(monkeypatch)
+    task, write = working_task(tool, hub, account)
+    write("session.hook", ACCEPTED)
+    write("session.output", output("I ask a reviewer first.", 2, "tool_use"))
+    hub.tasks[task]["task"]["state"] = "idle"
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["answer"], waited["timed_out"], clock.sleeps) == ("I ask a reviewer first.", False, 0)
 
 
 def test_pull_request_addresses() -> None:

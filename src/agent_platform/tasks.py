@@ -148,6 +148,11 @@ TURN_GOES_ON = ("tool_use", "pause_turn")
 """`stop_reason`s of a `session.output` after which the model's turn goes on (the guest records the model's stop
 reason with each assistant message, `agent_guest.transcript`; a message without one counts as final, as an older guest
 writes it)."""
+NO_FINAL_STATES = ("stopped", "suspended", "failed")
+"""States of a main session from which no final message of its turn can come any more: the wait does not hold."""
+TURN_PAGE = 100
+TURN_PAGES = 5
+"""`turn_ended`: the main session's events read per request, and at most this many requests per poll."""
 ANSWER_MAX = 4000
 # HOT-29: the newest chat events `task show` reads without `--limit`; the outputs read per page for the answer
 SHOW_DEFAULT = 200
@@ -979,9 +984,7 @@ def _strings(value: object) -> list[str]:
     return []
 
 
-def task_outputs(
-    account: Account, place: tuple[str, str, str], session: str | None = None
-) -> Iterator[dict[str, Any]]:
+def task_outputs(account: Account, place: tuple[str, str, str], session: str | None = None) -> Iterator[dict[str, Any]]:
     """The opened and verified `session.output` events of the task `place` = (org, wg, task) - of its session
     `session` alone when given (the hub filters by it) -, newest first, read from the end of the chat `OUTPUT_PAGE` at
     a time (HOT-29: the newest answer of a long task costs one request)."""
@@ -1013,23 +1016,41 @@ def _pulls(account: Account, place: tuple[str, str, str], ring: KeyRing, items: 
 
 def turn_ended(account: Account, place: tuple[str, str, str], answer: dict[str, Any]) -> bool:
     """Whether the final message of the last turn of the task's main session (`_main_item` of `answer`, the task's
-    `GET /v1/tasks/{task}`) has reached the hub: an output with text, not older than the session's newest `working`
-    transition, whose `stop_reason` does not hand the turn on (`TURN_GOES_ON`). True without such a transition. Only
-    the main session's own outputs are read, from the newest back to the first one older than that transition, so a
-    poll usually costs one request, however many outputs subagents wrote after it."""
+    `GET /v1/tasks/{task}`) has reached the hub: an output with text whose `stop_reason` does not hand the turn on
+    (`TURN_GOES_ON`), stored after the session's newest accepted prompt.
+
+    The turn's start is an order, not a time: the guest journals the hook `UserPromptSubmit` `allow` of every accepted
+    prompt in the same transaction as its `prompt_accepted` (`agent_guest.prompts`), and the runner passes the
+    session's records on in journal order, so the session's events in the order the hub stored them say what came after
+    it - no clock of the guest or of the device is compared. The main session's outputs and hooks are read together
+    (the hub filters by the session), from the newest back to that hook: a poll usually costs one request, however many
+    outputs subagents wrote. True as well when no final message can come any more (`NO_FINAL_STATES`), without a main
+    session, and when no such hook is within `TURN_PAGES` pages (an agent program without the hook, or a turn longer
+    than that): then the wait does not hold."""
     item = _main_item(answer)
-    steps = _objects(item.get("transitions")) if item is not None else []
-    starts = [_time(step.get("at")) for step in steps if step.get("state") == "working"]
-    start = starts[-1] if starts else None
-    if item is None or start is None:
+    if item is None or item["session"].get("state") in NO_FINAL_STATES:
         return True
-    for event in task_outputs(account, place, str(item["session"]["session_id"])):
-        # both are times of the session's device in the one fixed form of `parse_time`, so they compare as text
-        if event["ts"] < start:
-            return False
-        if _text(event) is not None and event["body"].get("stop_reason") not in TURN_GOES_ON:
-            return True
-    return False
+    org, wg, task = place
+    ring = account.keys(org)
+    query = {"kinds": "session.output,session.hook", "task": task, "session": str(item["session"]["session_id"])}
+    before: int | None = None
+    for _page in range(TURN_PAGES):
+        tail = newest_events(account, wg, query, TURN_PAGE, before)
+        for event in reversed(_opened(account, place, tail.items, ring)[0]):
+            if event["kind"] == "session.hook":
+                if _turn_start(event.get("body")):
+                    return False
+            elif _text(event) is not None and event["body"].get("stop_reason") not in TURN_GOES_ON:
+                return True
+        if tail.next_before is None:
+            break
+        before = tail.next_before
+    return True
+
+
+def _turn_start(body: object) -> bool:
+    """Whether a `session.hook` body is the hook `UserPromptSubmit` `allow` of an accepted prompt (`turn_ended`)."""
+    return isinstance(body, dict) and bool(body.get("event") == "UserPromptSubmit" and body.get("decision") == "allow")
 
 
 def main_answer(account: Account, place: tuple[str, str, str], answer: dict[str, Any]) -> str | None:
@@ -1065,7 +1086,9 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     A task that waits after a turn (`idle`, `waiting`) whose main session's final message of that turn has not reached
     the hub has not settled either (`turn_ended`): the guest writes one output per assistant message, the last one
     last, and it can reach the hub after the session's state (2026-12-14: 2 minutes 37 seconds); an earlier text of the
-    same turn, which hands the turn on to a tool, does not end the wait. The wait goes on for it at most
+    same turn, which hands the turn on to a tool, does not end the wait. The turn's start is taken from the order of
+    the main session's events, never from a clock, and a main session that stopped, was suspended or failed does not
+    hold the wait (`NO_FINAL_STATES`). The wait goes on for it at most
     `ANSWER_GRACE_S` seconds (and never past `timeout`); when that time runs out first, `timed_out` is true, so the
     caller never takes an earlier text for the last one. A poll costs about two requests while the task works and
     about five while it is held (the chat after its position, the task row, the queue, the row again and the main
