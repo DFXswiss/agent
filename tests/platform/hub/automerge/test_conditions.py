@@ -13,7 +13,16 @@ from typing import Any
 
 import pytest
 
-from agent_hub.automerge.conditions import CHECKS, OUTCOMES, REASONS, Conditions, Facts, first_missing
+from agent_hub.automerge.conditions import (
+    CHECKS,
+    CLASSES,
+    OUTCOMES,
+    REASONS,
+    Conditions,
+    Facts,
+    classed,
+    first_missing,
+)
 
 NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 PASSING = Facts(
@@ -193,6 +202,19 @@ def test_an_unknown_value_never_passes() -> None:
     assert missing(broken(named_checks="unknown"), Conditions(checks=("e2e",))) == "named_checks"
     assert missing(enabled=None) == "workgroup_off"  # type: ignore[arg-type]
     assert missing(account=1) == "no_merge_account"  # type: ignore[arg-type]
+
+
+def test_only_a_class_of_the_list_is_a_class() -> None:
+    """ADR-695 addendum of 2026-12-14: `markdown` and `tests` are classes; `none`, a class the device did not report
+    and any other value fail closed. A class decides no condition: every condition is still checked."""
+    assert CLASSES == ("markdown", "tests")
+    for change in CLASSES:
+        assert classed(broken(change_class=change)) is True
+        assert missing(broken(change_class=change)) is None
+        assert missing(broken(change_class=change, guard="pending")) == "guard"
+    for change in (None, "none", "docs", "Markdown", "", 1, True):
+        assert classed(broken(change_class=change)) is False, change
+    assert PASSING.change_class is None  # a report without the field (an older runner) is in no class
 
 
 def test_the_reasons_are_the_closed_list_of_the_contract(repo_root: Path) -> None:

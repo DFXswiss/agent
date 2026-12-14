@@ -7101,6 +7101,10 @@
             "id"
           ],
           "additionalProperties": false
+        },
+        "by_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: present (true) only for a link that neither its setting nor its task's mode wants and that only the classes of its repository can make a candidate: the device reports change_class with the facts, and the hub decides the conditions only for a head in a class",
+          "const": true
         }
       },
       "required": [
@@ -7221,6 +7225,15 @@
         },
         "head_at": {
           "$ref": "../common.json#/$defs/time"
+        },
+        "change_class": {
+          "description": "contracts/changes/ADR-695.md, addendum of 2026-12-14: only for an item whose assignment carried by_class: markdown or tests when every changed path of the head (both paths of a rename) falls in that class of the trusted .github/auto-merge.json on the default branch, else none; with none every other fact is its failing value (not read)",
+          "type": "string",
+          "enum": [
+            "markdown",
+            "tests",
+            "none"
+          ]
         }
       },
       "required": [

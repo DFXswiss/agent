@@ -1171,6 +1171,7 @@ def test_the_protected_patterns_match_like_gitignore(pattern: str, path: str, ex
 GATE = (
     ".github/workflows/ci.yml",
     ".github/pr-guard.json",
+    ".github/auto-merge.json",
     ".github/a38.json",
     ".agent/ci.json",
     "src/agent_cli/a38_guard.py",
@@ -1183,6 +1184,7 @@ GATE = (
     "src/agent_hub/contexts/watch.py",
     "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
     "src/agent_hub/db/migrations/20261212055535_auto_merge_restarted.sql",
+    "src/agent_hub/db/migrations/20261214104512_auto_merge_classed.sql",
     "src/agent_runner/github/automerge.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
@@ -2568,3 +2570,271 @@ def test_the_facts_are_read_with_the_merge_account_and_any_failure_is_none(monke
         assert lines == [f"runner.github auto_merge unread session_id={SESSION} error=Unread"]
 
     asyncio.run(body())
+
+
+# --- the classes (ADR-695, addendum of 2026-12-14) -----------------------------------------------------------------
+
+CLASSES_FILE: dict[str, Any] = {
+    "schema": "auto-merge/v1",
+    "classes": {
+        "markdown": {"paths": ["**/*.md"], "except": ["CHANGELOG.md"]},
+        "tests": {
+            "paths": ["**/*.spec.ts", "**/__tests__/**", "test/**", "**/__snapshots__/**"],
+            "except": ["**/jest.config.*"],
+        },
+    },
+}
+CLASSES = automerge.parse_classes(json.dumps(CLASSES_FILE))
+BY_CLASS = replace(ORDER, by_class=True)
+CLASSES_ROUTE = ("GET", f"/repos/{REPO}/contents/.github/auto-merge.json")
+
+
+def file(name: str, previous: str | None = None, status_: str = "modified") -> dict[str, Any]:
+    """An entry of GitHub's file list of a pull request (a rename names its old path)."""
+    found: dict[str, Any] = {"filename": name, "status": status_}
+    if previous is not None:
+        found["previous_filename"] = previous
+    return found
+
+
+@pytest.mark.parametrize(
+    ("paths", "expected"),
+    [
+        (["README.md", "docs/guide.md"], "markdown"),
+        (["docs/guide.md", "docs/old.md"], "markdown"),  # a deletion is a change of its path
+        (["src/a.spec.ts", "src/x/__tests__/b.ts", "test/fixtures/user.json"], "tests"),
+        (["src/x/__tests__/__snapshots__/b.ts.snap"], "tests"),
+        (["test/README.md"], "markdown"),  # a head both classes take is Markdown-only
+        (["test/README.md", "test/a.spec.ts"], "tests"),
+        # a mixed pull request
+        (["README.md", "src/app.ts"], "none"),
+        (["src/a.spec.ts", "src/app.ts"], "none"),
+        (["README.md", "src/a.spec.ts"], "none"),
+        # a .md file and a workflow file
+        (["README.md", ".github/workflows/ci.yml"], "none"),
+        # a rename from a test to a source file: both paths count
+        (["src/app.ts", "src/__tests__/app.ts"], "none"),
+        # an exception of the class, a .md the markdown pattern does not take, a test's configuration
+        (["CHANGELOG.md"], "none"),
+        (["test/jest.config.js"], "none"),
+        (["README.MD"], "none"),
+        # no path at all, or a list that may be cut or does not read
+        ([], "none"),
+        (None, "none"),
+    ],
+)
+def test_the_class_of_a_head_needs_every_path_in_one_class(paths: list[str] | None, expected: str) -> None:
+    assert automerge.change_class(paths, CLASSES) == expected
+
+
+def test_a_class_the_file_does_not_name_takes_nothing() -> None:
+    only_tests = automerge.parse_classes(json.dumps({"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["**"]}}}))
+    assert automerge.change_class(["README.md"], only_tests) == "tests"  # the repository's own patterns decide
+    assert automerge.change_class(["README.md"], {}) == "none"
+    markdown_only = automerge.parse_classes(
+        json.dumps({"schema": "auto-merge/v1", "classes": {"markdown": {"paths": ["**"]}}})
+    )
+    assert automerge.change_class(["README.md"], markdown_only) == "markdown"
+    assert automerge.change_class(["src/a.spec.ts"], markdown_only) == "none"  # markdown takes only .md files
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [],
+        {},
+        {"schema": "auto-merge/v2", "classes": {}},
+        {"schema": "auto-merge/v1", "classes": {"docs": {"paths": ["**/*.md"]}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": []}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a", "a"]}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": [""]}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a\n"]}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["x"] * 65}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a"], "only": ["b"]}}},
+        {"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["a"], "except": "b"}}},
+        {"schema": "auto-merge/v1", "classes": [], "extra": True},
+        {"schema": "auto-merge/v1", "classes": {"tests": ["a"]}},
+    ],
+)
+def test_a_classes_file_out_of_form_has_no_class(data: Any) -> None:
+    with pytest.raises(ValueError):
+        automerge.parse_classes(json.dumps(data))
+    client = FakeClient({CLASSES_ROUTE: contents(data)})
+    assert asyncio.run(automerge.classes_of(client, REPO, "develop")) == {}
+
+
+@pytest.mark.parametrize("answer", [GitHubError("server_error", status=500), {"content": 5}, {"content": "!!"}, []])
+def test_a_classes_file_that_does_not_read_has_no_class(answer: Any) -> None:
+    assert asyncio.run(automerge.classes_of(FakeClient({CLASSES_ROUTE: answer}), REPO, "develop")) == {}
+    assert asyncio.run(automerge.classes_of(FakeClient(), REPO, "develop")) == {}  # no file
+
+
+def test_this_repositorys_own_classes_file_is_in_form() -> None:
+    """The trusted `.github/auto-merge.json` of this repository: both classes, and its gate stays out of them."""
+    root = Path(__file__).resolve().parents[4]
+    own = automerge.parse_classes((root / ".github/auto-merge.json").read_text(encoding="utf-8"))
+    assert set(own) == {"markdown", "tests"}
+    assert automerge.change_class(["docs/platform/runbooks/auto-merge.md"], own) == "markdown"
+    assert automerge.change_class(["tests/platform/hub/automerge/test_decision.py", "web/tests/a.test.ts"], own) == "tests"
+    for path in ("CONTRIBUTING.md", "src/agent_platform/guide.md", "images/harness/RULES.md", "tests/platform/pytest.ini"):
+        assert automerge.change_class([path], own) == "none", path
+    assert automerge.change_class(["src/agent_hub/automerge/store.py", "tests/platform/x.py"], own) == "none"
+
+
+def test_the_classes_are_read_on_the_default_branchs_tip() -> None:
+    client = FakeClient({CLASSES_ROUTE: contents(CLASSES_FILE)})
+    assert asyncio.run(automerge.classes_of(client, REPO, "main")) == CLASSES
+    assert client.calls == [("GET", f"/repos/{REPO}/contents/.github/auto-merge.json", {"ref": "main"})]
+
+
+def test_an_order_of_the_classes_is_read_and_only_true_is_its_form() -> None:
+    assert automerge.order_of(order_json(by_class=True)) == BY_CLASS
+    for value in (False, None, 1, "true"):
+        assert automerge.order_of(order_json(by_class=value)) is None, value
+
+
+def class_routes(files: list[dict[str, Any]], classes: Any = CLASSES_FILE) -> dict[tuple[str, str], Any]:
+    found = routes(pull=pull_data(changed_files=len(files)), files=files)
+    if classes is not None:
+        found[CLASSES_ROUTE] = contents(classes)
+    return found
+
+
+@pytest.mark.parametrize("change", ["markdown", "tests"])
+def test_a_head_in_a_class_carries_its_class_with_every_fact(change: str) -> None:
+    files = [file("docs/guide.md"), file("README.md")] if change == "markdown" else [file("test/a.spec.ts")]
+    client = FakeClient(class_routes(files))
+    found = facts_read(client, BY_CLASS)
+    facts = dict(found.facts)
+    head_key, facts_key = facts.pop("head_key"), facts.pop("facts_key")
+    assert facts == {**PASSING, "change_class": change}
+    assert facts_key == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
+    assert head_key == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
+    # the class file of the default branch's tip, and the file list read once for the class and the protected paths
+    assert ("GET", f"/repos/{REPO}/contents/.github/auto-merge.json", {"ref": "main"}) in client.calls
+    assert client.paths("ITEMS").count(f"/repos/{REPO}/pulls/5/files") == 1
+    # the same head of a link the mode wants: no class is read or reported
+    plain = FakeClient(class_routes(files))
+    assert "change_class" not in facts_read(plain).facts
+    assert CLASSES_ROUTE[1] not in plain.paths("GET")
+
+
+def test_a_class_lifts_no_protected_path() -> None:
+    """A `.md` file under a protected path is Markdown-only and still protected: the hub holds it (`protected_path`)."""
+    order = replace(BY_CLASS, protected_paths=("docs/platform/adr/695-*.md",))
+    found = facts_read(FakeClient(class_routes([file("docs/platform/adr/695-x.md")])), order).facts
+    assert (found["change_class"], found["protected"]) == ("markdown", True)
+
+
+@pytest.mark.parametrize(
+    ("files", "classes"),
+    [
+        ([file("README.md"), file(".github/workflows/ci.yml")], CLASSES_FILE),  # a .md file and a workflow
+        ([file("src/app.ts", previous="src/__tests__/app.ts", status_="renamed")], CLASSES_FILE),  # test -> source
+        ([file("README.md")], None),  # no classes file: no class
+        ([file("README.md")], {"schema": "auto-merge/v1", "classes": {"docs": {"paths": ["**"]}}}),  # out of form
+        ([], CLASSES_FILE),  # an empty list
+    ],
+)
+def test_a_head_in_no_class_reads_nothing_else(files: list[dict[str, Any]], classes: Any) -> None:
+    client = FakeClient(class_routes(files, classes))
+    found = facts_read(client, BY_CLASS)
+    facts = {name: value for name, value in found.facts.items() if name not in ("head_key", "facts_key")}
+    assert found.facts["head_key"] == prnotice.head_key(KEYS.head, head_sha=HEAD, tag=TAG)
+    assert found.facts["facts_key"] == prnotice.facts_key(KEYS.facts, facts=facts, head_sha=HEAD, tag=TAG)
+    assert now_between(facts.pop("head_at"), datetime(2026, 1, 1, tzinfo=UTC))
+    assert facts == {**automerge.UNCLASSED, "named_checks": "none", "change_class": "none"}
+    # neither the trusted guard file nor any check, review or guard reader: only the class
+    read = client.paths("GET") + client.paths("ITEMS")
+    assert f"/repos/{REPO}/contents/.github/pr-guard.json" not in read
+    assert not any("/check-runs" in path or "/reviews" in path or "/status" in path for path in read)
+    assert client.paths("PUT") == []
+    if classes is None:  # without a file the list of changed paths is not read either
+        assert f"/repos/{REPO}/pulls/5/files" not in read
+
+
+def test_named_checks_of_a_head_in_no_class_fail() -> None:
+    order = replace(BY_CLASS, checks=("e2e",))
+    found = facts_read(FakeClient(class_routes([file("src/app.ts")])), order).facts
+    assert (found["change_class"], found["named_checks"]) == ("none", "failure")
+
+
+def test_a_merge_without_a_class_in_its_facts_posts_no_comment(monkeypatch: pytest.MonkeyPatch) -> None:
+    merger = Merger()
+    merger.install(monkeypatch)
+    env: Any = SimpleNamespace(log=lambda _line: None)
+    for facts in (read_as().facts, {**read_as().facts, "change_class": "none"}):
+        found = automerge.Read(facts, HEAD, "develop")
+        assert asyncio.run(automerge.report_merge(env, TARGET, BY_CLASS, found)) is False
+    assert merger.opened == []
+
+
+def test_a_head_of_a_class_that_moved_while_the_facts_were_read_is_no_facts() -> None:
+    """The head changed after the reviews: a head read anew is classed anew, and one that moves during the read is no
+    facts at all."""
+    client = FakeClient(class_routes([file("README.md")]))
+    moved = pull_data(head={"sha": OTHER, "ref": "feature-x", "repo": {"full_name": REPO}}, changed_files=1)
+    client.routes[("GET", f"/repos/{REPO}/pulls/5")] = [ANSWERS, [pull_data(changed_files=1), moved]]
+    with pytest.raises(automerge.Moved):
+        facts_read(client, BY_CLASS)
+    # the new head adds a source file: no class, nothing else is read
+    client = FakeClient(class_routes([file("README.md"), file("src/app.ts")]))
+    client.routes[("GET", f"/repos/{REPO}/pulls/5")] = moved
+    found = facts_read(client, BY_CLASS)
+    assert (found.head_sha, found.facts["change_class"]) == (OTHER, "none")
+
+
+COMMENTING = ("github.comment", ())
+
+
+def test_a_merge_of_the_classes_reports_itself_on_the_pull_request(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    merger = Merger()
+    merger.client.routes[("POST", f"/repos/{REPO}/issues/5/comments")] = {"id": 1}
+    merger.install(monkeypatch)
+    read = read_as()
+    classed = automerge.Read({**read.facts, "change_class": "tests"}, HEAD, "develop")
+
+    async def reader() -> automerge.Read:
+        return classed
+
+    async def body(env: Any) -> None:
+        outcome = await automerge.carry_out(env, TARGET, BY_CLASS, ATTEMPT, read=reader)
+        assert outcome == automerge.MERGED
+        assert merger.opened == [READING, MERGING, COMMENTING]
+        [(method, path, sent)] = [call for call in merger.client.calls if call[0] == "POST"]
+        assert (method, path) == ("POST", f"/repos/{REPO}/issues/5/comments")
+        assert sent == {"body": automerge.merge_comment("tests", HEAD)}
+        assert "tests-only" in sent["body"] and HEAD in sent["body"]
+        assert automerge.merge_comment("markdown", HEAD).startswith("Merged automatically as a Markdown-only")
+
+    with_env(store_dsn, body)
+
+
+def test_a_merge_the_mode_wanted_posts_no_comment(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    merger = Merger()
+    merger.install(monkeypatch)
+
+    async def body(env: Any) -> None:
+        assert await carried(env, read_as()) == automerge.MERGED
+        assert merger.opened == [READING, MERGING]
+        assert [call for call in merger.client.calls if call[0] == "POST"] == []
+
+    with_env(store_dsn, body)
+
+
+def test_a_comment_that_fails_leaves_the_merge_as_it_is(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    merger = Merger()
+    merger.client.routes[("POST", f"/repos/{REPO}/issues/5/comments")] = GitHubError("server_error", status=500)
+    merger.install(monkeypatch)
+    classed = automerge.Read({**read_as().facts, "change_class": "markdown"}, HEAD, "develop")
+
+    async def reader() -> automerge.Read:
+        return classed
+
+    async def body(env: Any) -> None:
+        assert await automerge.carry_out(env, TARGET, BY_CLASS, ATTEMPT, read=reader) == automerge.MERGED
+        assert await rows(env) == [(ATTEMPT_ID, TASK, "merged", None, True, False)]
+        assert any("comment_failed" in line for line in env.lines)
+
+    with_env(store_dsn, body)

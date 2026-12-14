@@ -1,0 +1,36 @@
+{
+  "schema": "auto-merge/v1",
+  "classes": {
+    "markdown": {
+      "paths": ["**/*.md"],
+      "except": [
+        ".github/**",
+        "src/**",
+        "images/**",
+        "skills/**",
+        "**/SKILL.md",
+        "CONTRIBUTING.md",
+        "REVIEW.md",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "docs/a38.md",
+        "docs/a38-guard.md",
+        "docs/local-ci-v1.md"
+      ]
+    },
+    "tests": {
+      "paths": [
+        "tests/**",
+        "web/tests/**",
+        "web/e2e/**/*.spec.ts",
+        "e2e/platform/tests/**",
+        "e2e/platform/specs/**"
+      ],
+      "except": [
+        "**/*.ini",
+        "**/*.config.*",
+        "**/tsconfig*.json"
+      ]
+    }
+  }
+}
