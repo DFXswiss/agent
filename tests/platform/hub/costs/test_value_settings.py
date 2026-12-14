@@ -151,10 +151,33 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
     assert response.status_code == 404
     response = ai.scene.admin.browser.get("/v1/orgs/not-an-id/costs/value/settings", extensions={"contract": False})
     assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    # the read log (agent_hub.http.readlog, ADR-063 section 3): the admin's first successful read is a row of its own;
+    # the second one has the same read key (actor, result, organization, target, no query) inside the window, so it
+    # only counts, and ending the window writes one `audit.repeat` with that count
+    admin = ai.scene.admin.id
     logged = ai.costs.rows(
-        "SELECT count(*) FROM hub.audit WHERE action = 'read.org.costs.value.settings' AND result = 'ok'"
+        "SELECT seq, actor_id::text, org_id::text FROM hub.audit"
+        " WHERE action = 'read.org.costs.value.settings' AND result = 'ok' ORDER BY seq"
     )
-    assert logged[0][0] >= 1  # the read is logged (repeated reads of one caller may share a row)
+    assert [(actor, org) for _seq, actor, org in logged] == [(admin, ai.org)]
+    assert ai.costs.hub.flush_read_log() >= 1
+    repeats = ai.costs.rows(
+        "SELECT actor_id::text, org_id::text, detail FROM hub.audit WHERE action = 'audit.repeat'"
+        " AND detail->>'action' = 'read.org.costs.value.settings' ORDER BY seq"
+    )
+    assert repeats == [
+        (
+            admin,
+            ai.org,
+            {"action": "read.org.costs.value.settings", "repeats": 1, "first_seq": logged[0][0], "window_s": 300},
+        )
+    ]
+    # the refusals are rows of their own (another result, actor or organization: other keys)
+    denied = ai.costs.rows(
+        "SELECT actor_id::text FROM hub.audit WHERE action = 'read.org.costs.value.settings' AND result = 'denied'"
+        " ORDER BY seq"
+    )
+    assert [actor for (actor,) in denied] == [ai.scene.writer.id, admin, admin]
 
 
 @pytest.mark.parametrize(
