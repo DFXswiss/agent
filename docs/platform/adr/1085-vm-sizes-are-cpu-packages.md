@@ -1,0 +1,186 @@
+# ADR-1085: VM sizes are CPU packages - 1 core and 2 GiB, 1 to 12, and every request names the cores
+
+Status: Accepted (2026-12-14; rule E-83 of the owner, the details decided by the coordinator of the task on the owner's order „eigenständig arbeiten und selber entscheiden“).
+Amends ADR-390, ADR-364, ADR-080, ADR-062, ADR-085, ADR-817, ADR-1010, ADR-059, ADR-538 and ADR-820 where they state a VM size as a rule (section "Amended decisions").
+
+- [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-79](../KONZEPT.md#e-79), [E-78](../KONZEPT.md#e-78), [E-15](../KONZEPT.md#e-15), [Idee 46](../KONZEPT.md#k-idee-46), [A25](../KONZEPT.md#a-25)
+- Deviates from DESIGN.md: no
+- Summary: Every Lima VM the hub hands out has N packages of 1 CPU core and 2 GiB RAM, N = 1 to 12, exactly 12 sizes; every request states the integer `cpus` (API, guest tools, CLI `--cpus`, web, `.agent/ci.json`, `agent-resources` declarations), memory follows as 2048·N MiB and disk as 50, 100 or 200 GiB.
+  Any other input is refused with `vm_size_invalid` and one fixed sentence; the size names `standard`, `large`, `xlarge` and `session` remain only in stored history and in the translation of old device settings.
+  The session VM takes the cores of its workgroup (`session_vm_cpus`, 4 for every existing workgroup); a price list of 0.09 USD per package and hour is added but not put in force.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner, 2026-12-14 ([E-83](../KONZEPT.md#e-83), quoted there in full): the money is earned by renting Lima VM capacity, the central hub is free of charge, RAM and CPU are coupled, the largest package sold is 12 cores and 24 GB, and „agent hub soll nur noch diese 12 Möglichkeiten anbieten […] auch alle LIM VM die Agent Hub vergibt“.
+„neu muss beim anfordern einer vm immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst, Session-VM , Arbeits-VM, oder CI Läufe für Github wird alles identisch behandelt, keine unterschiede in diesem Punkt!“
+The price is 0.09 USD per package and hour, chosen by the owner from the options offered.
+Overbooking is explicitly not yet ordered.
+
+What was built before this decision:
+
+- Work VMs, test runs and CI checks knew three named sizes, `standard` 4 cores / 8 GiB / 50 GiB disk, `large` 8 / 16 / 100 and `xlarge` 16 / 32 / 200 (ADR-390 §3, ADR-364);
+  `xlarge` does not fit on an M6 Mac mini with 32 GB ([E-79](../KONZEPT.md#e-79) point 2), and the `platform` check of this repository ordered it.
+- A request without `size`, every implicit start of `workvm_exec` and `workvm_browse`, every browser VM and every login VM was `standard` (ADR-390 §5, runner-logic-inventory WV-01).
+- A device capped work VMs with `WORKVM_MAX_SIZE` (default `large`, WV-02, MI-06).
+- The session VM of a workgroup had the size of the device's settings `VM_CPUS` and `VM_MEMORY_MIB` (default 4 / 8192, MI-01, VM-14), whatever the workgroup needed.
+- The price list of 2026-11-24 priced runtime per hour and size name (`session`, `standard`, `large`, `xlarge`, `default`; [ADR-062](062-prepaid-credit-and-usage-billing.md)).
+
+So the customer could not order a size outside three names, a VM without a request got a size nobody chose, and two devices with different settings gave the same workgroup different session VMs.
+
+## Decision
+
+Each decision names its reason.
+
+### D1 - The only size input is the integer `cpus`, 1 to 12
+
+Every place that asks for a VM takes the number of CPU cores N as the integer `cpus`, 1 to 12: the API (`workvm.request` and `test.run` field `cpus`), the guest tools of a session, the CLI (`--cpus`), the web, the checks of `.agent/ci.json` (key `cpus`) and the declarations of ADR-390 (`agent-resources: cpus=N [memory=<2N>GiB] [disk=<n>GiB]`).
+The names `standard`, `large`, `xlarge` and `session` are removed from every input.
+Where memory is still an input (a declaration), it must be exactly 2·N GiB.
+There is no rounding, no fallback and no default for a request.
+Reason: the owner's words („immer angegeben werden wieviel cpu man will, der rest ergibt sich dann von selbst“); one input in one unit cannot be misread, and a rounding or default would hand out a size nobody ordered.
+
+### D2 - One error code with one fixed sentence
+
+Every refused size answers `vm_size_invalid` with the sentence „A VM size is the number of CPU cores, 1 to 12; RAM is twice the cores in GiB: 1/2, 2/4, 3/6, 4/8, 5/10, 6/12, 7/14, 8/16, 9/18, 10/20, 11/22 or 12/24 (cores/GiB).“ and one reason: the cores are missing, out of range, the RAM is not twice the cores, or a size name was used (the size names are gone).
+Reason: the same mistake gives the same answer in API, tools, CLI, web and CI, and the sentence lists the whole offer, so the caller corrects the request in one step.
+
+### D3 - Memory, disk and price follow from N
+
+`memory_mib` = 2048·N.
+The disk is 50 GiB for N ≤ 4, 100 GiB for N ≤ 8 and 200 GiB for N ≤ 12, the disks of today's `standard`, `large` and `xlarge`.
+The disk is not priced.
+Reason: the owner coupled RAM to the cores („der rest ergibt sich dann von selbst“); keeping the disk steps of today changes no running work, and pricing the disk is no part of the order.
+
+### D4 - Old names only for history and device configuration
+
+The old names map to cores as follows, and only for stored history and for reading old device configuration:
+
+- `standard` = 4 cores / 8 GiB
+- `large` = 8 cores / 16 GiB
+- `xlarge` = 12 cores / 24 GiB
+
+`xlarge` was 16 cores / 32 GiB, which no package gives; it maps to the largest package.
+The `platform` check of this repository moves to 12 cores / 24 GiB.
+Reason: stored records and device files written before this change must stay readable, and the largest package is the nearest size the rule allows.
+
+### D5 - The session VM takes the cores of its workgroup
+
+The hub keeps the workgroup field `session_vm_cpus`, 1 to 12.
+The migration sets 4 for every existing workgroup (today's device default 4 / 8); creating a workgroup requires it, the web form is prefilled with 4, and a workgroup admin can change it.
+The hub sends `vm_cpus` with each session placement, and the runner creates a new workgroup VM with exactly that size.
+A running workgroup VM keeps its size until it is replaced.
+Reason: the session VM is shared by the sessions of a workgroup, so the workgroup is the requester that states the cores; a size from the device's settings would let a device decide (E-76) and give one workgroup different sizes on different devices (E-78).
+
+### D6 - Warm pools are prepared at a fixed N
+
+A request takes a pool VM only when the pool VM has the same N; otherwise it gets a fresh clone.
+The session pool and the golden image use the device setting `VM_POOL_CPUS` (default 4), which replaces `VM_CPUS` and `VM_MEMORY_MIB`.
+An old `VM_CPUS` / `VM_MEMORY_MIB` pair is translated when it is a package (memory = 2048·cores, cores 1 to 12); otherwise the runner refuses to start and names both settings.
+The work VM pool keeps the constant 4.
+Reason: a pool is prepared before any request exists, so its size is no request; a pool VM of another size would hand out a size the requester did not state.
+
+### D7 - `WORKVM_MAX_SIZE` becomes `WORKVM_MAX_CPUS`
+
+The device's cap of work VMs is `WORKVM_MAX_CPUS` (default 8, today's default `large`).
+Admission, capacity and slots are unchanged.
+Reason: a cap in the unit of the input; the default keeps today's behaviour, and the change of admission and placement is not part of the order (out of scope: overbooking, capacity, placement).
+
+### D8 - Agent VMs: the request or its declaration names the cores
+
+`workvm.request` and `test.run` require `cpus` unless the command's declaration names `cpus`.
+The implicit start of `workvm_exec` and `workvm_browse` needs `cpus` or a declaration; without either it is refused with `vm_size_invalid` (D2).
+This replaces ADR-390 §5 („no declaration -> standard“).
+When both are given, the larger counts and is recorded with its reason.
+A VM never shrinks; a declaration larger than the VM replaces it as ADR-390 §4 describes.
+Reason: the owner's rule that every request states the cores; a silent `standard` was exactly the default the rule removes.
+
+### D9 - Browser VM and login VM: 4 cores, named at the request site
+
+The platform browser VM and the login VM are requested with N = 4, written at the place that requests them.
+Reason: they are requested by the platform for itself, and naming N there makes them requests like every other one, with today's size.
+
+### D10 - CI names the cores of every check
+
+Every check of `.agent/ci.json` names `cpus`: `platform` 12, `legacy` 8, `static` 4, `web` 8.
+The CI controller's keys are `cpus` and `build_cpus`; old names in a device's controller file are translated with a warning (D4).
+The RAM of a handover is 2048·N MiB, and the hub's memory hint `HINT_MIB` is 24576 (the largest package).
+Reason: a CI run is treated like every other VM („CI Läufe für Github wird alles identisch behandelt“).
+
+### D11 - Price per package and hour
+
+The price list format gets `runtime` = `{"per_package_hour": 0.09, "per_hour": {"mac": 1.44}}`.
+A charge is packages × hours × `per_package_hour`, with packages = `cpus` of the VM.
+Price lists with prices per size name stay valid for stored history.
+The new list is `docs/platform/billing/price-list-2026-12-14.json`; it is not in force, and billing is not switched on.
+Origin: the level of the list of 2026-11-24, 0.36 USD per hour for 4 cores / 8 GiB, divided by 4 packages.
+Reason: the owner chose 0.09 USD per package and hour; the dedicated Mac ([ADR-325](325-dedicated-mac.md)) is no Lima VM and keeps its price.
+
+### D12 - No feature switch
+
+The change has no feature switch.
+The switches of this repository are hub-only ([ADR-906](906-work-management.md) §11) and cannot switch runner, guest, CLI or CI.
+The change restricts the input and applies at once, as the addendum of 2026-12-12 to [ADR-025](025-interactive-tui-with-gateway-metrics.md) did („No feature switch: the rule applies at once.“); switching billing on is a separate order of the owner.
+Reason: a switch that cannot reach the device would leave hub and device with different rules.
+
+### D13 - Records and database
+
+Records carry `cpus`, `memory_mib` and `disk_gib`; stored history keeps its old names.
+The database changes in two migrations, named in the pull request with their stems:
+
+- one migration of the series `runner` (`src/agent_runner/store/migrations`) relaxes the CHECK on the size name of `runner.workvm`, so a row carries the cores instead of a name;
+- one migration of the series `hub` (`src/agent_hub/db/migrations`) adds `workgroup.session_vm_cpus` with a CHECK of 1 to 12 and sets 4 for every existing workgroup.
+
+Reason: a record must say what was handed out in the unit that is billed; history is not rewritten ([E-66](../KONZEPT.md#e-66)).
+
+## Running VMs
+
+A running VM keeps its size until it is replaced: a workgroup VM until the next VM of its workgroup is created, a work VM until a larger declaration replaces it (D8) or it ends.
+A running `xlarge` work VM of 16 cores / 32 GiB is billed and recorded as it was started and is not resized.
+A pool VM of another N than the request is not taken (D6) and is replaced when the pool refills.
+
+## Deploy order
+
+Hub and runners go out in the same release.
+A runner of this change needs `vm_cpus` with each session placement (D5), and the hub of this change sends sizes only as `cpus`; an older device would read neither.
+The guest tools change with the runner, because the guest is part of the runner's release.
+
+## Amended decisions
+
+- [ADR-390](390-work-vm-size-from-the-script.md): §3 chooses no named size, the VM has the declared or requested cores; §5 is replaced by D8 (no declaration and no `cpus` is refused).
+- [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md): its sketch of free sizes is replaced by the 12 packages; `VM_CPUS` and `VM_MEMORY_MIB` are replaced by D5 and D6, `WORKVM_MAX_SIZE` by `WORKVM_MAX_CPUS` (D7).
+- [ADR-080](080-test-runs-as-operations.md): `test.run` takes `cpus` instead of `size` (D1, D8).
+- [ADR-062](062-prepaid-credit-and-usage-billing.md): runtime is priced per package and hour (D11).
+- [ADR-085](085-browser-as-platform-operation.md): the browser VM is requested with 4 cores (D9).
+- [ADR-817](817-ci-never-queues-for-hours.md): the `platform` check takes 12 cores / 24 GiB, the checks name `cpus` (D10).
+- [ADR-1010](1010-cost-monitoring.md): the rate of a VM hour is packages × `per_package_hour` for a price list in the new format (D11).
+- [ADR-059](059-work-vm-on-request.md): the implicit start has no standard size (D8).
+- [ADR-538](538-a-runner-is-only-hardware.md) and [ADR-820](820-a-device-decides-nothing.md): the device cap is `WORKVM_MAX_CPUS` (D7).
+
+## What stays open
+
+- Switching billing on and putting the price list of 2026-12-14 in force: a separate order of the owner.
+- A price by chip generation ([E-79](../KONZEPT.md#e-79) point 5): the package price is the same on every generation for now.
+- The check of a device's minimum hardware ([E-79](../KONZEPT.md#e-79) point 3).
+- Overbooking: not ordered.
+- The pool sizes and the device cap are still device settings (D6, D7); they move to the hub with the work packages of [ADR-820](820-a-device-decides-nothing.md) (runner-logic-inventory WV-01, WV-02, MI-01, MI-06, VM-14).
+
+The rows of [KONZEPT part D](../KONZEPT.md#d-offen) name these points.
+
+## Alternatives considered
+
+- **Keep the three names and add more names.**
+  Names do not say what the VM has, and the owner asked for exactly the 12 sizes by cores.
+- **Cores and RAM as two inputs.**
+  The owner coupled them; a second input only adds a way to ask for a size that does not exist.
+- **Round an invalid request to the next package.**
+  The caller would get and pay for a size it did not ask for; the refusal names the offer instead.
+- **A default for a request without cores.**
+  That is the silent `standard` the rule removes.
+- **The session VM's size per device or per task.**
+  Per device lets the device decide; per task does not fit a VM that the sessions of a workgroup share.
+
+## Deviation from DESIGN.md
+
+None.

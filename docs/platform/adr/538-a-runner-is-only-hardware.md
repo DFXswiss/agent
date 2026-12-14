@@ -26,6 +26,7 @@ Amended 2026-12-12 (pull request #1030, step P3 part 2): section 3a fixes the re
 the hub, the session grant issued by the central executor and sealed to the guest's boot key, the relay form of the
 gateway's provisioning, the relay's checks and reports - and the interface of provider families and wires through
 which ADR-1027 adds further families without changing the relay.
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): where this decision bounds a declared work VM size by the device's setting, that setting is `WORKVM_MAX_CPUS`, the number of cores, instead of `WORKVM_MAX_SIZE`.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no

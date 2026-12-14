@@ -1726,8 +1726,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): A customer freely chooses exactly two things for every VM, the number of CPU cores and the RAM, and gets a VM with exactly these values; so does a CI run.
     No VM offered is larger than fits on an M6 Mac mini with 32 GB of RAM, which is also the minimum hardware of a device, so every VM offered fits every device; who needs more takes several VMs.
     The customer does not choose the device or the chip generation; a core of newer hardware costs more than one of older hardware.
-  - Status: offen
-  - Where: [KONZEPT part D](../KONZEPT.md#d-offen); no package yet
+    Changed by [E-83](../KONZEPT.md#e-83) (2026-12-14): cores and RAM are no longer chosen independently, only the number of packages of 1 core and 2 GiB (1 to 12); the package price is the same on every chip generation for now.
+  - Status: teils
+  - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md) (the 12 package sizes, the largest 12 cores and 24 GiB, no device choice); open: the check of a device's minimum hardware and a price by chip generation ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-80
   - Ref: [E-80](../KONZEPT.md#e-80)
   - Rule (short): The DFX agent enforces the A38 quality standard on all of its work, in every target repository, adopter of A38 or not: no comment and no pull request text that does not meet the A38 format is posted (a review record only when the guard's parser counts it, a local CI report only when the guard's report gate accepts it, no record title without its machine block,
@@ -1749,6 +1750,14 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling`, on in dev;
     with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
+- ID: E-83
+  - Ref: [E-83](../KONZEPT.md#e-83)
+  - Rule (short): Lima VM capacity is sold only in packages of 1 CPU core and 2 GiB RAM: a VM has N = 1 to 12 packages, exactly 12 sizes, the largest 12 cores and 24 GiB.
+    Every request for a VM states the number of cores N, the only size input; RAM and everything else follow, and a request without cores, outside 1 to 12 or with RAM other than 2N GiB is refused without rounding, fallback or default.
+    Session, work, test, browser, subagent and pool VMs and CI runs for GitHub are treated identically.
+    The price is 0.09 USD per package and hour held; overbooking is not ordered yet.
+  - Status: teils
+  - Where: [ADR-1085](../adr/1085-vm-sizes-are-cpu-packages.md); the price list of 2026-12-14 is not in force and billing is not switched on (a separate order of the owner)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

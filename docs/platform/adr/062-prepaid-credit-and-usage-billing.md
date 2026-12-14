@@ -1,6 +1,7 @@
 # ADR-062: Usage billing with prepaid credit (ideas 45–47)
 
 Status: Accepted (2026-11-23)
+Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-83): a price list may price runtime per package and hour (`runtime.per_package_hour`, packages = the cores of the VM; the dedicated Mac in `per_hour.mac`); lists priced per size name stay valid for stored history; the list of 2026-12-14 is not in force.
 
 - [KONZEPT](../KONZEPT.md): [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
