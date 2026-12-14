@@ -335,6 +335,35 @@ def test_a_kept_wait_that_is_no_time_is_refused(until: object) -> None:
     assert orphan_of({**entry, "again": {"unit": ["vm_lost", 3]}}) is not None
     for again in (["vm_lost", 0], ["Vm Lost", 3], ["vm_lost"], "vm_lost", ["vm_lost", True]):
         assert orphan_of({**entry, "again": {"unit": again}}) is None
+    # `waits` and `again` that are no mapping at all
+    assert orphan_of({**entry, "waits": [["unit", 60.0]]}) is None
+    assert orphan_of({**entry, "again": [["unit", "vm_lost", 3]]}) is None
+
+
+def test_the_ledger_leaves_out_an_ended_entry_that_does_not_fit_and_forgets_one_of_an_older_head(
+    tmp_path: Path,
+) -> None:
+    """The `ended` entries of the ledger (`_load_ended`): one that is no object, or does not fit (a state outside the
+    ends, a `pending` time of a run that did not end `error`), is left out; one whose pull request has another head now
+    is forgotten (`_prune_ended`)."""
+    control, _link, _github, _clock, _logs = _scene(tmp_path)
+    good = {"repo": REPO, "number": 7, "sha": SHA, "version": VERSION, "name": "unit", "attempt": 1, "state": "error"}
+    control._load_ended(
+        [
+            "unit",
+            {**good, "state": "running"},
+            {**good, "state": "passed", "pending": 1_000_000.0},
+            {**good, "pending": float("nan")},
+            {**good, "name": "lint", "pending": 1_000_000.0},
+        ]
+    )
+    assert list(control.ended_runs) == [(REPO.lower(), 7, SHA, VERSION, "lint")]
+    assert control.ended_runs[(REPO.lower(), 7, SHA, VERSION, "lint")][-1] == 1_000_000.0
+    repository = control.config.repositories[0]
+    control._prune_ended(repository, [Pull(7, SHA, "develop")])
+    assert list(control.ended_runs) == [(REPO.lower(), 7, SHA, VERSION, "lint")]  # still the head
+    control._prune_ended(repository, [Pull(7, NEW, "develop")])
+    assert control.ended_runs == {}
 
 
 def test_a_heavy_check_runs_again_only_by_a_persons_command(tmp_path: Path) -> None:
@@ -766,11 +795,16 @@ def test_a_held_error_end_survives_a_restart_of_the_controller(tmp_path: Path) -
     _control, held, github, clock, _logs = _held(tmp_path)
     before = [audit["detail"] for audit in held.audits if audit["detail"]["stage"] == "ended"]
     assert [(detail["result"], detail["reason"]) for detail in before if detail["reason"]] == [("error", "vm_lost")]
-    restarted, link2, github2, clock2, _logs2 = _scene(tmp_path, SCHEDULE)
+    restarted, link2, github2, clock2, logs2 = _scene(tmp_path, SCHEDULE)
     link2.results, link2.next_check = held.results, 10
     github2.open = github.open
     clock2[0] = clock[0]
     _tick(restarted)
+    # Review 1 round 12: the head's only unfinished run is the waiting decision (`ended`): no head entry without checks
+    # that the restart would drop
+    assert [line for line in logs2 if line.startswith("ci.ledger_loaded")] == [
+        "ci.ledger_loaded heads=0 cancels=0 dropped=0"
+    ]
     assert _statuses(github2, "agent/unit")[-1] == ("pending", "retry 2/3 after vm_lost")
     ended = [audit["detail"] for audit in link2.audits if audit["detail"]["stage"] == "ended"]
     assert [detail for detail in ended if detail["reason"] == "vm_lost"] == []  # audited once, before the restart
