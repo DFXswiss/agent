@@ -140,7 +140,8 @@ def compose(migration: Migration, database: str, writer: str) -> sql.Composed:
     and every other brace stays as written, for example the quantifier of a regular expression (`{0,15}`).
 
     `sql.SQL(text).format(...)` read such a quantifier as a placeholder and failed before any statement ran (#1085,
-    `20261214092727_device_vm_class`); for every text it accepted, this gives the same statement text.
+    `20261214092727_device_vm_class`). For every migration it accepted this gives the same statement text; a field with
+    a format spec or conversion (`{writer:}`, `{writer!r}`), which no migration uses, now stays as written.
     """
     values = {"database": identifier(database), "writer": identifier(writer)}
     text = migration.text
