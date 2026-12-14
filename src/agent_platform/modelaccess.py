@@ -59,6 +59,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+from agent_platform import weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.billing import number
 from agent_platform.commands import Context, Tree
@@ -223,7 +224,7 @@ def model_consent(account: Account, task: str) -> dict[str, Any]:
 
 
 def _consent(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return model_consent(account, args.task)
+    return weblinks.first(account, args.task, lambda: model_consent(account, args.task))
 
 
 # --- the task's model (ADR-641) ---
@@ -419,7 +420,8 @@ def org_models(account: Account, org: str | None) -> dict[str, Any]:
 
 
 def _task_model(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return set_task_model(account, args.task, None if args.model == DEFAULT else args.model)
+    model = None if args.model == DEFAULT else model_choice(args.model)  # checked before anything is asked
+    return weblinks.first(account, args.task, lambda: set_task_model(account, args.task, model))
 
 
 def _models(account: Account, args: Any, context: Context) -> dict[str, Any]:

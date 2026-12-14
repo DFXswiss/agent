@@ -12,7 +12,7 @@ from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .hubfake import HubFake, User
-from .seeding import default_wg
+from .seeding import default_wg, linked_task
 
 PROFILE = {"name": "review", "operations": ["github.list_reviews", "review.verdict"], "reads": "all"}
 
@@ -76,12 +76,17 @@ def test_profiles(tool: Tool, hub: HubFake, account: User) -> None:
 
 def test_task_profile(tool: Tool, hub: HubFake, account: User) -> None:
     seen = _routes(hub)
-    task = uuid7()
+    task, url = linked_task(tool, hub, account)
     assert tool.run("task", "profile", "--task", task, "--profile", "review")[1] == {
         "ok": True,
         "task_id": task,
+        "url": url,  # the task's page, read before the change (`weblinks.first`)
         "profile": PROFILE,
     }
+    # a task the hub does not name changes nothing
+    written = len(seen)
+    assert tool.run("task", "profile", "--task", uuid7(), "--profile", "review")[1]["hub_error"] == "not_found"
+    assert len(seen) == written
     assert seen[-1][2] == {"profile": "review"}
     tool.run("task", "profile", "--task", task, "--clear")
     assert seen[-1][2] == {"profile": None}
@@ -110,11 +115,18 @@ def test_review_verdicts(tool: Tool, account: User, monkeypatch: pytest.MonkeyPa
 
     def listing(_account: Any, wanted: str, _before: Any, _operation: Any) -> dict[str, Any]:
         assert wanted == task
-        return {"task_id": task, "operations": rows, "next_before": None, "unverified": 2}
+        return {
+            "task_id": task,
+            "url": "https://hub.example/t",
+            "operations": rows,
+            "next_before": None,
+            "unverified": 2,
+        }
 
     monkeypatch.setattr(profiles, "task_operations", listing)
     code, found = tool.run("review", "verdicts", "--task", task)
     assert code == 0, found
+    assert found["url"] == "https://hub.example/t"  # the link `task operations` read (`weblinks`)
     assert [(item["operation_id"], item["result"]) for item in found["items"]] == [("a", verdict), ("b", None)]
     assert found["unverified"] == 2
     assert account.id

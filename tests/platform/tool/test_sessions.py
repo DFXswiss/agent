@@ -27,6 +27,9 @@ def test_task_close(tool: Tool, hub: HubFake, account: User) -> None:
     code, closed = tool.run("task", "close", "--task", task)
     assert code == 0, closed
     assert closed["task"]["state"] == "closed"
+    # the task's page in the web client (`agent_platform.weblinks`)
+    org = tool.run("task", "show", "--task", task)[1]["task"]["org_id"]
+    assert closed["task"]["url"] == f"{hub.origin}/o/{org}/t/{task}"
     rows = state_of(hub).rows
     assert (rows[plain]["state"], rows[remote]["state"]) == ("stopped", "stopping")
     assert tool.run("task", "close", "--task", task)[1]["task"]["state"] == "closed"
@@ -34,6 +37,38 @@ def test_task_close(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("task", "close", "--task", uuid7())[1]["hub_error"] == "not_found"
     hub.hooks[("POST", f"/v1/tasks/{task}/close")] = lambda body, request: (200, {"task": {"task_id": uuid7()}})
     assert tool.run("task", "close", "--task", task)[1]["reason"] == "response_invalid"
+    # the right task, but no workgroup or another one: not the task's row
+    answers: list[dict[str, Any]] = [
+        {"task_id": task},
+        {"task_id": task, "wg_id": uuid7()},
+        {"task_id": task, "wg_id": 7},
+    ]
+    for answer in answers:
+
+        def closed_as(body: object, request: Any, answer: dict[str, Any] = answer) -> tuple[int, Any]:
+            return 200, {"task": answer}
+
+        hub.hooks[("POST", f"/v1/tasks/{task}/close")] = closed_as
+        assert tool.run("task", "close", "--task", task)[1]["reason"] == "response_invalid", answer
+    del hub.hooks[("POST", f"/v1/tasks/{task}/close")]
+
+
+def test_task_close_sends_nothing_before_its_link_is_known(tool: Tool, hub: HubFake, account: User) -> None:
+    """The task's row and organization are read before the close: a refused read or lookup closes nothing."""
+    task = new_task(tool, default_wg(hub, account))
+
+    def closes() -> int:
+        return sum(1 for request in hub.requests if request.path == f"/v1/tasks/{task}/close")
+
+    hub.hooks[("GET", f"/v1/tasks/{task}")] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("task", "close", "--task", task)[1]["hub_error"] == "forbidden"
+    row = {"task_id": task, "wg_id": uuid7(), "state": "idle"}  # a workgroup of no organization of the user
+    hub.hooks[("GET", f"/v1/tasks/{task}")] = lambda body, request: (200, {"task": row})
+    assert tool.run("task", "close", "--task", task)[1]["error"] == "no_org"
+    assert closes() == 0
+    del hub.hooks[("GET", f"/v1/tasks/{task}")]
+    assert tool.run("task", "close", "--task", task)[1]["task"]["state"] == "closed"
+    assert closes() == 1
 
 
 def test_session_show_and_control(tool: Tool, hub: HubFake, account: User) -> None:
@@ -142,7 +177,7 @@ def test_there_is_no_terminal_command(tool: Tool, hub: HubFake, account: User) -
 
 def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     org, wg, device = assign_device(tool, hub, account)
-    second = tool.run("wg", "create", "--org", org, "--name", "Ops")[1]["wg_id"]
+    second = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Ops")[1]["wg_id"]
     first_task = new_task(tool, wg, "Fix the login bug")
     other_task = new_task(tool, second, "Deploy the app")
     device_event(hub, account, device, "task.meta", {"title": "Login bug, renamed"}, wg=wg, task=first_task)
@@ -217,7 +252,7 @@ def test_task_overview_mine_is_the_hubs_filter(tool: Tool, hub: HubFake, account
     assert asked("/tasks/counts") == {"mine": "1"}
     assert not [request for request in hub.requests if account.id in json.dumps(request.query)]
     # over several organizations the hub's one count takes it as well
-    tool.run("org", "create", "--name", "Acme")
+    tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")
     across = tool.run("task", "overview", "--mine")[1]
     assert (across["counts"]["total"], asked("/v1/me/tasks/counts")) == (2, {"mine": "1"})
     # the tool decides nothing: what the hub lists for `mine=1` is "My tasks", whoever signed a task
@@ -237,7 +272,7 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
     organization keeps its own route; without an organization nothing is listed and nothing counted."""
     org, wg, _device = assign_device(tool, hub, account)
     new_task(tool, wg)
-    second = str(tool.run("org", "create", "--name", "Acme")[1]["org_id"])
+    second = str(tool.run("org", "create", "--session-vm-cpus", "4", "--name", "Acme")[1]["org_id"])
     counted = tool.run("task", "overview")[1]
     assert sorted(counted["organizations"]) == sorted([org, second])
     assert counted["counts"]["total"] == 1

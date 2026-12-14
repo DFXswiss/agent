@@ -2,6 +2,8 @@ import { useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createOrg, displayName, prepareOrg, type PreparedOrg } from '../../core/account/genesis';
 import { selectOwnName } from '../../core/org/members';
+import { SESSION_VM_CPUS_DEFAULT } from '../../core/vmsize';
+import { VmCpusSelect } from '../vm/VmCpusSelect';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { ActionDialog } from '../screens/members/ActionDialog';
@@ -18,6 +20,8 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
   // active org are read (right after sign-in), and a name copied once would stay empty.
   const [typed, setTyped] = useState<string | null>(null);
   const display = typed ?? known;
+  // ADR-1085 D5: the person submits the size of the default workgroup's session VM; the form shows 4 first
+  const [sessionVmCpus, setSessionVmCpus] = useState(SESSION_VM_CPUS_DEFAULT);
   const created = useRef('');
   // Prepared once: a retry (lost answer, failed install) sends the identical body and the hub answers `replayed`;
   // a changed name prepares a new org.
@@ -25,7 +29,7 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
   const run = async () => {
     const { identity, userId } = app.store.getState().me;
     setTyped(display);
-    const key = `${name}\n${display}`;
+    const key = `${name}\n${display}\n${sessionVmCpus}`;
     if (prepared.current?.key !== key)
       prepared.current = {
         key,
@@ -35,6 +39,7 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
           displayName: display,
           orgName: name,
           locale,
+          sessionVmCpus,
           now: app.tasks.now,
         }),
       };
@@ -77,6 +82,12 @@ export default function CreateOrgDialog({ onClose }: { readonly onClose: () => v
         maxLength={200}
         onChange={(event) => setTyped(event.target.value)}
         data-testid="org-switcher.create.display-name"
+      />
+      <VmCpusSelect
+        value={sessionVmCpus}
+        onChange={setSessionVmCpus}
+        label={t('workvm.size.session')}
+        testId="org-switcher.create.session-vm-cpus"
       />
       <p role="note" className="text-sm text-gray-700" data-testid="org-switcher.create.platform-note">
         {t('orgs.create.platform-note')}

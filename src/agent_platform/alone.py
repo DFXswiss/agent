@@ -285,7 +285,13 @@ def _found_or_join(
     try:
         if scope == "platform":
             org = genesis(account, private_name(member), member, secrets.invite_id)
-            joined: dict[str, Any] = {"org_id": org["org_id"], "default_wg": org["default_wg"]}
+            # the default workgroup's session VM got `vmsize.SESSION_DEFAULT` cores (owner decision of 2026-12-14);
+            # shown here, its admin changes it with `wg placement --session-vm-cpus`
+            joined: dict[str, Any] = {
+                "org_id": org["org_id"],
+                "default_wg": org["default_wg"],
+                "session_vm_cpus": org.get("session_vm_cpus"),
+            }
         else:
             found = org_join(account, invite, member)
             joined = {"org_id": found["org_id"], "role": found["role"]}

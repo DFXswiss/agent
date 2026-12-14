@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_runner.github import snapshot
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager, records
 from agent_runner.workvm.manager import WorkVms
@@ -44,10 +45,13 @@ def test_a_new_vm_skips_the_slot_whose_port_is_still_taken(world: World) -> None
 
     async def body(vms: WorkVms) -> list[Any]:
         vms.deps.port_free = lambda port: port not in taken
-        await vms.request(of(TASK), {})
+        async with vms.slot_lock:  # two looks while the port is taken: one line
+            assert await vms._free_slot() == 1
+            assert await vms._free_slot() == 1
+        await vms.request(of(TASK), {"cpus": 4})
         first = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
         taken.clear()  # the old instance has exited: its slot is given again
-        await vms.request(of(TASK_B), {})
+        await vms.request(of(TASK_B), {"cpus": 4})
         second = await records.for_scope(vms.deps.db, task_id=TASK_B, session_id=None)
         assert first is not None
         assert second is not None
@@ -56,6 +60,35 @@ def test_a_new_vm_skips_the_slot_whose_port_is_still_taken(world: World) -> None
     assert world.run(body) == [1, 0]
     busy = [line for line in world.logs if line.startswith("runner.workvm slot_port_busy")]
     assert busy == [f"runner.workvm slot_port_busy slot=0 port={base}"]
+
+
+def test_a_stopped_vm_resumes_in_its_slot_only_once_the_port_is_free(world: World) -> None:
+    """A stopped VM starts again only in its own slot; while that slot's port is still taken (the instance that gave
+    way there may still exit), its resume waits instead of failing on the port, and it starts once the port is free.
+    Red before: the resume started at once with the port taken."""
+    world.settings = dataclasses.replace(world.settings, queue_seconds=4)
+    base = world.settings.ssh_port_base
+    taken: set[int] = set()
+
+    async def body(vms: WorkVms) -> list[Any]:
+        vms.deps.port_free = lambda port: port not in taken
+        await vms.request(of(TASK), {"cpus": 4})
+        stopped = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
+        assert stopped is not None
+        await vms.stop(stopped, reason="idle")
+        taken.add(base + stopped.slot)
+        with pytest.raises(OperationFailed) as late:
+            await vms.request(of(TASK), {"cpus": 4})
+        waiting = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
+        taken.clear()
+        await vms.request(of(TASK), {"cpus": 4})
+        resumed = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
+        assert waiting is not None
+        assert resumed is not None
+        return [late.value.code, waiting.state, resumed.state, resumed.id == stopped.id, resumed.slot == stopped.slot]
+
+    assert world.run(body) == ["timeout", "stopped", "running", True, True]
+    assert any(line.startswith("runner.workvm slot_port_busy slot=") for line in world.logs)
 
 
 def test_the_port_probe_sees_a_listener_and_its_end() -> None:

@@ -20,12 +20,13 @@ from dataclasses import dataclass, field
 from typing import NoReturn
 
 from agent_runner import __version__, lifecycle, registry, service
-from agent_runner.config import HUB_NAMES, Config, load_config
+from agent_runner.config import HUB_NAMES, Config, load_config, with_class
 from agent_runner.errors import RunnerError
 from agent_runner.host import Host
 from agent_runner.identity import Identity, load_identity
 from agent_runner.login import profile as login_profile
 from agent_runner.profiling import install as profiling_install
+from agent_runner.vm import device_class
 
 EXIT_OK = 0
 EXIT_FAILURE = 1
@@ -100,7 +101,10 @@ class CommandContext:
                 raise
             identity = None
         kind = identity.device.kind if identity is not None else None
-        return load_config(self.host.env, platform=self.host.platform, device_kind=kind, require=require)
+        config = load_config(self.host.env, platform=self.host.platform, device_kind=kind, require=require)
+        # the device's class as the hub last named it (`vm.device_class`): every VM is sized with it, and a former
+        # `WORKVM_MAX_SIZE` is translated by it (ADR-1085 D4)
+        return with_class(config, device_class.read(config.home))
 
     def identity(self, config: Config) -> Identity | None:
         return load_identity(config.home)

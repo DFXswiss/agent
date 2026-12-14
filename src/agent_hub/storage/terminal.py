@@ -11,7 +11,8 @@ original. Nothing else decides whether an event may go: since E-46 the audit job
 `session.terminal` (`agent_hub.audit.eventbatch.BATCHED_KINDS`), so its cover is no condition - every stored terminal
 event is deletable, whatever the audit job has looked at.
 
-`prune_all` is one pass (`agent-hub storage-cleanup --phase terminal`): first session by session along the index
+`prune_all` is one pass (`agent-hub storage-cleanup --apply --class terminal`; `--phase terminal` alone is a dry run
+that only counts): first session by session along the index
 `event_session_kind (session_id, kind, scope_seq)` (`sessions`, `of_session`), then whatever is left - events without
 a session or of a session the hub does not know (`rest`). It works in batches of `batch` events, each in its own short
 transaction (the live hub keeps writing the same scopes meanwhile), and calls `pause` after every full batch.
@@ -39,9 +40,10 @@ Events = list[tuple[UUID, int]]
 KIND = "session.terminal"
 BROWSER = "browser.action"
 """The platform browser's record (ADR-085), with a JPEG of the page per action before 2026-12-12 and text only since
-(the hub stores no pictures): removed only by the cleanup phase `browser`, which no default run includes (it removes
-the text record too, rule E-66); it ran on production on 2026-12-12 (19,155 events, 1.13 GB), for DEV and STG no run
-is recorded."""
+(the hub stores no pictures): removed only when the owner applies the cleanup class `browser-pictures`
+(`storage-cleanup --apply --class browser-pictures`; it removes the text record too, rule E-66). The former phase
+`browser`, which removed at once, ran on production on 2026-12-12 (19,155 events, 1.13 GB); for DEV and STG no run is
+recorded."""
 FUNCTIONS: Mapping[str, str] = MappingProxyType({KIND: "prune_terminal", BROWSER: "prune_browser"})
 """The kinds that may leave `hub.event` and the function of the schema `hub` that removes each (migration 0051)."""
 BATCH = 2000

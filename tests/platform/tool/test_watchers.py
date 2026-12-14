@@ -18,16 +18,20 @@ from agent_runner.crypto.ids import uuid7
 from .conftest import Tool
 from .hubfake import HubFake, Json, Request, User
 
-TASK, BOB, CAROL, EVENT = uuid7(), uuid7(), uuid7(), uuid7()
+TASK, BOB, CAROL, EVENT, ORG, WG = uuid7(), uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
 REASONS = ("watcher_limit", "watcher_not_reader", "mention_event", "mention_arguments", "preference_unknown")
 
 
 class Double:
-    """The five routes of the feature on the hub double: each answers what the test set, and records its body."""
+    """The five routes of the feature on the hub double: each answers what the test set, and records its body; the
+    task's row names its organization, the origin of its link (`agent_platform.weblinks.of_task`)."""
 
     def __init__(self, hub: HubFake) -> None:
         self.answers: dict[str, tuple[int, Json]] = {}
         self.bodies: list[tuple[str, str, Any]] = []
+        self.url = f"{hub.origin}/o/{ORG}/t/{TASK}"
+        row = {"task_id": TASK, "wg_id": WG, "org_id": ORG}
+        hub.hooks[("GET", f"/v1/tasks/{TASK}")] = lambda body, request: (200, {"task": row})
         for method, tail in (
             ("PUT", "watch"),
             ("DELETE", "watch"),
@@ -103,8 +107,8 @@ def test_every_reason_has_its_next_step() -> None:
 def test_watch_and_unwatch(paired: Account, double: Double) -> None:
     double.answers["PUT watch"] = (200, {"task_id": TASK, "watching": True})
     double.answers["DELETE watch"] = (200, {"task_id": TASK, "watching": False})
-    assert watchers.watch(paired, TASK, True) == {"task_id": TASK, "watching": True}
-    assert watchers.watch(paired, TASK, False) == {"task_id": TASK, "watching": False}
+    assert watchers.watch(paired, TASK, True) == {"task_id": TASK, "url": double.url, "watching": True}
+    assert watchers.watch(paired, TASK, False) == {"task_id": TASK, "url": double.url, "watching": False}
     assert [(name, body) for name, _query, body in double.bodies] == [("PUT watch", {}), ("DELETE watch", None)]
     # an answer that does not say what was asked is refused, not shown
     for answer in ({"task_id": TASK, "watching": False}, {"task_id": BOB, "watching": True}, {"task_id": TASK}):
@@ -115,6 +119,11 @@ def test_watch_and_unwatch(paired: Account, double: Double) -> None:
     with pytest.raises(PlatformError) as error:
         watchers.watch(paired, "no-task", True)
     assert error.value.code == "invalid_argument"
+    # the link is read before the change: a task the hub does not name changes nothing
+    sent = len(double.bodies)
+    with pytest.raises(PlatformError) as error:
+        watchers.watch(paired, uuid7(), True)
+    assert (error.value.fields.get("hub_error"), len(double.bodies)) == ("not_found", sent)
 
 
 def test_the_bound_of_a_tasks_watchers_has_its_reason(paired: Account, double: Double) -> None:
@@ -147,6 +156,7 @@ def test_the_list_is_the_hubs_page(paired: Account, double: Double) -> None:
     listed = watchers.watchers(paired, TASK)
     assert listed == {
         "task_id": TASK,
+        "url": double.url,
         "watchers": [{"user_id": BOB, "since": "2026-12-11T10:00:00.000Z", "source": "manual"}],
         "total": 7,
         "next_before": "c1",
@@ -168,7 +178,8 @@ def test_the_list_is_the_hubs_page(paired: Account, double: Double) -> None:
 
 def test_another_person_is_added(paired: Account, double: Double) -> None:
     double.answers["POST watchers"] = (200, {"task_id": TASK, "user_id": BOB, "watching": True})
-    assert watchers.add_watcher(paired, TASK, BOB) == {"task_id": TASK, "user_id": BOB, "watching": True}
+    added = watchers.add_watcher(paired, TASK, BOB)
+    assert added == {"task_id": TASK, "url": double.url, "user_id": BOB, "watching": True}
     assert double.bodies[-1] == ("POST watchers", "", {"user_id": BOB})
     double.answers["POST watchers"] = (200, {"task_id": TASK, "user_id": CAROL, "watching": True})
     with pytest.raises(PlatformError) as error:
@@ -192,7 +203,7 @@ def test_another_person_is_added(paired: Account, double: Double) -> None:
 def test_the_mentions_of_a_text_written_before(paired: Account, double: Double) -> None:
     double.answers["POST mentions"] = (200, {"mentioned": [BOB], "skipped": [CAROL]})
     named = watchers.mention(paired, TASK, [BOB, CAROL, BOB], event=EVENT)
-    assert named == {"task_id": TASK, "event_id": EVENT, "mentioned": [BOB], "skipped": [CAROL]}
+    assert named == {"task_id": TASK, "url": double.url, "event_id": EVENT, "mentioned": [BOB], "skipped": [CAROL]}
     assert double.bodies[-1] == ("POST mentions", "", {"event_id": EVENT, "user_ids": [BOB, CAROL]})
     for answer in (
         {"mentioned": [BOB], "skipped": []},

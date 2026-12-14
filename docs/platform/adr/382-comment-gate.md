@@ -4,6 +4,8 @@ Status: Accepted (2026-12-01); amended by [ADR-702](702-pull-request-text-sectio
 amended by ADR-702's amendment of 2026-12-14: where the repository's `CONTRIBUTING.md` requires them, the sections and
 the title prefix are required (refusals `section_missing`, `docs_only_impact`, `title_prefix`) and enforced on create,
 update, merge and auto-merge;
+amended by ADR-702's second amendment of 2026-12-14: where it also names the lines of the sections, each line is
+answered (refusals `section_line_missing`, `section_line_repeated`, `section_line_empty`, `section_line_none_reason`);
 amended by [ADR-657](657-no-vendor-or-model-names-in-github-texts.md) (2026-12-04): a review title names the review
 session and never a model, and before these rules every text that names a vendor or model of AI is refused.
 
@@ -187,6 +189,15 @@ The codes:
 - Code: `section_too_long`
   - Rule: (ADR-702) at most six sentences or lines per section
   - Fix the message names: keep it short, move the rest into `<details>`
+- Code: `section_line_missing`, `section_line_repeated`
+  - Rule: (ADR-702 second amendment of 2026-12-14) each line the repository's `CONTRIBUTING.md` names for a section is shown there once as `- <name>: <answer>`
+  - Fix the message names: write each line of the pull request template as that list item; the message names every such line
+- Code: `section_line_empty`
+  - Rule: (ADR-702 second amendment of 2026-12-14) a line has an answer after its colon, no placeholder or HTML comment
+  - Fix the message names: answer the line; the message names every such line
+- Code: `section_line_none_reason`
+  - Rule: (ADR-702 second amendment of 2026-12-14) an answer `none` gives its reason in at least three more words
+  - Fix the message names: write `none - <the reason>`; the message names every such line
 - Code: `review_mixed`
   - Rule: the guard: `local CI report and review record must be separate comments`
   - Fix the message names: post them apart

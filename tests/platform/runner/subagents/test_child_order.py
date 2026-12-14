@@ -35,6 +35,7 @@ def entry_of(parent: Any, child: str, **more: Any) -> dict[str, Any]:
         "owner_id": parent.owner_id,
         "model_access_pref": "auto",
         "model_id_pref": PRO,
+        "vm_cpus": 4,
         "model_required": True,
         "access": PLATFORM,
         **more,

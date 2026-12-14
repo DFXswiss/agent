@@ -27,7 +27,9 @@
       "depth": 0,
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "auto",
-      "model_id_pref": null
+      "model_id_pref": null,
+      "vm_cpus": 4,
+      "vm_class": "M6"
     },
     {
       "session_id": "01930029-0000-7000-8000-000000000029",
@@ -40,6 +42,8 @@
       "owner_id": "0193000a-0000-7000-8000-00000000000a",
       "model_access_pref": "platform",
       "model_id_pref": "deepseek/deepseek-v4.1-flash-1017",
+      "vm_cpus": 4,
+      "vm_class": "M6",
       "resume_from": "01930027-0000-7000-8000-000000000027"
     }
   ],
@@ -193,5 +197,6 @@
       "01930001-0000-7000-8000-000000000001": 0.42
     }
   },
-  "hub_time": "2026-11-21T12:00:00.000Z"
+  "hub_time": "2026-11-21T12:00:00.000Z",
+  "vm_class": "M6"
 }
