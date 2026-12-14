@@ -115,7 +115,8 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
 For main sessions (depth 0) the runner takes a checkpoint when the guest reports `idle`, `suspended`, `stopped` or
 `failed` (the guest keeps directories after an end, so this works after the agent ended), and every
 `context_interval_s` (default 600 s) of work while the session is `working` (since 2026-12-14 counted from the start
-of the turn when the checkpoint before was taken, not across the idle time before it), and before a VM is stopped, deleted or replaced
+of the turn - the guest's `prompt_accepted`, never a guest `working`, which may come in the middle of a turn - when
+the checkpoint before was taken, not across the idle time before it), and before a VM is stopped, deleted or replaced
 by a new golden (bounded wait; a due checkpoint stays due until the VM runs again or is gone).
 One checkpoint per
 session runs at a time; a due checkpoint during a running one is coalesced.

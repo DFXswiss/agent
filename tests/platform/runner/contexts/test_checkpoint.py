@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import random
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -701,6 +702,11 @@ async def idle_for(env: Any, sid: str, seconds: int) -> None:
         )
 
 
+async def turn_start(ck: CKit, sid: str) -> None:
+    """The guest's report of a turn's start: an accepted prompt (`agent_guest.prompts`), never a `working` record."""
+    await observe(ck, sid, state="prompt_accepted", prompt_id=str(uuid.uuid4()), at=AT)
+
+
 def test_a_short_turn_after_a_long_idle_gets_one_checkpoint_at_its_end(rig: Rig) -> None:
     """2026-12-13/14: a session idle for longer than the interval got a periodic checkpoint seconds after its next
     prompt (session 01a265b0: working 10:28:03, saved 10:28:14, idle 10:28:20, saved 10:28:42), so every short turn
@@ -714,7 +720,7 @@ def test_a_short_turn_after_a_long_idle_gets_one_checkpoint_at_its_end(rig: Rig)
         assert len(await objects(ck)) == 1
         await idle_for(env, sid, 3600)
         ck.guest.archives[sid] = archive(transcript=SECOND_TURN)  # the next turn writes its prompt
-        await observe(ck, sid, state="working", at=AT)
+        await turn_start(ck, sid)
         assert await worker.round() == 0  # no periodic checkpoint for the hour the session sat idle
         assert len(await objects(ck)) == 1
         await observe(ck, sid, state="idle", at=AT)
@@ -733,10 +739,30 @@ def test_a_long_turn_is_still_checkpointed_every_interval_of_work(rig: Rig) -> N
         assert await worker.round() == 1
         await idle_for(env, sid, 3600)
         ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
-        await observe(ck, sid, state="working", at=AT)
+        await turn_start(ck, sid)
         assert await worker.round() == 0
         await idle_for(env, sid, 601)  # the turn works longer than the interval
         assert await worker.round() == 1
+        assert len(await objects(ck)) == 2
+
+    run(rig, body)
+
+
+def test_a_guest_working_in_the_middle_of_a_turn_does_not_move_the_clock(rig: Rig) -> None:
+    """The guest repeats `working` when the Claude session ID changes in the middle of a turn (`agent_guest.transcript`,
+    `tui_up`): no turn's start, so the periodic checkpoint of a long turn is not pushed back."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, interval_s=600.0)
+        worker = Checkpointer(ck.contexts)
+        await observe(ck, sid, state="idle", at=AT)
+        assert await worker.round() == 1
+        await idle_for(env, sid, 3600)
+        ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
+        await turn_start(ck, sid)
+        await idle_for(env, sid, 601)  # the turn works longer than the interval ...
+        await observe(ck, sid, state="working", claude_session_id=str(uuid.uuid4()), at=AT)  # ... and its ID changes
+        assert await worker.round() == 1  # its periodic checkpoint still comes
         assert len(await objects(ck)) == 2
 
     run(rig, body)
@@ -753,7 +779,7 @@ def test_a_turn_after_an_unsaved_one_is_checkpointed_at_once(rig: Rig, dropped: 
         await observe(ck, sid, state="idle", at=AT)
         assert await worker.round() == 1
         ck.guest.archives[sid] = archive(transcript=SECOND_TURN)
-        await observe(ck, sid, state="working", at=AT)
+        await turn_start(ck, sid)
         await observe(ck, sid, state="idle", at=AT)  # its end: a request the next round has not taken yet
         async with env.pool.connection() as conn:
             if dropped:
@@ -762,7 +788,7 @@ def test_a_turn_after_an_unsaved_one_is_checkpointed_at_once(rig: Rig, dropped: 
             else:
                 await store.postpone(conn, sid, next_at=ck.contexts.now() + timedelta(hours=2))
         await idle_for(env, sid, 3600)
-        await observe(ck, sid, state="working", at=AT)
+        await turn_start(ck, sid)
         async with env.pool.connection() as conn:
             cur = await conn.execute(
                 "SELECT last_at <= %s FROM runner.context_session WHERE session_id = %s",

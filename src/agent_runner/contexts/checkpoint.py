@@ -3,8 +3,8 @@
 
 A checkpoint becomes due (`runner.context_session.due_at`) when the guest reports `idle`, `suspended`, `stopped` or
 `failed` for a main session (`session_state.py`), every `interval_s` while it is `working` (`mark_periodic`; counted
-from the start of the turn after a taken checkpoint, `store.working_since`, so a turn gets no periodic checkpoint for
-the idle time before it), and for
+from the start of the turn - the guest's `prompt_accepted` - after a taken checkpoint, `store.working_since`, so a
+turn gets no periodic checkpoint for the idle time before it), and for
 every main session of a VM that is about to be stopped, deleted or replaced (`flush_vm`, the VM extension point of
 `vm_retire.py`). Export and upload are separate:
 
