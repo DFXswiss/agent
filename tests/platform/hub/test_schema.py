@@ -877,6 +877,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("by_id", U),
     ],
     "dedupe_slot": [("wg_id", U), ("epoch", INT), ("tag", T), ("operation_id", U), ("expires_at", TS)],
+    # ADR-1145, migration 20261214142621_review_claims: one live review comment of a kind per pull request and head
+    "review_claim": [
+        ("operation_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("tag", T),
+        ("head", T),
+        ("run", T),
+        ("defects", INT),
+        ("created_at", TS),
+        ("released_at", TS),
+    ],
     # 2.6
     "whiteboard_entry": [
         ("id", U),
@@ -2569,6 +2581,9 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
         # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
         ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
+        # one live review comment of a kind per pull request, head and number of defects (ADR-1145, migration
+        # 20261214142621_review_claims)
+        ("review_claim", "wg_id, tag, head, run, defects) WHERE (released_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -2598,6 +2613,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("event", "(received_at)"),
         ("event", "(session_id, scope_seq) WHERE (session_id IS NOT NULL)"),
         ("dedupe_slot", "(wg_id, epoch, tag)"),
+        ("review_claim", "(wg_id, tag, head, run, defects) WHERE (released_at IS NULL)"),  # ADR-1145
         ("wg", "(org_id) WHERE is_default"),
         ("task_attention", "(org_id, category, since DESC, task_id DESC)"),
         ("task_attention", "(wg_id, category, since)"),
@@ -3026,6 +3042,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "mac_booking_holder",
             "credit_origin",
             "referral_earning",
+            "review_claim",
         ):
             # (and the organization's role models, overwritten by an admin's next change, ADR-1012)
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
@@ -3040,8 +3057,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # stage S4a), the GitHub budgets and webhook words the executors report, replaced by the next report or
             # only added up (ADR-1051, 20261212160512_github_budgets), the direct messages, whose read time is set
             # once (ADR-1050), the purchased and other credit of an org, which every settle updates, a referrer's
-            # day rows, which only add until they are booked (ADR-1104), and the bookings of a dedicated Mac with
-            # their holders, ended once (ADR-1106): never removed
+            # day rows, which only add until they are booked (ADR-1104), the bookings of a dedicated Mac with
+            # their holders, ended once (ADR-1106), and the claims of review comments, released once (ADR-1145): never
+            # removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

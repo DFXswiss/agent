@@ -355,10 +355,10 @@ UNBLOCKS_LABEL = "unblocks-develop"
 UNBLOCKS_TITLE = re.compile(r"(?:[0-9a-f]{8} - )?unblocks develop\b", re.IGNORECASE)
 """A title that starts with "Unblocks develop", also behind the session prefix of CONTRIBUTING.md."""
 CI_LABEL = "ci"
-SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-"""A full commit ID (`gated` of the ledger)."""
 """The label that lets the light checks of a draft start (ADR-889; GitHub keeps label names with their case, the
 controller compares without it, as GitHub Actions does)."""
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""A full commit ID (`gated` of the ledger)."""
 PAUSED = "waiting for the label ci or ready for review"
 """The pending status of a light check whose pull request became a draft without the label `ci` before it started."""
 ALL_HEAVY = "*"

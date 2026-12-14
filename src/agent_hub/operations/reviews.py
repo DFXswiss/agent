@@ -120,8 +120,8 @@ def claim(
     if operation_type not in REVIEW_TYPES or facts is None or not facts.review or facts.pull is None:
         return True  # no review, or one `refusal` refused already (`repeated`: a review without `pull`)
     row = connection.execute(
-        "INSERT INTO hub.review_claim (operation_id, wg_id, pull_epoch, pull_tag, head, run, defects, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, pull_tag, head, run, defects)"
+        "INSERT INTO hub.review_claim (operation_id, wg_id, epoch, tag, head, run, defects, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, tag, head, run, defects)"
         " WHERE released_at IS NULL DO NOTHING RETURNING operation_id",
         (operation, wg_id, facts.pull.epoch, facts.pull.tag, facts.head, facts.run, facts.defects, now),
     ).fetchone()

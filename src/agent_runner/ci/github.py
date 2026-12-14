@@ -166,13 +166,13 @@ def run_phase(state: str, description: str) -> tuple[str, str | None]:
 
 
 COMMENT_PAGES = 10
+"""At most 1000 comments of a pull request are read for its Review 1 comment."""
 GATE = "ci-after-review-1.yml"
 """The gate of the light checks of GitHub Actions (ADR-902) the controller starts for a label `ci` that came after the
 Review 1 comment (`dispatch_gate`, ADR-1145)."""
 LIGHT_WORKFLOWS = ("platform-pr-check.yml", "platform-static.yml")
 """The light workflows the gate dispatches (its `LIGHT`): a run of one of them on a head means the gate ran for it
 (`gate_started`); a heavy suite a person started on the head does not count."""
-"""At most 1000 comments of a pull request are read for its Review 1 comment."""
 ORDER_PAGE = 100
 """The newest comments of a repository `orders` reads per poll."""
 COMMAND = re.compile(r"^/agent-ci run ([0-9a-f]{40})((?:[ \t]+[a-z0-9][a-z0-9_-]{0,39})*)[ \t]*\r?$", re.MULTILINE)
