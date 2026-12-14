@@ -186,9 +186,9 @@ The hub is operated as exactly one process
     The web client and the agent tool read it here (the tool with its signed request, inside a session through the relay; 11-agent-access.md).
     While a feature is off the hub's app is built without the routes of it (a route declares its feature, `HubRouter` `feature=`; `agent_hub.http.routing.served_routes`), so such a route does not exist: its path is `404 not_found` like any unknown one – for every method and whatever its query parameters (§1) –, or is answered by a later route that also matches it.
     The hub also refuses its fields in existing routes with `400 request_invalid` and the field's pointer, and leaves its fields out of its answers.
-    `work_management` is on in `dev` and `local` and off in `stg` and `prd`; switching it on is a one-line change of the file in a pull request.
-    `cost_monitoring` (the two routes of §4.11b) is on in `dev` and `local` and off in `stg` and `prd` as well (ADR-1010 §6).
-    Because `local` is on, production is off only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
+    Which environment has a feature on is the file's line and nowhere else: switching a feature on or off in an environment is a change of exactly that one line in a pull request (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), so this document names the switches, never their positions.
+    `cost_monitoring` is the switch of the two routes of §4.11b (ADR-1010 §6).
+    A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `POST /v1/invites/lookup`
   - Right: anon
@@ -1815,7 +1815,7 @@ size limit (§12).
 
 #### 4.6.8 Agent combination of a task **(new, ADR-1027; amended by ADR-1027, owner decision 12.12.2026)**
 
-Behind the feature switch `multi_agent` (`src/agent_hub/features.json`: `dev` and `local` on, `stg` and `prd` off).
+Behind the feature switch `multi_agent` (`src/agent_hub/features.json`).
 Off: no task is pinned and nothing changes - a request that names a combination of another program is `409
 combination_unavailable` with `detail.reason` `feature_off`, one that names another combination field `400
 request_invalid` at it; a task answer carries `combination` only for a task pinned while the switch was on, and
