@@ -24,6 +24,9 @@ WG = "0193a000-0000-7000-8000-0000000000a1"
 class Hub:
     """A scripted hub: path -> answer (a callable gets the body)."""
 
+    origin = "https://hub.example"
+    """The address the account signs in with: the origin of the tasks' links (`agent_platform.weblinks`)."""
+
     def __init__(self, answers: dict[str, Any]) -> None:
         self.answers = answers
         self.calls: list[tuple[str, str, Any]] = []
