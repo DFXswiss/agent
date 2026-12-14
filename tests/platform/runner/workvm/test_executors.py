@@ -75,7 +75,7 @@ def test_without_work_vms_request_fails_and_release_is_a_no_op(monkeypatch: pyte
 
     monkeypatch.setattr(executors, "workvms_for", none)
     with pytest.raises(OperationFailed) as caught:
-        asyncio.run(executors.request_workvm(operation_context({"size": "standard"})))
+        asyncio.run(executors.request_workvm(operation_context({"cpus": 4})))
     assert (caught.value.code, caught.value.retryable, caught.value.message) == (
         "workvm_unavailable",
         False,
@@ -88,9 +88,9 @@ def test_without_work_vms_request_fails_and_release_is_a_no_op(monkeypatch: pyte
 def test_with_work_vms_the_manager_decides(monkeypatch: pytest.MonkeyPatch) -> None:
     workvms = FakeWorkVms()
     monkeypatch.setattr(executors, "workvms_for", lambda context: workvms if context is CONTEXT else None)
-    assert asyncio.run(executors.request_workvm(operation_context({"size": "large"}))) == {"workvm_id": "wvm-0a1b2c3d"}
+    assert asyncio.run(executors.request_workvm(operation_context({"cpus": 8}))) == {"workvm_id": "wvm-0a1b2c3d"}
     assert asyncio.run(executors.release_workvm(operation_context({"scope": "session"}))) == {"released": True}
-    assert workvms.calls == [("request", SESSION, {"size": "large"}), ("release", SESSION, {"scope": "session"})]
+    assert workvms.calls == [("request", SESSION, {"cpus": 8}), ("release", SESSION, {"scope": "session"})]
     # the VM keeps the operation's acting user as the person who triggered it (ADR-083 section 2)
     assert workvms.triggered == [ACTOR]
     assert workvms.envs == [SimpleNamespace()]  # the operation's environment reads the declaration (ADR-390)

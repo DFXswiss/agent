@@ -819,6 +819,11 @@
     "body": "Die virtuelle Maschine dieser Workgroup startete nicht mehr und wurde für DFX beiseitegestellt; eine neue konnte noch nicht angelegt werden.",
     "action": "Starte den Task noch einmal: Der nächste Versuch legt eine neue VM an und macht beim letzten Checkpoint weiter."
   },
+  "vm_size_invalid": {
+    "title": "Diese VM-Größe gibt es nicht",
+    "body": "Eine VM-Größe ist eine Anzahl CPU-Kerne aus der Liste der angebotenen Größen; RAM und Speicher ergeben sich aus den Kernen.",
+    "action": "Wähle eine der angebotenen Größen und speichere noch einmal."
+  },
   "vm_start_failed": {
     "title": "VM nicht gestartet",
     "body": "Die virtuelle Maschine dieser Workgroup konnte nicht gestartet werden.",

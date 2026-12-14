@@ -113,10 +113,16 @@ export function resultsText(t: Translate, locale: Locale, results: Readonly<Reco
     .join(', ');
 }
 
-/** The size a VM reserved: "standard (4 cores, 8.0 GiB)"; the size alone when the hub's `sizes` do not name it; a job
- * of a dedicated Mac has none. */
+/** The size a VM reserved: "4 × package (4 cores, 8.0 GiB)" for one of the packages of 1 CPU core, 2 GiB RAM, 15 GiB disk,
+ * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it;
+ * a job of a dedicated Mac has none. */
 function sizeText(t: Translate, locale: Locale, row: TestRunRow | JobRow): string {
-  if (row.size === null) return t('consumption.size.mac');
+  if (row.size === null && (row.cpus === null || row.memoryMib === null)) return t('consumption.size.mac');
+  if (row.size === null)
+    return t('consumption.size.package', {
+      cpus: formatNumber(row.cpus!, locale),
+      memory: formatBytes(row.memoryMib! * 1024 * 1024, locale),
+    });
   if (row.cpus === null || row.memoryMib === null) return row.size;
   return t('consumption.size.value', {
     size: row.size,

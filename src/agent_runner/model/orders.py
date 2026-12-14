@@ -69,6 +69,10 @@ ORDER_INVALID, MODEL_NOT_SERVED, LOGS_READ = "order_invalid", "model_not_served"
 """The reasons of `access_refused` (`contracts/outbox/objects.json#/$defs/body_access_refused`); `logs_read`: an order
 of DFX access for a task that has read production logs (ADR-775 section 3, `model.ordered.outside`)."""
 STATUSES = frozenset({401, 403, 429, 402})
+GATEWAY_REFUSAL = "gateway_refusal"
+"""The field of a usage record the gateway answered itself (its turn gate, its budget, a missing credential, a model
+off the allow-list, a provider it could not reach; guest change OWN-REFUSAL): its status is no answer of the
+provider."""
 WAIT_API = 4
 """`model_fallback.api` of a hub that takes `retry_after` of a `429` in `access_observation` (FIX-02, 2026-12-11)."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
@@ -400,9 +404,13 @@ def observation(
     session_id: str, seq: int, record: Mapping[str, Any], at: str, *, wait: bool = False
 ) -> dict[str, Any] | None:
     """The body of `access_observation` for one answer of the provider (`status`, `refusal` and `model` of the
-    gateway's usage record), None for an answer that is no fact about the access. With `wait` (a hub that takes it,
-    `WAIT_API`) a `429` carries the provider's `Retry-After` of the record (`retry_after`, FIX-02 amendment
-    2026-12-11): the hub decides from it whether the access is used up."""
+    gateway's usage record), None for an answer that is no fact about the access - also for every answer the gateway
+    gave itself (`GATEWAY_REFUSAL`): its `403` outside a confirmed turn or its `429` of the daily budget says nothing
+    about the provider's access. With `wait` (a hub that takes it, `WAIT_API`) a `429` carries the provider's
+    `Retry-After` of the record (`retry_after`, FIX-02 amendment 2026-12-11): the hub decides from it whether the access
+    is used up."""
+    if record.get(GATEWAY_REFUSAL) is True:
+        return None
     status, refusal, model = record.get("status"), record.get("refusal"), record.get("model")
     body: dict[str, Any] = {"session_id": session_id, "seq": seq, "at": at}
     if refusal == MODEL_NOT_IN_PLAN:

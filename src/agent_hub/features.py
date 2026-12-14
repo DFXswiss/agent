@@ -86,6 +86,12 @@ START_NET_FREE = "start_net_free"
 """The start page of the web client (`/o/:org`) shows the net free figure of the subscription "DFX Workspace" and its
 course instead of the situation view. The hub only publishes the switch: no route, field or sealed event kind is behind
 it, and the page reads the routes of "My subscriptions" that answer whatever the switch."""
+VM_CLASSES = "vm_classes"
+"""The organization rule of the device classes (ADR-1085 D12, D15): a device of a class that is not sold serves only the
+workgroups of the organization that owns it (`agent_hub.scheduler.load.class_allows`). While it is off such a device
+serves every workgroup assigned to it, as before the classes. Not behind it: the classes themselves - the class of a
+device, the sizes, RAM and disk, the device state, the prices - and the rule that a device's class must offer the
+session VM size (a device without a class takes nothing), which moves no organization."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -99,6 +105,7 @@ FEATURES = (
     MAC_BOOKING,
     REFERRAL,
     START_NET_FREE,
+    VM_CLASSES,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

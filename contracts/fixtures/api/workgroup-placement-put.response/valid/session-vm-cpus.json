@@ -1,0 +1,7 @@
+{
+  "placement": null,
+  "effective_placement": null,
+  "default_stale": false,
+  "vm_per_task": false,
+  "session_vm_cpus": 4
+}

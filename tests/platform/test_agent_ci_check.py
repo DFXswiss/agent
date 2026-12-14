@@ -102,9 +102,16 @@ def test_the_definition_runs_every_suite_once_through_the_script() -> None:
     for check in checks:
         assert check.command == f"python3 -I scripts/agent_ci_check.py {check.name}"
         assert check.cwd == "."
-    sizes = {check.name: (check.size, check.timeout_seconds) for check in checks}
-    # the platform suite with every CPU of the largest size: its 1,100 test files and the coverage gate in one VM
-    assert sizes["platform"] == ("xlarge", 3600)
+    sizes = {check.name: (check.size, check.cpus, check.timeout_seconds) for check in checks}
+    # ADR-1085 D10: during the transition this repository's checks still name their former sizes, which the runner
+    # reads by its device's class (`cpus` is their reading in the class sold); pull request #1173 names the cores. The
+    # platform suite takes the largest VM: its 1,100 test files and the coverage gate in one VM
+    assert sizes == {
+        "platform": ("xlarge", 12, 3600),
+        "legacy": ("large", 8, 2400),
+        "static": ("standard", 4, 1800),
+        "web": ("large", 8, 1800),
+    }
 
 
 # --- the scope: the same rules as the workflows ---------------------------------------------------------------------

@@ -33,7 +33,7 @@ def private_org(hub: HubFake, user: User) -> str:
 
 
 def team(tool: Tool, name: str = "Acme") -> str:
-    code, document = tool.run("org", "create", "--name", name)
+    code, document = tool.run("org", "create", "--session-vm-cpus", "4", "--name", name)
     assert code == 0, document
     return str(document["org_id"])
 
@@ -86,7 +86,7 @@ def test_device_list_shows_the_vms_and_the_organization(tool: Tool, hub: HubFake
     default = hub.orgs[org].log.state.default_wg
     device = org_device(hub, org, account, [default])
     assert tool.run("device", "assign", "--org", org, "--device", device)[1]["ok"] is True
-    later = tool.run("wg", "create", "--org", org, "--name", "Ops")[1]["wg_id"]
+    later = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Ops")[1]["wg_id"]
     vms = [{"vm_id": "vm-0000000a", "wg_id": default, "state": "running", "sessions": 3}]
     extra(hub).vms[device] = vms
     extra(hub).online[device] = True
@@ -149,7 +149,7 @@ def test_platform_device_for_the_whole_organization(tool: Tool, hub: HubFake, ac
     assert (again["error"], again["reason"]) == ("invalid_argument", "already_assigned")
     assert tool.run("device", "assign", "--wg", default)[1]["error"] == "no_device"
     # a workgroup created later is wrapped for the organization's device in its own batch
-    wg2 = tool.run("wg", "create", "--org", org, "--name", "Ops")[1]["wg_id"]
+    wg2 = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Ops")[1]["wg_id"]
     assert (WG, wg2, 1) in slots_of(hub, device)
     assert tool.run("org", "show", "--org", org)[1]["org_devices"] == [device]
     (listed,) = tool.run("device", "list", "--org", org)[1]["orgs"][0]["devices"]
@@ -223,7 +223,7 @@ def test_org_assignment_refusals(tool: Tool, hub: HubFake, account: User) -> Non
 def test_org_device_for_the_whole_organization(tool: Tool, hub: HubFake, account: User) -> None:
     org = team(tool)
     default = hub.orgs[org].log.state.default_wg
-    wg2 = tool.run("wg", "create", "--org", org, "--name", "Ops")[1]["wg_id"]
+    wg2 = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Ops")[1]["wg_id"]
     device = org_device(hub, org, account, [default])
     # the admin lost its wrap of wg2: that key is pending (catch-up), the batch still goes out
     hub.wraps[:] = [w for w in hub.wraps if not (w["scope_id"] == wg2 and w["recipient_id"] == account.id)]
@@ -517,16 +517,16 @@ def test_an_admins_task_assigns_a_platform_device_first(tool: Tool, hub: HubFake
     opened = tool.run("task", "create", "--wg", team_wg, "--text", "Fix it")[1]
     assert opened.get("assigned_device") == device, opened
     # no candidate: the task is created and waits
-    empty_wg = tool.run("wg", "create", "--org", team_org, "--name", "Ops")[1]["wg_id"]
+    empty_wg = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", team_org, "--name", "Ops")[1]["wg_id"]
     assert tool.run("task", "create", "--wg", empty_wg, "--text", "Wait")[1]["assigned_device"] is None
     # a hub without a platform log yet answers `not_found`: nothing to assign either
-    missing = tool.run("wg", "create", "--org", team_org, "--name", "Missing")[1]["wg_id"]
+    missing = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", team_org, "--name", "Missing")[1]["wg_id"]
     hub.hooks[("GET", f"/v1/workgroups/{missing}/device-candidates")] = lambda body, request: (
         404,
         {"error": "not_found"},
     )
     assert tool.run("task", "create", "--wg", missing, "--text", "Wait")[1]["assigned_device"] is None
     # any other failure of the assignment is reported, the task is not sent
-    broken = tool.run("wg", "create", "--org", team_org, "--name", "Broken")[1]["wg_id"]
+    broken = tool.run("wg", "create", "--session-vm-cpus", "4", "--org", team_org, "--name", "Broken")[1]["wg_id"]
     hub.hooks[("GET", f"/v1/workgroups/{broken}/device-candidates")] = lambda body, request: (200, {"candidates": 1})
     assert tool.run("task", "create", "--wg", broken, "--text", "Never")[1]["ok"] is False

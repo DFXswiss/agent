@@ -119,6 +119,8 @@ export interface BatchPlan {
   readonly history?: boolean;
   /** Events sent with the batch, built against its result by the actor (keys include the new ones). */
   readonly events?: (built: BuiltBatch, keys: KeyRing, actor: Actor) => Promise<unknown[]>;
+  /** Further top-level fields of the request: `session_vm_cpus` with a `wg_create` (ADR-1085 D5). */
+  readonly extra?: Readonly<Record<string, unknown>>;
 }
 
 /** Looks at the verified log and returns the change, or null if nothing is left to do. */
@@ -183,7 +185,7 @@ export async function submitBatch(
         fresh.get(epochKey(scope, scopeId, epoch)) ?? held(scope, scopeId, epoch);
       const events = plan.events === undefined ? [] : await plan.events(result, keys, actor);
       const answer = await context.client.request('POST', `/v1/orgs/${encodeURIComponent(org)}/log`, {
-        body: { ...result.body, events },
+        body: { ...result.body, events, ...plan.extra },
       });
       requireHead(answer, result.log);
       install(context.store, org, actor.userId, result);

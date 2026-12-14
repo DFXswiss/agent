@@ -755,9 +755,15 @@ def sort_key(value: object) -> tuple[int, Any]:
 def projected(
     rows: list[dict[str, Any]], view: Mapping[str, Any], names: Mapping[str, Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
-    """The rows as the view's columns, in its sort (empty values last); `names` per organization (`org_names`)."""
+    """The rows as the view's columns, in its sort (empty values last), each with the task's link `url` the dashboard
+    row carries (`sessions.task_overview`, `agent_platform.weblinks`); `names` per organization (`org_names`)."""
     shown = [
-        {"task_id": row["task_id"], **{column: cell(row, column, names) for column in view["columns"]}} for row in rows
+        {
+            "task_id": row["task_id"],
+            "url": row.get("url"),
+            **{column: cell(row, column, names) for column in view["columns"]},
+        }
+        for row in rows
     ]
     sort = view["sort"]
     ranks = RANKS.get(sort["column"], ())

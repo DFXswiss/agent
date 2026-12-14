@@ -7,15 +7,26 @@ task and session VMs (`WorkVms.idle`) are reported as *yielding* (they hold no r
 gets their room at once; before ADR-364 only the pool did, so 18 idle work VMs held the room of a busy host), and
 `RECLAIM` gives a workgroup VM the room of the pool and of the idle VMs (`WorkVms.give_way`). A work VM with running
 work keeps its RAM - running work is never ended - so it counts as held.
+
+The disks of every work VM that is not deleted (also a stopped one) and of the pool entries are the area's `disk_gib`:
+the work VMs' side of the device's disk sum (`vm.capacity.disk_room_gib`, ADR-1085 D3).
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from agent_runner import vm_size
 from agent_runner.vm.capacity import Usage
 from agent_runner.workvm import records
+from agent_runner.workvm.manager import POOL_CPUS
 from agent_runner.workvm.service import existing
+
+
+def _vm_class(context: Any) -> str:
+    """The class of the device (`Config.vm_class`): the disk of a pool entry; `M6` for a context without a config."""
+    config = getattr(context, "config", None)
+    return str(getattr(config, "vm_class", vm_size.DEFAULT_CLASS))
 
 
 async def usage(context: Any) -> Usage:
@@ -31,6 +42,7 @@ async def usage(context: Any) -> Usage:
         memory_mib=await records.memory_in_use(db),
         yielding_vms=len(pooled) + len(idle),
         yielding_mib=sum(entry.memory_mib for entry in pooled) + sum(vm.memory_mib for vm in idle),
+        disk_gib=await records.disk_in_use(db, vm_size.disk_gib(POOL_CPUS, _vm_class(context))),
     )
 
 

@@ -158,7 +158,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         "basis": None,
         "reason": "pull_request_not_from_agent",
         "result": None,
-        "size": None,
+        "cpus": None,
         "duration_ms": None,
         "workvm_id": None,
     }
@@ -187,7 +187,7 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
             queued_at="2026-12-06T12:00:00.000Z",
         )
         with pytest.raises(LinkRefused, match="internal"):  # the stand-in work VMs cannot answer
-            await link.call("capacity", size="standard")
+            await link.call("capacity", cpus=4)
         await link.call("app", slug="ex-ci")
         assert tasks.checks_login(context) == "ex-ci[bot]"  # the merge gate reads the running area
         context.stopping.set()
