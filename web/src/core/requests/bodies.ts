@@ -35,6 +35,8 @@ export const REQUEST_KINDS = [
   // (`core/credentials/central.ts` registers their bodies)
   'model.check',
   'model.login',
+  // the second agent program's subscription login, routed like `claude.login` (the owner decision of 2026-12-14)
+  'program.login',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -95,6 +97,9 @@ const MAX_JPEG_B64 = 136536;
 /** https URLs, or http on the loopback host (hermetic doubles); at most 2048 characters. */
 export const URL_RE = /^(https:\/\/[!-~]{1,2040}|http:\/\/(127\.0\.0\.1|localhost)(:[0-9]{1,5})?(\/[!-~]{0,2000})?)$/;
 export const USER_CODE_RE = /^[A-Z0-9-]{4,16}$/;
+/** The address and the code of `program.login` `authorize` (`contracts/requests/program.login.response.json`). */
+export const PROGRAM_URL_RE = /^https:\/\/[!-~]{1,2040}$/;
+export const PROGRAM_CODE_RE = /^[A-Za-z0-9-]{4,32}$/;
 export const LOGIN_RE = /^[A-Za-z0-9-]{1,39}$/;
 export const EMAIL_RE = /^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$/;
 export const CODE_RE = /^[!-~]+$/;
@@ -281,6 +286,9 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
     case 'model.check':
     case 'model.login':
       return registered.get(kind)?.request(body, followUp) ?? false;
+    case 'program.login':
+      // `contracts/requests/program.login.request.json`: the second program's subscription, nothing else
+      return !followUp && keysAre(body, ['kind']) && body.kind === 'openai_subscription';
     case 'credential.check':
       return (
         !followUp &&
@@ -426,6 +434,15 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'model.check':
       case 'model.login':
         return registered.get(kind)?.response(body) ?? false;
+      case 'program.login':
+        // the device-code login: the address and, where the program shows one, its code; `done` without a token
+        if (body.step === 'authorize')
+          return (
+            keysAre(body, ['step', 'url'], ['user_code']) &&
+            matches(body.url, PROGRAM_URL_RE, 2048) &&
+            (body.user_code === undefined || matches(body.user_code, PROGRAM_CODE_RE, 32))
+          );
+        return body.step === 'done' && keysAre(body, ['step']);
       case 'vnc.open':
       case 'mac.restore':
       case 'process.profile':

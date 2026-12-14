@@ -1,10 +1,15 @@
-"""The hub side of the central model relay for the relayed provider families (ADR-1027; ADR-538 sections 3 and 3a).
+"""The hub side of the central model relay for the relayed provider family (ADR-1027; ADR-538 sections 3 and 3a).
 
-The keys and logins of the families `openai` and `google` never reach a runner device (KONZEPT E-62; the owner's
-decision 1 of 2026-12-12): they are sealed only to the central executor's key (`openai_api_key`,
-`openai_subscription`, `google_api_key`, `google_subscription`), and a session of such a family reaches its model only
-through the central model relay of ADR-538 section 3, which the central executor runs. The runner never opens, checks,
-stores or provisions such a credential.
+The keys and logins of the family `google` never reach a runner device (KONZEPT E-62; the owner's decision 1 of
+2026-12-12): they are sealed only to the central executor's key (`google_api_key`, `google_subscription`), and a
+session of that family reaches its model only through the central model relay of ADR-538 section 3, which the central
+executor runs. The runner never opens, checks, stores or provisions such a credential.
+
+The family `openai` is no relayed family any more (the owner decision of 2026-12-14, recorded in ADR-1027 and
+ADR-538): the second agent program runs exactly like the first, its records are the owner's records under `CK`, and
+its access order walks `own` over them (`agent_hub.models.access`). The relay serves its sessions as it serves the
+first program's - only while a central executor serves it online (`agent_hub.central.relay`) -; nothing of this module
+decides its access.
 
 **The protocol is the relay's** (`agent_hub.central.relay`; this module builds none of it): a valid central executor
 that announced `CENTRAL_FEATURE` lists the live sessions of platform devices whose runner announced `RUNNER_FEATURE`,
@@ -26,8 +31,8 @@ announcing `central.relay`, online) and the session's device is a platform devic
 `RUNNER_FEATURE`, the access order names the pinned kind (`agent_hub.models.access._pinned_order`); the runner carries
 it out in the relay form (#1030's `agent_runner.model.relay`: the grant sealed to the guest's boot key, no secret).
 Otherwise the start fails visibly with `combination_unavailable` and the detail `relay`; nothing falls back. The kind
-`subscription` of both families stays `relay` until the owner decides the open points b and c of ADR-1027 section 12
-(the credential store's `relay_serves`).
+`subscription` of `google` stays `relay` until the owner decides the open points b and c of ADR-1027 section 12 (the
+credential store's `relay_serves`).
 """
 
 from __future__ import annotations
@@ -49,10 +54,10 @@ RUNNER_FEATURE = central_relay.RUNNER_FEATURE
 
 
 def credential_kind(combination: Combination) -> str:
-    """The credential kind the relay injects for a relayed combination (module docstring): `openai_api_key`,
-    `openai_subscription`, `google_api_key` or `google_subscription`."""
+    """The credential kind the relay injects for a relayed combination (module docstring): `google_api_key` or
+    `google_subscription`."""
     assert combination.relayed  # only a relayed family has a record of the central executor
-    return f"{combination.family}_{combination.kind}"
+    return combination.credential_kind
 
 
 def has_record(connection: psycopg.Connection[Any], owner: UUID, combination: Combination, root_key: bytes) -> bool:
@@ -89,11 +94,13 @@ def deployed(
     root_key: bytes,
     online: central_relay.Online,
 ) -> bool:
-    """The relay serves a session of `combination` on `device` now (module docstring): never a subscription kind
-    (`store.relay_serves`, the owner's open point), and an API key only while a central executor serves the relay and
-    the session's device reaches it."""
+    """The relay serves a session of the relayed `combination` on `device` now (module docstring): never a
+    subscription kind (`store.relay_serves`, the owner's open point), and an API key only while a central executor
+    serves the relay online and the session's device reaches it. False for a family that is not relayed (`openai`):
+    its access is decided by the walk over the owner's own record, never by this."""
     return (
-        store.relay_serves(credential_kind(combination))
+        combination.relayed
+        and store.relay_serves(credential_kind(combination))
         and runs_relay(connection, device)
         and serving(connection, root_key, online)
     )

@@ -369,7 +369,9 @@ describe('check and login', () => {
     expect(validRequestBody('model.check', { kind: 'openai_api_key' }, true)).toBe(false);
     expect(validRequestBody('model.login', { kind: 'google_subscription' }, false)).toBe(true);
     expect(validRequestBody('model.login', { kind: 'google_api_key' }, false)).toBe(false);
-    expect(validRequestBody('model.login', { kind: 'openai_subscription', extra: 1 }, false)).toBe(false);
+    expect(validRequestBody('model.login', { kind: 'google_subscription', extra: 1 }, false)).toBe(false);
+    // the second program's login is `program.login`, never `model.login` (the owner decision of 2026-12-14)
+    expect(validRequestBody('model.login', { kind: 'openai_subscription' }, false)).toBe(false);
     expect(checkResponseBody('model.check', { step: 'done', valid: true })).not.toBeNull();
     expect(checkResponseBody('model.check', { step: 'done' })).toBeNull();
     expect(checkResponseBody('model.login', { step: 'authorize', url: 'https://auth.example/device' })).not.toBeNull();

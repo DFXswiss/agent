@@ -218,6 +218,15 @@ BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_ho
             {"state": "accepted", "mac_booking": {"booking_id": UUID}},
             Decision("accepted", mac_booking={"booking_id": UUID}),
         ),
+        # ADR-1085: the size of a new VM of the child (`child_vm_cpus`, Review 2 of #1085), of any class
+        (
+            {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 8},
+            Decision("accepted", child_session_id=UUID, child_vm_cpus=8),
+        ),
+        (
+            {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 16},
+            Decision("accepted", child_session_id=UUID, child_vm_cpus=16),
+        ),
     ],
 )
 def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
@@ -255,6 +264,10 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "accepted", "mac_booking": {key: value for key, value in BOOKED.items() if key != "holder_seq"}},
         {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": 0}},
         {"state": "accepted", "mac_booking": {**BOOKED, "holder_seq": True}},
+        {"state": "accepted", "child_vm_cpus": 4},  # only with the child
+        {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 3},  # no size of any class
+        {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": True},
+        {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": "4"},
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:

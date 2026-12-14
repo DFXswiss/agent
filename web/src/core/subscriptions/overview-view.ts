@@ -29,9 +29,10 @@ export function waiting(
 /**
  * What a subscription says about its use in one word: `unverifiable` (never usable, ADR-082 section 9.14), `needs`
  * (it asks its owner for a login or a check – by its status (the hub's `need`; a token file's from its
- * readability), also with a figure: one the provider refused has the figure 0 % until a new login, the own
- * subscription only once it has a reading –, or it has no figure and the platform renews its login), `view` (only to
- * look at: never "usable", it shows what is left), `no-data` or `not-measured` (no figure otherwise: with counted
+ * readability), also with a figure: one the provider refused has the figure 0 % until a new login or, for a further
+ * record whose block is not confirmed, until a reading or an answered request shows its current version works, the
+ * own subscription only once it has a reading –, or it has no figure and the platform renews its login), `view` (only
+ * to look at: never "usable", it shows what is left), `no-data` or `not-measured` (no figure otherwise: with counted
  * windows, or none yet), else `usable` or `unusable` by the hub's figure.
  */
 export type RowState = 'unverifiable' | 'view' | 'needs' | 'no-data' | 'not-measured' | 'usable' | 'unusable';

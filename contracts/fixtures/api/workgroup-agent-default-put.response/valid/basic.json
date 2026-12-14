@@ -21,6 +21,14 @@
       "provider_family": "openai",
       "access_kind": "subscription",
       "runtime_feature": "agent.codex-app-server",
+      "relayed": false,
+      "held": null
+    },
+    {
+      "agent_program": "antigravity-cli",
+      "provider_family": "google",
+      "access_kind": "subscription",
+      "runtime_feature": "agent.antigravity-cli",
       "relayed": true,
       "held": "owner_decision_open"
     }

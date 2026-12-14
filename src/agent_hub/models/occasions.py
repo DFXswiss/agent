@@ -72,7 +72,10 @@ Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.scheduler")
 
 SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
-KINDS = frozenset({SUBSCRIPTION, API_KEY})
+PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
+"""The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
+the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
+KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
 
@@ -291,18 +294,19 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     return sorted(found)
 
 
-def read(context: Any, keys: Sequence[str], now: datetime) -> list[UUID]:
-    """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`): decide again for the live
-    sessions without an access they may serve (`unserved`); the sessions asked. A reading can end what left such a
-    session without an access - the block of a token file, a subscription used up without a known release -, and
-    nothing else would tell: its order names no access. Called **after** the push that stored the readings committed,
-    as `reported`, which makes the decisions. Each session is looked at without any lock first (`access.changes`):
-    readings arrive all the time, and a session whose order stays takes no lock."""
+def read(context: Any, keys: Sequence[str], now: datetime, *, trigger: str = access.READING) -> list[UUID]:
+    """New readings of the accesses `keys` reached the hub (`agent_hub.models.outbox`), or an answered request ended
+    the block of one (`trigger` `observation`): decide again for the live sessions without an access they may serve
+    (`unserved`); the sessions asked. A reading can end what left such a session without an access - the block of a
+    token file or of a record, a subscription used up without a known release -, and nothing else would tell: its
+    order names no access. Called **after** the push that stored the readings committed, as `reported`, which makes
+    the decisions. Each session is looked at without any lock first (`access.changes`): readings arrive all the time,
+    and a session whose order stays takes no lock."""
     bound.bind(context.config)
     with context.pool.connection() as connection, connection.transaction():
         found = unserved(connection, keys, context.config)
         asked = [session for session in found if access.changes(connection, session, now)]
-    return reported(context, asked, now, trigger=access.READING) if asked else []
+    return reported(context, asked, now, trigger=trigger) if asked else []
 
 
 def review(context: Any) -> int:

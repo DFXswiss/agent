@@ -54,7 +54,8 @@ never in the middle of it (closing stops every live session, also the one still 
 2. no pull request the task opened is open, and none it created lacks its link (a pull request waiting for the merge
    keeps it open - "waiting for the merge" - and the rule above books it when the last one ended);
 3. its attention record is `done/idle` and no session runs or starts, no question or approval was accepted after the
-   newest prompt and no task it captured for another person (`person.request`) is still open: nobody is asked.
+   newest input of a person (a prompt or a turn typed into the pane, `agent_hub.attention.store.person_input`, as the
+   record reads it) and no task it captured for another person (`person.request`) is still open: nobody is asked.
 
 A report that waits (a link, a captured task still open) is checked again by `attention.recheck` every minute
 (`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt.
@@ -343,14 +344,15 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
 
 def _asked(connection: Connection, task_id: UUID) -> bool:
     """The task waits for an answer (`agent_done` step 3, also where the attention record cannot see the turn): a
-    question or an approval was accepted after its newest prompt (its answer is the next prompt), or a task it captured
-    for another person (`person.request`, ADR-351) is still open - the answers come on that task's whiteboard, so only
-    its close ends the wait."""
+    question or an approval was accepted after its newest input of a person (`attention_store.person_input`, the same
+    definition as the record's: a prompt or a turn typed into the pane, ADR-076 addendum 2026-12-14), or a task it
+    captured for another person (`person.request`, ADR-351) is still open - the answers come on that task's whiteboard,
+    so only its close ends the wait."""
+    person = attention_store.person_input("%(task)s")
     found = connection.execute(
         "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(questions)s)"
-        " AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE((SELECT max(e.received_at)"
-        " FROM hub.event e JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
-        " WHERE e.task_id = %(task)s AND e.kind = 'prompt'), '-infinity'::timestamptz)"
+        f" AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE({person},"
+        " '-infinity'::timestamptz)"
         " UNION ALL SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
         " WHERE o.task_id = %(task)s AND r.state <> 'closed' LIMIT 1",
         {"task": task_id, "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}), "states": list(REPORTED)},
