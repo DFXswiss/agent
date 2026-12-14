@@ -12,9 +12,10 @@
 // the shared subscriptions the hub lists for them, `GET /v1/me/subscriptions` and `/v1/me/subscriptions/summary`); no
 // further read, no figure of its own. Like "My subscriptions" the page says "Loading the subscriptions…" until the list
 // and its figures are there, a failed read with its reason and "Reload", a user without a subscription the empty text
-// of that page, and a locked session signs in again.
+// of that page, and a locked session signs in again. An address of the situation view of before (`?show=…`,
+// `?by=person`) opens the sub-page of that list.
 import { useState } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
@@ -23,11 +24,19 @@ import { NetFreeChart, useFreeFigure, useSubscriptionsRead } from '../../subscri
 import { useTexts } from '../../subscriptions/texts';
 
 export function HomeNetFreeScreen() {
+  const { org } = useParams() as { readonly org: string };
   const { t } = useTexts();
+  const [search] = useSearchParams();
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const state = useSubscriptionsRead(rangeId, false);
   const free = useFreeFigure();
+  // an address of the situation view of before (a bookmark, a link) leads to the list it named: a situation to its
+  // sub-page, the view "By person" to every person (C6: a deep link keeps opening its target)
+  const base = `/o/${encodeURIComponent(org)}`;
+  const show = search.get('show');
+  if (show !== null) return <Navigate to={`${base}/situation?show=${encodeURIComponent(show)}`} replace />;
+  if (search.get('by') === 'person') return <Navigate to={`${base}/people`} replace />;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   const { page } = state;
   return (

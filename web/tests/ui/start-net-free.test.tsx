@@ -108,6 +108,8 @@ const PAGES = [
   { path: '/o/:org', element: <StartScreen /> },
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/login', element: <p data-testid="login">login</p> },
+  { path: '/o/:org/situation', element: <p data-testid="situation">situation</p> },
+  { path: '/o/:org/people', element: <p data-testid="people">people</p> },
 ];
 
 const start = (t: CredWorld, locale: 'en' | 'de' = 'en') => mount(t, PAGES, `/o/${t.org}`, locale);
@@ -244,6 +246,19 @@ describe('the start page of net free', () => {
     fireEvent.click(screen.getByTestId('subscriptions.reload'));
     await waitFor(() => expect(t.client.of(LIST).length).toBeGreaterThan(reads));
     expect(await screen.findByTestId('home.netfree.overview.figure.free')).toHaveTextContent('8.1%');
+  });
+
+  it('opens the list an address of the situation view of before names', async () => {
+    const t = await world();
+    const { router } = mount(t, PAGES, `/o/${t.org}?show=done`);
+    expect(await screen.findByTestId('situation')).toBeInTheDocument();
+    expect(`${router.state.location.pathname}${router.state.location.search}`).toBe(`/o/${t.org}/situation?show=done`);
+    await act(() => router.navigate(`/o/${t.org}?by=person`));
+    expect(await screen.findByTestId('people')).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
+    // any other address of the start page shows the page
+    await act(() => router.navigate(`/o/${t.org}?by=situation`));
+    expect(await screen.findByTestId('home.netfree')).toBeInTheDocument();
   });
 
   it('signs a locked session in again and comes back', async () => {
