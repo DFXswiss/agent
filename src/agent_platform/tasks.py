@@ -87,6 +87,10 @@ session runs on (`main_session.model_id`).
 ADR-1012: `task create --handling session|orchestrator` sends the task's handling (`handling` of `POST /v1/tasks`,
 also in the answer; checked and behind the hub's switch `task_handling`, `agent_platform.handling`). The rows of `task
 list` and `task show` name the task's `handling` while the hub has the switch on (`handling.Shown`).
+
+ADR-1148: `task show` names the urgency hold of the task's main session while the hub names one (`urgency_hold`: the
+session, urgency, threshold, variant, since when and the figure now, with a sentence and the command that lifts it;
+`urgencyhold.task_hold`); nothing of it without the field.
 """
 
 from __future__ import annotations
@@ -98,7 +102,7 @@ from dataclasses import dataclass
 from typing import Any, cast
 from urllib.parse import urlencode
 
-from agent_platform import attachments, customfields, tickets
+from agent_platform import attachments, customfields, tickets, urgencyhold
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
@@ -744,6 +748,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "placement": row.get("placement"),
         "main_session": main_session(answer),
         "device_failure": device_failure(_main_row(answer)),
+        **urgencyhold.task_hold(answer),
         "agent_state": record_field(row, answer.get("attention"), "agent_state"),
         "next_action": record_field(row, answer.get("attention"), "next_action"),
         "last_change": _time(row.get("last_change_at")),

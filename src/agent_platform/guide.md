@@ -1006,7 +1006,7 @@ session has not ended).
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
-`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, or null), the step of a
+`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
 task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
 number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
 pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
@@ -2467,6 +2467,16 @@ session waits only while no subscription it may use is usable).
 `needs_decision/quota_choice`: the
 owner's own subscription is used up until `wait_until`; `task model-consent` lets this task continue on DFX access
 (charged) at once, `settings set --fallback on` does so for every task of your user ("always").
+
+`blocked/urgency_hold` (agent state `paused`, next action `urgency`) is a task paused by its urgency.
+While the net free figure of the subscriptions its organization's sessions may use is below the threshold of its urgency, the hub holds its main session: `low` below 10 %, `normal` below 6 %, `high` below 3 %, `urgent` never.
+No agent works on it meanwhile, and its prompts wait; it continues by itself once the figure is back at its threshold.
+Raising the urgency lifts the pause at once when the figure reaches the new threshold, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
+Raise it only on your user's order: the pause protects the quota every task of the organization shares.
+`task show` names the hold as `urgency_hold` (`session_id`, `urgency`, `threshold`, `variant` `general` or `fable`, `held_since`, the `figure` now with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+`subscriptions summary` names `urgency_holds`: the `thresholds` and per organization how many tasks the rule holds now (`held`), the figure of each variant and its `line`.
+Without these fields the rule holds nothing and the tool prints nothing of it.
+The figures are the hub's: quote them, never compute them yourself.
 
 `status --overview` and the counts of `task overview` over several organizations are the hub's sums (rule E-58,
 contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page and dashboard, never added up here;

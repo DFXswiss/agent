@@ -34,6 +34,9 @@ tool's.
   last eight characters of its ID), never by its owner, and marked `shared`; every one counts (the hub cuts none,
   ADR-788 section 2 l).
 - `summary_lines(account, entries)`: the line of every category for `subscriptions list`.
+- ADR-1148: while the hub names it, `subscriptions summary` also gives `urgency_holds` - the thresholds of the urgency
+  rule and, per organization of the user, how many tasks it holds now, the figure of each variant and the line of the
+  page (`urgencyhold.summary_holds`); nothing of it without the field.
 
 A malformed answer of the hub is `response_invalid`.
 """
@@ -46,6 +49,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import urgencyhold
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -297,6 +301,8 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
         "note": NOTE,
         "lines": [category["line"] for category in categories],
         "categories": categories,
+        # ADR-1148: how many tasks the urgency rule holds now per organization, only while the hub names it
+        **urgencyhold.summary_holds(answer),
     }
 
 

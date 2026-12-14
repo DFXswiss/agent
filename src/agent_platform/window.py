@@ -885,6 +885,11 @@ RECORDS = {
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+    ("blocked", "urgency_hold"): (
+        "The session is paused by its task's urgency while its organization's free subscription quota is below the"
+        " threshold; it goes on by itself when the quota is back, or at once when a person raises the urgency"
+        " (agent-platform task edit --task {task} --urgency urgent)."
+    ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
 }
 """What the hub's attention record of the task (`agent_hub.attention.derive`, the start page's situations) means for
