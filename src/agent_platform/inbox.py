@@ -36,6 +36,7 @@ import time
 from typing import Any
 from urllib.parse import urlencode
 
+from agent_platform import weblinks
 from agent_platform.account import Account, unverified
 from agent_platform.agentnames import AUTOMATIC_EMPTY, actor_text, labeled, task_names
 from agent_platform.commands import Context, Tree
@@ -106,9 +107,11 @@ def _count(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def _notification(row: dict[str, Any]) -> dict[str, Any]:
-    """A row as printed: the hub's fields without `ref` (the hub's `detail` says what it refers to)."""
-    return {key: value for key, value in row.items() if key != "ref"}
+def _notification(account: Account, row: dict[str, Any]) -> dict[str, Any]:
+    """A row as printed: the hub's fields without `ref` (the hub's `detail` says what it refers to), with the link of
+    its task's page `url` after `task_id` (null for a notification of no task; `agent_platform.weblinks`)."""
+    shown = {key: value for key, value in row.items() if key != "ref"}
+    return weblinks.beside(shown, weblinks.linked(account, row.get("org_id"), row))
 
 
 def notifications_list(account: Account, unread: bool, before: str | None) -> dict[str, Any]:
@@ -120,7 +123,7 @@ def notifications_list(account: Account, unread: bool, before: str | None) -> di
     }
     answer = account.call("GET", f"/v1/notifications?{urlencode(query)}")
     rows = [
-        _notification(row)
+        _notification(account, row)
         for row in rows_of(answer, "notifications")
         if isinstance(row.get("notification_id"), str)
         and (row.get("detail") is None or isinstance(row.get("detail"), dict))
@@ -331,6 +334,8 @@ def audit(account: Account, args: Any) -> dict[str, Any]:
     rows = [row for row in rows_of(answer, "rows") if audit_row(row)]
     if org is not None:
         _actor_texts(account, org, rows, answer.get("actors"))
+    # a row of a task with the link of its page after `task_id` (null for a row of no task; `agent_platform.weblinks`)
+    rows = [weblinks.beside(row, weblinks.linked(account, row.get("org_id"), row)) for row in rows]
     return {
         "org_id": org,
         "rows": rows,

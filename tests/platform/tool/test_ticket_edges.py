@@ -37,6 +37,9 @@ def _reason(error: pytest.ExceptionInfo[PlatformError]) -> object:
 class Hub:
     """An account whose `call` answers from a function."""
 
+    origin = "https://hub.example"
+    """The address the account signs in with: the origin of the tasks' links (`agent_platform.weblinks`)."""
+
     def __init__(self, answer: Any, user: str = "u1") -> None:
         self.answer = answer
         self.user_id = user

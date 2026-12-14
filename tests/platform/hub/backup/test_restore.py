@@ -4,7 +4,6 @@ verified logs, events and audit chains, only projections that equal their source
 
 from __future__ import annotations
 
-import argparse
 import json
 import re
 import secrets
@@ -14,7 +13,6 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.backup import cli as backup_cli
 from agent_hub.backup import restore as restore_module
 from agent_hub.backup.export import line
 from agent_hub.backup.restore import (
@@ -26,7 +24,7 @@ from agent_hub.backup.restore import (
     restore,
     verify_platform,
 )
-from agent_hub.backup.tables import DROPPED, OWN_ORG_ROWS, RULES, Column, Table
+from agent_hub.backup.tables import OWN_ORG_ROWS, RULES, Column, Table
 from agent_hub.community import store as community
 from agent_hub.config import load_config
 from agent_hub.credentials import records
@@ -36,7 +34,7 @@ from agent_hub.http import nonces
 from agent_hub.log.entries import entry_hash
 from agent_hub.push import store as push_store
 from agent_hub.push.webpush import Subscription
-from agent_hub.storage.history import DROPPED_BY
+from agent_hub.storage.history import ARCHIVES_RESTORED_BY
 from tests.platform.hub.backup.support import (
     Estate,
     Json,
@@ -117,87 +115,54 @@ def test_restore_into_an_unmigrated_or_differently_migrated_database_is_refused(
     assert empty(target)
 
 
-DROPPED_ROWS: dict[str, list[Json]] = {
-    "request_nonce_removed": [
-        {"removed_seq": 1, "removed_at": "2026-12-01T00:00:00.000000Z", "key_id": "platform-root", "nonce": "a"},
-        {"removed_seq": 2, "removed_at": "2026-12-01T00:00:01.000000Z", "key_id": "platform-root", "nonce": "b"},
-    ],
-    "outbox_receipt_removed": [{"removed_seq": 1, "removed_at": "2026-12-01T00:00:00.000000Z", "origin_seq": 2}],
-    "context_chunk_removed": [{"removed_seq": 1, "removed_at": "2026-12-01T00:00:00.000000Z", "chunk_index": 0}],
-}
-"""Rows of three dropped archives as an export of the schema before `DROPPED_BY` held them (members abridged: the
-restore reads no member of a skipped row)."""
+DROP_STEM = "20261214104832_drop_unneeded_archives"
 
 
-def _with_dropped_rows(*, before_the_drop: bool) -> Change:
-    """The file with the rows of `DROPPED_ROWS` after the line of their live table (each where the older export wrote
-    it); `before_the_drop` names the schema without `DROPPED_BY`, as the older hub that wrote them had it."""
-
-    def change(body: list[Json]) -> None:
-        if before_the_drop:
-            body[0]["schema"] = [checksum for checksum in body[0]["schema"] if checksum != _dropped_by_checksum()]
-        for table, rows in DROPPED_ROWS.items():
-            live = table.removesuffix("_removed")
-            index = max((i for i, item in enumerate(body) if i and item["table"] == live), default=len(body) - 1)
-            body[index + 1 : index + 1] = [{"table": table, "row": row} for row in rows]
-
-    return change
+def _checksum_of(stem: str) -> str:
+    return next(migration.checksum for migration in load_migrations() if migration.stem == stem)
 
 
-def _dropped_by_checksum() -> str:
-    return next(migration.checksum for migration in load_migrations() if migration.stem == DROPPED_BY)
+def _schema(change: Callable[[list[str]], list[str]]) -> Change:
+    """The file with its header's applied migrations changed by `change`."""
+
+    def apply(body: list[Json]) -> None:
+        body[0]["schema"] = change(list(body[0]["schema"]))
+
+    return apply
 
 
-def test_a_file_of_the_schema_before_the_drop_restores_without_the_dropped_archives(
-    estate: Estate, target: HubDatabase
-) -> None:
-    """The owner's decision of 2026-12-14 dropped six archives (`DROPPED`): an export of the schema right before it
-    restores into today's schema, its rows of those archives are skipped and counted per table, not refused; the same
-    rows in a file that names the drop are refused (`schema`), and the counts reach the note of the restore."""
+def _written_while_dropped(schema: list[str]) -> list[str]:
+    """The applied migrations of a hub while the drop of #1133 stood: the drop, no `ARCHIVES_RESTORED_BY`."""
+    return [checksum for checksum in schema if checksum != _checksum_of(ARCHIVES_RESTORED_BY)]
+
+
+def test_a_file_written_while_the_drop_stood_restores(estate: Estate, target: HubDatabase) -> None:
+    """ADR-111 addendum 2026-12-14: a file written after the drop of #1133 and before the release that creates the
+    archives again lacks `ARCHIVES_RESTORED_BY`; it restores as it is (it has no archive rows)."""
     data = estate.export(estate.other_org)
-    assert _dropped_by_checksum() in _file_header(data)["schema"]
-    older = resign(data, estate.hub, _with_dropped_rows(before_the_drop=True))
-    config = load_config(hub_environ(target))
-    skipped: dict[str, int] = {}
-    with target.connect(target.owner_role, autocommit=True) as connection:
-        for statement in SESSION_STATEMENTS:
-            connection.execute(statement)
-        count = restore(connection, target.owner_role, [older], config, skipped=skipped)
-    assert count == len(lines(data)) - 2  # every row of today's file, none of the dropped archives
-    assert skipped == {table: len(rows) for table, rows in sorted(DROPPED_ROWS.items())}
-    assert set(DROPPED_ROWS) <= DROPPED
-    with target.admin() as admin:
-        assert admin.execute(
-            "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace"
-            " WHERE n.nspname = 'hub' AND c.relname = ANY(%s)",
-            (sorted(DROPPED),),
-        ).fetchone() == (0,)
-    # a file that names the drop holds no row of a dropped archive (refused before anything is touched)
-    with fresh_database() as plain:
-        line_, code = run_migrate(plain.migrate_env())
-        assert code == 0, line_
-        assert run(plain, [resign(data, estate.hub, _with_dropped_rows(before_the_drop=False))]) == "failed schema"
-        assert empty(plain)
-        # and a file of the older schema without such rows restores as well, with nothing skipped
-        bare = resign(data, estate.hub, _header("schema", _file_header(older)["schema"]))
-        assert run(plain, [bare]) == f"restored {count}"
+    assert _checksum_of(DROP_STEM) in _file_header(data)["schema"]
+    assert _checksum_of(ARCHIVES_RESTORED_BY) in _file_header(data)["schema"]
+    dropped = resign(data, estate.hub, _schema(_written_while_dropped))
+    assert run(target, [dropped]) == f"restored {len(lines(data)) - 2}"
 
 
-def test_the_cli_names_the_skipped_rows_before_the_restored_count(
-    estate: Estate,
-    target: HubDatabase,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+@pytest.mark.parametrize(
+    "change",
+    [
+        # another migration missing besides the restore of the archives
+        lambda schema: [c for c in _written_while_dropped(schema) if c != schema[5]],
+        # an unknown text of the drop
+        lambda schema: ["f" * 64 if c == _checksum_of(DROP_STEM) else c for c in schema],
+        # the drop missing, not only the restore
+        lambda schema: [c for c in schema if c not in {_checksum_of(DROP_STEM), _checksum_of(ARCHIVES_RESTORED_BY)}],
+    ],
+)
+def test_any_other_schema_of_a_file_is_still_refused(
+    estate: Estate, target: HubDatabase, change: Callable[[list[str]], list[str]]
 ) -> None:
-    older = tmp_path / "older.jsonl"
-    older.write_bytes(resign(estate.export(estate.other_org), estate.hub, _with_dropped_rows(before_the_drop=True)))
-    for name, value in {**hub_environ(target), OWNER_VARIABLE: target.owner_url}.items():
-        monkeypatch.setenv(name, value)
-    assert backup_cli.restore_command(argparse.Namespace(inputs=[str(older)])) == 0
-    printed = capsys.readouterr().out.splitlines()
-    assert printed[:-1] == [f"skipped {table} {len(rows)}" for table, rows in sorted(DROPPED_ROWS.items())]
-    assert printed[-1].startswith("restored ")
+    data = estate.export(estate.other_org)
+    assert run(target, [resign(data, estate.hub, _schema(change))]) == "failed schema"
+    assert empty(target)
 
 
 def test_the_restore_runs_as_the_owner_only(exported: list[bytes], target: HubDatabase) -> None:
@@ -811,11 +776,12 @@ def test_no_compared_condition_runs_a_subquery_per_row_and_file() -> None:
     # a ceremony before its user by its invitation (R2) or its pairing's user or session (M2, C1)
     assert subsets["ceremony"] == ["invite", "agent", "session", "agent", "invite"]
     # a nonce of an orchestrator pairing by the org of its session (M2)
-    assert subsets["request_nonce"] == ["session"]
+    assert subsets["request_nonce"] == subsets["request_nonce_removed"] == ["session"]
     assert {name for name, tables in subsets.items() if tables} == {
         "ceremony",
         "device_response",
         "request_nonce",
+        "request_nonce_removed",
         "row_history",
     }
 

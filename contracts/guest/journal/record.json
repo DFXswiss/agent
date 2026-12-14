@@ -536,6 +536,11 @@
           "minimum": 0,
           "maximum": 999999999,
           "description": "FIX-02 amendment 2026-12-11 (guest change RETRY-AFTER): present only on an error answer (status 400 or more) whose provider sent a Retry-After of whole seconds, those seconds; the runner continues a turn a rate limit ended not before that time after the answer"
+        },
+        "gateway_refusal": {
+          "type": "boolean",
+          "const": true,
+          "description": "guest change OWN-REFUSAL: present only when the gateway answered the request itself, without an answer of the provider (a missing credential 503, the turn gate 403, a model outside the allow-list 400, the daily budget 429, an unreachable provider 502); its status is no answer of the provider, so the runner reports no access_observation for it"
         }
       },
       "required": [

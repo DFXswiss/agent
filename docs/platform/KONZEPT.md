@@ -1396,8 +1396,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
   Session-Ansicht zeigen das Textprotokoll (der Tab seit 2026-12-12 im Rahmen der Seite und an der neuesten Zeile
   geöffnet, Vollbild auf Wunsch, [E-43](#e-43), Pull Request #1014); vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
-  `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
-  terminal` aus #329 (HOT-37 Teil 2); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
+  `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --apply
+  --class terminal` (aus #329, HOT-37 Teil 2; seit #1127 misst `--phase terminal` allein nur); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
   [ADR-308](adr/308-local-agent-desktop-launcher.md); entfernt nach [E-51](#e-51)); die Prüfung gegen Rückfall ist
   `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
 - **Klarstellung (2026-12-04):** Verboten sind nur das Aufzeichnen und das Speichern von Bildschirm-, Terminal- oder
@@ -1409,8 +1409,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   REVIEW.md („Text only (E-46)“) hatte die Regel auf
   „records, transmits or stores“ ausgeweitet und folgt wieder diesem Wortlaut.
 - **Verhältnis zu [E-66](#e-66) (2026-12-08):** Das Löschen gespeicherter Aufzeichnungen durch den Hub
-  (`session.terminal`, `browser.action` – auf Produktion am 2026-12-12 ausgeführt –, `agent-hub storage-cleanup --phase
-  terminal` und `browser`) und das
+  (`session.terminal`, `browser.action` – auf Produktion am 2026-12-12 mit der damaligen Phase `browser` ausgeführt –,
+  heute `agent-hub storage-cleanup --apply --class terminal` und `--apply --class browser-pictures`) und das
   Verwerfen von Live-Bildern und abgewiesenen Terminal-Ereignissen ist unter E-66 eine erfasste Ausnahme, bis der
   Auftraggeber zwischen E-46 und E-66 entscheidet ([Offene Abweichungen](#d-offen)); bis dahin gilt E-46 hier
   unverändert, und es bleibt kein ungeklärter Widerspruch.
@@ -2537,7 +2537,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `20261210092540_row_history`) für Lesungen, Warteschlangen, Verbindungen, Zugangsdaten, Agenten, Links, Einstellungen,
   Geräte, VMs und die übrigen Zeilen, die eine Person oder ein Gerät entfernt oder ersetzt; die Archive
   `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
-  Rohmesswerte und Rollups, deren Fristjobs die Zeilen bis 2026-12-14 verschoben statt löschten (seither nur noch die Objekte von Checkpoints und Anhängen, Ergänzung unten): die Grenzen von
+  Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
   [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7).
   Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
@@ -2545,27 +2545,25 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geheime Spalten werden nie kopiert.
   Die anonymen UI-Zähler (`ui_health_daily`) löscht kein Job mehr, und der Trigger `ui_health_daily_kept` macht ein Löschen der Vorversion wirkungslos; der Export
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
-  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (bis 2026-12-14 auch `request_nonce_removed` und die übrigen fünf entfernten Archive: die Anfrage-Nonces
-  wurden bis dahin nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
+  `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
+  werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
   `src/agent_hub/storage/history.py` nennt
   jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
   Speicher: ohne Löschen wächst
   die Datenbank, am stärksten mit den Kontext-Archiven (Zahlen und Quellen in ADR-111 §7 und unter
   [Offene Abweichungen](#d-offen)).
-- **Ergänzt am 2026-12-14 – was nichts liest und nichts braucht, wird gelöscht:**
-  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-14): „es zu wenig Speicherplatz auf der Festplatte hat, dann ist das nur der Fall, weil Dinge gespeichert wurden, die nicht gespeichert gehören. diese Dinge löschen.“
-  - **Anlass:** Die Backup-Platte der Produktion (200 GiB) fasste kein Backup mehr; der Auftraggeber entschied, sie nicht zu vergrössern, sondern zu löschen, was nicht gespeichert gehört.
-    Gemessen am 2026-12-14 um 10:05 UTC (nur lesend): Datenbank `agent_hub` 110 GB, davon `hub.context_chunk_removed` 45 GB, `hub.metric_sample_removed` 1758 MB, `hub.request_nonce_removed` 1188 MB und `hub.outbox_receipt_removed` 781 MB.
-  - **Geltungsbereich:** Zeilen, die nichts liest und nichts braucht.
-    Das sind die Archive `hub.<tabelle>_removed` der Chunks von Checkpoints, Protokollen und Anhängen, der Outbox-Quittungen, der Rohmesswerte, der Rollups und der Anfrage-Nonces.
-    Keine Schnittstelle und kein Leser liest sie (die Replay-Prüfung, die Prüfung auf erneutes Senden, die Diagramme und die Wiederherstellung eines Checkpoints lesen nur die Live-Tabellen); nur der Export einer Organisation kopierte sie.
-    Die Fristjobs dieser Tabellen löschen wieder, ohne Kopie, jeder mit seiner unveränderten Frist: ein Checkpoint je Aufgabe beim Commit seines Nachfolgers, abgeschlossene Aufgaben nach `AGENT_HUB_CONTEXT_CLOSED_DAYS` (30 Tage), Uploads ohne Chunk nach 6 Stunden, Quittungen 1 Stunde unter der Position des Geräts, Rohmesswerte nach 7 Stunden, Rollups nach 90 Tagen, Nonces nach 600 Sekunden.
-    Diese Fristen sind die Regel, die die Tabellen nicht wieder wachsen lässt.
-  - **Bleibt unter E-66:** das Audit, das Plattform-Log, die Ereignisse (`hub.event`), `hub.row_history` und die Metadaten entfernter Checkpoints, Protokolle und Anhänge (`hub.context_object_removed`, `hub.attachment_object_removed`: was es gab, ohne Inhalt, klein).
-    Für alles andere gilt E-66 unverändert; eine weitere Löschung braucht einen eigenen Entscheid des Auftraggebers.
-  - **Umsetzung:** Migration `20261214104832_drop_unneeded_archives` entfernt die sechs Archive mit ihren Triggern und Triggerfunktionen; `src/agent_hub/storage/history.py` führt die sechs Live-Tabellen als ausgenommen mit der Klasse `deleted` und dem Grund je Tabelle ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
-    Vorarbeit: der Entwurf DFXswiss/agent#1016 (Aufgabe 01a2699c), der auf diesen Entscheid wartete.
-    Erwartet: die Datenbank von etwa 110 GB auf etwa 61 GB direkt nach dem Release (etwa 49 GB Archive entfernt), der `pg_dump` entsprechend kleiner.
+- **Ergänzung vom 2026-12-14, am selben Tag abgelöst:** An die Stelle des vollen Abbaus von sechs Archiven (#1133)
+  tritt nach dem Entscheid B des Auftraggebers eine engere Bereinigung.
+  Wortlaut: „der hub speichert alles was der hub bekommt, nicht was local passiert“ und „diese Dinge löschen“.
+  Der Abbau ist nicht zurückgenommen: Die Migration `20261214104832_drop_unneeded_archives` steht auf develop und
+  bleibt, wie sie ist; sie löscht die sechs Archive mit ihren Zeilen überall, wo sie läuft.
+  DEV und STG haben sie ausgeführt und ihre Archivzeilen von vorher verloren.
+  `20261214151831_restore_archives` legt die sechs Archive wieder an, wo sie fehlen, und ändert nichts, wo sie bestehen.
+  Die Produktion führt den vollen Abbau nie aus (Entscheid des Auftraggebers, R2): Das Release, das #1133 in die
+  Produktion bringt, läuft nur mit dem Pflichtschritt des Betreibers ([Runbook hub-storage](runbooks/hub-storage.md)
+  §8); ohne ihn liefe der volle Abbau, und rund 49 GB Archivzeilen gingen verloren.
+  Die engere Bereinigung folgt in einem eigenen Pull Request
+  ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-14).
 
 <a id="e-67"></a>
 
@@ -3612,14 +3610,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Wortlaut:** „Ich will, dass Agent vollständig Bescheid weiß über alle Pull-Requests der Repos, welche Agent aktiv monitort.
   Alle Repos, die wir als Core-DFX-Repos deklariert haben, müssen zwingend fortlaufend aktiv gemonitort werden von Agent.
   Alles läuft zentral auf dem Agent Hub, kein anderes Gerät.
-  Wenn sich an einem DFX Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
+  Wenn sich an einem […] Core Repo etwas ändert, ein Pull Request eröffnet wird, ein Pull Request geschlossen wird, ein neuer Kommentar gepostet wird, ein neuer Commit gepostet wird, egal was, muss Agent das zentral wissen.
   In einer zentralen Datenbank müssen diese Pull Requests alle dokumentiert sein mit dem aktuellen Zustand.
   Nicht ein veralteter Zustand, immer der aktuellste Zustand.
   Und wenn ich frage, wie viele offene Pull Requests haben wir?
   Haben die Pull Requests Merge Conflicts?
   Ja oder nein?
   Dann müssen alle diese Informationen innerhalb 100 Millisekunden von Agent Hub kommen.
-  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“
+  All diese Informationen müssen vollständig gesynkt in der Hub-Datenbank liegen.“ (interner Name gekürzt)
   (Entscheid des Auftraggebers vom 2026-12-14, über den Agenten erteilt.)
 - **Bezug:** Ändert [E-62](#e-62) für diesen einen Zweck: Der Hub hält einen eigenen, nur lesenden Zugang zu GitHub (den Schlüssel einer GitHub App, wie das Leselogin des Log-Speichers nach [ADR-775](adr/775-production-logs-through-the-hub.md)) und sieht die Pull Requests der Core-Repositories im Klartext; kein Runner-Gerät liest oder hält dafür etwas.
   Ändert [E-67](#e-67) für die Core-Repositories: Der Hub speichert den Zustand ihrer Pull Requests, obwohl GitHub ihn hält; Texte (Beschreibung, Kommentare, Diffs, Logs) bleiben nur bei GitHub.
@@ -4073,7 +4071,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     das Bild einer Prüfung für Menschen eines Logins in der ungeloggten Tabelle `hub.request_picture` (Migration `20261212144627_request_pictures`, [ADR-100](adr/100-parallel-subscription-logins.md) Nachtrag vom 2026-12-12):
     der Hub reicht nur das neueste je Anfrage weiter und löscht es mit der nächsten Antwort nach seinem `verify`, mit dem Ende der Anfrage, mit dem Ausmustern ihres Geräts und nach ihrem Ablauf (`agent_hub.requests.store`:
     `drop_picture`, `drop_ended_pictures`, `fail_device`, `add_response`) – ein Bild, das der Hub nach dem Entscheid des Auftraggebers vom 2026-12-12 nicht speichern darf, keine informative Information; offener Punkt für den Auftraggeber;
-    abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --phase terminal` und `browser`; die Phase `browser` hat am 2026-12-12 auf dem Produktions-Hub alle 19 155 gespeicherten `browser.action`-Ereignisse, 1,13 GB, entfernt;
+    abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --apply --class terminal` und `--apply --class browser-pictures`, ohne `--apply` nur gemessen;
+    die damalige Phase `browser` hat am 2026-12-12 auf dem Produktions-Hub alle 19 155 gespeicherten `browser.action`-Ereignisse, 1,13 GB, entfernt;
     für DEV und STG ist kein Lauf festgehalten). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`;
     neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`);
     der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports);
@@ -4087,7 +4086,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
-    Seit dem Entscheid vom 2026-12-14 ([E-66](#e-66), Ergänzung) gibt es `outbox_receipt_removed`, `metric_sample_removed`, `metric_rollup_removed`, `request_nonce_removed` und die Archive der Chunks (`context_chunk_removed`, `attachment_chunk_removed`) nicht mehr; die Zahlen oben sind der Stand davor
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-70](#e-70) Ruhige Seiten
   - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) und den Task-Seiten des Arbeitspakets WP-1 (`/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg` mit ihren Unterseiten `/o/:org/situation`, `/o/:org/people`, `/o/:org/tasks/all`, `/o/:org/w/:wg/all`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.

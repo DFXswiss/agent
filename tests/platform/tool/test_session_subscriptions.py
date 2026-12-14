@@ -393,6 +393,9 @@ def test_usage_lists_every_session_with_its_title(tool: Tool, hub: HubFake, acco
     assert [sid for sid, _title in titles] == [session, hidden, gone]
     assert "Look into the quota" in titles[0][1]
     assert (titles[1][1], titles[2][1]) == (None, None)
+    # a task the user reads with the link of its page (`agent_platform.weblinks`), the others without
+    links = [row["url"] for row in mine["by_session"]]
+    assert links == [f"{hub.origin}/o/{ORG}/t/{task}", None, None]
     assert (mine["by_session_truncated"], theirs["by_session"]) == (True, [])
     # narrowed to one session or one task: the hub gets the filter
     tool.run("subscriptions", "usage", "--period", "week", "--session", session)
