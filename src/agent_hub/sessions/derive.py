@@ -25,8 +25,9 @@ session interrupted because its device failed (ADR-087 section 2) ⇒ `schedulin
 `stopping` and `stopped` ⇒ `idle` (the task waits for the user), `failed` ⇒ `failed` with the session's reason (a
 follow-up prompt creates a new main session, so a failed main session is never "retry pending") - except a main
 session that only rests (`MainSession.rests`, addendum of 2026-12-14 to ADR-076): it failed `agent_exited` after its
-turn had ended and nothing of it is open, so the task is `idle` like after any ended turn and its next prompt or
-wake-up starts the new main session.
+turn had ended and nothing of it is open, so the task is `idle` like after any ended turn and its next prompt, or a
+conflict notice of the pull request watch (`agent_hub.contexts.watch`), starts the new main session; no other
+wake-up starts one yet (the addendum lists the open kinds).
 """
 
 from __future__ import annotations

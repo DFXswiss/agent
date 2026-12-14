@@ -198,7 +198,7 @@ Each is closed as a class (rule [E-19](../KONZEPT.md#e-19)); nothing beyond that
    (task `guestlink` after `vms_lost`, and at the end of every reconcile) moves it to `suspended` with the reason
    `device_restart` (a free reason code of `session_transition`, no contract change).
    It is not resumed on its own VM: once that VM runs again, the guest reports the session `failed` with `agent_exited` (its pane is gone) and refuses every resume of it, and the runner passes that report on unchanged.
-   The hub decides what follows: a turn the stop cut off gets the hub's attempt (ADR-371, addendum of 2026-12-04), which also takes a prompt that waits, and a session whose turn had ended leaves the task waiting until its next prompt or wake-up starts a new main session restored from the newest checkpoint (ADR-076, addendum of 2026-12-14).
+   The hub decides what follows: a turn the stop cut off gets the hub's attempt (ADR-371, addendum of 2026-12-04), which also takes a prompt that waits, and a session whose turn had ended leaves the task waiting until its next prompt or a conflict notice of its pull request starts a new main session restored from the newest checkpoint (ADR-076, addendum of 2026-12-14).
    Sessions
    with a running start or stop task, child sessions (the subagent area owns them) and sessions in a deleted VM
    (`vms_lost`, ADR-087 section 3.7) are left alone.

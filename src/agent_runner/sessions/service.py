@@ -28,7 +28,8 @@ of `sessions.extensions`.
   `working` it would never get a prompt again. It is not resumed on that VM: once the VM runs again its guest reports
   it `failed` with `agent_exited` (the pane is gone) and refuses every resume of it, and this report goes to the hub
   unchanged; the hub repeats a cut-off turn (ADR-371) and otherwise starts the task's next main session from its
-  newest context checkpoint with the next prompt or wake-up (ADR-076, addendum of 2026-12-14). A start cut off after
+  newest context checkpoint with the next prompt or a conflict notice of its pull request watch - no other wake-up
+  starts it yet (ADR-076, addendum of 2026-12-14). A start cut off after
   `agent_starting` (the hub does not lead a start state back) fails
   `device_shutdown` like an earlier interrupted start, so the next follow-up starts a new main session. Sessions with
   a start or stop task are left to it.

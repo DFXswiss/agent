@@ -225,13 +225,26 @@ When the VM ran again, the guest's restart hook found the panes gone; after a re
 The task showed `failed` (`blocked/session_failed`, notification `task.failed`) although nothing was wrong with the work: the session only needed its next prompt.
 ADR-371's recovery made no attempt, as it says: the turn had ended and nothing waited.
 
-Decision, taken on 2026-12-14 by the orchestrating session on the owner's standing order, for the owner to correct: an idle main session that ends with `agent_exited` leaves the task waiting, not failed; the restored session starts with the next prompt or wake-up.
+Decision, taken on 2026-12-14 by the orchestrating session on the owner's standing order, for the owner to correct: an idle main session that ends with `agent_exited` leaves the task waiting, not failed; the restored session starts with the next prompt or a conflict notice of the pull request watch.
 The rule is the task state's, so every reader follows it: the newest main session failed `agent_exited` while its turn had ended, and nothing of it is open (`agent_hub.sessions.recovery.rests`).
 Its turn had ended when the transition before the failure is `idle`, or `suspended` with `device_restart` or `vm_lost`, in either order of the guest's report and the runner's pause, which the hub cannot tell apart.
-Nothing of it is open when its newest turn was not cut off, no person stopped it, no prompt of it is undelivered and the runner owes it no continuation of a turn a model error ended.
+Nothing of it is open when its newest turn was not cut off, no prompt of it is undelivered and the runner owed it no continuation of a turn a model error ended.
+A session a person stopped is `stopping` before it fails (`agent_hub.tasks.service.control`), so its turn never counts as ended this way; a stop sent to a session that had already failed changes nothing.
+The continuation is the one the hub knew when the session ended: the hub keeps `session.retry_wait_until` of an ended session (`agent_hub.models.outbox.LIVE_ONLY`), because the runner reports null when it drops the continuation of a failed session.
+Such a task shows `failed` and stays `failed`; its continuation is lost with the session and a person's next prompt goes on.
 Then the task is `idle` like after any ended turn (`agent_hub.sessions.derive.task_state`): rule 2 does not apply, the record is the one rule 3 or rule 6 gives (`done/idle`, the state word `result`, or an open question, a pull request waiting for its merge), and `task.failed` is not sent.
 The session row keeps `failed` and its reason: the hub does not rewrite what a device reported (E-66), and the runner passes the guest's report on unchanged (E-76, ADR-820).
 A prompt to such a task starts a new main session restored from the newest context checkpoint, as after every ended main session (ADR-072).
+A conflict notice of the pull request watch starts one as well (`agent_hub.contexts.watch`, ADR-608).
+No other wake-up starts a session for a resting task yet; these kinds are open:
+
+- the continuation of a turn a model error ended (`agent_runner.model.retry`): the task stays `failed`, and whether ADR-371 repeats such a turn needs a decision;
+- the continuation after a credit pause (`agent_runner.billing.pause`): it belongs to a session `suspended` with `credit_exhausted`, which never rests by this rule;
+- a terminal request: the hub refuses the terminal of an ended session, and starting a session from it needs a contract change;
+- the answer to a moved target branch (`agent_runner.github.moved_target`): detected only for a live session on its device;
+- the wake of a working-mode driver (`agent_runner.modes.drivers`): it waits on the device for the task's next main session and is not carried to another device;
+- the answer to a `person.request` (`agent_hub.notifications.rules.ping_asker`): it pings only a live asking session.
+
 Unchanged: ADR-371 (a session cut off mid-turn gets the hub's attempt, and an idle session with nothing to take gets none - "a session without an instruction would only wait"), a subagent's failure (a child has no checkpoint and fails at once, which tells its parent), every other failure reason and a session a person stopped.
 
 ## Consequences
