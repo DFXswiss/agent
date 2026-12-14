@@ -47,6 +47,17 @@ describe('the need of a subscription', () => {
       since: ms(AT),
     });
     expect(need({ cause: 'token_refused', blocker: null, since: AT })).toMatchObject({ blocker: null });
+    // the provider refused it (`401`/`403`): its owner logs it in again
+    const refused = need({ cause: 'provider_refused', blocker: 'manual', since: AT });
+    expect(refused).toEqual({ cause: 'provider_refused', blocker: 'manual', since: ms(AT) });
+    expect(needStatus(refused!)).toBe('login_needed');
+    // as the hub lists one refused before any reading: no reading, the state of its block (`further_state`)
+    const blocked = { usable: false, binding: null, release: null };
+    expect(
+      listedItems({
+        subscriptions: [item(1, { state: blocked, need: { cause: 'provider_refused', blocker: 'manual', since: AT } })],
+      }),
+    ).toMatchObject([{ need: { cause: 'provider_refused', blocker: 'manual' } }]);
     for (const bad of [
       null,
       'x',

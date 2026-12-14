@@ -768,9 +768,9 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
   The landing page
-  `/subscriptions` opens with six figures, each the hub's except the fourth: subscriptions, usable now ("12 of 40",
+  `/subscriptions` opens with six figures, each the hub's or counted from the hub's answer: subscriptions, usable now ("12 of 40",
   the total of "DFX Workspace"), its "net free", action needed (the subscriptions that ask their owner for a login or
-  a check, as the line of a category counts them), the next release, and how many are only to look at.
+  a check: the number of the page's rows whose key the hub names in `owner_requests` of its summary), the next release, and how many are only to look at.
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
@@ -782,11 +782,12 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   sehen.
   Und irgendwelche Listen, die kannst du verstecken."
   Below the charts, only when there are some, the
-  subscriptions that ask their owner for a login or a check – the ones the figure "Action needed" counts
-  (`asksOwner`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
-  without one, as the operator replaces it on the device – the first three in the hub's order, under "Waiting
-  for your login or check", so the action is not hunted for; further ones are in the closed list, and so is a further
-  subscription that holds no token yet, with its "Log in now".
+  subscriptions that ask their owner for a login or a check – exactly the ones the figure "Action needed" counts
+  (`waiting`), a record with its button "Log in now" or "Check now", an unreadable token file of the operator
+  without one, as the operator replaces it on the device – under "Waiting for your login or check", the first three
+  in the hub's order in the open, so the action is not hunted for, the next ten of them behind its own closed line "Show
+  the other waiting ones (n)" (`?waiting=1`) and, when more ask, "Show all {n}" beside that line; a further subscription that holds no token yet is in the closed list,
+  with its "Log in now".
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
@@ -796,8 +797,22 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   most ten subscriptions, the least free first (the hub's order `least_free`), one line each: the name (another owner's
   subscription by its owner or "Shared subscription", its ID behind the copy control), one word about its use
   ("usable", "not usable", "view only", "not verifiable", what it needs, "no data", "not measured yet"), the share
-  left as a bar with "net 23.5% free" and the time to its reset or until it is usable again; a subscription that asks
-  for a login or a check, or holds no token, has that one action as a button, and the login opens on the page.
+  left as a bar with "net 23.5% free" and the time to its reset or until it is usable again.
+  The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused has the figure 0 % until a new login, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
+  Such a row says so in that word, by its status (the hub's `need`; a token file's from its readability): "Login needed", "Check needed" or "Login being renewed".
+  In place of the time such a row shows the cause of its need when it has one, for example "the provider refused the subscription".
+  A token file that is not readable has a need only once a device has read it, which the browser builds from its readability ("the provider does not show the quota"); one no device has read has none and shows nothing in that place.
+  A record that asks its owner for a login or a check has that one action as a button ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
+  A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
+  The figure "Action needed" and the list "Waiting for your login or check" have one source, `owner_requests` of `GET /v1/me/subscriptions/summary`: the figure is the number of the page's rows whose key the hub names there,
+  and the list holds exactly those rows – three in the open, up to ten behind its closed line and, when more ask, all of them on the full list its link "Show all {n}" opens – so the browser adds none of its own.
+  The full list `/subscriptions/all` has the filter "Action needed" with the one choice "Waiting for your login or check" beside its search.
+  The list "Show all {n}" opens is `/subscriptions/all?waiting=1`, the full list with that filter set (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole full list): titled "Waiting for your login or check",
+  it shows in place of the three levels the number of those rows (with a search "x of y entries") and the rows as a windowed list (`subscriptions.waiting`, §12.4), each with its button where it has one.
+  Its search and "Sort by" are those of the full list and narrow and order only those rows; without a choice it orders them as the hub's order "least free first", the first choice of its "Sort by".
+  It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when the search finds none of them.
+  A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without a button.
+  With an older hub, which sends no `owner_requests`, both are the rows whose status asks their owner (`asksOwner`).
   "Show all {n}" – or, for ten subscriptions and fewer, the link "Show the categories, their totals and the details
   of every subscription" –, in sight whether the list is closed or open, leads to the full list `/subscriptions/all`
   (unchanged), which keeps everything described below: the
