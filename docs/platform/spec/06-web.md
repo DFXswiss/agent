@@ -1446,7 +1446,8 @@ Composer (same as §4.1) for users with `wg:write`.
 Task creation is possible in any workgroup with
 write access.
 
-**Monitor chip (ADR-940 §8).** A task with a monitor carries the chip "Monitor: <state word>" ("Monitor: Running",
+**Monitor chip (ADR-940 §8).**
+A task with a monitor carries the chip "Monitor: <state word>" ("Monitor: Running",
 "… Degraded", "… Silent", "… Paused", "… Off") with the tone of its state, next to the chips of its working modes.
 The state is the hub's task-row field `monitor_state` (`rowMonitorState`), never derived by the client: the record's
 state while the mode is on and the task open (`running` while no record exists yet), `off` once the mode is off or the
@@ -2059,21 +2060,28 @@ after a reconnect; without a switch, or when the task cannot be read, nothing is
 
 The page "Monitors" shows the monitors of the tasks the user reads (`ui/screens/monitors/`, a calm page of §12.3c,
 ADR-796), all from `GET /v1/monitors`: at most 100 monitors, newest change first, with the hub's `total`, its number
-per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub. The client computes no figure
+per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub.
+The client computes no figure
 of its own (rule E-58): it shows the hub's figures, and the open hits as the number of digests the hub answers (the
-complete set of the last report, at most 50); an answer without the figures is read as `unavailable`. A failed read is
+complete set of the last report, at most 50); an answer without the figures is read as `unavailable`.
+A failed read is
 "The monitor could not be loaded: <reason>" with "Try again".
 
 - **Landing** (`/monitors`): six figures, "All" and one per state (Running, Degraded, Silent, Paused, Off), each the
   hub's number; the ten most recently changed monitors as rows (`MonitorRow`: the task's number and title as the link
   to the task, the state word with its reason, the interval, the last run, the open hits); "Show all {total}" with the
-  hub's total leads to the full list. Without a monitor: "No task you can read has a monitor."
+  hub's total leads to the full list.
+  Without a monitor: "No task you can read has a monitor."
 - **Full list** (`/monitors/all`, `FullListPage`): the hub's items with the search (task title or number, state word),
   the order (the hub's "Newest change first", or "By state") and the filter by state; when the hub says `truncated`
-  the cut-note line "Showing the {shown} most recently changed of {total} monitors." The way back leads to `/monitors`.
-- **Place.** The page is outside the navigation tree of §12.1: no category and no menu entry lead to it. It is reached
+  the cut-note line "Showing the {shown} most recently changed of {total} monitors."
+  The way back leads to `/monitors`.
+- **Place.**
+  The page is outside the navigation tree of §12.1: no category and no menu entry lead to it.
+  It is reached
   from the link "All monitors" of a task's monitor block (§5.2b), the one place a monitor is shown with its values;
-  the chip of the task list (§5.1) sits inside its row's link and links nowhere. A monitor belongs to its task, so the
+  the chip of the task list (§5.1) sits inside its row's link and links nowhere.
+  A monitor belongs to its task, so the
   page is an overview below the tasks, not a top-level item; `one-place.test.tsx` lists both routes among the pages
   outside the main navigation, each with how it is reached.
 - The page reads the list when it opens, on "Try again" and after every reconnect or resync of the live channel
@@ -2368,13 +2376,17 @@ The task list links here
   hour", "daily cost cap reached", "the check failed", "the check ran out of time") and since when, the interval, the
   check version ("not published yet" before the first), the last run with its outcome (ordered, ok, failed, timed
   out), the last success, the last hit ("never" for each that did not happen), the open hits, the wakes of the last
-  hour against their limit ("1 of at most 6") and the cost of the UTC day against its cap. "Pause" / "Resume"
+  hour against their limit ("1 of at most 6") and the cost of the UTC day against its cap.
+  "Pause" / "Resume"
   (`PUT /v1/tasks/{task}/monitor` with `paused`) for writers of the workgroup while the monitor is not `off` - never for
   a closed task, whose monitor the hub names `off`, nor once the mode is off; a refusal is shown in its words
-  (`forbidden`: "You do not have the right to pause or resume this monitor."). The block reads the monitor again when
+  (`forbidden`: "You do not have the right to pause or resume this monitor.").
+  The block reads the monitor again when
   the task changes its state or the task row names another `monitor_state` (the frame of a pause at a cap), so it never
-  offers a stale "Pause"; a failed read is an alert with "Try again", never the older answer. The link "All monitors"
-  leads to the page "Monitors" (§5.1d). The block is left out when the hub answers `404` (a task that never had the
+  offers a stale "Pause"; a failed read is an alert with "Try again", never the older answer.
+  The link "All monitors"
+  leads to the page "Monitors" (§5.1d).
+  The block is left out when the hub answers `404` (a task that never had the
   mode).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub

@@ -686,10 +686,15 @@ def test_every_state_change_publishes_the_task_frame(ops: Ops, published: Memory
     assert _put(ops, task, {"interval_s": 120}).status_code == 200
     assert _put(ops, task, {"paused": False}).status_code == 200
     assert _monitor_frames(published, task) == ["paused", "running"]
-    # the sweep marks it stale; a sweep that changes nothing sends no frame
+    # the sweep marks it stale; a sweep that changes nothing sends no frame. The first sweep places the task's main
+    # session for the due run (`agent_hub.monitorops.placement`, P2): that frame is the task row's, its monitor state
+    # unchanged
     published.clear()
     ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     _sweep(ops, start + timedelta(seconds=10))
+    assert _monitor_frames(published, task) == ["running"]
+    published.clear()
+    _sweep(ops, start + timedelta(seconds=20))
     assert _monitor_frames(published, task) == []
     _sweep(ops, start + timedelta(seconds=1200))
     assert _monitor_frames(published, task) == ["stale"]
