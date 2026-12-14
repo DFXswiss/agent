@@ -348,6 +348,18 @@ def test_a_gap_without_room_is_refused_and_nothing_moves(desk: Desk, monkeypatch
     assert [rank_of(desk, task) for task in (first, second, mover)] == before
 
 
+def test_a_spread_never_crosses_a_head(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A shift wider than the band between two heads finds no room on either side: `409`, and no task - none holding a
+    head either - changes, although there is room beyond the heads."""
+    first, second, mover = _tasks(desk, 3)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "1", first)
+    desk.execute("UPDATE hub.task SET rank = %s WHERE id = %s", "1" + "0" * (rank.MAX - 2) + "2", second)
+    monkeypatch.setattr(rank, "SHIFT", rank.BASE ** (rank.MAX - 9))
+    before = desk.rows("SELECT id, rank FROM hub.task WHERE org_id = %s ORDER BY id", desk.org)
+    assert refusal(move(desk, mover, after=first)) == (409, "conflict", {"reason": "rank"})
+    assert desk.rows("SELECT id, rank FROM hub.task WHERE org_id = %s ORDER BY id", desk.org) == before
+
+
 def test_a_rank_a_shifted_task_takes_or_leaves_counts_after_the_shift(desk: Desk) -> None:
     held, leaving = _tasks(desk, 2)
     taken, left = rank_of(desk, held), rank_of(desk, leaving)

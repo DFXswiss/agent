@@ -766,9 +766,9 @@ A move never takes a rank at or above the next head above its gap, and a spread 
 (`agent_hub.boards.rank.limit`, `floor`, `ceiling`); a spread shifts every rank of its run by the one distance
 `agent_hub.boards.rank.SHIFT`, so no distance between two ranks counts the tasks between them.
 The migration's cost: the ADD COLUMN holds the ACCESS EXCLUSIVE lock of `task` for the rest of its transaction (no
-read or write of a task until its commit), the one UPDATE writes a new version of every task row, then SET NOT NULL
-scans the table and the unique constraint and the two indexes are built - measured 23.2 s for 200 000 tasks on 4
-CPUs, linear in the number of tasks.
+read or write of a task until its commit), the one UPDATE writes a new version of every task row, one statement writes
+each organization's counter row, then SET NOT NULL scans the table and the unique constraint and the two indexes are
+built - measured 30.2 s for 200 000 tasks of 40 organizations on 4 CPUs, linear in the number of tasks.
 The history triggers `board_history`, `board_column_history`,
 `board_column_status_history` and `task_history_rank` (watching `rank` of `task`, created after the migration filled
 the column, so the migration writes no history row) keep every overwritten value (§2.10).
