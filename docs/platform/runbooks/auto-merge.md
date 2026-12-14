@@ -96,9 +96,11 @@ every pull request without auto-merge.
 - Shown: `release_base`, `protected_path`, `fork`
   - Meaning: never automatic
   - Remedy: a person merges
-- Shown: `guard` on every pull request of a repository in `a38.guard_removed` in an environment where the approval gate does not run (audit `pr.auto_merge` `waiting` with `guard` `missing`)
-  - Meaning: no check run `agent/approval` of the App `check_app_id` on the head: the gate does not run in this environment (ADR-871 section 6 and section 8 step 5: `environments.stg`/`.prd` still false in `src/agent_runner/github/approval-policy.json`, the gate off on that environment's central executor; also section 8 step 2: no App webhook yet), so nothing judges A38 and nothing merges (#1028)
-  - Remedy: an operator lets the gate run (ADR-871 section 8); until then a person merges after checking the review comments and light checks of the head
+- Shown: `guard` with the fact `guard` `missing` for a pull request of a repository in `a38.guard_removed` (audit `pr.auto_merge` `waiting`)
+  - Meaning: no gate has posted `agent/approval` on the head, because the phase-3 addendum of ADR-871 is not done yet: the rest of section 8 step 2 (follow-up 7: the App's active webhook and its permission Variables read), a DEV platform device that runs as the central executor and reads the webhook feed (ADR-538 P2, #1028) and step 3 (`AGENT_RUNNER_APPROVAL_GATE=on` on that device).
+    STG and production, which run `staging` and `main` (ADR-758) and still read the guard's status `A38 / report (develop)`, report `guard` `missing` until the release carries `guard_removed` (ADR-871 phase-3 addendum, "Until the release reaches STG and production"; #1028).
+  - Remedy: an operator finishes the steps of the ADR-871 phase-3 addendum named above, and the release brings `guard_removed` to STG and production.
+    Until then a person merges after checking the review comments and light checks of the head.
 - Shown: `guard`, `review2`, `checks`, `migrations`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do
