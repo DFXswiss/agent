@@ -310,6 +310,9 @@ UNDECODABLE = [
     {"body": quoted(review_body(), 12)},  # escapes left after every round of decoding
     {"body": "[" * 100 + "]" * 100},  # nested deeper than the decoding walks
     {"url": "https://api.github.com/x?q=" + quoted("<x>", 12), "body": ""},
+    # a JSON text inside a JSON string with a key twice: the body reads, its inner texts do not
+    # (`label_names.graphql_texts` answers None)
+    {"body": json.dumps({"variables": '{"body": "a", "body": "b"}'})},
 ]
 
 

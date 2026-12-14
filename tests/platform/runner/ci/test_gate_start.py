@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.ci import controller as ci_controller
 from agent_runner.ci import github as ci_github
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
@@ -153,6 +154,22 @@ def test_a_ledger_entry_that_does_not_fit_is_left_out(tmp_path: Path) -> None:
     assert list(control.gated) == [(key, 7, SHA)]
 
 
+def test_the_oldest_started_head_is_dropped_past_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`gated` keeps at most `ORDERS_SEEN_MAX` heads, oldest out first, and the ledger keeps only the rest."""
+    monkeypatch.setattr(ci_controller, "ORDERS_SEEN_MAX", 2)
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    repository = control.config.repositories[0]
+    key = repository.key
+    github.reviewed.add(NEW)
+    for number in (9, 10, 11):
+        asyncio.run(control._gate(repository, labelled(NEW, number=number)))
+    assert github.gates == [(9, "develop"), (10, "develop"), (11, "develop")]
+    assert list(control.gated) == [(key, 10, NEW), (key, 11, NEW)]
+    control._save_ledger()
+    ledger = json.loads(control.ledger.read_text(encoding="utf-8"))
+    assert ledger["gated"] == [[key, 10, NEW], [key, 11, NEW]]
+
+
 @pytest.mark.parametrize("draft", [True, False])
 def test_no_start_while_the_comment_s_own_gate_may_still_dispatch(tmp_path: Path, draft: bool) -> None:
     """Review 1 of #1145 at 3178c4b4: a non-draft, or a draft labelled before the comment (also the platform's own
@@ -215,6 +232,10 @@ class Actions:
         self.gate_runs: list[Any] | None = []
         self.light: dict[str, int | None] = {"platform-pr-check.yml": 0, "platform-static.yml": 0}
         self.asked: list[str] = []
+        self.failing: dict[str, int] = {}
+        """Path suffix -> the error status GitHub answers there."""
+        self.dispatched: list[Any] = []
+        """The bodies of the gate's dispatches (`POST .../dispatches`, answered `204`)."""
 
     def answers(self, page: int = 1, per_page: int = 100) -> dict[str, Any]:
         """Path -> JSON answer (`None`: `404`); the gate's runs one page of them, newest first as GitHub lists them."""
@@ -236,6 +257,12 @@ class Actions:
         self.asked.append(f"{path}?{request.url.query.decode()}")
         if path.endswith("/access_tokens"):
             return httpx.Response(201, json={"token": "t", "expires_at": "2099-01-15T09:00:00Z"})
+        for suffix, status in self.failing.items():
+            if path.endswith(suffix):
+                return httpx.Response(status, json={"message": "refused"})
+        if request.method == "POST" and path.endswith("/dispatches"):
+            self.dispatched.append(json.loads(request.content))
+            return httpx.Response(204)
         query = request.url.params
         found = self.answers(int(query.get("page", "1")), int(query.get("per_page", "100"))).get(path)
         return httpx.Response(404, json={"message": "Not Found"}) if found is None else httpx.Response(200, json=found)
@@ -369,3 +396,87 @@ def test_an_answer_without_a_count_is_unavailable() -> None:
 
     with pytest.raises(GitHubUnavailable):
         started(Broken())
+
+
+def test_another_error_of_a_light_workflow_is_unavailable() -> None:
+    """Only a missing workflow (`404`) is skipped; any other answer of GitHub fails the read."""
+    actions = Actions()
+    actions.failing["/platform-pr-check.yml/runs"] = 403
+    with pytest.raises(GitHubUnavailable):
+        started(actions)
+
+
+# --- the start at GitHub (`AppGitHub.dispatch_gate`) ----------------------------------------------------------------
+
+
+def dispatch(actions: Actions) -> str:
+    return asyncio.run(app_of(actions).dispatch_gate(config().repositories[0], 9, "develop"))
+
+
+def test_the_gate_is_dispatched_on_the_ref_for_the_pull_request() -> None:
+    actions = Actions()
+    assert dispatch(actions) == "dispatched"
+    assert actions.dispatched == [{"ref": "develop", "inputs": {"pr": "9"}}]
+    path = f"/repos/{REPO}/actions/workflows/ci-after-review-1.yml/dispatches"
+    assert any(asked.startswith(path) for asked in actions.asked)
+
+
+def test_a_repository_without_the_gate_answers_absent() -> None:
+    actions = Actions()
+    actions.failing["/ci-after-review-1.yml/dispatches"] = 404
+    assert dispatch(actions) == "absent"
+    assert actions.dispatched == []
+
+
+def test_another_error_of_the_dispatch_is_unavailable() -> None:
+    actions = Actions()
+    actions.failing["/ci-after-review-1.yml/dispatches"] = 403
+    with pytest.raises(GitHubUnavailable):
+        dispatch(actions)
+
+
+# --- the branches of the gate's reads -------------------------------------------------------------------------------
+
+
+def test_only_a_labeled_event_of_ci_with_a_time_counts() -> None:
+    events: list[Any] = [
+        "not an event",
+        {"event": "unlabeled", "label": {"name": "ci"}, "created_at": "2026-12-14T12:01:00Z"},
+        labeled("2026-12-14T12:02:00Z", "bug"),
+        {"event": "labeled", "label": "ci", "created_at": "2026-12-14T12:03:00Z"},
+        {"event": "labeled", "label": {"name": "ci"}, "created_at": 1_800_000_000},  # no text: no time (`_at`)
+        {"event": "labeled", "label": {"name": "ci"}, "created_at": "yesterday"},
+        {"event": "labeled", "label": {"name": "ci"}, "created_at": "2026-12-14T12:04:00"},  # without a zone
+        labeled("2026-12-14T12:05:00Z", "Ci"),
+    ]
+    assert [ci_github._iso(moment) for moment in ci_github._ci_labeled(events)] == ["2026-12-14T12:05:00Z"]
+
+
+def test_another_error_of_the_gate_runs_is_unavailable() -> None:
+    actions = Actions()
+    actions.failing["/ci-after-review-1.yml/runs"] = 403
+    with pytest.raises(GitHubUnavailable):
+        due(actions, draft=False)
+
+
+def test_runs_that_are_no_list_are_an_invalid_response() -> None:
+    class Broken(Actions):
+        def __call__(self, request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/ci-after-review-1.yml/runs"):
+                return httpx.Response(200, json={"total_count": 1, "workflow_runs": {"name": OWN}})
+            return super().__call__(request)
+
+    with pytest.raises(GitHubUnavailable, match="invalid_response"):
+        due(Broken(), draft=False)
+
+
+def test_every_page_full_without_the_own_run_is_not_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most `COMMENT_PAGES` pages of runs are read; the own run on none of them: not due."""
+    monkeypatch.setattr(ci_github, "COMMENT_PAGES", 2)
+    monkeypatch.setattr(ci_github, "RUNS_PAGE", 3)
+    actions = Actions()
+    actions.gate_runs = [run(f"gate pr 30 comment {index}") for index in range(10)] + [run(OWN)]
+    assert due(actions, draft=False) is False
+    pages = [asked for asked in actions.asked if "ci-after-review-1.yml" in asked]
+    assert len(pages) == 2
+    assert "per_page=3" in pages[0]
