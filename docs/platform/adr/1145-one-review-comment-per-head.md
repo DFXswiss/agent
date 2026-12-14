@@ -31,7 +31,10 @@ Instead the platform starts the gate itself:
   A repository without the gate answers `404` and gets nothing; a refused dispatch is logged and leaves the labels as they are.
   The App asks for `actions: write` for such an update.
 - After a person set `ci` on GitHub, the platform's CI controller starts the gate: it already polls the open pull requests, and for a pull request whose light checks may start (no draft, or a draft with `ci`) and whose current head has a Review 1 comment the A38 guard counts, it dispatches the gate once per pull request and head (kept in its ledger).
-  It dispatches nothing when a run of a dispatch exists for the head already, because then the comment event started the gate.
+  It dispatches nothing when a light workflow (`platform-pr-check`, `platform-static`) has a run on the head already, because then the gate started them; a heavy suite a person started does not count.
+  It dispatches only when the comment's own gate cannot have started them: the label `ci` came after the Review 1 comment, or the gate's own run of that comment has ended without a dispatch.
+  The gate names each run after its pull request and comment (`run-name`: `gate pr <n> comment <id>`), because a run of the comment event carries no pull request and every comment of the repository starts one; the controller pages the gate's runs since the comment until it finds that run, and while it is not listed nothing is due.
+  There is no time bound: only the run itself decides.
   This also covers a Review 1 comment whose spaced JSON the gate's job condition skipped.
   The installation tokens of the platform App are not narrowed; where the installation does not grant Actions, GitHub refuses the start and the controller logs it and asks again on a later poll.
 

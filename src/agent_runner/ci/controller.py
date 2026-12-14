@@ -15,7 +15,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    after the comment, which no workflow trigger sees, and for a comment whose spaced JSON the gate's job condition
    skipped. It is not started when a light workflow has a run on the head already (`AppGitHub.gate_started`: the
    gate dispatched them), and only when the comment's own gate cannot have started them (`AppGitHub.gate_due`: the
-   label `ci` came after the Review 1 comment, or the gate's run of the comment event has ended without a dispatch),
+   label `ci` came after the Review 1 comment, or the gate's own run of that comment, named `gate pr <n> comment
+   <id>`, has ended without a dispatch; not listed yet: not due),
    so never in the window between the comment and the dispatch of its gate - also not for the platform's own Review 1,
    whose label comes right before the comment. A repository without the gate answers `404` (`absent`); every outcome
    is logged (`ci.gate`).
@@ -1171,7 +1172,7 @@ class Controller:
         current head has the defect-free Review 1 comment the A38 guard counts (`first_review`), once per pull request
         and head (`gated`, kept in the ledger). It is not started when a light workflow has a run on the head already
         (`gate_started`: the gate dispatched them), and only when the comment's own gate cannot have started them
-        (`gate_due`: the label `ci` came after the Review 1 comment, or the gate's run of the comment event ended
+        (`gate_due`: the label `ci` came after the Review 1 comment, or the gate's own run of that comment ended
         without a dispatch) - never in the window between the comment and the dispatch of its gate. For a head the
         controller follows, its own finding of the Review 1 comment counts (`Head.reviewed`); GitHub is read at most
         once per `poll_seconds` per head while the gate is not due."""

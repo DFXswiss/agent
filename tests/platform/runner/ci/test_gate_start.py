@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.ci import github as ci_github
 from agent_runner.ci.controller import Controller
 from agent_runner.ci.github import AppGitHub, GitHubUnavailable, Pull
 
@@ -215,9 +216,10 @@ class Actions:
         self.light: dict[str, int | None] = {"platform-pr-check.yml": 0, "platform-static.yml": 0}
         self.asked: list[str] = []
 
-    def answers(self) -> dict[str, Any]:
-        """Path -> JSON answer (`None`: `404`)."""
-        runs = None if self.gate_runs is None else {"total_count": len(self.gate_runs), "workflow_runs": self.gate_runs}
+    def answers(self, page: int = 1, per_page: int = 100) -> dict[str, Any]:
+        """Path -> JSON answer (`None`: `404`); the gate's runs one page of them, newest first as GitHub lists them."""
+        listed = None if self.gate_runs is None else self.gate_runs[(page - 1) * per_page : page * per_page]
+        runs = None if listed is None else {"total_count": len(self.gate_runs or []), "workflow_runs": listed}
         found: dict[str, Any] = {
             f"/repos/{REPO}/issues/9/comments": self.comments,
             f"/repos/{REPO}/pulls/9": {"user": {"id": AUTHOR}},
@@ -234,7 +236,8 @@ class Actions:
         self.asked.append(f"{path}?{request.url.query.decode()}")
         if path.endswith("/access_tokens"):
             return httpx.Response(201, json={"token": "t", "expires_at": "2099-01-15T09:00:00Z"})
-        found = self.answers().get(path)
+        query = request.url.params
+        found = self.answers(int(query.get("page", "1")), int(query.get("per_page", "100"))).get(path)
         return httpx.Response(404, json={"message": "Not Found"}) if found is None else httpx.Response(200, json=found)
 
 
@@ -262,18 +265,33 @@ def test_a_label_added_after_the_comment_makes_the_gate_due() -> None:
     assert not any("ci-after-review-1.yml" in asked for asked in actions.asked)  # the label decides, no run read
 
 
+OWN = "gate pr 9 comment 1"
+"""The name the gate gives its run of the Review 1 comment of pull request 9 (`run-name`, `ci_github.run_name`)."""
+
+
+def run(name: str, status: str = "completed") -> dict[str, Any]:
+    return {"display_title": name, "status": status}
+
+
+OTHERS = [run(f"gate pr {number} comment {number * 10}") for number in range(20, 23)]
+"""Completed runs of comments of other pull requests: every comment of the repository starts a gate run."""
+
+
 @pytest.mark.parametrize("draft", [True, False])
 def test_a_comment_gate_still_queued_or_running_is_no_due_start(draft: bool) -> None:
     """The label came before the comment (or the pull request is no draft): its gate dispatches the light checks
-    itself, so nothing is due while a run of the comment event has not ended - or has not even been listed yet."""
+    itself, so nothing is due while the gate's own run of that comment has not ended - or is not listed yet, also while
+    completed runs of other pull requests' comments are (Review 1 of #1145 at 2422c07f)."""
     actions = Actions()
     actions.events = [labeled("2026-12-14T11:59:00Z")]
     for status in ("queued", "in_progress"):
-        actions.gate_runs = [{"status": status}, {"status": "completed"}]
+        actions.gate_runs = [*OTHERS, run(OWN, status)]
         assert due(actions, draft=draft) is False
     actions.gate_runs = []
     assert due(actions, draft=draft) is False
-    actions.gate_runs = [{"status": "completed"}]
+    actions.gate_runs = list(OTHERS)  # the own run not listed yet, other pull requests' runs ended
+    assert due(actions, draft=draft) is False
+    actions.gate_runs = [*OTHERS, run(OWN)]
     assert due(actions, draft=draft) is True  # it ended without a dispatch: the light workflows have no run
     assert any(
         "event=issue_comment" in asked and "created=%3E%3D2026-12-14T12%3A00%3A00Z" in asked for asked in actions.asked
@@ -281,9 +299,28 @@ def test_a_comment_gate_still_queued_or_running_is_no_due_start(draft: bool) -> 
     assert any(asked.startswith(f"/repos/{REPO}/issues/9/events") for asked in actions.asked) is draft
 
 
+def test_the_own_run_is_found_on_a_later_page_and_paging_ends_at_a_short_page() -> None:
+    actions = Actions()
+    actions.gate_runs = [run(f"gate pr 30 comment {index}") for index in range(150)] + [run(OWN)]
+    assert due(actions, draft=False) is True
+    assert sum("page=2" in asked for asked in actions.asked) == 1
+    actions = Actions()
+    actions.gate_runs = [run(f"gate pr 30 comment {index}") for index in range(150)]  # the own run not listed
+    actions.asked.clear()
+    assert due(actions, draft=False) is False
+    pages = [asked for asked in actions.asked if "ci-after-review-1.yml" in asked]
+    assert len(pages) == 2  # the second page is not full: there is no third
+
+
+def test_a_run_of_another_comment_of_the_same_pull_request_is_not_the_own_run() -> None:
+    actions = Actions()
+    actions.gate_runs = [run("gate pr 9 comment 2"), run("gate pr 9 dispatch"), run("gate pr 90 comment 1")]
+    assert due(actions, draft=False) is False
+
+
 def test_no_review_1_of_the_author_for_the_head_is_never_due() -> None:
     actions = Actions()
-    actions.gate_runs = [{"status": "completed"}]
+    actions.gate_runs = [run(OWN)]
     for comments in ([], [review_comment(NEW)], [review_comment(user=5)], [{"id": 2, "body": "hi", "user": None}]):
         actions.comments = comments
         assert due(actions) is False
@@ -294,9 +331,17 @@ def test_a_repository_without_the_gate_is_due_and_bad_answers_fail() -> None:
     actions.gate_runs = None
     assert due(actions) is True
     actions = Actions()
-    actions.gate_runs = [{"status": "completed"}]
+    actions.gate_runs = [run(OWN)]
     actions.comments = [review_comment(at="not a time")]
     assert due(actions) is False
+
+
+def test_the_gate_names_its_run_after_the_pull_request_and_the_comment() -> None:
+    """The run name the controller matches is the one the gate's workflow gives (`run-name`)."""
+    text = (Path(__file__).resolve().parents[4] / ".github/workflows/ci-after-review-1.yml").read_text("utf-8")
+    assert "format('gate pr {0} comment {1}', github.event.issue.number, github.event.comment.id)" in text
+    assert "format('gate pr {0} dispatch', inputs.pr)" in text
+    assert ci_github.run_name(9, 1) == OWN
 
 
 def started(actions: Actions) -> bool:
