@@ -1,0 +1,445 @@
+"""The hub's own read-only GitHub App client (ADR-1137 section 2 and the rate budget of section 3).
+
+- `credentials`: the App's ID, the installation's ID and the private key from `AGENT_HUB_GITHUB_APP_ID`,
+  `AGENT_HUB_GITHUB_APP_INSTALLATION_ID` and `AGENT_HUB_GITHUB_APP_KEY` (the PEM in base64). All three or none: none
+  is the only switch, the reader then does not run and every answer says `reader: "not_configured"`
+  (`reader_status(None)`); one or two of them, or a value out of form, is a `ConfigError` that names the variables
+  and the rule, never a value.
+- `app_jwt`: the App JWT, RS256, signed in memory with `cryptography` (already a dependency of the hub; no JWT
+  library), valid 9 minutes (`iat` 60 seconds back for clock drift, as GitHub recommends).
+- `GitHubApp`: exchanges the JWT for an installation token (`POST /app/installations/{id}/access_tokens`, the one
+  REST call), keeps it in memory only and renews it 50 minutes after it was issued, or 5 minutes before GitHub's
+  `expires_at` when that comes first; a 401 drops it, so the next call takes a new one. `graphql` sends one query
+  (`POST /graphql`) that must ask `rateLimit { remaining resetAt }`.
+- `RateGuard`: below `SLOW_BELOW` (1,000) remaining points the reconciliation stretches to 300 seconds, below
+  `PAUSE_BELOW` (200) it pauses until `resetAt` and only `purpose="event"` queries are sent; a primary limit spent
+  or a secondary rate limit (`retry-after`, `x-ratelimit-remaining: 0`, 429, a GraphQL `RATE_LIMITED` error) holds
+  every query until the time GitHub names (60 seconds when it names none). While paused or held the reader is
+  `throttled` with `reset_at`.
+
+Every failure is a `GitHubAppError` with a `code`: `unauthorized` (401), `forbidden` (403, GraphQL `FORBIDDEN`),
+`not_found` (404, GraphQL `NOT_FOUND`), `rate_limited`, `throttled` (refused by the guard before any request),
+`unavailable` (5xx), `timeout`, `unreachable` (transport), `invalid_answer` (a body that is no JSON of the expected
+shape, or longer than `MAX_BODY_BYTES`) and `refused` (any other status, a redirect included, which is never
+followed). Its text is the code and the status only: no body, no header, no key and no token. Nothing is logged.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import re
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+import httpx
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+
+from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
+
+API_URL = "https://api.github.com"
+API_VERSION = "2022-11-28"
+USER_AGENT = "agent-hub-reader"
+JWT_SECONDS = 9 * 60
+JWT_BACKDATE_SECONDS = 60
+TOKEN_RENEW_SECONDS = 50 * 60
+TOKEN_EXPIRY_MARGIN_SECONDS = 5 * 60
+TIMEOUT_SECONDS = 20.0
+MAX_BODY_BYTES = 8 * 1024 * 1024
+MIN_KEY_BITS = 2048
+SLOW_BELOW = 1000
+PAUSE_BELOW = 200
+RECONCILE_SECONDS = 60
+SLOW_RECONCILE_SECONDS = 300
+HOLD_SECONDS = 60
+"""How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
+
+Purpose = Literal["event", "reconcile"]
+ReaderState = Literal["ok", "slow", "throttled"]
+
+_ID_RE = re.compile(r"[1-9][0-9]{0,19}")
+_INT_RE = re.compile(r"[0-9]{1,15}")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9_.-]{1,512}")
+_SECONDARY = b"secondary rate limit"
+
+
+class GitHubAppError(Exception):
+    """A failed call of the App client: `code` (module docstring), the HTTP `status` when there was one, `reset_at`
+    (epoch seconds) for `rate_limited` and `throttled`, and the GraphQL error `types` of a failed query."""
+
+    def __init__(
+        self, code: str, status: int | None = None, *, reset_at: float | None = None, types: tuple[str, ...] = ()
+    ) -> None:
+        super().__init__(code if status is None else f"{code} ({status})")
+        self.code = code
+        self.status = status
+        self.reset_at = reset_at
+        self.types = types
+
+
+@dataclass(frozen=True)
+class AppCredentials:
+    """The App's ID, the installation's ID and the private key; the key is never printed."""
+
+    app_id: int
+    installation_id: int
+    key: rsa.RSAPrivateKey = field(repr=False)
+
+
+@dataclass(frozen=True)
+class GraphQLIssue:
+    """One entry of a GraphQL answer's `errors`: its `type` (`UNKNOWN` when GitHub names none) and `path`."""
+
+    type: str
+    path: tuple[str | int, ...]
+
+
+@dataclass(frozen=True)
+class GraphQLAnswer:
+    """The `data` of a query and the errors of its failed parts (a partial answer has both)."""
+
+    data: dict[str, Any]
+    issues: tuple[GraphQLIssue, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Token:
+    value: str = field(repr=False)
+    renew_at: float
+
+
+def _value(environ: Mapping[str, str], name: str) -> str | None:
+    value = environ.get(name)
+    return None if value is None or value == "" else value
+
+
+def _id(name: str, value: str) -> int:
+    if _ID_RE.fullmatch(value) is None:
+        raise ConfigError(f"{name} must be a positive decimal number of at most 20 digits")
+    return int(value)
+
+
+def _key(value: str) -> rsa.RSAPrivateKey:
+    rule = f"{GITHUB_APP_KEY} must be the base64 of an RSA private key in PEM, unencrypted, {MIN_KEY_BITS} bits or more"
+    try:
+        key = serialization.load_pem_private_key(base64.b64decode("".join(value.split()), validate=True), None)
+    except (ValueError, TypeError, UnsupportedAlgorithm):
+        raise ConfigError(rule) from None
+    if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < MIN_KEY_BITS:
+        raise ConfigError(rule)
+    return key
+
+
+def credentials(environ: Mapping[str, str]) -> AppCredentials | None:
+    """The App's credentials from the environment; None when none of the three variables is set (module docstring)."""
+    app_id, installation_id, key = (
+        _value(environ, name) for name in (GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY)
+    )
+    if app_id is None and installation_id is None and key is None:
+        return None
+    if app_id is None or installation_id is None or key is None:
+        raise ConfigError(f"{GITHUB_APP_ID}, {GITHUB_APP_INSTALLATION_ID} and {GITHUB_APP_KEY} must be set together")
+    return AppCredentials(
+        app_id=_id(GITHUB_APP_ID, app_id),
+        installation_id=_id(GITHUB_APP_INSTALLATION_ID, installation_id),
+        key=_key(key),
+    )
+
+
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _segment(value: Mapping[str, Any]) -> str:
+    return _b64url(json.dumps(value, separators=(",", ":"), sort_keys=True).encode("ascii"))
+
+
+def app_jwt(app: AppCredentials, now: float) -> str:
+    """The App JWT at `now` (epoch seconds): RS256, `iss` the App's ID, valid until 9 minutes after `now`."""
+    claims = {"iat": int(now) - JWT_BACKDATE_SECONDS, "exp": int(now) + JWT_SECONDS, "iss": str(app.app_id)}
+    signing_input = f"{_segment({'alg': 'RS256', 'typ': 'JWT'})}.{_segment(claims)}"
+    signature = app.key.sign(signing_input.encode("ascii"), padding.PKCS1v15(), hashes.SHA256())
+    return f"{signing_input}.{_b64url(signature)}"
+
+
+def _int(value: str | None) -> int | None:
+    return None if value is None or _INT_RE.fullmatch(value) is None else int(value)
+
+
+def _instant(value: object) -> float | None:
+    """Epoch seconds of an ISO 8601 time with a zone (GitHub's `resetAt`, `expires_at`); None for anything else."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return None if found.tzinfo is None else found.timestamp()
+
+
+def iso(instant: float) -> str:
+    """An instant as GitHub writes it (`2026-12-14T12:00:00Z`)."""
+    return datetime.fromtimestamp(instant, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _json(body: bytes) -> Any:
+    try:
+        return json.loads(body)
+    except ValueError:
+        return None
+
+
+@dataclass
+class RateGuard:
+    """The rate budget of ADR-1137 section 3 for the one installation (module docstring)."""
+
+    remaining: int | None = None
+    reset_at: float | None = None
+    hold_until: float | None = None
+
+    def observe(self, remaining: int, reset_at: float) -> None:
+        self.remaining = remaining
+        self.reset_at = reset_at
+
+    def hold(self, until: float) -> None:
+        self.hold_until = until if self.hold_until is None else max(self.hold_until, until)
+
+    def _held(self, now: float) -> bool:
+        return self.hold_until is not None and now < self.hold_until
+
+    def _below(self, bound: int, now: float) -> bool:
+        return (
+            self.remaining is not None and self.reset_at is not None and now < self.reset_at and self.remaining < bound
+        )
+
+    def paused_until(self, now: float) -> float | None:
+        """Until when the reconciliation waits; None while it may read."""
+        held = self.hold_until if self._held(now) else None
+        low = self.reset_at if self._below(PAUSE_BELOW, now) else None
+        found = [value for value in (held, low) if value is not None]
+        return max(found) if found else None
+
+    def state(self, now: float) -> ReaderState:
+        if self.paused_until(now) is not None:
+            return "throttled"
+        return "slow" if self._below(SLOW_BELOW, now) else "ok"
+
+    def reconcile_seconds(self, now: float) -> int | None:
+        """The period of the reconciliation: 60 seconds, 300 below 1,000 remaining points, None while paused."""
+        return {"ok": RECONCILE_SECONDS, "slow": SLOW_RECONCILE_SECONDS, "throttled": None}[self.state(now)]
+
+    def admits(self, purpose: Purpose, now: float) -> bool:
+        """A held query waits whatever it is for; below 200 remaining points only the reads on events go on."""
+        if self._held(now):
+            return False
+        return purpose == "event" or self.paused_until(now) is None
+
+
+def _hold_until(status: int, headers: httpx.Headers, body: bytes, now: float) -> float | None:
+    """The time a rate limit answer names, or None when the answer is no rate limit."""
+    retry_after = _int(headers.get("retry-after"))
+    if retry_after is not None:
+        return now + retry_after
+    if headers.get("x-ratelimit-remaining") == "0":
+        reset = _int(headers.get("x-ratelimit-reset"))
+        return now + HOLD_SECONDS if reset is None else float(reset)
+    if status == 429 or _SECONDARY in body.lower():
+        return now + HOLD_SECONDS
+    return None
+
+
+def _code(status: int) -> str:
+    if status == 401:
+        return "unauthorized"
+    if status == 403:
+        return "forbidden"
+    if status == 404:
+        return "not_found"
+    return "unavailable" if status >= 500 else "refused"
+
+
+def _issues(errors: object) -> tuple[GraphQLIssue, ...]:
+    if errors is None:
+        return ()
+    if not isinstance(errors, list):
+        return (GraphQLIssue("UNKNOWN", ()),)
+    return tuple(_issue(item) for item in errors)
+
+
+def _issue(item: object) -> GraphQLIssue:
+    found = item if isinstance(item, dict) else {}
+    kind, path = found.get("type"), found.get("path")
+    steps = tuple(step for step in path if isinstance(step, str | int)) if isinstance(path, list) else ()
+    return GraphQLIssue(kind if isinstance(kind, str) else "UNKNOWN", steps)
+
+
+def _rate(data: Mapping[str, Any]) -> tuple[int, float] | None:
+    rate = data.get("rateLimit")
+    if not isinstance(rate, dict):
+        return None
+    remaining, reset_at = rate.get("remaining"), _instant(rate.get("resetAt"))
+    if type(remaining) is not int or reset_at is None:
+        return None
+    return remaining, reset_at
+
+
+def _query_code(types: tuple[str, ...]) -> str:
+    if "NOT_FOUND" in types:
+        return "not_found"
+    return "forbidden" if "FORBIDDEN" in types else "refused"
+
+
+async def _body(response: httpx.Response) -> bytes:
+    found = bytearray()
+    async for chunk in response.aiter_bytes():
+        found += chunk
+        if len(found) > MAX_BODY_BYTES:
+            raise GitHubAppError("invalid_answer", response.status_code)
+    return bytes(found)
+
+
+class GitHubApp:
+    """The client of one App installation (module docstring). One per hub process: it holds the token and the rate
+    guard of the installation in memory."""
+
+    def __init__(
+        self,
+        app: AppCredentials,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        clock: Callable[[], float] = time.time,
+        api_url: str = API_URL,
+    ) -> None:
+        self._app = app
+        self._transport = transport
+        self._clock = clock
+        self._api_url = api_url
+        self._token: _Token | None = None
+        self._lock = asyncio.Lock()
+        self.guard = RateGuard()
+
+    def __repr__(self) -> str:
+        return f"GitHubApp(app_id={self._app.app_id}, installation_id={self._app.installation_id})"
+
+    def status(self) -> dict[str, Any]:
+        """The reader's state for every answer: `ok` with the reconciliation's period, or `throttled` with
+        `reset_at`."""
+        now = self._clock()
+        until = self.guard.paused_until(now)
+        if until is not None:
+            return {"reader": "throttled", "reset_at": iso(until)}
+        return {"reader": "ok", "reconcile_seconds": self.guard.reconcile_seconds(now)}
+
+    async def _send(
+        self, path: str, authorization: str, payload: Mapping[str, Any] | None
+    ) -> tuple[int, httpx.Headers, bytes]:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "Authorization": authorization,
+            "User-Agent": USER_AGENT,
+            "X-GitHub-Api-Version": API_VERSION,
+        }
+        try:
+            async with (
+                asyncio.timeout(TIMEOUT_SECONDS),
+                httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False) as client,
+                client.stream("POST", f"{self._api_url}{path}", headers=headers, json=payload) as response,
+            ):
+                return response.status_code, response.headers, await _body(response)
+        except (TimeoutError, httpx.TimeoutException):
+            raise GitHubAppError("timeout") from None
+        except httpx.TransportError:
+            raise GitHubAppError("unreachable") from None
+
+    def _refusal(self, status: int, headers: httpx.Headers, body: bytes) -> GitHubAppError:
+        now = self._clock()
+        until = _hold_until(status, headers, body, now)
+        if until is not None:
+            self.guard.hold(until)
+            return GitHubAppError("rate_limited", status, reset_at=until)
+        return GitHubAppError(_code(status), status)
+
+    async def _exchange(self) -> _Token:
+        now = self._clock()
+        path = f"/app/installations/{self._app.installation_id}/access_tokens"
+        status, headers, body = await self._send(path, f"Bearer {app_jwt(self._app, now)}", None)
+        if not 200 <= status < 300:
+            raise self._refusal(status, headers, body)
+        found = _json(body)
+        token = found.get("token") if isinstance(found, dict) else None
+        expires_at = _instant(found.get("expires_at")) if isinstance(found, dict) else None
+        if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None or expires_at is None:
+            raise GitHubAppError("invalid_answer", status)
+        return _Token(token, min(now + TOKEN_RENEW_SECONDS, expires_at - TOKEN_EXPIRY_MARGIN_SECONDS))
+
+    async def token(self) -> str:
+        """The installation token, taken or renewed when due; one exchange at a time."""
+        async with self._lock:
+            if self._token is None or self._clock() >= self._token.renew_at:
+                self._token = await self._exchange()
+            return self._token.value
+
+    def _observe(self, headers: httpx.Headers) -> None:
+        remaining, reset = _int(headers.get("x-ratelimit-remaining")), _int(headers.get("x-ratelimit-reset"))
+        if remaining is not None and reset is not None:
+            self.guard.observe(remaining, float(reset))
+
+    def _answer(self, status: int, body: bytes) -> GraphQLAnswer:
+        found = _json(body)
+        if not isinstance(found, dict):
+            raise GitHubAppError("invalid_answer", status)
+        data, issues = found.get("data"), _issues(found.get("errors"))
+        if isinstance(data, dict):
+            rate = _rate(data)
+            if rate is not None:
+                self.guard.observe(*rate)
+        types = tuple(issue.type for issue in issues)
+        if "RATE_LIMITED" in types:
+            now = self._clock()
+            reset_at = self.guard.reset_at
+            until = reset_at if reset_at is not None and reset_at > now else now + HOLD_SECONDS
+            self.guard.hold(until)
+            raise GitHubAppError("rate_limited", status, reset_at=until, types=types)
+        if isinstance(data, dict):
+            return GraphQLAnswer(data, issues)
+        if types:
+            raise GitHubAppError(_query_code(types), status, types=types)
+        raise GitHubAppError("invalid_answer", status)
+
+    async def graphql(
+        self, query: str, variables: Mapping[str, Any] | None = None, *, purpose: Purpose = "reconcile"
+    ) -> GraphQLAnswer:
+        """One GraphQL query with the installation token. The guard refuses it `throttled` before any request while
+        the budget is paused for its purpose (module docstring)."""
+        if "rateLimit" not in query:
+            raise ValueError("a query of the reader asks rateLimit { remaining resetAt } (ADR-1137 section 3)")
+        now = self._clock()
+        if not self.guard.admits(purpose, now):
+            raise GitHubAppError("throttled", reset_at=self.guard.paused_until(now))
+        token = await self.token()
+        payload = {"query": query, "variables": dict(variables or {})}
+        status, headers, body = await self._send("/graphql", f"Bearer {token}", payload)
+        self._observe(headers)
+        if not 200 <= status < 300:
+            if status == 401:
+                self._token = None
+            raise self._refusal(status, headers, body)
+        return self._answer(status, body)
+
+
+def reader_status(app: GitHubApp | None) -> dict[str, Any]:
+    """The reader's state of every answer: `not_configured` without the App's variables (ADR-1137 section 2)."""
+    return {"reader": "not_configured"} if app is None else app.status()
+
+
+def from_environ(environ: Mapping[str, str], *, transport: httpx.AsyncBaseTransport | None = None) -> GitHubApp | None:
+    """The hub's App client, or None (`not_configured`) without the variables; `ConfigError` when they are out of
+    form."""
+    found = credentials(environ)
+    return None if found is None else GitHubApp(found, transport=transport)
