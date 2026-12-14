@@ -2219,6 +2219,9 @@ HOT-39, ADR-081 §8): every `claude_subscription` record of the caller (newest c
 KOR-69, ADR-090) and, with a reading, its `state {usable,binding,release}` by the rule of the summary of `GET /v1/orgs/{org}/quotas` over the windows the reading shows (binding window: highest use of `five_hour`/`seven_day`, a passed reset counting 0, the week on a tie; `release` of an exhausted one or `null`; the primary record also by its latest limit, as that summary counts it;
 ADR-081 §6, ADR-091 §3), else `null`; and, with a reading, `fable_state {usable,binding,release}` for using Fable only (ADR-091 §3a): the same rule over the 5 hours, the week and the week of Fable (a `weekly:<model>` window whose model names Fable), the week of Fable binding on a tie, `binding` may be `weekly:<model>`, a used-up window without a known reset blocking too (`release` `null`);
 `null` without a reading.
+The `cause` of `need` may also be `provider_refused`, which the hub derives, no client does, while the provider refuses the record (a `blocked` limit of `hub.access_limit` that holds, made by a `401`/`403` of a session on it, ADR-818 §6; a further record's by its ID, the primary record's by its owner's key), with `blocker` `manual` and `since` the time of the first such block.
+That need is never stored and ends with the block: a further record's with a new version of the record, the primary record's when its owner stores it again.
+A stored need of the measuring device wins over a derived one, and `provider_refused` wins over `unreadable`.
 `shared:[{id,via:{pool,orgs},owner_id,reading,state,fable_state,mine:{five_hour,week},tasks:[{task_id,org_id,sessions,last_used_at}],tasks_truncated}]` (ADR-703):
 every further subscription record of another owner the caller's sessions may use (the one rule of this list and of the placement, ADR-788) - its use mirror names an organization the caller and its owner are both active members of (2026-12-07),
 or the operator's pool while the verified platform log grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator` -, newest change first, every one (never cut: what a session may be placed on is shown, ADR-788 §2 l; no `shared_truncated`;
@@ -2245,6 +2248,11 @@ the rank of every subscription in the orders of "Sort by" of the full list `/sub
 the preview of the next 7 days without further use with the times of 50, 75 and 100 % and per line the subscriptions that do not recover without an action (`held`, per reason `blocked` or `unknown_release`: they count at now and leave the line just after it; ADR-091 §3d as of 2026-12-12);
 with `since` (required for it), `until` (default now, at most 92 days) and `step` (at least 300 seconds, at most 400 steps) the course per line and step (ADR-091 §3c, from the samples of `subscription_sample` and `operator_sample`, 90 days: each step at its end, now for the step that holds now;
 a step without a measurement of the line in it or at most 30 minutes before its end is null, and so is a step that starts after the hub's now), and with the course `ahead` (seconds, at most 92 days) `ahead`: the preview again, as long as the chart's range (the page reads the range and one step more with `ahead=R`, ADR-091 §3d; null without `ahead`).
+Each item of `held` also names its subscriptions in `subscriptions`, their keys as `subscriptions[].key` names them, in the order of the list, and `count` is their number; an older hub sends no `subscriptions`.
+Beside `at` the answer carries `owner_requests {count, subscriptions}`, once for both variants: the keys of the subscriptions that ask the caller to act, as `subscriptions[].key` names them, in the order of the rows, and their number (`summary.owner_keys`).
+They are every own record the hub verifies whose `need` names a blocker (the need of `GET /v1/me/subscriptions`, `provider_refused` included) and every token file of the answer that cannot be read; a record that takes a token file's reading keeps its own, and a subscription of another owner never asks the caller.
+The figure "Action needed" of the page is the number of the page's rows whose key the hub names there, and its list "Waiting for your login or check" shows exactly those rows; an older hub sends no `owner_requests`.
+`subscription_requests` of `GET /v1/me/attention/summary` counts by the same rule, without the keys of the sealed names, so there a token file is never taken for the record of its name.
 The answer holds figures only, never the samples, so it stays below the 8 MiB the signed clients accept for 200 own subscriptions, 1000 token files and up to 5000 subscriptions of other owners (about 1.1 KB an item; ADR-788: those are never cut, a caller above 5000 is logged, `shared.SHARED_ANSWER`) (the paging `cursor` of the removed raw history is not needed).
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/me/subscriptions/usage` | user | `?period=five_hour\|week\|range[&since&until][&session][&task]` →
@@ -3226,9 +3234,21 @@ The hub makes and keeps each hook's secret; it never reaches a device.
 
 - Method and path: `POST /v1/github/webhooks`
   - Auth, right: anon (rate class `webhook`: 3 000 per minute and source), verified by `X-Hub-Signature-256`
-  - Answer: GitHub's delivery (`X-GitHub-Event`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}` or `{status:"ignored"}` (an event outside `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `issue_comment`, `push`, `ping`);
+  - Answer: GitHub's delivery (`X-GitHub-Event`, `X-GitHub-Delivery`, `Content-Type: application/json`, body at most 1 MiB, else `413 size_exceeded`) → `{status:"stored",seq}` or `{status:"ignored"}`
+    (an event outside `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `push`, `issues`, `ping`);
     refused and counted by reason: headers `400 request_invalid`, a signature of no active hook `401 signature_invalid`, a body that is no JSON object `400 request_invalid`, an owner other than the hook's `403 forbidden`, a delivery ID stored before `409 id_conflict`;
-    stores event, action and times, the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and hints `github_events` to every active platform device; audit: the generic row
+    stores event, action and times, the routed fields (repository, head commit, pull request number, state) only sealed for the newest certified epoch of the platform key (`hub.github_delivery`, `04-crypto.md` §4.15), and hints `github_events` to every active platform device; audit: the generic row;
+    a stored delivery of a listed core repository (`hub.core_repo`, ADR-1137 section 3) is handed in the same transaction to the hub's pull reader in memory (`agent_hub.pulls.handoff`):
+    a `pull_request` payload's fields are written into `hub.core_pull` when its `updated_at` is not older than the stored one,
+    `check_run`, `check_suite` and `status` into `hub.core_check` with the CI rollup of every pull request and listed branch of that head computed again,
+    a `push` to a listed branch sets the branch's head and marks the merge state of its open pull requests not current,
+    each change a row of `hub.core_pull_change` with cause `delivery`;
+    the one-review waiver follows `hub.core_repo.one_review_authors`, and while that list is not read yet only the stored `merge_ready` stays where the waiver alone would decide it, the class derived without the waiver (`waiting` as `merge_ready` when the kept flag is true), each class change a row;
+    after the commit the reads GitHub must answer go into the reader's dirty queue (`agent_hub.pulls.queue`):
+    the pull request for `pull_request`, a review, a review comment or a comment,
+    every open pull request of the head for a completed check suite, one whose CI state changed at most every 30 seconds for any other check event,
+    the branch and the pull requests into it or of it for a push, the repository for `issues`;
+    a database error of the hand-off rolls back the hand-off only, the delivery is stored all the same
 - Method and path: `POST /v1/platform/github-hooks`
   - Auth, right: browser, `platform:operator`
   - Answer: body `{owner}` (a GitHub login) → `{id, owner, url, content_type, events, secret, rotated}`: the hub's new secret (64 hex characters) answered only this once; older hooks of the owner stay valid one more day (`rotated`); at most 20 active (`413 quota_exceeded`); audit `github_hook.create {owner, rotated}`
