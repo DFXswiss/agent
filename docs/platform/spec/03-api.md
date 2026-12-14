@@ -2818,16 +2818,21 @@ take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with m
 `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
 
 **AI value overview** ([ADR-1164](../adr/1164-ai-value-overview.md); feature `ai_value`, contract change AI-VALUE).
-Both routes exist only while the hub has the feature `ai_value` on; off, their paths answer like unknown paths.
+Its three routes exist only while the hub has the feature `ai_value` on; off, their paths answer like unknown paths.
 
 - `GET /v1/orgs/{org}/costs/value` (`org:member`, read log `read.org.costs.value`): the tokens of the organization's tasks in the span valued twice, as the API value (the `value_micro_usd` of the span's `cost_hour` token rows, without work-VM compute) and as the subscription value (the subscription cost of the span x the task's tokens / all tokens of the span).
   It takes the period parameters above, `tasks=all`, `people=all`, and the orders `tasks_sort` (`api`, `subscription`, `tokens`, `number`), `people_sort` (`api`, `subscription`, `tokens`, `tasks`) and `models_sort` (`api`, `subscription`, `tokens`), each `<key>_desc|asc`, default `api_desc`.
-- The answer (`contracts/api/org-costs-value.response.json`): the span as above, `totals` (tokens, tasks, people), `api` and `subscription` (value, price per million tokens, the subscription cost and the counted subscriptions), `factor`, `tiers` and `unassigned` (the subscription assumptions) and `subscriptions` (only for an `org:admin`).
+- The answer (`contracts/api/org-costs-value.response.json`): the span as above, `totals` (tokens, tasks, people), `api` and `subscription` (value, price per million tokens, the subscription cost and the counted subscriptions), `factor` with `factor_reason`, `tiers` and `unassigned` (the subscription assumptions) and `subscriptions` (only for an `org:admin`).
+  `factor_reason` is null when `factor` is a number, else why it is null, the first that applies in this order:
+  `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none of them has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
+  `api.per_million_micro_usd` and `subscription.per_million_micro_usd` are null only when the span has no tokens.
   It goes on with `series` (tokens and both values per bucket), `tasks`, `people` and `models` with both values, the caps (`limits`, `*_more`, `models_count`, `*_truncated`) and `assumptions` (codes the clients translate).
   Each entry of `subscriptions` also names `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the record is in the operator's pool).
 - `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read log `read.org.costs.value.settings`): the stored settings, `{org_id, at, prices, assignments}` - the newest price of every tier with a price row and the newest tier of every subscription with an assignment row, each assignment with `owner_id` as above (`contracts/api/org-costs-value-settings.response.json`).
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): the monthly price per subscription tier and the tier of each subscription the organization counts, appended with their history; the answer is the settings after the write and `written`, the rows it added.
-- Errors as above; both settings routes answer a caller who is no admin of a known organization `403 forbidden`.
+- Errors as above.
+  The settings read follows the read rule of §1: anyone but an active member of the organization, an unknown or a malformed organization `404 not_found` alike, an active member who is no admin `403 forbidden`.
+  The settings write follows the write rule of §1: after the form of the body (`400 request_invalid`), a caller who is no admin of a known organization (a member or not) `403 forbidden`, an unknown or malformed organization `404 not_found`.
   CLI: `agent-platform costs value --org <org> [period options] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` and `agent-platform costs value-settings --org <org> [--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...`; both end as `hub_refused` with `reason` `ai_value_off` while the hub has the feature off.
 
 ### 4.12 Community

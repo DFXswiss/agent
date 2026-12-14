@@ -1,6 +1,7 @@
 # AI-VALUE – AI value overview of an organization
 
-Additive contract changes (ADR-027 section 3) of [ADR-1164](../../docs/platform/adr/1164-ai-value-overview.md): three new routes behind the new feature switch `ai_value`, their read logs and audit action, six view types of the UI health report, and two new append-only tables of the organization's settings (a hub migration of the ID series).
+Additive contract changes (ADR-027 section 3) of [ADR-1164](../../docs/platform/adr/1164-ai-value-overview.md): three new routes behind the new feature switch `ai_value`, their read logs and audit action, six view types of the UI health report, and two new append-only tables of the organization's settings (hub migration `20261214135959_ai_value_settings`).
+The hub migration `20261214162345_event_task_meta_scope` only adds an index.
 
 An older client ignores the new field of `GET /v1/config`.
 An older hub sends no `ai_value`, which every client reads as "the AI value overview is off": the switch is the hub's (ADR-906 section 11), no client holds one of its own.
@@ -20,12 +21,18 @@ An older hub sends no `ai_value`, which every client reads as "the AI value over
 - `subscriptions` (each counted subscription with its tier and cost) is optional: the hub sends it only to an `org:admin`, who assigns the tiers, and leaves it out for every other member (fixture `valid/member-without-subscriptions.json`).
 - Each entry of `subscriptions` names `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the record is in the operator's pool); fixtures `invalid/subscription-without-owner.json`, `invalid/subscription-with-owner-name.json`.
 - `tiers`, `unassigned` and `assumptions` name the subscription assumptions and every remaining assumption as codes (closed list in the schema, among them `view_only_not_counted`), which the clients translate.
-- Prices per million tokens and `factor` are null when the span has no tokens or no subscription cost (fixture `valid/no-tokens.json`).
+- Both prices per million tokens (`api.per_million_micro_usd`, `subscription.per_million_micro_usd`) are null only when the span has no tokens; `factor` is null when the span has no tokens or no subscription cost (fixture `valid/no-tokens.json`).
+- `factor_reason` (required) is null when `factor` is a number, else why it is null.
+  The first that applies in this order (closed list): `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0), `no_tokens` (the span has no tokens).
+  The schema holds the closed list; that a code comes exactly when `factor` is null is the hub's rule, tested in `tests/platform/hub/costs/test_value_read.py` (the contract's keywords cannot tie two fields, `tests/platform/contracts/harness.py`).
+  Fixtures `valid/no-priced-subscription.json`, `valid/subscription-cost-zero.json`, `valid/no-tokens-with-cost.json`, `invalid/factor-reason-unknown.json`, `invalid/without-factor-reason.json`.
+- The assumption `tiers_without_price` appears when a counted subscription has a tier but no price of it in force at any time of its active time; a price cleared inside the span still values the time before it, and the tier's `monthly_price_micro_usd` (the price at the end of the span) is then null.
 - `GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read log `read.org.costs.value.settings`): `api/org-costs-value-settings.request.json` (no parameter) and `api/org-costs-value-settings.response.json` (the stored settings: the answer of the write without `written`; fixtures `valid/basic.json`, `valid/empty.json`, `invalid/with-written.json`).
 - `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`, audit `org.ai_value_settings`): `api/org-costs-value-settings-put.request.json` (`prices` per tier and `assignments` per subscription, at least one entry) and `api/org-costs-value-settings-put.response.json` (the settings after the write and the rows it added).
 - Each assignment of both settings answers names `owner_id` as `subscriptions` does, null also for a record that no longer exists (fixtures `org-costs-value-settings-put.response/valid/record-gone.json`, `invalid/assignment-without-owner.json`).
-- Errors are existing codes: `400 request_invalid` with the pointer of the parameter or entry (also a subscription the organization does not count, or a tier or subscription named twice), `404 not_found` for a caller who is no active member, an unknown or a malformed organization.
-- Both settings routes answer a caller who is no admin of a known organization `403 forbidden` (`agent_hub.orgs.rights.require` with `write`, as `PUT /v1/orgs/{org}/task-handling`).
+- Errors are existing codes: `400 request_invalid` with the pointer of the parameter or entry (also a subscription the organization does not count, or a tier or subscription named twice), `404 not_found` on both reads for a caller who is no active member, an unknown or a malformed organization.
+- The settings read follows the read rule of 03-api.md section 1: anyone but an active member, an unknown or a malformed organization `404 not_found`; an active member who is no admin `403 forbidden` (`agent_hub.orgs.rights.require` with `org:member`, then with `org:admin` and `write`).
+- The settings write follows the write rule: a caller who is no admin of a known organization `403 forbidden` (`agent_hub.orgs.rights.require` with `write`, as `PUT /v1/orgs/{org}/task-handling`), an unknown or malformed one `404 not_found`.
 - Audit: `read.org.costs.value` and `read.org.costs.value.settings` (empty detail, `audit/read.org.costs.value.json`, `audit/read.org.costs.value.settings.json`), `org.ai_value_settings` (the number of rows written and the tiers whose price changed, `audit/org.ai_value_settings.json`).
 
 ## The view types (UI health report)

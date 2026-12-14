@@ -56,12 +56,13 @@ All money is integer micro-USD; a token is input + output + cache read + cache w
 - `api_per_million` = `api_value * 10^6 / tokens`, rounded half-even to a micro-USD; null when `tokens` is 0.
 - For each counted subscription `s` (section 3) with tier `t(s)`: `active_ms(s)` = the length of `[max(from, s.created_at), min(to, at))`, 0 when empty.
 - `cost(s)` = sum over the parts of `active_ms(s)` in which a monthly price `p` of `t(s)` is in force of `p * part_ms / (30 * 86 400 000)`, rounded once per subscription, half-even.
-- `subscription_cost` = sum of `cost(s)` over the subscriptions that have a tier with a price.
+- `subscription_cost` = sum of `cost(s)` over the subscriptions that have a tier with a price in force at some time of their active time (the priced subscriptions).
 - `subscription_per_million` = `subscription_cost * 10^6 / tokens`, rounded half-even; null when `tokens` is 0.
 - The subscription value of a part `x` of the span (a task, a person, a model, a bucket) = `tokens(x) * subscription_cost / tokens`, rounded half-even per part; with `tokens` 0 every part is 0.
   The value of the whole span is `subscription_cost` itself whenever `tokens` is above 0.
 - `factor` = `api_value / subscription_cost`, a number; null when `subscription_cost` or `tokens` is 0.
   It is the same ratio as `api_per_million / subscription_per_million`, computed from the exact totals rather than from the rounded prices.
+- `factor_reason` names why `factor` is null (null when it is a number), the first that applies in this order: `no_subscriptions` (no counted subscription), `no_priced_subscription` (none has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
 
 The parts are rounded each on its own, so a list of parts may differ from the total by up to half a micro-USD per part; the answer names this (`rounding_per_part`).
 
@@ -95,18 +96,21 @@ Two append-only tables of hub migration `20261214135959_ai_value_settings`; both
 
 - `hub.subscription_tier_price`: primary key (`org_id`, `tier`, `valid_from`), `monthly_price_micro_usd` (bigint, null: no price from then on, 0 to 10^12 otherwise), `set_by` (the admin's user ID).
   `valid_from` is the hub's clock of the write, or one microsecond after the tier's newest row when the clock has not passed it, so the key stays unique without a sequence.
-  The price of a tier at a time is the row of that tier with the latest `valid_from` at or before it; before the first row of a tier, its first row applies (`price_before_first_set`), so a price entered today also values the past days of a period.
+  The price of a tier at a time is the row of that tier with the latest `valid_from` at or before it; before the first row of a tier, its first row applies (`price_before_first_set`), so a tier's first price, entered today, also values the past days of a period.
+  A later change applies from its `valid_from` on: the earlier days keep the price that was in force then, and a price cleared (null) inside the span still values the time before it.
 - `hub.subscription_tier_assignment`: primary key (`org_id`, `credential_id`, `set_at`), `tier` (the closed list, null: no tier), `set_by`; no foreign key, so the assignment outlives its record; `set_at` as `valid_from` above.
   The tier of a subscription is its newest row.
 
 The same migration adds the index (`org_id`, `slot`, `credential_id`) on `hub.subscription_usage`, so the subscriptions that served an organization in a span are found without a scan of the table.
 
-`GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read-logged `read.org.costs.value.settings`, the refusals of the write below) answers the stored settings: the newest row of every tier that has a price row (`prices`) and the newest row of every subscription that has an assignment row (`assignments`, each with `owner_id` as in section 5).
+`GET /v1/orgs/{org}/costs/value/settings` (`org:admin`, read-logged `read.org.costs.value.settings`) answers the stored settings.
+It is a read (03-api.md section 1): anyone but an active member of the organization, an unknown or a malformed organization `404 not_found` alike, an active member who is no admin `403 forbidden` (`agent_hub.orgs.rights.require` with `org:member`, then with `org:admin` and `write`).
+It answers the newest row of every tier that has a price row (`prices`) and the newest row of every subscription that has an assignment row (`assignments`, each with `owner_id` as in section 5).
 
 `PUT /v1/orgs/{org}/costs/value/settings` (`org:admin`) takes `prices` (per tier a monthly price or null) and `assignments` (per subscription a tier or null), at least one entry, each tier and each subscription at most once.
 An assignment names a subscription the organization counts in some span: a live `claude_subscription` record whose use mirror names the organization or that served one of its sessions (`subscription_usage`); another ID is `400 request_invalid` with the pointer of the entry.
 A write that changes nothing (the same price or tier as the newest row) adds no row.
-The form of the body is checked first (`400 request_invalid`); a caller who is no admin of a known organization gets `403 forbidden`, an unknown or malformed organization `404 not_found` (`agent_hub.orgs.rights.require` with `write`), as `PUT /v1/orgs/{org}/task-handling`; the feature switched off answers like an unknown path.
+The form of the body is checked first (`400 request_invalid`); then the write rule of 03-api.md section 1: a caller who is no admin of a known organization (a member or not) gets `403 forbidden`, an unknown or malformed organization `404 not_found` (`agent_hub.orgs.rights.require` with `write`), as `PUT /v1/orgs/{org}/task-handling`; the feature switched off answers like an unknown path.
 It answers the settings as they are after the write and is audited as `org.ai_value_settings` (the number of price and assignment rows written and the tiers whose price changed, no amount).
 
 ### 5. The answer
@@ -117,15 +121,15 @@ Every figure, share and order is the hub's, computed in SQL and in the hub from 
 It reuses the rules of ADR-1010 section 5 unchanged: the span and its parameters (`period`, `from`, `to`, `bucket`, `tz`; `agent_hub.costs.periods`), the half-open span widened to its hour, the buckets, `recorded_since`, the responsible person of section 3, `readable` and the refusals.
 Tokens are attributed to the hour they were requested, not to the task's creation day.
 
-- **Both views at once:** `api` and `subscription` each carry the value, the price per million tokens and, per row of every list, the row's value; `factor` compares them; `totals` holds what both share (tokens, tasks, people, models).
+- **Both views at once:** `api` and `subscription` each carry the value, the price per million tokens and, per row of every list, the row's value; `factor` compares them, and `factor_reason` names why there is none (section 2); `totals` holds what both share (tokens, tasks, people, models).
 - **A consumption:** a task, a person or a model counts when it has tokens above 0 or an API value above 0 in the span; held time or work-VM resources alone are none.
 - **The orders are the hub's:** `tasks_sort` and `people_sort` (`api`, `subscription`, `tokens`; tasks also `number`, people also `tasks`), `models_sort` (`api`, `subscription`, `tokens`; the unknown model always last), each `<key>_desc|asc`, default `api_desc`, ties by tokens and API value (descending), then the ID.
   The subscription value is proportional to the tokens, so `subscription_*` and `tokens_*` give the same order; both exist so that a client sorts each view by its own key.
 - **Caps are named:** as ADR-1010 (`limits`, `tasks_more`, `people_more`, `models_count`, `tasks_truncated`, `people_truncated`, `models_truncated`); the totals are never cut.
 - **The subscription assumptions are shown:** `tiers` lists every tier with a counted subscription or a price in force in the span, in the order of the tier list.
-  Per tier: the number of subscriptions, their active days, the monthly price in force at the end of the span with its `valid_from` (null: without a price), how many other prices of the tier were in force in the span (`price_changes`), the cost and its share of `subscription_cost`.
+  Per tier: the number of subscriptions, their active days, the monthly price in force at the end of the span with its `valid_from` (null: no price in force then), how many other prices of the tier were in force in the span (`price_changes`), the cost and its share of `subscription_cost`.
   `unassigned` holds the counted subscriptions without a tier.
-  A tier with subscriptions and no price is "without a price": left out of the cost, named (`tiers_without_price`).
+  A subscription with a tier but no price of it in force at any time of its active time is left out of the cost and named (`tiers_without_price`); a price cleared inside the span is no such case, since the price before it values the time it was in force, although the tier's price at the end of the span is null.
 - **The subscriptions themselves** (`subscriptions`: ID, tier, record created, active days, cost, whether it is counted by its use mirror, by served sessions or both, `owner_id` and `pool`) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
   `owner_id` is the record's owner while the owner is an active member of the organization, else null (the operator's pool, a former member, a record that no longer exists); `pool` is whether its use mirror puts it into the operator's pool.
   These are the facts the list of shared subscriptions already shows a member of an organization a record is released to (`owner_id` and `use.pool`, ADR-754 and ADR-788); the hub sends no name, no account and not whether a record is its owner's primary one.
@@ -157,7 +161,10 @@ The settings tables are not behind the switch in the database (the migration alw
 
 ## Consequences
 
-- One more read over `cost_hour` (the same index `(org_id, hour)`) plus the subscription tables, bounded by the span of at most 92 days.
+- One more read over `cost_hour` (the same index `(org_id, hour)`, in six statements of one snapshot) plus the subscription tables, bounded by the span of at most 92 days.
+- The responsible person of each task with tokens is computed once per task (a materialized relation, `agent_hub.costs.value._BASE`), not once per token row, which also keeps each statement below the planner's JIT threshold.
+  Its lookup of a task's first `task.meta` has an index of its own (hub migration `20261214162345_event_task_meta_scope`: `hub.event (task_id, scope_id, scope_seq) WHERE kind = 'task.meta'`); without it the planner could combine two indexes and read every event of the workgroup per task (3.5 s instead of 36 ms for the read on the volume data set).
+  The read of the volume data set (1 200 tasks with tokens, 183 000 events) takes 31 to 36 ms at the hub (median; `tasks=all` and `people=all` included), the settings read 8 ms.
 - The subscription value moves when a price or a tier changes: it is computed at read time from the settings, nothing is stored per task.
 - A subscription removed today disappears from every earlier period, because its rows are no longer readable; the answer names this.
 - Contract change AI-VALUE: three new routes, the feature `ai_value` in `features` of `GET /v1/config`, the read logs `read.org.costs.value` and `read.org.costs.value.settings`, the audit action `org.ai_value_settings` and the six view types `costs.value…` of the UI health report (`contracts/enums/ui-views.json`).

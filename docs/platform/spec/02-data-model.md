@@ -190,6 +190,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `event` [AO]
   - Columns: (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at`
   - Notes: indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`), (`scope_id`,`epoch`,`scope_seq`) (the first event of a held epoch for the device pull, migration 0063_device_pull_epochs);
+    (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`);
+    (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`);
     the one exception to [AO]: `session.terminal` rows go through `hub.prune_terminal` (principle 2)
 - Table: `event_pruned` **(new, HOT-37, ADR-111 §2)**
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
@@ -985,8 +987,8 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     Read by the cost monitoring (03-api.md §4.11b)
 - Table: `subscription_tier_price` [AO]
   - Columns: (`org_id`,`tier`,`valid_from`) PK; `tier` CHECK in (`pro`,`max_5x`,`max_20x`,`team_standard`,`team_premium`,`enterprise`), `monthly_price_micro_usd` bigint NULL (0–10¹²; null: no price from then on), `set_by` uuid
-  - Notes: an organization's monthly price of one subscription of a tier (ADR-1164 §4, hub migration `20261214135959_ai_value_settings`), written by an admin with `PUT /v1/orgs/{org}/costs/value/settings`; a tier's price at a time is its row with the latest `valid_from` at or before it, before its first row the first row.
-    Read by the AI value overview (03-api.md §4.11b)
+  - Notes: an organization's monthly price of one subscription of a tier (ADR-1164 §4, hub migration `20261214135959_ai_value_settings`), written by an admin with `PUT /v1/orgs/{org}/costs/value/settings`; a tier's price at a time is its row with the latest `valid_from` at or before it, before its first row the first row; a later row applies from its `valid_from` on only.
+    Read by the AI value overview and `GET /v1/orgs/{org}/costs/value/settings` (03-api.md §4.11b)
 - Table: `subscription_tier_assignment` [AO]
   - Columns: (`org_id`,`credential_id`,`set_at`) PK; `credential_id` uuid (no foreign key: the assignment outlives its record), `tier` NULL (the list of `subscription_tier_price`; null: no tier), `set_by` uuid
   - Notes: the tier an organization's admin gives a subscription record, whose plan the hub cannot read (ADR-1164 §3); the newest row is the tier (same migration)

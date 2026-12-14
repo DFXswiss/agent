@@ -2308,7 +2308,9 @@ The **subscription value** (`subscription`) is the subscription cost of the peri
 Both are comparison values: nothing is charged, and they are never added.
 `labels` names both, `headline` shows both as USD text (display only); every amount, share and order is the hub's, in micro-USD, so the tool shows the same figures as the web page.
 The answer has `totals` (tokens, tasks, people), `api` and `subscription` (each with `value_micro_usd` and `per_million_micro_usd`) and `factor` (the API value divided by the subscription cost; null without tokens or subscription cost).
-`tiers` lists per tier its subscriptions, active days, the monthly price in force and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
+`factor_reason` is null when there is a factor, else the hub's code of why there is none, the first that applies: `no_subscriptions` (no subscription counted), `no_priced_subscription` (none has a tier with a price in force while it was active), `subscription_cost_zero` (the priced ones cost 0), `no_tokens` (the period has no tokens).
+`tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
+A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
 Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
 `subscriptions` (each counted subscription with its `label`, tier, cost, `owner_id` with the member's `owner_name`, null for the operator's pool or a former member, and `pool`) is in the answer of an admin only.
 A subscription a member may only look at (never named for the organization's use, never serving one of its sessions) is not counted (`view_only_not_counted`).
@@ -2316,8 +2318,8 @@ The period options are those of `costs overview`; `--tasks-sort`, `--people-sort
 The sums over all tasks of an organization come from `costs value` and `costs overview`, not from `task list`, which reads per workgroup and stays bound to the workgroups you read; a task you cannot read is listed with `readable: false` and its figures only.
 `costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `owner_name`).
 With options it sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable; the tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise`.
-Every change is kept with its time, and a price entered today also values the earlier days of a period.
-An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin`.
+Every change is kept with its time and applies from then on; only a tier's first price also values the days before it, so it counts for the whole period.
+An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin` (a write also anyone else of a known organization); reading the settings of an organization you are no member of gets `not_found`.
 While the hub has the AI value off (its own switch, independent of cost monitoring) both commands end with `hub_refused`, `reason` `ai_value_off`.
 
 A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
